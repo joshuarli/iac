@@ -1,9 +1,10 @@
 PYTHON ?= python3
 PY := PYTHONDONTWRITEBYTECODE=1 $(PYTHON)
 TMPDIR := $(CURDIR)/.work/tmp
+IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope coverage accept-inventory drill accept-drill version
+.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope coverage accept-inventory drill accept-drill delegation accept-delegation version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -62,3 +63,9 @@ drill:
 accept-drill: version drill
 	mkdir -p "$(CURDIR)/.work/drill"
 	$(PY) -m tools.iac recover --work "$(CURDIR)/.work/drill"
+
+delegation:
+	mkdir -p "$(TMPDIR)"
+	IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m unittest tests.test_delegation -v
+
+accept-delegation: version delegation
