@@ -4,12 +4,12 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **State:** active. Campaign **IAC**; IAC-1 through IAC-11 accepted; IAC-12 is next.
-- **Integration:** `master` holds IAC-8 (`ddd2a6d`); `make check` is green.
-- **Last accepted:** IAC-8 at `ddd2a6d` (119 tests, 41 resources, 8 artifacts; `make check` 3.5s warm, `make accept-scope SCOPE=stuff` 15.0s).
-- **Next slice:** IAC-12, recovery drill.
-- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-12.
-- **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff pushed `0e85c0237137`, local `stuf-147` at `674c2a60c79` (STUF-147; header rename source committed and built, not deployed; not pushed); discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean; nanoshop local `stuf-147-ingress` at `334ea66` (dual ingress acceptance, rejects conflicting names, not pushed).
+- **State:** active. Campaign **IAC**; IAC-1 through IAC-12 accepted; IAC-13 is next.
+- **Integration:** `master` holds IAC-12 (`ff54a20`); `make check` is green.
+- **Last accepted:** IAC-12 at `ff54a20` (134 tests, 41 resources, 8 artifacts; `make check` 8.4s under a concurrent image build and 4.4s in the lane; `make accept-drill` 13.8s warm, 76.2s cold).
+- **Next slice:** IAC-13, delegation.
+- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-13.
+- **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff pushed `0e85c0237137`, local `stuf-147` at `7a8739a6039` (STUF-147 plus another session's roadmap commit; header rename source committed, not deployed; not pushed); discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean; nanoshop local `stuf-147-ingress` at `334ea66` (dual ingress acceptance, rejects conflicting names, not pushed).
 - **Production:** all adopted services are unchanged.
 
 ## Charter
@@ -60,7 +60,7 @@ Make `joshuarli/iac` the authoritative source for deployed infrastructure: host 
 
 The operator surface is `iac inventory`, `status`, `validate`, `observe`, `plan`, `apply`, `check`, `verify`, `recover` and `hosts`, each with human output and stable JSON. A skill may explain or invoke these commands; no operational behavior may depend on a harness or an agent session.
 
-State: active. IAC-1 through IAC-11 are accepted: the repository has the validated inventory, read-only host snapshots, the resource ledger, selected artifact digests, the plan and apply engine, the edge, stats, stuff, discover and tailnet renderers, inventory-scope coverage, CLI and tests. IAC-12 is next.
+State: active. IAC-1 through IAC-12 are accepted: the repository has the validated inventory, read-only host snapshots, the resource ledger, selected artifact digests, the plan and apply engine, the edge, stats, stuff, discover and tailnet renderers, inventory-scope coverage, the local recovery drill, CLI and tests. IAC-13 is next.
 
 ### Decisions
 
@@ -103,8 +103,8 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`, IAC-4 `2f6ccb3`, IAC-5 `74f2f22`, IAC-6 `cd66345`, IAC-7 `0f2f7b4`, IAC-8 `ddd2a6d`, IAC-9 `5929ede`, IAC-10 `6dd081f`, IAC-11 `af3103b`; stats `9b7256fdabf9`; stuff pushed `0e85c0237137`, local `stuf-147` `2a901f5b6da2` (moved from `cd07724f70a` through `214a36afd1d` and `ff0be942801a`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
-| Working trees | stats clean; stuff clean on local `stuf-147` (ahead three commits, not pushed); discover untracked `handoff.md` (owner work, preserve); usr clean |
+| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`, IAC-4 `2f6ccb3`, IAC-5 `74f2f22`, IAC-6 `cd66345`, IAC-7 `0f2f7b4`, IAC-8 `ddd2a6d`, IAC-9 `5929ede`, IAC-10 `6dd081f`, IAC-11 `af3103b`, IAC-12 `ff54a20`; stats `9b7256fdabf9`; stuff pushed `0e85c0237137`, local `stuf-147` `7a8739a6039` (moved from `cd07724f70a` through `214a36afd1d`, `ff0be942801a` and the rename commits); discover `354b4e57ea25`; usr `2137ac89ba0a`; nanoshop local `stuf-147-ingress` `334ea66` |
+| Working trees | stats clean; stuff clean on local `stuf-147` (ahead nine commits, not pushed, includes another session's roadmap commit); discover untracked `handoff.md` (owner work, preserve); usr clean; nanoshop clean on local `stuf-147-ingress` (ahead one, not pushed) |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
 | Threadripper services | `stats`, `stats-observer`, `openorange-rollout-watchdog`, `stats-recovery-vm`, `stats-recovery-vm-watchdog`, `stuff-primary-vm`, `stuff-primary-vm-watchdog`, `agentctl-node` |
@@ -118,7 +118,7 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 | STUF-147 cutover | 2026-11-30 19:57 UTC: guest `stuff-primary` store moved to `/var/lib/stuff-native` (ext4 label `stuff-data` on `/dev/vdb`), service/container `stuff-store`, network `stuff-native`/`stuff0` at `172.29.80.0/24`, cgroup `stuff.slice`, admin `/run/stuff-native/store-admin`. 247,536 data files, 86 version files, 2 IAM files and the publisher state hashes are unchanged; readers, publisher and replica sync report healthy. Source is local `stuf-147` `482b2999c1c`. At 20:36 UTC the installed reader/publisher unit was corrected from `after oo-store` to `after stuff-store`, and `/etc/conf.d/oo-ingress` moved to the rollback directory. At 20:51:38 UTC the canary published `stuf147-canary:canary` as generation `6ca93ff7dbb4aa6731e85f97` (manifest `sha256:82bf5f49…`); the replica sync copied 27 metadata objects and 2 blobs and moved the pointer to that generation (manual run 20:56:30–21:02:20; the scheduled run began 21:00:33). The publish took 26m36s and uploaded 29 objects/6.8 MB because the local state rebuild fsyncs all 89k objects; record it as a performance defect. The guest rebooted at 21:12:20 UTC and was back at 21:12:52; `stuff-store` started before the publisher and both readers, the store has the same 247,662 data files and identical IAM hashes, and reader and publisher `/healthz` are `ok` with authority `native`. The header and identity rename source is committed on local `stuf-147` (`48a4bfee2ff`, `642ad08d17f`, `674c2a60c79`), the app artifact `9391d5e9cb36` is built and tested, and identity images `:2` (dual peer names) and `:3` (new only) are built and loaded on lisa. The shared Nanoshop route reads the same ingress header, so local `nanoshop` `stuf-147-ingress` `334ea66` adds dual acceptance, rejects a request that presents both names with different values, and must be deployed before the edge sends only the new name. Deployment is held until the post-reboot window ends 2026-12-01T21:12:43Z; old-state removal and rollback-set deletion remain. |
 | Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fdabf9`; stuff CI was repaired on 2026-11-30 and its pushed tree is clean at `0e85c0237137`, while the local `stuf-147` migration branch is unpushed; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test`; STUF-147 canary, replica copy, guest reboot and the header/identity rename source are done; it still needs the 24-hour window ending 2026-12-01T21:12:43Z, the rename deployment (including Nanoshop dual acceptance) and old-state removal |
 | Host risk | Threadripper shows `jbd2_log_wait_commit` stalls on the shared NVMe; do not run heavy IO or drills there. The 2026-11-27 recovery-VM disk deletion and empty rebuild have no completed boot rehearsal. |
-| Loop | `make check`: 3.5s warm (119 tests, 41 resources, 8 artifacts); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s; `make accept-inventory`: 2.2s; `make accept-artifacts`: 4.3s; `make accept-engine`: 0.8s; `make accept-scope SCOPE=edge`: 1.9s; `make accept-scope SCOPE=stats`: 5.9s; `make accept-scope SCOPE=discover`: 4.3s; `make accept-scope SCOPE=stuff`: 15.0s; `make accept-scope SCOPE=usr`: 0.1s. Drills are not measured until IAC-12. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
+| Loop | `make check`: 8.4s under a concurrent image build and 4.4s in the lane (134 tests, 41 resources, 8 artifacts); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s; `make accept-inventory`: 2.2s; `make accept-artifacts`: 4.3s; `make accept-engine`: 0.8s; `make accept-scope SCOPE=edge`: 1.9s; `make accept-scope SCOPE=stats`: 5.9s; `make accept-scope SCOPE=discover`: 4.3s; `make accept-scope SCOPE=stuff`: 15.0s; `make accept-scope SCOPE=usr`: 0.1s; `make accept-drill`: 13.8s warm, 76.2s cold. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
 
 ### Acceptance
 
