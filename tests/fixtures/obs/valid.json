@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "host": "alpha",
+  "transport": "ssh",
+  "observed_at": "2026-11-30T00:00:00Z",
+  "system": {
+    "hostname": "alpha",
+    "kernel": "6.18.0",
+    "os": "Alpine Linux v3.24",
+    "init": "openrc",
+    "boot_id": "00000000-0000-0000-0000-000000000000",
+    "uptime_seconds": 120,
+    "uid": 0,
+    "elevation": "doas"
+  },
+  "services": [
+    {
+      "name": "sshd",
+      "runlevel": "default",
+      "state": "started"
+    }
+  ],
+  "files": [
+    {
+      "path": "/etc/init.d/sshd",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mode": "0755",
+      "owner": "root",
+      "group": "root",
+      "size": 1024
+    }
+  ],
+  "secret_files": [
+    {
+      "path": "/etc/alpha.env",
+      "mode": "0600",
+      "owner": "root",
+      "group": "root",
+      "names": [
+        "ALPHA_TOKEN"
+      ]
+    }
+  ],
+  "containers": [
+    {
+      "name": "alpha",
+      "image": "example/alpha:1",
+      "image_id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "running",
+      "started_at": "2026-11-29T23:00:00Z",
+      "user": "",
+      "ports": [
+        "127.0.0.1:8080->8080/tcp"
+      ],
+      "mounts": [
+        {
+          "source": "/srv/alpha",
+          "destination": "/data",
+          "rw": true
+        }
+      ],
+      "env_names": [
+        "ALPHA_TOKEN"
+      ]
+    }
+  ]
+}

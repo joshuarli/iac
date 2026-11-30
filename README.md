@@ -17,15 +17,24 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 
 ```sh
 make check
+make accept-observe
 bin/iac -h
 bin/iac --version
 bin/iac inventory
 bin/iac inventory --json
 bin/iac validate
 bin/iac validate --json
+bin/iac observe
+bin/iac observe --host lisa
+bin/iac observe --check
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
+
+`make accept-observe` reads the four managed hosts without changing them and writes
+schema-checked snapshots under `.work/obs/`; `bin/iac observe --check` validates them
+again without a connection. The host helper is Linux-only and uses the host's
+`python3` for file metadata; it installs nothing.
 
 ## Safety
 

@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import NoReturn
 
 from .inventory import Inventory, InventoryError
+from .observe import ObservationError, Summary, collect, read, work_directory, write
+from .transport import Transport
 
 try:
     from ._version import REVISION
@@ -28,6 +30,9 @@ EXAMPLES = (
     "iac inventory --json",
     "iac validate",
     "iac validate --json",
+    "iac observe",
+    "iac observe --host lisa",
+    "iac observe --check",
 )
 
 
@@ -51,13 +56,65 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "validate"),
-        help="inventory shows hosts and scopes; validate checks the inventory",
+        choices=("inventory", "validate", "observe"),
+        help="inventory shows hosts and scopes; validate checks the inventory; observe snapshots live hosts",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
+    parser.add_argument("--host", action="append", metavar="HOST", help="observe only this host (repeatable)")
+    parser.add_argument("--out", help="snapshot directory under .work/ (default: .work/obs)")
+    parser.add_argument("--check", action="store_true", help="validate existing snapshots without connecting")
     parser.add_argument("--version", action="version", version=f"iac {VERSION} (git {REVISION})")
     return parser
+
+
+def _observe(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    selected = args.host or [name for name, host in sorted(inventory.hosts.items()) if host.managed]
+    unknown = [name for name in selected if name not in inventory.hosts]
+    if unknown:
+        print(f"iac: error: unknown host {unknown[0]!r}\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    unmanaged = [name for name in selected if not inventory.hosts[name].managed]
+    if unmanaged:
+        print(f"iac: error: host {unmanaged[0]!r} is not managed\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    output = Path(args.out) if args.out else Path(".work") / "obs"
+    if not output.is_absolute():
+        output = root / output
+    try:
+        directory = work_directory(root, output)
+    except ObservationError as error:
+        print(error, file=sys.stderr)
+        return 1
+
+    summaries: list[Summary] = []
+    failed = False
+    for name in selected:
+        path = directory / f"{name}.json"
+        try:
+            if args.check:
+                document = read(path)
+                if document["host"] != name:
+                    raise ObservationError(str(path), "host", f"expected {name!r}, found {document['host']!r}")
+            else:
+                document = collect(inventory.hosts[name], Transport(inventory.hosts))
+                write(root, directory, document)
+            summaries.append(Summary.of(document))
+        except (ObservationError, OSError) as error:
+            print(error, file=sys.stderr)
+            failed = True
+    if failed:
+        return 1
+
+    if args.json:
+        print(json.dumps({"ok": True, "snapshots": [summary.to_json() for summary in summaries]}, indent=2))
+    else:
+        for summary in summaries:
+            print(
+                f"{summary.host}: {summary.services} services, {summary.files} files, "
+                f"{summary.secret_files} secret files, {summary.containers} containers"
+            )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,13 +132,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
 
     try:
-        inventory = Inventory.load(_root(args.root))
+        root = _root(args.root)
+        inventory = Inventory.load(root)
     except InventoryError as error:
         print(error, file=sys.stderr)
         return 1
     except OSError as error:
         print(f"iac: {error}", file=sys.stderr)
         return 1
+
+    if args.command == "observe":
+        return _observe(inventory, root, args)
+
+    if args.host or args.out or args.check:
+        parser.error("--host, --out and --check are only valid with observe")
 
     if args.command == "inventory":
         if args.json:

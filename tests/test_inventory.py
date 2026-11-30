@@ -53,6 +53,22 @@ CASES = [
         "hosts.beta.placement",
     ),
     (
+        "unknown-runner",
+        "hosts.toml",
+        'runner = "alpha"',
+        'runner = "ghost"',
+        "inventory/hosts.toml",
+        "hosts.beta.runner",
+    ),
+    (
+        "missing-jump",
+        "hosts.toml",
+        'jump = "alpha"\n',
+        "",
+        "inventory/hosts.toml",
+        "hosts.beta.jump",
+    ),
+    (
         "unknown-key",
         "hosts.toml",
         "[hosts.alpha]\n",
@@ -138,6 +154,8 @@ class InventoryTests(unittest.TestCase):
         )
         self.assertEqual(inventory.hosts["lisa"].transport, "ssh")
         self.assertEqual(inventory.hosts["stats-recovery-vm"].placement, "threadripper")
+        self.assertEqual(inventory.hosts["stats-recovery-vm"].runner, "lisa")
+        self.assertEqual(inventory.hosts["stats-recovery-vm"].jump, "threadripper")
         self.assertFalse(inventory.scopes["usr"].production_apply)
 
     def test_valid_fixture(self) -> None:
@@ -145,6 +163,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(sorted(inventory.hosts), ["alpha", "beta"])
         self.assertEqual(sorted(inventory.scopes), ["core"])
         self.assertEqual(inventory.hosts["beta"].placement, "alpha")
+        self.assertEqual(inventory.hosts["beta"].runner, "alpha")
 
     def test_invalid_cases(self) -> None:
         for name, file, old, new, path_fragment, location in CASES:
@@ -167,11 +186,19 @@ class InventoryTests(unittest.TestCase):
     def test_help(self) -> None:
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stderr)
-        for text in ("usage:", "inventory", "validate", "iac inventory", "iac validate", "Maintained by Joshua Li"):
+        for text in (
+            "usage:",
+            "inventory",
+            "validate",
+            "observe",
+            "iac inventory",
+            "iac validate",
+            "Maintained by Joshua Li",
+        ):
             self.assertIn(text, result.stdout)
 
     def test_command_help(self) -> None:
-        for command in ("inventory", "validate"):
+        for command in ("inventory", "validate", "observe"):
             for flag in ("-h", "--help"):
                 with self.subTest(command=command, flag=flag):
                     result = self.run_cli(command, flag)
@@ -181,7 +208,10 @@ class InventoryTests(unittest.TestCase):
                     self.assertIn("--version", result.stdout)
 
     def test_examples(self) -> None:
+        self.assertTrue(any(example.startswith("iac observe") for example in EXAMPLES))
         for example in EXAMPLES:
+            if example.startswith("iac observe"):
+                continue
             with self.subTest(example):
                 out = io.StringIO()
                 err = io.StringIO()
@@ -208,6 +238,13 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("usage:", result.stderr)
         self.assertIn("invalid choice", result.stderr)
         self.assertIn("Run 'iac -h' for usage.", result.stderr)
+
+    def test_observe_flags_require_observe(self) -> None:
+        for flag in (("--check",), ("--host", "lisa"), ("--out", "x")):
+            with self.subTest(flag):
+                result = self.run_cli("inventory", *flag)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("only valid with observe", result.stderr)
 
     def test_cli_inventory_json(self) -> None:
         result = self.run_cli("inventory", "--json")
@@ -238,6 +275,17 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("inventory/hosts.toml", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_invalid_utf8_inventory(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "inventory"
+        directory.mkdir()
+        (directory / "hosts.toml").write_bytes(b"\xff\xfe")
+        shutil.copyfile(VALID / "inventory" / "scopes.toml", directory / "scopes.toml")
+        with self.assertRaises(InventoryError) as caught:
+            Inventory.load(root)
+        self.assertIn("inventory/hosts.toml", str(caught.exception))
+        self.assertIn("not UTF-8", str(caught.exception))
 
     def test_bin_iac(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

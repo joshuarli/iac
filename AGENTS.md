@@ -9,17 +9,20 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/hosts.toml`: canonical hosts, VMs and workstations.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/artifacts/`, `inventory/services/`: selected artifacts and service records, added by their slices.
-- `tools/iac/`: Python standard-library validator and CLI.
+- `tools/iac/`: Python standard-library validator, observer and CLI.
 - `bin/iac`: operator entry point.
 - `tests/`: unit tests and fixtures.
 
 ## Commands
 
-- `make check`: validate the committed inventory and run the unit suite.
+- `make check`: validate the committed inventory and run the unit suite; never contacts a host.
+- `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts and scopes.
 - `bin/iac validate [--json]`: validate the inventory.
+- `bin/iac observe [--host HOST] [--out DIR]`: write schema-checked host snapshots.
+- `bin/iac observe --check [--out DIR]`: validate existing snapshots without connecting.
 
 ## Rules
 

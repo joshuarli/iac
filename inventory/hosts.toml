@@ -57,6 +57,9 @@ placement = "threadripper"
 port = 49177
 key_reference = "~/.local/share/stats-live-recovery/20261118/live-forward"
 known_hosts_reference = "~/.local/share/stats-live-recovery/20261118/known_hosts"
+host_key_alias = "stats-native-rehearsal"
+runner = "lisa"
+jump = "threadripper"
 init = "openrc"
 elevate = "root"
 provisioner = { profile = "vm", revision = "unknown" }

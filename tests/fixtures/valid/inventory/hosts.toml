@@ -17,6 +17,10 @@ transport = "guest_ssh"
 placement = "alpha"
 port = 22
 key_reference = "~/.ssh/beta"
+known_hosts_reference = "~/.ssh/known_hosts"
+host_key_alias = "beta"
+runner = "alpha"
+jump = "alpha"
 init = "openrc"
 elevate = "root"
 provisioner = { profile = "vm", revision = "unknown" }

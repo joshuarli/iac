@@ -32,6 +32,9 @@ HOST_KEYS = {
     "port",
     "key_reference",
     "known_hosts_reference",
+    "host_key_alias",
+    "runner",
+    "jump",
 }
 PROVISIONER_KEYS = {"profile", "revision"}
 SCOPE_KEYS = {"kind", "description", "hosts", "production_apply"}
@@ -39,14 +42,14 @@ SCOPE_KEYS = {"kind", "description", "hosts", "production_apply"}
 TRANSPORT_FIELDS = {
     "ssh": {"ssh"},
     "ssh_config": {"ssh_config", "ssh_host"},
-    "guest_ssh": {"port", "key_reference", "known_hosts_reference"},
+    "guest_ssh": {"port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump"},
     "local": set(),
     "unknown": set(),
 }
 TRANSPORT_REQUIRED = {
     "ssh": {"ssh"},
     "ssh_config": {"ssh_config", "ssh_host"},
-    "guest_ssh": {"port", "key_reference"},
+    "guest_ssh": {"port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump"},
     "local": set(),
     "unknown": set(),
 }
@@ -79,6 +82,9 @@ class Host:
     port: int | None
     key_reference: str | None
     known_hosts_reference: str | None
+    host_key_alias: str | None
+    runner: str | None
+    jump: str | None
 
     def to_json(self) -> dict[str, Any]:
         return {"id": self.id, **asdict(self)}
@@ -89,7 +95,7 @@ class Host:
         if self.transport == "ssh_config":
             return f"ssh -F {self.ssh_config} {self.ssh_host}"
         if self.transport == "guest_ssh":
-            return f"guest-ssh via {self.placement}:{self.port}"
+            return f"guest-ssh {self.runner} -> {self.jump}:{self.port}"
         return self.transport
 
 
@@ -165,6 +171,8 @@ def _read_toml(path: Path, root: Path) -> dict[str, Any]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         _fail(path, root, "file", "missing")
+    except UnicodeDecodeError:
+        _fail(path, root, "file", "not UTF-8")
     except OSError as error:
         _fail(path, root, "file", error.strerror or str(error))
     try:
@@ -284,6 +292,9 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
         port = None
         key_reference = None
         known_hosts_reference = None
+        host_key_alias = None
+        runner = None
+        jump = None
         if transport == "ssh":
             ssh = _string(raw["ssh"], f"{location}.ssh", path, root)
         elif transport == "ssh_config":
@@ -295,10 +306,12 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
                 _fail(path, root, f"{location}.port", "expected a port between 1 and 65535")
             port = port_value
             key_reference = _string(raw["key_reference"], f"{location}.key_reference", path, root)
-            if "known_hosts_reference" in raw:
-                known_hosts_reference = _string(
-                    raw["known_hosts_reference"], f"{location}.known_hosts_reference", path, root
-                )
+            known_hosts_reference = _string(
+                raw["known_hosts_reference"], f"{location}.known_hosts_reference", path, root
+            )
+            host_key_alias = _string(raw["host_key_alias"], f"{location}.host_key_alias", path, root)
+            runner = _string(raw["runner"], f"{location}.runner", path, root)
+            jump = _string(raw["jump"], f"{location}.jump", path, root)
 
         tailnet = None
         if "tailnet" in raw:
@@ -335,6 +348,9 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
             port=port,
             key_reference=key_reference,
             known_hosts_reference=known_hosts_reference,
+            host_key_alias=host_key_alias,
+            runner=runner,
+            jump=jump,
         )
 
     for name, host in sorted(hosts.items()):
@@ -347,6 +363,24 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
             _fail(path, root, f"hosts.{name}.placement", "a host cannot be placed on itself")
         if target.kind != "host":
             _fail(path, root, f"hosts.{name}.placement", "placement must reference a host")
+
+    for name, host in sorted(hosts.items()):
+        if host.runner is not None:
+            runner = hosts.get(host.runner)
+            if runner is None:
+                _fail(path, root, f"hosts.{name}.runner", f"unknown host {host.runner!r}")
+            if runner.id == host.id:
+                _fail(path, root, f"hosts.{name}.runner", "a host cannot run itself")
+            if runner.transport != "ssh":
+                _fail(path, root, f"hosts.{name}.runner", "runner must use direct ssh")
+        if host.jump is not None:
+            jump = hosts.get(host.jump)
+            if jump is None:
+                _fail(path, root, f"hosts.{name}.jump", f"unknown host {host.jump!r}")
+            if jump.id == host.id:
+                _fail(path, root, f"hosts.{name}.jump", "a host cannot jump through itself")
+            if jump.kind != "host":
+                _fail(path, root, f"hosts.{name}.jump", "jump must reference a host")
     return hosts
 
 
