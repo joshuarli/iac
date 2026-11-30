@@ -20,6 +20,8 @@ from tools.iac.recover import (
     Sandbox,
     SelfDependentRecovery,
     UndocumentedInput,
+    _SyntheticInstance,
+    drill_discover,
     drill_edge,
     drill_stats,
     drill_usr,
@@ -156,6 +158,24 @@ class LocalDrillTests(unittest.TestCase):
         self.assertTrue(all(item.ok for item in results))
         policy = json.loads((sandbox.root / "render" / "tailscale" / "policy.json").read_text(encoding="utf-8"))
         self.assertIn("hosts", policy)
+
+    def test_synthetic_discover_fixture_serves_its_release(self) -> None:
+        sandbox, _ = self.sandbox()
+        try:
+            instance = _SyntheticInstance(sandbox, DISCOVER_RELEASE, "discover.test", "synthetic")
+            instance.start()
+            self.assertEqual(instance.wait()["release"], DISCOVER_RELEASE)
+        finally:
+            sandbox.cleanup()
+
+    def test_discover_fallback_rolls_back_a_broken_candidate(self) -> None:
+        sandbox, _ = self.sandbox()
+        try:
+            results, rebuilt = drill_discover(sandbox)
+            self.assertTrue(rebuilt[0].ok)
+            self.assertTrue(all(item.ok for item in results))
+        finally:
+            sandbox.cleanup()
 
 
 if __name__ == "__main__":

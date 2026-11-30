@@ -418,7 +418,8 @@ class Sandbox:
             elif "@" in argument:
                 origin = argument.rsplit("@", 1)[1]
             for marker in LIVE_MARKERS:
-                if origin == marker or origin.endswith("." + marker) or origin.startswith(marker + ":"):
+                labels = origin.split(".")
+                if origin == marker or origin.endswith("." + marker) or marker in labels or origin.startswith(marker + ":"):
                     raise SelfDependentRecovery(f"{argv[0]}: recovery command names {marker!r}")
         if Path(argv[0]).name in {"ssh", "scp"}:
             raise SelfDependentRecovery(f"{argv[0]}: recovery commands run locally")
@@ -538,7 +539,7 @@ class Sandbox:
         except (urllib.error.URLError, OSError) as error:
             raise DrillError(f"{url}: {getattr(error, 'reason', error)}") from error
 
-    def wait_http(self, url: str, predicate: Callable[[int, bytes], bool], *, name: str = "", timeout: float = 60.0) -> bytes:
+    def wait_http(self, url: str, predicate: Callable[[int, bytes], bool], *, name: str = "", timeout: float = 60.0, headers: dict[str, str] | None = None) -> bytes:
         deadline = time.monotonic() + timeout
         last = "no response"
         while time.monotonic() < deadline:
@@ -546,7 +547,7 @@ class Sandbox:
                 logs = self.container_logs(name)
                 raise DrillError(f"{name}: exited before becoming ready: {_tail(logs)}")
             try:
-                status, body = self.local_http(url)
+                status, body = self.local_http(url, headers=headers)
             except DrillError as error:
                 last = str(error)
             else:
@@ -865,7 +866,7 @@ def reconstruct_discover(sandbox: Sandbox) -> ReconstructResult:
     mode = contract.modes[DISCOVER_MODE]
     release, state = _discover_release(sandbox)
     if not state.available or not sandbox.image_available(DISCOVER_IMAGE):
-        synthetic = _SyntheticDiscover(sandbox, mode.release, mode.descriptor["vars"]["HQ_HOST"])
+        synthetic = _SyntheticInstance(sandbox, mode.release, mode.descriptor["vars"]["HQ_HOST"], f"{sandbox.nonce}-discover-synthetic")
         synthetic.start()
         reason = state.detail if not state.available else f"{DISCOVER_IMAGE} is unavailable"
         return ReconstructResult(
@@ -890,41 +891,6 @@ def reconstruct_discover(sandbox: Sandbox) -> ReconstructResult:
         sandbox.remove_container(name)
 
 
-class _SyntheticDiscover:
-    def __init__(self, sandbox: Sandbox, release: str, host_header: str) -> None:
-        self.sandbox = sandbox
-        self.release = release
-        self.host_header = host_header
-        self.server: ThreadingHTTPServer | None = None
-        self.name = f"{sandbox.nonce}-discover-synthetic"
-
-    def start(self) -> None:
-        release = self.release
-        host = self.host_header
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                if self.headers.get("Host") != host or self.path != "/healthz":
-                    self.send_error(404)
-                    return
-                body = json.dumps({"ok": True, "release": release}).encode()
-                self.send_response(200)
-                self.send_header("content-type", "application/json")
-                self.send_header("content-length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, format: str, *args: Any) -> None:
-                return
-
-        self.server = self.sandbox.start_server(Handler)
-
-    def stop(self) -> None:
-        if self.server is not None:
-            self.sandbox.stop_server(self.server)
-            self.server = None
-
-
 def drill_discover(sandbox: Sandbox) -> tuple[list[PathResult], list[ReconstructResult]]:
     contract = load_contract(sandbox.root)
     mode = contract.modes[DISCOVER_MODE]
@@ -943,7 +909,7 @@ def drill_discover(sandbox: Sandbox) -> tuple[list[PathResult], list[Reconstruct
         else:
             previous_instance = _SyntheticInstance(sandbox, mode.release, mode.descriptor["vars"]["HQ_HOST"], old_name)
             previous_instance.start()
-            candidate_instance = _SyntheticInstance(sandbox, "000000000000", mode.descriptor["vars"]["HQ_HOST"], pending)
+            candidate_instance = _SyntheticInstance(sandbox, "000000000000", mode.descriptor["vars"]["HQ_HOST"], pending, broken=True)
         previous_instance.stop()
         previous_instance.rename(previous)
         candidate_instance.rename(old_name)
@@ -985,15 +951,18 @@ def drill_discover(sandbox: Sandbox) -> tuple[list[PathResult], list[Reconstruct
 
 
 class _SyntheticInstance:
-    def __init__(self, sandbox: Sandbox, release: str, host_header: str, name: str) -> None:
+    def __init__(self, sandbox: Sandbox, release: str, host_header: str, name: str, *, broken: bool = False) -> None:
         self.sandbox = sandbox
         self.release = release
         self.host_header = host_header
         self.name = name
+        self.broken = broken
         self.server: ThreadingHTTPServer | None = None
         self.healthy = False
 
     def start(self) -> None:
+        if self.broken:
+            raise DrillError(f"{self.name}: broken candidate")
         release = self.release
         host = self.host_header
 
@@ -1032,6 +1001,7 @@ class _SyntheticInstance:
         body = self.sandbox.wait_http(
             f"http://127.0.0.1:{port}/healthz",
             lambda status, payload: status == 200 and json.loads(payload).get("ok") is True,
+            headers={"Host": self.host_header},
             timeout=timeout,
         )
         health = json.loads(body)
@@ -1191,21 +1161,23 @@ class ScratchStore:
     def remove(self) -> None:
         self.sandbox.remove_container(self.name)
 
+    def _client(self) -> SigV4:
+        if self.client is None:
+            raise DrillError("scratch store: client is not started")
+        return self.client
+
     def create_bucket(self) -> None:
-        assert self.client is not None
-        status, body = self.client.request("PUT", f"/{self.bucket}")
+        status, body = self._client().request("PUT", f"/{self.bucket}")
         if status not in {200, 409}:
             raise DrillError(f"scratch store: bucket create answered {status}: {_tail(body.decode('utf-8', 'replace'))}")
 
     def put(self, key: str, data: bytes) -> None:
-        assert self.client is not None
-        status, body = self.client.request("PUT", f"/{self.bucket}/{key}", data)
+        status, body = self._client().request("PUT", f"/{self.bucket}/{key}", data)
         if status != 200:
             raise DrillError(f"scratch store: put answered {status}: {_tail(body.decode('utf-8', 'replace'))}")
 
     def get(self, key: str) -> tuple[int, bytes]:
-        assert self.client is not None
-        return self.client.request("GET", f"/{self.bucket}/{key}")
+        return self._client().request("GET", f"/{self.bucket}/{key}")
 
     def object(self, key: str) -> bytes:
         status, body = self.get(key)
@@ -1326,7 +1298,7 @@ def _reader_restart(conf: Path, releases: Path, state: _ReaderState) -> None:
     state.release = release
 
 
-def _rollout_reader(conf: Path, releases: Path, target: _ReaderState, other: Any, target_server: ThreadingHTTPServer) -> None:
+def _rollout_reader(conf: Path, releases: Path, target: _ReaderState, other: ThreadingHTTPServer, target_server: ThreadingHTTPServer) -> None:
     status, _ = _reader_get(other, "/ready")
     if status != 200:
         raise DrillError("rollout-reader: the other reader is not ready; refusing")
