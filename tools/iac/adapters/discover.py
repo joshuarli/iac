@@ -541,7 +541,11 @@ def _drill(host: Host, transport: Transport, mode: Mode) -> DrillReport:
 name={shlex.quote(name)}
 dir={shlex.quote(directory)}
 cleanup() {{ docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$dir"; }}
-trap cleanup EXIT HUP INT TERM
+interrupt() {{ cleanup; trap - "$1"; kill -s "$1" "$$"; }}
+trap cleanup EXIT
+trap 'interrupt HUP' HUP
+trap 'interrupt INT' INT
+trap 'interrupt TERM' TERM
 mkdir -p "$dir"
 cat > "$dir/wrangler.json" <<'IAC_DISCOVER'
 {document}
