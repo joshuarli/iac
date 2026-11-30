@@ -1,0 +1,147 @@
+{
+  "schema": 1,
+  "snapshot_schedule": {
+    "interval_ms": 86400000,
+    "retention": 7,
+    "cron": "0 9 * * *"
+  },
+  "modes": {
+    "production": {
+      "container": "discover-production-workerd",
+      "release": "784137fa5640",
+      "port": 18462,
+      "image": "debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+      "user": "65532:65532",
+      "restart": "unless-stopped",
+      "label": "production-784137fa5640",
+      "release_path": "/opt/discover-workerd/releases/production-784137fa5640",
+      "state": "/var/lib/discover-workerd/production",
+      "config": "/etc/discover-workerd/production/wrangler-784137fa5640.json",
+      "serve": "/etc/discover-workerd/production/serve-784137fa5640.capnp",
+      "render": "render/discover/production/worker.config.json",
+      "descriptor": {
+        "name": "discover",
+        "main": "./worker/bundle/index.js",
+        "no_bundle": true,
+        "compatibility_date": "2026-10-30",
+        "compatibility_flags": ["nodejs_compat"],
+        "durable_objects": {
+          "bindings": [
+            {"class_name": "ResearchSpace", "name": "RESEARCH_SPACE"}
+          ]
+        },
+        "migrations": [
+          {"new_sqlite_classes": ["ResearchSpace"], "tag": "v1"}
+        ],
+        "r2_buckets": [
+          {"binding": "ARTIFACTS", "bucket_name": "discover-artifacts"}
+        ],
+        "assets": {
+          "binding": "ASSETS",
+          "directory": "./worker/assets",
+          "run_worker_first": true
+        },
+        "vars": {
+          "AUTH_ADAPTER": "tailnet",
+          "RUNTIME": "workerd",
+          "RELEASE": "784137fa5640",
+          "ENVIRONMENT": "production",
+          "SPACE_NAME": "replacement-workerd-production-20261129-current",
+          "HQ_HOST": "hq.17166969.xyz",
+          "RESEARCH_HOST": "research.17166969.xyz",
+          "HQ_ADMIN_HOST": "hq-admin.17166969.xyz"
+        }
+      }
+    },
+    "preview": {
+      "container": "discover-preview-workerd",
+      "release": "2d5966d44f45",
+      "port": 18461,
+      "image": "debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+      "user": "65532:65532",
+      "restart": "unless-stopped",
+      "label": "preview-2d5966d44f45",
+      "release_path": "/opt/discover-workerd/releases/preview-2d5966d44f45",
+      "state": "/var/lib/discover-workerd/preview",
+      "config": "/etc/discover-workerd/preview/wrangler-2d5966d44f45.json",
+      "serve": "/etc/discover-workerd/preview/serve-2d5966d44f45.capnp",
+      "render": "render/discover/preview/worker.config.json",
+      "descriptor": {
+        "name": "discover-preview",
+        "main": "./worker/bundle/index.js",
+        "no_bundle": true,
+        "compatibility_date": "2026-10-30",
+        "compatibility_flags": ["nodejs_compat"],
+        "durable_objects": {
+          "bindings": [
+            {"class_name": "ResearchSpace", "name": "RESEARCH_SPACE"}
+          ]
+        },
+        "migrations": [
+          {"new_sqlite_classes": ["ResearchSpace"], "tag": "v1"}
+        ],
+        "r2_buckets": [
+          {"binding": "ARTIFACTS", "bucket_name": "discover-preview-artifacts"}
+        ],
+        "assets": {
+          "binding": "ASSETS",
+          "directory": "./worker/assets",
+          "run_worker_first": true
+        },
+        "vars": {
+          "AUTH_ADAPTER": "tailnet",
+          "RUNTIME": "workerd",
+          "RELEASE": "2d5966d44f45",
+          "ENVIRONMENT": "preview",
+          "SPACE_NAME": "replacement-workerd-preview-20261129",
+          "HQ_HOST": "hq-preview.17166969.xyz",
+          "RESEARCH_HOST": "research-preview.17166969.xyz",
+          "HQ_ADMIN_HOST": "hq-preview-admin.17166969.xyz"
+        }
+      }
+    },
+    "wine": {
+      "container": "discover-wine-workerd",
+      "release": "5cdec3e4639a",
+      "port": 18463,
+      "image": "debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+      "user": "65532:65532",
+      "restart": "unless-stopped",
+      "label": null,
+      "release_path": "/opt/discover-workerd/releases/wine-5cdec3e4639a",
+      "state": "/var/lib/discover-workerd/wine",
+      "config": "/etc/discover-workerd/wine/wrangler.json",
+      "serve": null,
+      "render": "render/discover/wine/worker.config.json",
+      "descriptor": {
+        "name": "discover-wine",
+        "main": "./worker/bundle/index.js",
+        "no_bundle": true,
+        "compatibility_date": "2026-10-30",
+        "compatibility_flags": ["nodejs_compat"],
+        "durable_objects": {
+          "bindings": [
+            {"class_name": "WineSpace", "name": "RESEARCH_SPACE"}
+          ]
+        },
+        "migrations": [
+          {"new_sqlite_classes": ["WineSpace"], "tag": "v1"}
+        ],
+        "r2_buckets": [
+          {"binding": "ARTIFACTS", "bucket_name": "discover-wine-artifacts"}
+        ],
+        "assets": null,
+        "vars": {
+          "AUTH_ADAPTER": "tailnet",
+          "RUNTIME": "workerd",
+          "RELEASE": "5cdec3e4639a",
+          "ENVIRONMENT": "production",
+          "SPACE_NAME": "replacement-workerd-wine-20261129",
+          "HQ_HOST": "wine.17166969.xyz",
+          "RESEARCH_HOST": "wine-research.17166969.xyz",
+          "HQ_ADMIN_HOST": "wine-admin.17166969.xyz"
+        }
+      }
+    }
+  }
+}
