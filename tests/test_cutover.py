@@ -1057,6 +1057,17 @@ class CutoverCliTests(unittest.TestCase):
         self.assertNotIn("IAC-12", text)
         self.assertNotIn("drill passed", text)
 
+    def test_usr_json_is_honest(self) -> None:
+        out = StringIO()
+        with redirect_stdout(out):
+            code = cutover_main(["--scope", "usr", "--root", str(ROOT), "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["verification"], "none")
+        self.assertEqual(payload["drill"], "not required (no production apply)")
+        self.assertIsNone(payload["evidence"])
+        self.assertFalse(payload["production_apply"])
+
     def test_absent_evidence_fails(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
         err = StringIO()
