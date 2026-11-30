@@ -1,0 +1,90 @@
+#!/sbin/openrc-run
+
+description="Stats recovery writer VM"
+qemu=/usr/bin/qemu-system-x86_64
+pidfile="${recovery_dir}/qemu.pid"
+forward="user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${recovery_ssh_port}-:22"
+
+recovery_io_device() {
+    n=$(stat -c %d "$recovery_dir/stats.qcow2" 2>/dev/null) || return 1
+    block="/sys/dev/block/$(( (n >> 8) & 0xfff )):$(( (n & 0xff) | ((n >> 12) & 0xfff00) ))"
+    [ -f "$block/partition" ] && block="$block/.."
+    cat "$block/dev" 2>/dev/null
+}
+
+recovery_io=$(recovery_io_device)
+rc_cgroup_settings="cpu.weight 10000
+memory.min 1G
+memory.swap.max 0
+${recovery_io:+io.latency $recovery_io target=10000}"
+
+depend() {
+    need localmount
+}
+
+guest_running() {
+    [ -r "$pidfile" ] || return 1
+    read -r pid < "$pidfile" || return 1
+    case "$pid" in ""|*[!0-9]*) return 1 ;; esac
+    [ "$(readlink "/proc/$pid/exe")" = "$qemu" ] &&
+        tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fxq -- "$forward"
+}
+
+guest_control() {
+    /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5 -o IdentitiesOnly=yes \
+        -o StrictHostKeyChecking=yes -o "HostKeyAlias=$recovery_host_key_alias" \
+        -o "UserKnownHostsFile=$recovery_dir/known_hosts" -i "$recovery_dir/shutdown" \
+        -p "$recovery_ssh_port" root@127.0.0.1 "$1"
+}
+
+start() {
+    ebegin "Starting Stats recovery VM"
+    if guest_running; then
+        eend 0
+        return
+    fi
+    if [ ! -s "$recovery_dir/stats.qcow2" ] || [ ! -s "$recovery_dir/seed.iso" ]; then
+        eend 1 "Recovery disk or seed ISO missing"
+        return 1
+    fi
+    start-stop-daemon --start --user "$recovery_user" --chdir "$recovery_dir" \
+        --pidfile "$pidfile" --exec "$qemu" -- -enable-kvm -cpu host -smp 8 -m 2048 \
+        -device virtio-balloon-pci,free-page-reporting=on \
+        -drive file=stats.qcow2,format=qcow2,if=virtio -cdrom seed.iso \
+        -nic "$forward" -display none -serial file:console.log -monitor none \
+        -pidfile qemu.pid -daemonize && guest_running
+    eend $?
+}
+
+start_post() {
+    read -r pid < "$pidfile" || return 1
+    case "$pid" in ""|*[!0-9]*) return 1 ;; esac
+    rc=0
+    for tid in /proc/"$pid"/task/*; do
+        [ -d "$tid" ] || continue
+        if ! renice -n -10 "${tid##*/}" >/dev/null; then
+            eerror "could not raise recovery VM priority"
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
+stop() {
+    ebegin "Shutting down Stats recovery VM"
+    if ! guest_running; then
+        eend 0
+        return
+    fi
+    if ! guest_control poweroff; then
+        eend 1 "Guest did not accept a graceful shutdown"
+        return 1
+    fi
+    elapsed=0
+    while guest_running && [ "$elapsed" -lt 60 ]; do
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    ! guest_running
+    eend $?
+}

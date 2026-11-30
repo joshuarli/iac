@@ -1,0 +1,170 @@
+import hashlib
+import shlex
+import unittest
+from pathlib import Path
+
+from tools.iac.accept import verify_files
+from tools.iac.adapters import stats as stats_adapter
+from tools.iac.adapters import render_scope
+from tools.iac.adapters.stats import _observer_targets
+from tools.iac.inventory import Inventory
+from tools.iac.transport import CommandResult, TransportError
+
+ROOT = Path(__file__).resolve().parents[1]
+LIVE = {
+    ("lisa", "/etc/init.d/stats"): "6fef4cdf4515b5613bfbead2090a674a43f7c254e19d0744da0ef64b1f2c008d",
+    ("lisa", "/etc/init.d/stats-direct-proxy"): "5f3d0143f3fbbbb64ec1e2822b9bbb7b17be9c1f56aa063754dc61224e034865",
+    ("lisa", "/etc/init.d/stats-live-tunnel"): "a21f0696c6fdb025e709206240560dfcc7be7023d253bb262b282159ef2aa406",
+    ("lisa", "/etc/stats-native/stats-direct.Caddyfile"): "8fb86fae548d8cd1e23df9686e25af91b61970d340ed326b5478769a1d9d38eb",
+    ("threadripper", "/etc/init.d/stats"): "6fef4cdf4515b5613bfbead2090a674a43f7c254e19d0744da0ef64b1f2c008d",
+    ("threadripper", "/etc/init.d/stats-observer"): "77fc26413e065e874404fac214995a8517466e9caa69e6179bfdcbc86f4febb5",
+    ("threadripper", "/etc/init.d/stats-recovery-vm"): "11af96bb84ca34610d68e6f7b755ad9c066e77440f7dfc64d8eea0032aca129b",
+    ("threadripper", "/etc/init.d/stats-recovery-vm-watchdog"): "bb6191c06d4fa1952e67b56c9ae311619845e42173226b171e663fa835598edc",
+    ("threadripper", "/etc/conf.d/stats-recovery-vm"): "4ee57ec117ee0314c2a2b84cce7c4541e8f2c4096727414cae3c3f503fe19d1e",
+    ("stuff-primary", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
+    ("stats-recovery-vm", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
+    ("stats-recovery-vm", "/etc/init.d/stats-node"): "5c05e793965cea28f463c801ec36bba6496106eca0d39e29e39bd40ad22f9d95",
+    ("stats-recovery-vm", "/etc/conf.d/stats-node.main"): "65ee42b1fd8e3082e34033a57bae72234f21f5b20aa7ba71dba9d2ea0c7703f1",
+}
+AGENTS = {
+    "lisa": "6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3",
+    "threadripper": "6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3",
+    "stuff-primary": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
+    "stats-recovery-vm": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
+}
+GUEST = """release=6b59676ee407
+data=/var/lib/stats-node/main
+listen=127.0.0.1:8080
+main=stats-node
+manifest=7337
+data_meta=700 stats-node stats-node
+{"status":"ok","service":"stats","release":"stats-node-6b59676ee407","checks":{}}
+"""
+
+
+class FakeTransport:
+    def __init__(self, files, agents=None, guest=GUEST, observer=True):
+        self.files = files
+        self.agents = dict(AGENTS if agents is None else agents)
+        self.guest = guest
+        self.observer = observer
+
+    def run(self, host, script, timeout=120):
+        if script.startswith("rc-service stats-observer status"):
+            if not self.observer:
+                raise TransportError(host.id, "command exited 1: stopped")
+            return CommandResult(stdout=" * status: started\n", stderr="")
+        if "stats_release" in script:
+            if isinstance(self.guest, Exception):
+                raise TransportError(host.id, str(self.guest))
+            return CommandResult(stdout=self.guest, stderr="")
+        if script.startswith("sha256sum /usr/local/bin/stats"):
+            return CommandResult(stdout=f"{self.agents[host.id]}  /usr/local/bin/stats\n", stderr="")
+        if script.startswith("stat -c"):
+            path = shlex.split(script)[-1]
+            info = self.files.get((host.id, path))
+            if info is None:
+                raise TransportError(host.id, "command exited 1: missing")
+            mode, owner, group, digest = info
+            return CommandResult(stdout=f"{mode:o} {owner} {group}\n{digest}  {path}\n", stderr="")
+        raise TransportError(host.id, "unexpected command")
+
+
+def file_map(files):
+    return {(item.host, item.path): (item.mode, item.owner, item.group, item.sha256) for item in files}
+
+
+class StatsTests(unittest.TestCase):
+    def render(self):
+        inventory = Inventory.load(ROOT)
+        return inventory, render_scope("stats", ROOT, inventory)
+
+    def test_rendered_hashes(self) -> None:
+        inventory, files = self.render()
+        self.assertEqual({item.host for item in files}, {"lisa", "threadripper", "stuff-primary", "stats-recovery-vm"})
+        self.assertEqual(len(files), len(LIVE))
+        for item in files:
+            self.assertEqual(item.sha256, LIVE[(item.host, item.path)], f"{item.host}:{item.path}")
+            self.assertTrue(item.content, item.path)
+            self.assertEqual(item.owner, "root")
+            self.assertEqual(item.group, "root")
+        self.assertEqual({item.host for item in files if item.path == "/etc/init.d/stats"}, {
+            "lisa", "threadripper", "stuff-primary", "stats-recovery-vm",
+        })
+        self.assertTrue(all(inventory.hosts[host].managed for host in {item.host for item in files}))
+
+    def test_byte_identical(self) -> None:
+        inventory, files = self.render()
+        self.assertEqual(verify_files(files, inventory.hosts, FakeTransport(file_map(files))), ())
+
+    def test_negative_fixture_per_file(self) -> None:
+        inventory, files = self.render()
+        for item in files:
+            with self.subTest(f"{item.host}:{item.path}"):
+                files_by_key = file_map(files)
+                mode, owner, group, digest = files_by_key[(item.host, item.path)]
+                changed = hashlib.sha256(item.content + b"x").hexdigest()
+                files_by_key[(item.host, item.path)] = (mode, owner, group, changed)
+                errors = verify_files(files, inventory.hosts, FakeTransport(files_by_key))
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(item.path, errors[0])
+                self.assertIn("digest", errors[0])
+
+    def test_missing_file(self) -> None:
+        inventory, files = self.render()
+        files_by_key = file_map(files)
+        del files_by_key[(files[-1].host, files[-1].path)]
+        errors = verify_files(files, inventory.hosts, FakeTransport(files_by_key))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(files[-1].path, errors[0])
+        self.assertIn("missing or unreadable", errors[0])
+
+    def test_mode_mismatch(self) -> None:
+        inventory, files = self.render()
+        files_by_key = file_map(files)
+        for key, (mode, owner, group, digest) in list(files_by_key.items()):
+            if key[1].startswith("/etc/init.d/"):
+                files_by_key[key] = (0o644, owner, group, digest)
+        errors = verify_files(files, inventory.hosts, FakeTransport(files_by_key))
+        self.assertEqual(len(errors), 10, errors)
+        for error in errors:
+            self.assertIn("mode 644, expected 755", error)
+
+    def test_agent_digest_mismatch(self) -> None:
+        inventory, files = self.render()
+        agents = dict(AGENTS)
+        agents["stuff-primary"] = "0" * 64
+        errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), agents=agents))
+        self.assertTrue(any("stats/agent-stuff-primary" in error for error in errors), errors)
+
+    def test_guest_release_mismatch(self) -> None:
+        inventory, files = self.render()
+        guest = GUEST.replace("6b59676ee407", "000000000000")
+        errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), guest=guest))
+        self.assertTrue(any("release 000000000000" in error for error in errors), errors)
+
+    def test_guest_unreachable(self) -> None:
+        inventory, files = self.render()
+        errors = stats_adapter.verify(
+            inventory, FakeTransport(file_map(files), guest=TransportError("stats-recovery-vm", "timed out"))
+        )
+        self.assertTrue(any("stats-recovery-vm" in error for error in errors), errors)
+
+    def test_observer_service_stopped(self) -> None:
+        inventory, files = self.render()
+        errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), observer=False))
+        self.assertTrue(any("stats-observer" in error for error in errors), errors)
+
+    def test_observer_targets(self) -> None:
+        content = (ROOT / "render" / "stats" / "stats-observer.openrc").read_bytes()
+        http, tcp = _observer_targets(content)
+        self.assertEqual(len(http), 5)
+        self.assertIn("niceforge=https://niceforge.17166969.xyz/api/forge/v1/health", http)
+        self.assertIn("mirror=https://mirror.17166969.xyz/current/SHA256SUMS", http)
+        self.assertEqual(tcp, ("niceforge-ssh=100.98.145.91:12222",))
+
+    def test_verify_clean(self) -> None:
+        inventory, files = self.render()
+        transport = FakeTransport(file_map(files))
+        self.assertEqual(verify_files(files, inventory.hosts, transport), ())
+        self.assertEqual(stats_adapter.verify(inventory, transport), ())

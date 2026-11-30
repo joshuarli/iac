@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Stats independent observer"
+supervisor=supervise-daemon
+command='/opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node'
+command_args=''\''/opt/stats-observer/tools/observer.mjs'\'' '\''--state-dir'\'' '\''/var/lib/stats-observer'\'' '\''--candidate-dir'\'' '\''/home/josh/.local/share/stats-live-recovery/20261118'\'' '\''--statsctl'\'' '\''/opt/stats-observer/tools/statsctl'\'' '\''--hosts'\'' '\''lisa,threadripper'\'' '\''--health'\'' '\''https://stats.17166969.xyz/health'\'' '\''--interval-s'\'' '\''60'\'' '\''--http'\'' '\''niceforge=https://niceforge.17166969.xyz/api/forge/v1/health,crates=https://crates.17166969.xyz/current/registry/config.json,npm=https://npm.17166969.xyz/current/,pypi=https://pypi.17166969.xyz/current/simple/,mirror=https://mirror.17166969.xyz/current/SHA256SUMS'\'' '\''--tcp'\'' '\''niceforge-ssh=100.98.145.91:12222'\'' '\''--content-file'\'' '\''/etc/stats-observer/stuff-content.json'\'' '\''--content-interval-s'\'' '\''15'\'''
+command_user=stats-observer:stats-observer
+output_log=/var/log/stats-observer/observer.log
+error_log=/var/log/stats-observer/observer.log
+respawn_delay=10
+respawn_max=0
+
+depend() {
+    need net
+}
