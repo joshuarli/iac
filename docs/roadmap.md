@@ -5,7 +5,7 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 - **State:** ready. Campaign **IAC** (infrastructure adoption) is ready and unstarted; no slice is in progress.
-- **Integration:** `master` at `8f859ba` (init). `make check` does not exist until IAC-1, so green is not established.
+- **Integration:** `master` holds the roadmap preflight commits; no code has landed, and the last non-doc revision is `8f859ba` (init). `make check` does not exist until IAC-1, so green is not established.
 - **Last accepted:** none.
 - **Next slice:** IAC-1, repository foundation and validated inventory.
 - **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-1.
@@ -103,7 +103,7 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init); stats `9b7256fda`; stuff `cd07724f70a`; discover `354b4e57`; usr `2137ac89` |
+| Repository heads | iac `8f859ba` (init; roadmap commits follow); stats `9b7256fda`; stuff `cd07724f70a`; discover `354b4e57`; usr `2137ac89` |
 | Working trees | stats clean; stuff dirty in `crates/` (owner work, preserve); discover untracked `handoff.md` (owner work, preserve); usr clean |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
