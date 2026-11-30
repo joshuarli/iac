@@ -1,0 +1,40 @@
+schema = 1
+
+[[artifacts]]
+id = "discover/production"
+owner = "discover"
+kind = "tree"
+host = "lisa"
+name = "784137fa5640"
+path = "/opt/discover-workerd/releases/production-784137fa5640"
+sha256 = "485b494cf37d47045217c8658d671295a0646553f56f6c5f10d4ed27659794de"
+source_revision = "unknown"
+provenance = "observed"
+state = "unverified"
+evidence = "obs:lisa:tree:/opt/discover-workerd/releases/production-784137fa5640"
+
+[[artifacts]]
+id = "discover/preview"
+owner = "discover"
+kind = "tree"
+host = "lisa"
+name = "2d5966d44f45"
+path = "/opt/discover-workerd/releases/preview-2d5966d44f45"
+sha256 = "a5059e14f69c66b19eef2caf04e41076673ead24f5d5a4187fdec18e9cb7a10b"
+source_revision = "unknown"
+provenance = "observed"
+state = "unverified"
+evidence = "obs:lisa:tree:/opt/discover-workerd/releases/preview-2d5966d44f45"
+
+[[artifacts]]
+id = "discover/wine"
+owner = "discover"
+kind = "tree"
+host = "lisa"
+name = "5cdec3e4639a"
+path = "/opt/discover-workerd/releases/wine-5cdec3e4639a"
+sha256 = "8cb2f97d0d5b47585e23be14ba7eb55497d3c22149e0fc533745a294549821cf"
+source_revision = "unknown"
+provenance = "observed"
+state = "unverified"
+evidence = "obs:lisa:tree:/opt/discover-workerd/releases/wine-5cdec3e4639a"

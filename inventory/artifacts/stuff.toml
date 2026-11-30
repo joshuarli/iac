@@ -1,0 +1,14 @@
+schema = 1
+
+[[artifacts]]
+id = "stuff/native-release"
+owner = "stuff"
+kind = "file"
+host = "stuff-primary"
+name = "native-db5c4ad01313"
+path = "/opt/stuff-native/releases/db5c4ad01313/native/artifact.json"
+sha256 = "db5c4ad013138adb4bb666884f63c68a3f6eac518b66bb21a7a331b29552f8b6"
+source_revision = "bb011147f1a99281dedbddc2c0217ef6482f1c50"
+provenance = "verified"
+state = "active"
+evidence = "obs:stuff-primary:file:/opt/stuff-native/releases/db5c4ad01313/native/artifact.json"

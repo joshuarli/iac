@@ -1,0 +1,14 @@
+schema = 1
+
+[[artifacts]]
+id = "alpha/tool"
+owner = "alpha"
+kind = "file"
+host = "alpha"
+name = "tool"
+path = "/usr/local/bin/tool"
+sha256 = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+source_revision = "unknown"
+provenance = "observed"
+state = "unverified"
+evidence = "obs:alpha:file:/usr/local/bin/tool"

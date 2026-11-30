@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+from .artifacts import ArtifactError, Report as ArtifactReport, load as load_artifacts, verify as verify_artifacts
 from .inventory import Inventory, InventoryError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
 from .status import inspect as inspect_ledger
@@ -38,6 +39,8 @@ EXAMPLES = (
     "iac status",
     "iac status --json",
     "iac status --check",
+    "iac artifacts",
+    "iac artifacts --verify",
 )
 
 
@@ -61,8 +64,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "validate", "observe", "status"),
-        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger",
+        choices=("inventory", "validate", "observe", "status", "artifacts"),
+        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks selected digests",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
@@ -70,6 +73,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", help="snapshot directory under .work/ (default: .work/obs)")
     parser.add_argument("--obs", help="snapshot directory used by status --check (default: .work/obs)")
     parser.add_argument("--check", action="store_true", help="check existing snapshots and ledger without connecting")
+    parser.add_argument("--verify", action="store_true", help="verify selected artifact digests on their hosts")
     parser.add_argument("--version", action="version", version=f"iac {VERSION} (git {REVISION})")
     return parser
 
@@ -147,6 +151,20 @@ def _status(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def _artifacts(inventory: Inventory, artifacts: dict, args: argparse.Namespace) -> int:
+    if args.verify:
+        report = verify_artifacts(artifacts, inventory.hosts, Transport(inventory.hosts))
+    else:
+        report = ArtifactReport(artifacts=tuple(artifacts[name] for name in sorted(artifacts)), errors=())
+    if args.json:
+        print(json.dumps(report.to_json(), indent=2, sort_keys=True))
+    else:
+        print(report.render_text())
+        for error in report.errors:
+            print(f"iac: {error}", file=sys.stderr)
+    return 0 if report.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments == ["--version"]:
@@ -164,20 +182,29 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = _root(args.root)
         inventory = Inventory.load(root)
+        artifacts = load_artifacts(root, inventory.hosts)
     except InventoryError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except ArtifactError as error:
         print(error, file=sys.stderr)
         return 1
     except OSError as error:
         print(f"iac: {error}", file=sys.stderr)
         return 1
 
+    if args.command == "artifacts":
+        if args.host or args.out or args.obs or args.check:
+            parser.error("--host, --out, --obs and --check are not valid with artifacts")
+        return _artifacts(inventory, artifacts, args)
+
     if args.command == "observe":
-        if args.obs:
-            parser.error("--obs is only valid with status")
+        if args.obs or args.verify:
+            parser.error("--obs and --verify are only valid with status and artifacts")
         return _observe(inventory, root, args)
     if args.command == "status":
-        if args.host or args.out:
-            parser.error("--host and --out are only valid with observe")
+        if args.host or args.out or args.verify:
+            parser.error("--host, --out and --verify are only valid with observe and artifacts")
         if args.obs and not args.check:
             parser.error("--obs requires --check")
         return _status(inventory, root, args)
@@ -188,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--obs is only valid with status")
     if args.check:
         parser.error("--check is only valid with observe or status")
+    if args.verify:
+        parser.error("--verify is only valid with artifacts")
 
     if args.command == "inventory":
         if args.json:
@@ -204,9 +233,13 @@ def main(argv: list[str] | None = None) -> int:
                     "hosts": len(inventory.hosts),
                     "scopes": len(inventory.scopes),
                     "resources": len(inventory.resources),
+                    "artifacts": len(artifacts),
                 }
             )
         )
     else:
-        print(f"ok: {len(inventory.hosts)} hosts, {len(inventory.scopes)} scopes, {len(inventory.resources)} resources")
+        print(
+            f"ok: {len(inventory.hosts)} hosts, {len(inventory.scopes)} scopes, "
+            f"{len(inventory.resources)} resources, {len(artifacts)} artifacts"
+        )
     return 0

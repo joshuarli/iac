@@ -41,12 +41,12 @@ class Transport:
         self.hosts = hosts
 
     def run(self, host: Host, script: str, *, timeout: int = COMMAND_TIMEOUT) -> CommandResult:
+        if host.transport == "guest_ssh":
+            return self._invoke(host.id, self._guest_ssh(host, script), timeout)
         if host.transport == "ssh":
             command = self._ssh(host)
         elif host.transport == "ssh_config":
             command = self._ssh_config(host)
-        elif host.transport == "guest_ssh":
-            command = self._guest_ssh(host)
         elif host.transport == "local":
             command = ["sh", "-c", script]
             return self._invoke(host.id, command, timeout)
@@ -96,7 +96,7 @@ class Transport:
             raise TransportError(host.id, "missing ssh config facts")
         return [*self._base(), "-F", _expand(host.ssh_config), "--", host.ssh_host]
 
-    def _guest_ssh(self, host: Host) -> list[str]:
+    def _guest_ssh(self, host: Host, script: str) -> list[str]:
         for field in ("runner", "jump", "port", "key_reference", "known_hosts_reference"):
             if getattr(host, field) is None:
                 raise TransportError(host.id, f"missing {field}")
@@ -105,7 +105,7 @@ class Transport:
             raise TransportError(host.id, f"guest runner {host.runner!r} is not a direct ssh host")
         if host.jump not in self.hosts:
             raise TransportError(host.id, f"unknown jump host {host.jump!r}")
-        inner = shlex.join(
+        inner = " ".join(
             [
                 "ssh",
                 "-o",
@@ -113,27 +113,22 @@ class Transport:
                 "-o",
                 f"ConnectTimeout={CONNECT_TIMEOUT}",
                 "-J",
-                host.jump,
+                shlex.quote(host.jump),
                 "-i",
-                host.key_reference,
+                _remote_path(host.key_reference or ""),
                 "-o",
                 "IdentitiesOnly=yes",
                 "-o",
                 "StrictHostKeyChecking=yes",
                 "-o",
-                f"HostKeyAlias={host.host_key_alias or host.id}",
+                "HostKeyAlias=" + shlex.quote(host.host_key_alias or host.id),
                 "-o",
-                f"UserKnownHostsFile={host.known_hosts_reference}",
+                "UserKnownHostsFile=" + _remote_path(host.known_hosts_reference or ""),
                 "-p",
                 str(host.port),
-                f"root@127.0.0.1",
+                "root@127.0.0.1",
+                shlex.quote(self._elevated(host, script)),
             ]
-        )
-        inner = inner.replace(shlex.quote(host.key_reference), _remote_path(host.key_reference), 1)
-        inner = inner.replace(
-            shlex.quote(host.known_hosts_reference or ""),
-            _remote_path(host.known_hosts_reference or ""),
-            1,
         )
         return [*self._base(), "--", runner.ssh, inner]
 

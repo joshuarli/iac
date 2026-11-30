@@ -191,6 +191,7 @@ class InventoryTests(unittest.TestCase):
             "inventory",
             "validate",
             "observe",
+            "artifacts",
             "iac inventory",
             "iac validate",
             "Maintained by Joshua Li",
@@ -198,7 +199,7 @@ class InventoryTests(unittest.TestCase):
             self.assertIn(text, result.stdout)
 
     def test_command_help(self) -> None:
-        for command in ("inventory", "validate", "observe"):
+        for command in ("inventory", "validate", "observe", "status", "artifacts"):
             for flag in ("-h", "--help"):
                 with self.subTest(command=command, flag=flag):
                     result = self.run_cli(command, flag)
@@ -210,7 +211,7 @@ class InventoryTests(unittest.TestCase):
     def test_examples(self) -> None:
         self.assertTrue(any(example.startswith("iac observe") for example in EXAMPLES))
         for example in EXAMPLES:
-            if example.startswith("iac observe") or example == "iac status --check":
+            if example.startswith("iac observe") or example in {"iac status --check", "iac artifacts --verify"}:
                 continue
             with self.subTest(example):
                 out = io.StringIO()
@@ -261,6 +262,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(data["hosts"], 6)
         self.assertEqual(data["scopes"], 6)
         self.assertGreaterEqual(data["resources"], 41)
+        self.assertGreaterEqual(data["artifacts"], 8)
 
     def test_cli_validate_invalid(self) -> None:
         root = self.mutate("hosts.toml", 'transport = "ssh"', 'transport = "carrier-pigeon"')

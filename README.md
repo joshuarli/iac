@@ -9,7 +9,7 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 - `inventory/hosts.toml`: canonical hosts, VMs and workstations.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
-- `inventory/artifacts/`: selected artifacts, added by their slices.
+- `inventory/artifacts/`: selected artifact digests and source revisions.
 - `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
 - `bin/iac`: operator entry point.
 - `tests/`: unit tests and fixtures.
@@ -20,6 +20,7 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 make check
 make accept-observe
 make accept-ledger
+make accept-artifacts
 bin/iac -h
 bin/iac --version
 bin/iac inventory
@@ -32,6 +33,8 @@ bin/iac observe --check
 bin/iac status
 bin/iac status --json
 bin/iac status --check
+bin/iac artifacts
+bin/iac artifacts --verify
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -44,6 +47,10 @@ again without a connection. The host helper is Linux-only and uses the host's
 `make accept-ledger` observes first, then fails when a live workload has no ledger
 entry, when a legacy writer has no removal item, or when an entry's evidence no
 longer matches the snapshot.
+
+`make accept-artifacts` hashes every selected file or release tree on its host and
+fails on a digest mismatch. An artifact with an unknown source revision stays
+`unverified`; it is never promoted by inference.
 
 ## Safety
 

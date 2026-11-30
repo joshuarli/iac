@@ -173,7 +173,7 @@ class StatusTests(unittest.TestCase):
     def test_observe_rejects_obs(self) -> None:
         result = self.run_cli(ROOT, "observe", "--check", "--obs", ".work/obs")
         self.assertEqual(result.returncode, 2)
-        self.assertIn("--obs is only valid with status", result.stderr)
+        self.assertIn("--obs and --verify", result.stderr)
 
     def test_status_check_cli(self) -> None:
         root = self.fixture_root()
