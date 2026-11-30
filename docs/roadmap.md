@@ -4,13 +4,13 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **State:** ready. Campaign **IAC** (infrastructure adoption) is ready and unstarted; no slice is in progress.
-- **Integration:** `master` holds the roadmap preflight commits; no code has landed, and the last non-doc revision is `8f859ba` (init). `make check` does not exist until IAC-1, so green is not established.
-- **Last accepted:** none.
-- **Next slice:** IAC-1, repository foundation and validated inventory.
-- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-1.
-- **Sibling state, preserve:** stats `9b7256fda` clean; stuff `cd07724f70a` with uncommitted `crates/` changes; discover `354b4e57` with untracked `handoff.md`; usr `2137ac89` clean.
-- **Production:** all adopted services are unchanged. On 2026-11-30 the installed Lisa edge units and configs matched the Stuff checkout byte-for-byte; see Baseline.
+- **State:** active. Campaign **IAC**; IAC-1 accepted; IAC-2 is next.
+- **Integration:** `master` holds IAC-1 (`548548e`); `make check` is green.
+- **Last accepted:** IAC-1 at `548548e` (15 tests, 6 hosts, 6 scopes; `make check` 0.76s warm).
+- **Next slice:** IAC-2, read-only observation.
+- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-2.
+- **Sibling state, preserve:** stats `9b7256fda` clean; stuff `214a36afd1d` clean and moving under another session; discover `354b4e57` with untracked `handoff.md`; usr `2137ac89` clean.
+- **Production:** all adopted services are unchanged.
 
 ## Charter
 
@@ -60,7 +60,7 @@ Make `joshuarli/iac` the authoritative source for deployed infrastructure: host 
 
 The operator surface is `iac inventory`, `status`, `validate`, `observe`, `plan`, `apply`, `check`, `verify`, `recover` and `hosts`, each with human output and stable JSON. A skill may explain or invoke these commands; no operational behavior may depend on a harness or an agent session.
 
-State: ready. The repository exists, is private, and contains only this roadmap and its scaffolding. No slice is accepted.
+State: active. IAC-1 is accepted at `548548e`: the private repository has the validated inventory, CLI and tests. IAC-2 is next.
 
 ### Decisions
 
@@ -103,7 +103,7 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init; IAC-1 follows); stats `9b7256fda`; stuff `214a36afd1d` (moved from `cd07724f70a` during preflight); discover `354b4e57`; usr `2137ac89` |
+| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`; stats `9b7256fda`; stuff `214a36afd1d` (moved from `cd07724f70a` during preflight); discover `354b4e57`; usr `2137ac89` |
 | Working trees | stats clean; stuff clean at `214a36afd1d` and moving under another session; discover untracked `handoff.md` (owner work, preserve); usr clean |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
@@ -115,7 +115,7 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 | Host lists | `usr/tailscale/policy.json` names `work`, `lisa`, `threadripper`, `m1-max`; `stats/deploy/hosts.json` names `threadripper`, `lisa`, `stats-recovery-vm`, `stuff-primary`. Neither is complete. |
 | Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fda`; stuff CI was repaired on 2026-11-30 and its tree is clean at `214a36afd1d`, with another session committing; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test` |
 | Host risk | Threadripper shows `jbd2_log_wait_commit` stalls on the shared NVMe; do not run heavy IO or drills there. The 2026-11-27 recovery-VM disk deletion and empty rebuild have no completed boot rehearsal. |
-| Loop | `make check`: 0.50s cold, 0.34s warm (14 tests, 6 hosts, 6 scopes). Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, scope under 5 minutes, drill under 15 minutes. |
+| Loop | `make check`: 0.81s cold, 0.76s warm (15 tests, 6 hosts, 6 scopes). Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, scope under 5 minutes, drill under 15 minutes. |
 
 ### Acceptance
 
