@@ -1,0 +1,17 @@
+# iac
+
+Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repository and the resume point.
+
+`iac` owns deployed infrastructure: hosts and VMs, service placement, environment values, shared ingress, selected artifacts, deployment and recovery orchestration. Application repositories own their software, build, schemas, runtime contract and atomic activation code.
+
+## Rules
+
+- Desired state is committed under `inventory/`. Observations go to `.work/obs/`; receipts to `~/.local/state/iac/`. Neither observations nor receipts are committed.
+- Adoption is zero-diff. A plan that would change a production resource is a discrepancy to record, not to apply.
+- Secrets are references only: names, paths and modes. Values never enter the repository, a snapshot, a receipt, a log or a fixture.
+- `iac` selects and invokes an application's activation command. It never reimplements install, swap, drain, rollback or handoff.
+- Python standard library only; no third-party runtime dependency. `make` targets are thin POSIX `sh`.
+- Scratch and worktrees live under `.work/`, never `/tmp`.
+- Commits are Conventional Commits. Code comments never cite the roadmap.
+- No formatters. Run the narrowest check that proves the change.
+- Preserve other agents' dirty trees, processes and checkouts.
