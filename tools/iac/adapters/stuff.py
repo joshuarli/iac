@@ -415,9 +415,18 @@ def _probe_oci(live: Live, cloudflare: Cloudflare) -> list[str]:
             raise AdapterError(f"{reference}: index entry has no digest")
         manifest = _oci_manifest(live, f"{base}/v2/{urllib.parse.quote(name, safe='/')}/manifests/{digest}")
     config = manifest.get("config")
-    digest = config.get("digest") if isinstance(config, dict) else None
-    if not isinstance(digest, str) or not digest.startswith("sha256:"):
-        raise AdapterError(f"{reference}: manifest has no config digest")
+    digests = []
+    layers = manifest.get("layers")
+    for layer in layers if isinstance(layers, list) else ():
+        if isinstance(layer, dict) and isinstance(layer.get("digest"), str):
+            digests.append(layer["digest"])
+    if isinstance(config, dict) and isinstance(config.get("digest"), str):
+        digests.append(config["digest"])
+    if not digests:
+        raise AdapterError(f"{reference}: manifest has no config or layer digest")
+    digest = digests[0]
+    if not digest.startswith("sha256:"):
+        raise AdapterError(f"{reference}: unsupported blob digest {digest!r}")
     expected = digest.split(":", 1)[1]
     url = f"https://{cloudflare.hosts['oci_blobs']}/sha256/{expected}"
     if _digest(_body(live, url), "sha256") != expected:

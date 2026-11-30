@@ -127,8 +127,9 @@ def good_pages(cloudflare):
     npm_integrity = base64.b64encode(hashlib.sha512(npm_tarball).digest()).decode()
     wheel = b"wheel-body"
     wheel_digest = sha256(wheel)
-    oci_blob = b"oci-config"
-    oci_digest = sha256(oci_blob)
+    oci_digest = sha256(b"oci-config")
+    oci_layer = b"oci-layer-body"
+    oci_layer_digest = sha256(oci_layer)
     mirror_body = b"mirror-large-body"
     mirror_digest = sha256(mirror_body)
     pages = {
@@ -178,9 +179,14 @@ def good_pages(cloudflare):
             document({"manifests": [{"digest": "sha256:" + oci_digest}]})
         ),
         f"https://{cloudflare.hosts['oci']}/v2/example/app/manifests/sha256:{oci_digest}": response(
-            document({"config": {"digest": "sha256:" + oci_digest}, "layers": []})
+            document(
+                {
+                    "config": {"digest": "sha256:" + oci_digest},
+                    "layers": [{"digest": "sha256:" + oci_layer_digest}],
+                }
+            )
         ),
-        f"https://{cloudflare.hosts['oci_blobs']}/sha256/{oci_digest}": response(oci_blob),
+        f"https://{cloudflare.hosts['oci_blobs']}/sha256/{oci_layer_digest}": response(oci_layer),
         f"https://{cloudflare.hosts['mirror']}/current/catalog.json": response(
             document(
                 {
@@ -353,6 +359,10 @@ class VerifyTests(unittest.TestCase):
             f"https://{self.cloudflare.hosts['mirror']}/generations/mirror-gen/large.tar.xz",
             live.requested,
         )
+        self.assertIn(
+            f"https://{self.cloudflare.hosts['oci_blobs']}/sha256/{sha256(b'oci-layer-body')}",
+            live.requested,
+        )
 
     def test_reader_health_degraded(self) -> None:
         self.pages[f"https://{UNIFIED}/healthz"] = response(healthz("reader", status="degraded"))
@@ -437,7 +447,7 @@ class VerifyTests(unittest.TestCase):
             "cargo": f"https://{self.cloudflare.hosts['cargo_blobs']}/blobs/{sha256(b'crate-body')}.crate",
             "npm": f"https://{self.cloudflare.hosts['npm']}/current/-/tarballs/t.tgz",
             "pypi": f"https://{self.cloudflare.hosts['pypi']}/generations/pypi-gen/wheels/annotated_doc-0.0.6-py3-none-any.whl",
-            "oci": f"https://{self.cloudflare.hosts['oci_blobs']}/sha256/{sha256(b'oci-config')}",
+            "oci": f"https://{self.cloudflare.hosts['oci_blobs']}/sha256/{sha256(b'oci-layer-body')}",
             "mirror": f"https://{self.cloudflare.hosts['mirror']}/generations/mirror-gen/large.tar.xz",
         }
         for name, url in cases.items():
