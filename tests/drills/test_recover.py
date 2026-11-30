@@ -9,6 +9,7 @@ from tools.iac.inventory import Inventory
 from tools.iac.recover import (
     ADOPTED,
     DISCOVER_DIGEST,
+    DISCOVER_MODE,
     DISCOVER_PATH,
     DISCOVER_RELEASE,
     INPUTS,
@@ -16,15 +17,25 @@ from tools.iac.recover import (
     STUFF_DIGEST,
     STUFF_PATH,
     STUFF_RELEASE,
+    InputState,
+    InputStatus,
+    ReconstructMode,
+    ReconstructResult,
     RecoveryPath,
     Sandbox,
     SelfDependentRecovery,
     UndocumentedInput,
     _SyntheticInstance,
+    _discover_release,
+    _stuff_release,
+    collect_inputs,
     drill_discover,
     drill_edge,
     drill_stats,
     drill_usr,
+    real_gate_errors,
+    reconstruct_discover,
+    run,
     tree_digest,
     validate_paths,
 )
@@ -176,6 +187,166 @@ class LocalDrillTests(unittest.TestCase):
             self.assertTrue(all(item.ok for item in results))
         finally:
             sandbox.cleanup()
+
+
+class IntegrityFixtureTests(unittest.TestCase):
+    def sandbox(self) -> tuple[Sandbox, tempfile.TemporaryDirectory[str]]:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        inventory = Inventory.load(ROOT)
+        return Sandbox(ROOT, inventory, workspace, offline=True), workspace
+
+    def corrupt_discover_tree(self, sandbox: Sandbox) -> Path:
+        destination = sandbox.input_path(f"discover-{DISCOVER_MODE}-{DISCOVER_RELEASE}")
+        (destination / "worker" / "bundle").mkdir(parents=True)
+        (destination / "workerd").write_bytes(b"not the selected workerd binary\n")
+        (destination / "worker" / "bundle" / "index.js").write_bytes(b"not the selected bundle\n")
+        return destination
+
+    def test_complete_looking_corrupt_tree_is_invalid(self) -> None:
+        sandbox, _ = self.sandbox()
+        try:
+            self.corrupt_discover_tree(sandbox)
+            _, state = _discover_release(sandbox)
+            self.assertIs(state.status, InputStatus.INVALID)
+            self.assertEqual(state.expected_sha256, DISCOVER_DIGEST)
+            self.assertIsNotNone(state.observed_sha256)
+            self.assertNotEqual(state.observed_sha256, DISCOVER_DIGEST)
+
+            results, rebuilt = drill_discover(sandbox)
+            self.assertEqual(results, [])
+            self.assertEqual(len(rebuilt), 1)
+            self.assertFalse(rebuilt[0].ok)
+            self.assertEqual(rebuilt[0].mode, "invalid")
+            self.assertEqual(rebuilt[0].expected_sha256, DISCOVER_DIGEST)
+            self.assertEqual(rebuilt[0].observed_sha256, state.observed_sha256)
+
+            inputs = {item.input.id: item for item in collect_inputs(sandbox)}
+            self.assertIs(inputs["discover-release"].status, InputStatus.INVALID)
+            self.assertFalse(inputs["discover-release"].available)
+        finally:
+            sandbox.cleanup()
+
+    def test_corrupt_stuff_artifact_is_invalid(self) -> None:
+        sandbox, _ = self.sandbox()
+        try:
+            destination = sandbox.input_path(f"stuff-native-{STUFF_RELEASE}")
+            (destination / "native").mkdir(parents=True)
+            (destination / "native" / "artifact.json").write_text("{}\n", encoding="utf-8")
+            _, state = _stuff_release(sandbox)
+            self.assertIs(state.status, InputStatus.INVALID)
+            self.assertEqual(state.expected_sha256, STUFF_DIGEST)
+            self.assertIsNotNone(state.observed_sha256)
+            self.assertNotEqual(state.observed_sha256, STUFF_DIGEST)
+        finally:
+            sandbox.cleanup()
+
+    def test_missing_and_invalid_inputs_stay_distinct(self) -> None:
+        sandbox, _ = self.sandbox()
+        try:
+            _, missing = _discover_release(sandbox)
+            self.assertIs(missing.status, InputStatus.MISSING)
+            self.assertEqual(missing.expected_sha256, DISCOVER_DIGEST)
+            self.assertIsNone(missing.observed_sha256)
+
+            self.corrupt_discover_tree(sandbox)
+            _, invalid = _discover_release(sandbox)
+            self.assertIs(invalid.status, InputStatus.INVALID)
+            self.assertIsNotNone(invalid.observed_sha256)
+            self.assertFalse(invalid.available)
+
+            inputs = {item.input.id: item for item in collect_inputs(sandbox)}
+            self.assertIs(inputs["discover-release"].status, InputStatus.INVALID)
+        finally:
+            sandbox.cleanup()
+
+    def test_synthetic_result_keeps_expected_and_observed_separate(self) -> None:
+        sandbox, _ = self.sandbox()
+        try:
+            _, state = _discover_release(sandbox)
+            self.assertIs(state.status, InputStatus.MISSING)
+            result = reconstruct_discover(sandbox, state)
+            self.assertTrue(result.ok)
+            self.assertIs(result.mode, ReconstructMode.SYNTHETIC)
+            self.assertEqual(result.expected_sha256, DISCOVER_DIGEST)
+            self.assertIsNone(result.observed_sha256)
+            payload = result.to_json()
+            self.assertEqual(payload["expected_sha256"], DISCOVER_DIGEST)
+            self.assertIsNone(payload["observed_sha256"])
+
+            inputs = {item.input.id: item for item in collect_inputs(sandbox)}
+            self.assertIs(inputs["discover-release"].status, InputStatus.SYNTHETIC)
+            self.assertIsNone(inputs["discover-release"].observed_sha256)
+        finally:
+            sandbox.cleanup()
+
+
+class RealGateTests(unittest.TestCase):
+    def spike(self, name: str, status: InputStatus, observed: str | None = None) -> InputState:
+        item = next(entry for entry in INPUTS if entry.id == name)
+        return InputState(
+            item,
+            status,
+            f"{name} {status.value}",
+            expected_sha256=DISCOVER_DIGEST if name.startswith("discover") else STUFF_DIGEST,
+            observed_sha256=observed,
+        )
+
+    def verified_inputs(self) -> tuple[InputState, ...]:
+        return tuple(
+            self.spike(
+                name,
+                InputStatus.VERIFIED,
+                DISCOVER_DIGEST if name.startswith("discover") else STUFF_DIGEST,
+            )
+            for name in ("discover-release", "discover-image", "stuff-release", "stuff-image")
+        )
+
+    def reconstruction(self, mode: ReconstructMode = ReconstructMode.CONTAINER) -> tuple[ReconstructResult, ...]:
+        return (
+            ReconstructResult("discover", True, "", mode, DISCOVER_DIGEST, DISCOVER_DIGEST),
+            ReconstructResult("stuff", True, "", mode, STUFF_DIGEST, STUFF_DIGEST),
+        )
+
+    def test_verified_real_reconstruction_passes(self) -> None:
+        self.assertEqual(
+            real_gate_errors(self.verified_inputs(), self.reconstruction(), ("discover", "stuff")),
+            (),
+        )
+
+    def test_every_unverified_state_fails_the_real_gate(self) -> None:
+        for status in (InputStatus.SYNTHETIC, InputStatus.MISSING, InputStatus.INVALID):
+            inputs = (
+                self.spike("discover-release", status),
+                self.spike("discover-image", InputStatus.VERIFIED, DISCOVER_DIGEST),
+                self.spike("stuff-release", InputStatus.VERIFIED, STUFF_DIGEST),
+                self.spike("stuff-image", InputStatus.VERIFIED, STUFF_DIGEST),
+            )
+            errors = real_gate_errors(inputs, self.reconstruction(), ("discover", "stuff"))
+            self.assertTrue(any("discover-release" in error for error in errors), (status, errors))
+
+    def test_synthetic_reconstruction_fails_the_real_gate(self) -> None:
+        errors = real_gate_errors(
+            self.verified_inputs(), self.reconstruction(ReconstructMode.SYNTHETIC), ("discover", "stuff")
+        )
+        self.assertTrue(any("real artifact" in error for error in errors), errors)
+
+    def test_synthetic_success_does_not_satisfy_the_real_gate(self) -> None:
+        inventory = Inventory.load(ROOT)
+        local = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        report = run(inventory, ROOT, local, scopes=("discover",), offline=True)
+        self.assertTrue(report.ok, report.errors)
+        self.assertFalse(report.require_real)
+        self.assertIn("discover-release", report.synthetic_inputs())
+        self.assertTrue(any("discover" in line for line in report.coverage_omitted()))
+        payload = report.to_json()
+        self.assertEqual(payload["synthetic_inputs"], ["discover-release"])
+        self.assertTrue(payload["coverage_omitted"])
+
+        strict = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        gated = run(inventory, ROOT, strict, scopes=("discover",), offline=True, require_real=True)
+        self.assertFalse(gated.ok)
+        self.assertTrue(gated.require_real)
+        self.assertTrue(any("real recovery requires" in error for error in gated.errors), gated.errors)
 
 
 if __name__ == "__main__":

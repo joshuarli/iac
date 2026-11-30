@@ -36,8 +36,24 @@ Nothing under `.work/` is a durable handoff. The drill may be deleted at any tim
   path that contract names. Any other path is rejected by the drill.
 - **Unavailable inputs are recorded, not invented.** The report names the input,
   the reason it is unavailable, and the exact effect on the acceptance claim.
-  Discover falls back to a contract health fixture; the Stuff store has no
-  fallback and a missing store image fails the drill.
+  Discover falls back to a contract health fixture only when the release tree is
+  absent; the Stuff store has no fallback and a missing store image fails the
+  drill.
+- **Integrity failure is a failure.** A cached release tree or artifact that is
+  present but has the wrong bytes, a digest mismatch, an incomplete tree, or an
+  unreadable required file is an invalid input. It never selects the synthetic
+  fallback, it fails the drill, and it is never reported as available. Remove the
+  cached copy to fetch the input again.
+- **Input states stay distinct.** Each input reports exactly one of `verified`
+  (the real artifact matched its expected digest), `synthetic` (a synthetic
+  fixture stood in because the real input was absent), `missing` (absent with no
+  substitute), `invalid` (present but failed integrity), or `not-exercised` (a
+  deliberate scope boundary). The state recorded by the verifier is the state in
+  the report; a later existence check never overwrites it.
+- **Expected and observed are separate.** A reconstruction result carries
+  `expected_sha256` from the selected artifact and `observed_sha256` from the
+  bytes the drill actually read. A synthetic result has no observed digest; it
+  never repeats the expected digest as if it had been observed.
 
 ## Scope recovery paths
 
@@ -58,7 +74,9 @@ the selected release or the local snapshot rather than a rendered file tree.
 
 ```sh
 make accept-drill
+make accept-recovery
 bin/iac recover
+bin/iac recover --require-real
 bin/iac recover --scope discover
 bin/iac recover --scope stuff --offline
 bin/iac recover --keep --work .work/drill
@@ -66,9 +84,22 @@ bin/iac recover --json
 ```
 
 `make accept-drill` runs the unit tests under `tests/drills/` and then the full
-local drill. `bin/iac recover` runs every adopted scope; `--scope` selects one.
-`--offline` uses only cached inputs and local images. `--keep` leaves the
+local drill. It is the fast drill: an absent release may be replaced by the
+contract health fixture, and the machine result lists the synthetic inputs and
+the omitted coverage. `make accept-recovery` runs the same drill with
+`--require-real`. `bin/iac recover` runs every adopted scope; `--scope` selects
+one. `--offline` uses only cached inputs and local images. `--keep` leaves the
 session containers and files for inspection; without it the session is removed.
+
+`--require-real` is the real reconstruction gate. It fails unless every required
+release input for the selected scopes is `verified` against its expected digest
+and exercised: for Discover the release tree and runtime image, and for Stuff the
+release artifact and store image. A corrupted cache, an absent cache, or a
+reconstruction that only ran the synthetic fixture fails the gate; it is not
+satisfied by a later existence check. Synthetic credentials and local targets
+are still allowed. When the gate fails because an input is absent, the command
+exits 1 with the input, its state, and the expected and observed digests in the
+report; it does not crash and it does not start the real workload.
 
 ### Discover acceptance and drill
 
@@ -95,7 +126,8 @@ A passing drill does all of the following:
 
 1. Copies the Discover production release tree, verifies its tree digest against
    `inventory/artifacts/discover.toml`, and starts it in the pinned Debian image
-   on a loopback port. `/healthz` must report the committed release.
+   on a loopback port. `/healthz` must report the committed release. A tree that
+   is present but has the wrong digest fails the drill; it is not replaced.
 2. Starts a Versity gateway with the pinned store image and synthetic root
    credentials in a scratch directory, creates a bucket, writes one synthetic
    object, restarts the container, and reads the same bytes.
@@ -104,9 +136,14 @@ A passing drill does all of the following:
 4. Rejects a probe recovery path that names the service it restores, a recovery
    command that names a production host, and a recovery HTTP request outside
    loopback.
-5. Records every input that was unavailable and its effect. A missing store
-   image fails the drill; a missing Discover release or runtime image falls back
-   to a contract health fixture and is reported.
+5. Records every input's state and its effect. A missing store image fails the
+   drill. A missing Discover release or runtime image falls back to the contract
+   health fixture, and the report marks the input `synthetic` and lists the
+   omitted coverage. An invalid input fails the drill.
+
+`bin/iac recover` exits 0 only when the drill passed. `--require-real` also
+requires the `verified` states and the real reconstruction modes described
+above, so a successful synthetic drill is not recovery evidence.
 
 The pinned Debian image is preferred. If it is unavailable, the contract health
 fixture stands in and the real workerd binary is not exercised. A local x86-64
@@ -117,10 +154,10 @@ runtime is emulated on arm64 hosts.
 | Input | Source | If unavailable |
 | --- | --- | --- |
 | Discover contract | `render/discover/contract.json` | The drill fails; there is no release identity to render. |
-| Discover release tree | `lisa:/opt/discover-workerd/releases/production-784137fa5640` | The contract health fixture stands in; the real bundle and tree digest are not exercised. |
-| Discover runtime image | `render/discover/contract.json` `modes.production.image` | The contract health fixture stands in. |
+| Discover release tree | `lisa:/opt/discover-workerd/releases/production-784137fa5640` | Absent: the contract health fixture stands in and the input is `synthetic`; the real bundle and tree digest are not exercised. Present with wrong bytes: `invalid`, and the drill fails. |
+| Discover runtime image | `render/discover/contract.json` `modes.production.image` | Absent: the contract health fixture stands in and the runtime is omitted. Present: the real binary runs. |
 | CA bundle | `lisa:/etc/ssl/certs/ca-certificates.crt` | The local system CA bundle is used. |
-| Stuff release | `stuff-primary:/opt/stuff-native/releases/db5c4ad01313` | The reader rollback fixture uses a synthetic release directory; the artifact digest is not exercised. |
+| Stuff release | `stuff-primary:/opt/stuff-native/releases/db5c4ad01313` | Absent: the reader rollback fixture uses a synthetic release directory and the input is `synthetic`; the artifact digest is not exercised. Present with wrong bytes: `invalid`, and the drill fails. |
 | Stuff store image | `units/stuff/lisa/store.openrc` `image` | The scratch store cannot be reconstructed; the drill fails. |
 | Edge, Stats and usr files | `render/` and `units/` | The drill fails; the committed desired state is missing. |
 | Discover `serve.capnp` | `lisa:/etc/discover-workerd/production/serve-784137fa5640.capnp` | Omitted: generated at deploy and may hold the Stats ingest token. The drill runs the release with the descriptor entrypoint. |
@@ -129,9 +166,10 @@ runtime is emulated on arm64 hosts.
 | Stats guest release | `stats-recovery-vm:/opt/stats-node/releases/2d848e680d70` | Omitted: the release directory in the fixture is synthetic. The selection and restart path are exercised. |
 | usr live apply | `usr/tailscale/Makefile`, `usr/host/setup-deploy` | Owner-run: the drill restores bytes only. |
 
-Inputs reported as `omitted` are deliberate scope boundaries, not missing
-files. Every other unavailable input is reported with the fallback that ran and
-the verification it could not perform.
+Inputs reported as `not-exercised` are deliberate scope boundaries, not missing
+files. Every other absent input is reported with the fallback that ran and the
+verification it could not perform. A `synthetic` input is not a pass for
+`--require-real`.
 
 Read-only host copies are made once into `.work/drill/inputs/` and reused. They
 contain no secret values. The scratch store credentials are generated for the

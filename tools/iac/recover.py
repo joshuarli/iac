@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import StrEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -27,6 +28,10 @@ from .inventory import Host, Inventory
 
 SCHEMA = 1
 ADOPTED = ("edge", "stats", "stuff", "discover", "usr")
+REAL_INPUTS: dict[str, tuple[str, ...]] = {
+    "discover": ("discover-release", "discover-image"),
+    "stuff": ("stuff-release", "stuff-image"),
+}
 DISCOVER_MODE = "production"
 DISCOVER_IMAGE = "docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 STUFF_IMAGE = "docker.io/versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5"
@@ -69,6 +74,10 @@ class UnavailableInput(DrillError):
     pass
 
 
+class InvalidInput(DrillError):
+    pass
+
+
 _interrupted: int | None = None
 
 
@@ -106,11 +115,33 @@ class Input:
     effect: str = ""
 
 
+class InputStatus(StrEnum):
+    VERIFIED = "verified"
+    SYNTHETIC = "synthetic"
+    MISSING = "missing"
+    INVALID = "invalid"
+    NOT_EXERCISED = "not-exercised"
+
+
+class ReconstructMode(StrEnum):
+    CONTAINER = "container"
+    SYNTHETIC = "synthetic"
+    INVALID = "invalid"
+    MISSING = "missing"
+    NONE = "none"
+
+
 @dataclass(frozen=True)
 class InputState:
     input: Input
-    available: bool
+    status: InputStatus
     detail: str = ""
+    expected_sha256: str | None = None
+    observed_sha256: str | None = None
+
+    @property
+    def available(self) -> bool:
+        return self.status is InputStatus.VERIFIED
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -118,8 +149,11 @@ class InputState:
             "kind": self.input.kind,
             "location": self.input.location,
             "documented_by": self.input.documented_by,
+            "state": self.status.value,
             "available": self.available,
             "detail": self.detail,
+            "expected_sha256": self.expected_sha256,
+            "observed_sha256": self.observed_sha256,
             "effect": self.input.effect,
         }
 
@@ -275,6 +309,11 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _reference_digest(reference: str) -> str | None:
+    _, separator, digest = reference.partition("@")
+    return digest if separator and digest else None
+
+
 def _tail(text: str, limit: int = 400) -> str:
     lines = [line for line in text.strip().splitlines() if line.strip()]
     if not lines:
@@ -350,24 +389,41 @@ class ReconstructResult:
     target: str
     ok: bool
     detail: str
+    mode: ReconstructMode = ReconstructMode.NONE
+    expected_sha256: str | None = None
+    observed_sha256: str | None = None
     identity: dict[str, Any] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         return {
             "target": self.target,
             "ok": self.ok,
+            "mode": self.mode.value,
             "detail": self.detail,
+            "expected_sha256": self.expected_sha256,
+            "observed_sha256": self.observed_sha256,
             "identity": self.identity,
         }
 
 
 class Sandbox:
-    def __init__(self, root: Path, inventory: Inventory, work: Path, *, offline: bool = False, keep: bool = False) -> None:
+    def __init__(
+        self,
+        root: Path,
+        inventory: Inventory,
+        work: Path,
+        *,
+        offline: bool = False,
+        keep: bool = False,
+        require_real: bool = False,
+    ) -> None:
         self.root = root.resolve()
         self.inventory = inventory
         self.work = work.resolve()
         self.offline = offline
         self.keep = keep
+        self.require_real = require_real
+        self.recorded: dict[str, InputState] = {}
         self.nonce = secrets.token_hex(4)
         self.session = self.work / self.nonce
         self.inputs = self.work / "inputs"
@@ -377,6 +433,10 @@ class Sandbox:
         self.images: dict[str, bool] = {}
         self.session.mkdir(parents=True, mode=0o700)
         self.inputs.mkdir(parents=True, mode=0o700, exist_ok=True)
+
+    def record(self, state: InputState) -> InputState:
+        self.recorded[state.input.id] = state
+        return state
 
     def path(self, *parts: str) -> Path:
         candidate = self.session.joinpath(*parts)
@@ -645,27 +705,74 @@ def _fetch_file(sandbox: Sandbox, host_name: str, remote: str, destination: Path
     sandbox.write(destination, completed.stdout, mode=0o600)
 
 
+def _verify_discover_tree(destination: Path) -> tuple[InputStatus, str, str | None]:
+    if not (destination / "workerd").is_file() or not (destination / "worker" / "bundle" / "index.js").is_file():
+        return InputStatus.INVALID, f"{destination}: release tree is incomplete", None
+    try:
+        observed = tree_digest(destination)
+    except OSError as error:
+        return InputStatus.INVALID, f"{destination}: {error.strerror or error}", None
+    if observed != DISCOVER_DIGEST:
+        return InputStatus.INVALID, f"{destination}: tree {observed}, expected {DISCOVER_DIGEST}", observed
+    return InputStatus.VERIFIED, observed, observed
+
+
+def _verify_stuff_artifact(destination: Path) -> tuple[InputStatus, str, str | None]:
+    artifact = destination / "native" / "artifact.json"
+    if not artifact.is_file():
+        return InputStatus.INVALID, f"{destination}: native/artifact.json is missing", None
+    try:
+        observed = _digest(artifact.read_bytes())
+    except OSError as error:
+        return InputStatus.INVALID, f"{artifact}: {error.strerror or error}", None
+    if observed != STUFF_DIGEST:
+        return InputStatus.INVALID, f"{artifact}: {observed}, expected {STUFF_DIGEST}", observed
+    return InputStatus.VERIFIED, observed, observed
+
+
 def _input_state(sandbox: Sandbox, item: Input) -> InputState:
+    recorded = sandbox.recorded.get(item.id)
+    if recorded is not None:
+        return recorded
     if item.kind == "repo":
         first = item.location.split(",")[0].split(":")[0].strip()
         path = sandbox.root / first
-        return InputState(item, path.exists(), str(path))
+        status = InputStatus.VERIFIED if path.exists() else InputStatus.MISSING
+        return sandbox.record(InputState(item, status, str(path)))
     if item.kind == "image":
+        expected = _reference_digest(item.location)
         available = sandbox.image_present(item.location)
-        return InputState(item, available, item.location)
+        return sandbox.record(
+            InputState(
+                item,
+                InputStatus.VERIFIED if available else InputStatus.MISSING,
+                item.location,
+                expected_sha256=expected,
+                observed_sha256=expected if available else None,
+            )
+        )
     if item.kind == "omitted":
-        return InputState(item, False, "not used by the local drill")
+        return sandbox.record(InputState(item, InputStatus.NOT_EXERCISED, "not used by the local drill"))
     if item.kind == "host":
-        host_name, _, remote = item.location.partition(":")
         cached = {
             "discover-release": sandbox.input_path(f"discover-{DISCOVER_MODE}-{DISCOVER_RELEASE}"),
             "discover-ca": sandbox.input_path("ca-certificates.crt"),
             "stuff-release": sandbox.input_path(f"stuff-native-{STUFF_RELEASE}"),
         }.get(item.id)
-        if cached is not None and cached.exists():
-            return InputState(item, True, str(cached))
-        return InputState(item, False, item.location)
-    return InputState(item, False, item.location)
+        if cached is None or not cached.exists():
+            return sandbox.record(InputState(item, InputStatus.MISSING, item.location))
+        if item.id == "discover-release":
+            status, detail, observed = _verify_discover_tree(cached)
+            return sandbox.record(
+                InputState(item, status, detail, expected_sha256=DISCOVER_DIGEST, observed_sha256=observed)
+            )
+        if item.id == "stuff-release":
+            status, detail, observed = _verify_stuff_artifact(cached)
+            return sandbox.record(
+                InputState(item, status, detail, expected_sha256=STUFF_DIGEST, observed_sha256=observed)
+            )
+        return sandbox.record(InputState(item, InputStatus.VERIFIED, str(cached)))
+    return sandbox.record(InputState(item, InputStatus.MISSING, item.location))
 
 
 def collect_inputs(sandbox: Sandbox) -> tuple[InputState, ...]:
@@ -675,46 +782,31 @@ def collect_inputs(sandbox: Sandbox) -> tuple[InputState, ...]:
 def _discover_release(sandbox: Sandbox) -> tuple[Path, InputState]:
     destination = sandbox.input_path(f"discover-{DISCOVER_MODE}-{DISCOVER_RELEASE}")
     item = next(entry for entry in INPUTS if entry.id == "discover-release")
-    error: Exception | None = None
-    for attempt in range(2):
-        try:
-            _fetch_tree(sandbox, "lisa", DISCOVER_PATH, destination)
-            if not (destination / "workerd").is_file() or not (destination / "worker" / "bundle" / "index.js").is_file():
-                raise UnavailableInput(f"{destination}: release tree is incomplete")
-            digest = tree_digest(destination)
-            if digest != DISCOVER_DIGEST:
-                raise UnavailableInput(f"{destination}: tree {digest}, expected {DISCOVER_DIGEST}")
-            return destination, InputState(item, True, digest)
-        except (UnavailableInput, OSError) as caught:
-            error = caught
-            if attempt == 0 and not sandbox.offline and destination.is_dir() and any(destination.iterdir()):
-                shutil.rmtree(destination, ignore_errors=True)
-                continue
-            break
-    return destination, InputState(item, False, str(error))
+    try:
+        _fetch_tree(sandbox, "lisa", DISCOVER_PATH, destination)
+    except UnavailableInput as error:
+        return destination, sandbox.record(
+            InputState(item, InputStatus.MISSING, str(error), expected_sha256=DISCOVER_DIGEST)
+        )
+    status, detail, observed = _verify_discover_tree(destination)
+    return destination, sandbox.record(
+        InputState(item, status, detail, expected_sha256=DISCOVER_DIGEST, observed_sha256=observed)
+    )
 
 
 def _stuff_release(sandbox: Sandbox) -> tuple[Path, InputState]:
     destination = sandbox.input_path(f"stuff-native-{STUFF_RELEASE}")
     item = next(entry for entry in INPUTS if entry.id == "stuff-release")
-    error: Exception | None = None
-    for attempt in range(2):
-        try:
-            _fetch_tree(sandbox, "stuff-primary", STUFF_PATH, destination)
-            artifact = destination / "native" / "artifact.json"
-            if not artifact.is_file():
-                raise UnavailableInput(f"{destination}: native/artifact.json is missing")
-            digest = _digest(artifact.read_bytes())
-            if digest != STUFF_DIGEST:
-                raise UnavailableInput(f"{artifact}: {digest}, expected {STUFF_DIGEST}")
-            return destination, InputState(item, True, digest)
-        except (UnavailableInput, OSError) as caught:
-            error = caught
-            if attempt == 0 and not sandbox.offline and destination.is_dir() and any(destination.iterdir()):
-                shutil.rmtree(destination, ignore_errors=True)
-                continue
-            break
-    return destination, InputState(item, False, str(error))
+    try:
+        _fetch_tree(sandbox, "stuff-primary", STUFF_PATH, destination)
+    except UnavailableInput as error:
+        return destination, sandbox.record(
+            InputState(item, InputStatus.MISSING, str(error), expected_sha256=STUFF_DIGEST)
+        )
+    status, detail, observed = _verify_stuff_artifact(destination)
+    return destination, sandbox.record(
+        InputState(item, status, detail, expected_sha256=STUFF_DIGEST, observed_sha256=observed)
+    )
 
 
 def _ca_bundle(sandbox: Sandbox) -> Path:
@@ -840,6 +932,8 @@ class DiscoverInstance:
 
 def _prepare_discover(sandbox: Sandbox, contract: Contract, name: str, *, broken: bool = False) -> DiscoverInstance:
     release, state = _discover_release(sandbox)
+    if state.status is InputStatus.INVALID:
+        raise InvalidInput(f"discover release integrity failure: {state.detail}")
     if not state.available:
         raise UnavailableInput(str(state.detail))
     mode = contract.modes[DISCOVER_MODE]
@@ -861,30 +955,76 @@ def _start_discover(sandbox: Sandbox, contract: Contract, name: str, *, broken: 
     return instance
 
 
-def reconstruct_discover(sandbox: Sandbox) -> ReconstructResult:
+def reconstruct_discover(sandbox: Sandbox, state: InputState | None = None) -> ReconstructResult:
     contract = load_contract(sandbox.root)
     mode = contract.modes[DISCOVER_MODE]
-    release, state = _discover_release(sandbox)
-    if not state.available or not sandbox.image_available(DISCOVER_IMAGE):
+    if state is None:
+        _, state = _discover_release(sandbox)
+    if state.status is InputStatus.INVALID:
+        return ReconstructResult(
+            "discover",
+            False,
+            f"integrity failure: {state.detail}",
+            mode=ReconstructMode.INVALID,
+            expected_sha256=DISCOVER_DIGEST,
+            observed_sha256=state.observed_sha256,
+        )
+    image_available = sandbox.image_available(DISCOVER_IMAGE)
+    if sandbox.require_real and (state.status is not InputStatus.VERIFIED or not image_available):
+        reason = state.detail if state.status is not InputStatus.VERIFIED else f"{DISCOVER_IMAGE} is unavailable"
+        return ReconstructResult(
+            "discover",
+            False,
+            f"real recovery requires the verified release tree and runtime image; {reason}",
+            mode=ReconstructMode.MISSING,
+            expected_sha256=DISCOVER_DIGEST,
+            observed_sha256=state.observed_sha256,
+        )
+    if state.status is not InputStatus.VERIFIED or not image_available:
         synthetic = _SyntheticInstance(sandbox, mode.release, mode.descriptor["vars"]["HQ_HOST"], f"{sandbox.nonce}-discover-synthetic")
         synthetic.start()
-        reason = state.detail if not state.available else f"{DISCOVER_IMAGE} is unavailable"
+        reason = state.detail if state.status is not InputStatus.VERIFIED else f"{DISCOVER_IMAGE} is unavailable"
+        if state.status is not InputStatus.VERIFIED:
+            sandbox.record(
+                InputState(
+                    state.input,
+                    InputStatus.SYNTHETIC,
+                    f"synthetic contract fixture stood in; {reason}",
+                    expected_sha256=DISCOVER_DIGEST,
+                    observed_sha256=None,
+                )
+            )
         return ReconstructResult(
             "discover",
             True,
             f"synthetic contract fixture for {mode.release}; {reason}",
-            {"mode": "synthetic", "release": mode.release, "tree_sha256": DISCOVER_DIGEST},
+            mode=ReconstructMode.SYNTHETIC,
+            expected_sha256=DISCOVER_DIGEST,
+            observed_sha256=None,
+            identity={"release": mode.release},
+        )
+    observed = state.observed_sha256
+    if observed is None:
+        return ReconstructResult(
+            "discover",
+            False,
+            "verified release has no observed digest",
+            mode=ReconstructMode.INVALID,
+            expected_sha256=DISCOVER_DIGEST,
         )
     name = f"{sandbox.nonce}-discover-reconstruct"
     instance = _start_discover(sandbox, contract, name)
     try:
         port = sandbox.container_port(name, "8080/tcp")
-        identity = {"mode": "container", "release": mode.release, "port": port, "tree_sha256": state.detail}
+        identity = {"release": mode.release, "port": port}
         return ReconstructResult(
             "discover",
             True,
-            f"production workerd {mode.release} serves /healthz from the copied release tree {state.detail[:12]}",
-            identity,
+            f"production workerd {mode.release} serves /healthz from the copied release tree {observed[:12]}",
+            mode=ReconstructMode.CONTAINER,
+            expected_sha256=DISCOVER_DIGEST,
+            observed_sha256=observed,
+            identity=identity,
         )
     finally:
         instance.stop()
@@ -897,7 +1037,10 @@ def drill_discover(sandbox: Sandbox) -> tuple[list[PathResult], list[Reconstruct
     release, state = _discover_release(sandbox)
     results: list[PathResult] = []
     reconstruction: list[ReconstructResult] = []
-    reconstruction.append(reconstruct_discover(sandbox))
+    rebuilt = reconstruct_discover(sandbox, state)
+    reconstruction.append(rebuilt)
+    if not rebuilt.ok:
+        return results, reconstruction
     old_name = f"{sandbox.nonce}-discover"
     pending = f"{sandbox.nonce}-discover-pending"
     previous = f"{sandbox.nonce}-discover-before"
@@ -1187,12 +1330,15 @@ class ScratchStore:
 
 
 def reconstruct_stuff(sandbox: Sandbox) -> tuple[ReconstructResult, ScratchStore | None]:
+    expected = _reference_digest(STUFF_IMAGE)
     if not sandbox.image_available(STUFF_IMAGE):
         return (
             ReconstructResult(
                 "stuff",
                 False,
                 f"{STUFF_IMAGE} is unavailable; the scratch store cannot be reconstructed",
+                mode=ReconstructMode.MISSING,
+                expected_sha256=expected,
             ),
             None,
         )
@@ -1221,7 +1367,10 @@ def reconstruct_stuff(sandbox: Sandbox) -> tuple[ReconstructResult, ScratchStore
                 "stuff",
                 True,
                 f"versitygw scratch store kept {SYNTHETIC_OBJECT_KEY} across a restart ({before[:12]})",
-                {"image": image, "bucket": store.bucket, "object": SYNTHETIC_OBJECT_KEY, "object_sha256": before},
+                mode=ReconstructMode.CONTAINER,
+                expected_sha256=expected,
+                observed_sha256=expected,
+                identity={"image": image, "bucket": store.bucket, "object": SYNTHETIC_OBJECT_KEY, "object_sha256": before},
             ),
             store,
         )
@@ -1327,11 +1476,26 @@ def drill_stuff(sandbox: Sandbox, store: ScratchStore | None) -> list[PathResult
     if store is None:
         raise DrillError("stuff: the scratch store is unavailable")
     release, state = _stuff_release(sandbox)
-    previous_dir = release if state.available else None
+    if state.status is InputStatus.INVALID:
+        raise InvalidInput(f"stuff release integrity failure: {state.detail}")
+    if state.status is not InputStatus.VERIFIED and sandbox.require_real:
+        raise DrillError(
+            f"stuff: real recovery requires the verified release artifact; {state.status.value}: {state.detail}"
+        )
+    previous_dir = release if state.status is InputStatus.VERIFIED else None
     releases = sandbox.path("stuff", "releases")
     if previous_dir is not None:
         shutil.copytree(previous_dir, releases / STUFF_RELEASE)
     else:
+        sandbox.record(
+            InputState(
+                state.input,
+                InputStatus.SYNTHETIC,
+                f"synthetic release directory stood in; {state.detail}",
+                expected_sha256=STUFF_DIGEST,
+                observed_sha256=None,
+            )
+        )
         synthetic = releases / STUFF_RELEASE
         (synthetic / "native").mkdir(parents=True)
         sandbox.write(synthetic / "native" / "artifact.json", json.dumps({"synthetic": True}), mode=0o644)
@@ -1615,6 +1779,30 @@ def drill_usr(sandbox: Sandbox) -> tuple[list[PathResult], list[ReconstructResul
     )
 
 
+def real_gate_errors(
+    inputs: tuple[InputState, ...],
+    reconstruction: tuple[ReconstructResult, ...],
+    scopes: tuple[str, ...] = ADOPTED,
+) -> tuple[str, ...]:
+    errors: list[str] = []
+    by_id = {item.input.id: item for item in inputs}
+    for scope in scopes:
+        for name in REAL_INPUTS.get(scope, ()):
+            item = by_id.get(name)
+            if item is None:
+                errors.append(f"{name}: real recovery requires this input; it was not reported")
+            elif item.status is not InputStatus.VERIFIED:
+                errors.append(
+                    f"{name}: real recovery requires a verified input; state {item.status.value}: {item.detail}"
+                )
+    for result in reconstruction:
+        if result.ok and result.mode is not ReconstructMode.CONTAINER:
+            errors.append(
+                f"{result.target}: real recovery requires the real artifact to run; reconstruction was {result.mode}"
+            )
+    return tuple(errors)
+
+
 @dataclass
 class Report:
     ok: bool
@@ -1626,15 +1814,32 @@ class Report:
     errors: tuple[str, ...]
     probes: tuple[str, ...]
     work: str
+    require_real: bool = False
+
+    def synthetic_inputs(self) -> tuple[str, ...]:
+        return tuple(item.input.id for item in self.inputs if item.status is InputStatus.SYNTHETIC)
+
+    def coverage_omitted(self) -> tuple[str, ...]:
+        lines = []
+        for result in self.reconstruction:
+            if result.mode is ReconstructMode.SYNTHETIC:
+                lines.append(f"{result.target}: synthetic reconstruction; {result.detail}")
+        for item in self.inputs:
+            if item.status in {InputStatus.SYNTHETIC, InputStatus.NOT_EXERCISED}:
+                lines.append(f"{item.input.id}: {item.status.value}; {item.input.effect or item.detail}")
+        return tuple(lines)
 
     def to_json(self) -> dict[str, Any]:
         return {
             "schema": SCHEMA,
             "ok": self.ok,
+            "require_real": self.require_real,
             "work": self.work,
             "started_at": self.started_at,
             "elapsed_s": self.elapsed_s,
             "inputs": [item.to_json() for item in self.inputs],
+            "synthetic_inputs": list(self.synthetic_inputs()),
+            "coverage_omitted": list(self.coverage_omitted()),
             "reconstruction": [item.to_json() for item in self.reconstruction],
             "paths": [item.to_json() for item in self.paths],
             "probes": list(self.probes),
@@ -1645,16 +1850,33 @@ class Report:
         lines = []
         for item in self.reconstruction:
             state = "ok" if item.ok else "FAIL"
-            lines.append(f"{item.target:<10} reconstruct {state:<4} {item.detail}")
+            lines.append(
+                f"{item.target:<10} reconstruct {state:<4} {item.mode:<9} "
+                f"expected {item.expected_sha256 or '-'} observed {item.observed_sha256 or '-'}"
+            )
+            lines.append(f"{'':<10} {item.detail}")
         for item in self.paths:
             state = "ok" if item.ok else "FAIL"
             lines.append(f"{item.scope:<10} {item.kind:<11} {state:<4} {item.detail}")
-        unavailable = [item for item in self.inputs if not item.available]
+        if self.synthetic_inputs():
+            lines.append("")
+            lines.append(f"synthetic inputs: {', '.join(self.synthetic_inputs())}")
+        if self.coverage_omitted():
+            lines.append("coverage omitted:")
+            for line in self.coverage_omitted():
+                lines.append(f"  {line}")
+        unavailable = [
+            item
+            for item in self.inputs
+            if item.status in {InputStatus.MISSING, InputStatus.INVALID}
+        ]
         if unavailable:
             lines.append("")
             for item in unavailable:
-                label = "omitted" if item.input.kind == "omitted" else "unavailable"
-                lines.append(f"{label}: {item.input.id}: {item.detail}; effect: {item.input.effect}")
+                lines.append(
+                    f"{item.status.value}: {item.input.id}: {item.detail}; "
+                    f"expected {item.expected_sha256 or '-'} observed {item.observed_sha256 or '-'}"
+                )
         lines.append("")
         for probe in self.probes:
             lines.append(f"probe: {probe}")
@@ -1664,6 +1886,10 @@ class Report:
         lines.append(
             f"drill: {'ok' if self.ok else 'failed'} in {self.elapsed_s:.1f}s at {self.work}"
         )
+        gate = "not required (local drill)"
+        if self.require_real:
+            gate = "required, passed" if self.ok else "required, FAILED"
+        lines.append(f"real gate: {gate}")
         return "\n".join(lines)
 
 
@@ -1697,6 +1923,7 @@ def run(
     scopes: tuple[str, ...] = ADOPTED,
     offline: bool = False,
     keep: bool = False,
+    require_real: bool = False,
 ) -> Report:
     unknown = [scope for scope in scopes if scope not in inventory.scopes]
     if unknown:
@@ -1707,7 +1934,7 @@ def run(
         raise DrillError(f"{work}: drill work must stay inside {root}")
     started = time.monotonic()
     started_at = _now()
-    sandbox = Sandbox(root, inventory, work, offline=offline, keep=keep)
+    sandbox = Sandbox(root, inventory, work, offline=offline, keep=keep, require_real=require_real)
     paths: list[PathResult] = []
     reconstruction: list[ReconstructResult] = []
     errors: list[str] = []
@@ -1752,6 +1979,8 @@ def run(
         for scope in scopes:
             if not any(item.scope == scope and item.kind == "application" for item in paths):
                 errors.append(f"{scope}: no application rollback ran")
+        if require_real:
+            errors.extend(real_gate_errors(available, tuple(reconstruction), scopes))
     finally:
         try:
             sandbox.cleanup()
@@ -1768,5 +1997,6 @@ def run(
         errors=tuple(errors),
         probes=probes,
         work=str(sandbox.session),
+        require_real=require_real,
     )
     return report
