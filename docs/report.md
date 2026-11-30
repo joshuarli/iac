@@ -150,7 +150,7 @@ Static and fixture checks, run from the IAC-15 worktree:
 | --- | --- |
 | `make check` | 223 tests pass (192 at IAC-14 plus 31 close tests), 41 resources, 8 artifacts; 11.8s |
 | `make accept-delegation` | 21 tests pass; 2.6s |
-| `make accept-drill` | 15 drill tests pass; local drill `ok in 119.3s` |
+| `make accept-drill` | 15 drill tests pass; local drill `ok in 119.3s` cold and 14.3s warm |
 | `make accept-cutover SCOPE=usr` | `production_apply is false; no production apply` |
 | `make accept-close` | clean: 36 managed paths across five rendered scopes, no duplicate path, no unrecorded writer, four sibling documents historical, review recorded at `dffa3a3` (2026-11-30) |
 
@@ -165,7 +165,7 @@ Production cutover receipts from the pushed revision
 `~/.local/state/iac/receipts/` for edge, stats, stuff and discover. Each says
 `outcome = no-change`, carries the scope's 8, 11, 12 or 3 resources, and was
 written between 22:31Z and 22:38Z on 2026-11-30. Every process matched by
-committed unit facts, service state, container start time and boot identity was
+committed unit facts, service state, container start time and boot identity were
 unchanged after the empty-plan apply.
 `make accept-cutover SCOPE=usr` reports that the control scope has no production
 apply, observes nothing and writes no receipt.
