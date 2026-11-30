@@ -531,7 +531,7 @@ class SiblingDelegation(unittest.TestCase):
             ssh.chmod(0o755)
             env = {
                 "HOME": str(Path.home()),
-                "PATH": f"{binaries}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "PATH": f"{binaries}:{os.environ.get('PATH', '/usr/sbin:/sbin:/usr/bin:/bin')}",
                 "TMPDIR": str(binaries),
                 "LC_ALL": "C",
             }
@@ -597,7 +597,7 @@ class SiblingDelegation(unittest.TestCase):
                 shim.chmod(0o755)
                 env = {
                     "HOME": str(Path.home()),
-                    "PATH": f"{poison}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "PATH": f"{poison}:{os.environ.get('PATH', '/usr/sbin:/sbin:/usr/bin:/bin')}",
                     "TMPDIR": str(poison),
                     "LC_ALL": "C",
                 }
