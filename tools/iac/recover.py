@@ -179,6 +179,41 @@ INPUTS = (
         effect="the scratch store could not be reconstructed",
     ),
     Input(
+        "discover-serve",
+        "omitted",
+        "lisa:/etc/discover-workerd/production/serve-784137fa5640.capnp",
+        "render/discover/contract.json: modes.production.serve",
+        effect="generated at deploy and may hold the Stats ingest token; the drill runs the release with the descriptor entrypoint instead",
+    ),
+    Input(
+        "stuff-node-runtime",
+        "omitted",
+        "stuff-primary:/opt/stuff-native/node-v26.13.1-linux-x64-musl",
+        "units/stuff/stuff-primary/native.openrc: command",
+        effect="the Node reader and publisher are not started; the documented reader withdraw, drain, restart and restore sequence runs against a local control fixture",
+    ),
+    Input(
+        "edge-runtime",
+        "omitted",
+        "lisa:stuff-native/caddy:2.11.9-cf0.2.4, stuff-native/identity:1",
+        "laputa-systems/stuff/deploy/native/edge/README.md: images",
+        effect="Caddy and the identity sidecar are not started; the drill restores the committed bytes and checks the configuration structure",
+    ),
+    Input(
+        "stats-guest-release",
+        "omitted",
+        "stats-recovery-vm:/opt/stats-node/releases/2d848e680d70",
+        "stats/docs/operations.md: Production in the Threadripper guest",
+        effect="the guest release fixture is synthetic; the release selection and restart path are exercised without the live guest",
+    ),
+    Input(
+        "usr-live-apply",
+        "omitted",
+        "work:make -C tailscale apply, sh host/setup-deploy",
+        "usr/tailscale/Makefile, usr/host/setup-deploy",
+        effect="the live Tailscale policy and setup Worker apply stay owner-run; the drill restores the committed bytes only",
+    ),
+    Input(
         "edge-rendered",
         "repo",
         "render/edge, units/edge",
@@ -617,6 +652,8 @@ def _input_state(sandbox: Sandbox, item: Input) -> InputState:
     if item.kind == "image":
         available = sandbox.image_present(item.location)
         return InputState(item, available, item.location)
+    if item.kind == "omitted":
+        return InputState(item, False, "not used by the local drill")
     if item.kind == "host":
         host_name, _, remote = item.location.partition(":")
         cached = {
@@ -1644,7 +1681,8 @@ class Report:
         if unavailable:
             lines.append("")
             for item in unavailable:
-                lines.append(f"unavailable: {item.input.id}: {item.detail}; effect: {item.input.effect}")
+                label = "omitted" if item.input.kind == "omitted" else "unavailable"
+                lines.append(f"{label}: {item.input.id}: {item.detail}; effect: {item.input.effect}")
         lines.append("")
         for probe in self.probes:
             lines.append(f"probe: {probe}")

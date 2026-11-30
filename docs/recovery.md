@@ -108,6 +108,15 @@ runtime is emulated on arm64 hosts.
 | Stuff release | `stuff-primary:/opt/stuff-native/releases/db5c4ad01313` | The reader rollback fixture uses a synthetic release directory; the artifact digest is not exercised. |
 | Stuff store image | `units/stuff/lisa/store.openrc` `image` | The scratch store cannot be reconstructed; the drill fails. |
 | Edge, Stats and usr files | `render/` and `units/` | The drill fails; the committed desired state is missing. |
+| Discover `serve.capnp` | `lisa:/etc/discover-workerd/production/serve-784137fa5640.capnp` | Omitted: generated at deploy and may hold the Stats ingest token. The drill runs the release with the descriptor entrypoint. |
+| Stuff Node runtime | `stuff-primary:/opt/stuff-native/node-v26.13.1-linux-x64-musl` | Omitted: the reader and publisher are not started. The reader rollback runs against a local control fixture. |
+| Edge runtime images | `stuff-native/caddy:2.11.9-cf0.2.4`, `stuff-native/identity:1` | Omitted: Caddy and the identity sidecar are not started. The drill restores bytes and checks structure. |
+| Stats guest release | `stats-recovery-vm:/opt/stats-node/releases/2d848e680d70` | Omitted: the release directory in the fixture is synthetic. The selection and restart path are exercised. |
+| usr live apply | `usr/tailscale/Makefile`, `usr/host/setup-deploy` | Owner-run: the drill restores bytes only. |
+
+Inputs reported as `omitted` are deliberate scope boundaries, not missing
+files. Every other unavailable input is reported with the fallback that ran and
+the verification it could not perform.
 
 Read-only host copies are made once into `.work/drill/inputs/` and reused. They
 contain no secret values. The scratch store credentials are generated for the
