@@ -4,11 +4,11 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **State:** active. Campaign **IAC**; IAC-1 through IAC-7 and IAC-9 through IAC-11 accepted; IAC-8 is in flight.
-- **Integration:** `master` holds IAC-9 (`5929ede`); `make check` is green.
-- **Last accepted:** IAC-9 at `5929ede` (96 tests, 41 resources, 8 artifacts; `make check` 4.1s warm, `make accept-scope SCOPE=discover` 4.3s including the replacement drill).
-- **Next slice:** finish IAC-8 Stuff, then IAC-12.
-- **Resume:** "resume the roadmap"; then run `git status --short` and finish IAC-8.
+- **State:** active. Campaign **IAC**; IAC-1 through IAC-11 accepted; IAC-12 is next.
+- **Integration:** `master` holds IAC-8 (`ddd2a6d`); `make check` is green.
+- **Last accepted:** IAC-8 at `ddd2a6d` (119 tests, 41 resources, 8 artifacts; `make check` 3.5s warm, `make accept-scope SCOPE=stuff` 15.0s).
+- **Next slice:** IAC-12, recovery drill.
+- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-12.
 - **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff pushed `0e85c0237137`, local `stuf-147` at `2a901f5b6da2` (STUF-147 plus another session's roadmap commit, not pushed); discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean.
 - **Production:** all adopted services are unchanged.
 
@@ -60,7 +60,7 @@ Make `joshuarli/iac` the authoritative source for deployed infrastructure: host 
 
 The operator surface is `iac inventory`, `status`, `validate`, `observe`, `plan`, `apply`, `check`, `verify`, `recover` and `hosts`, each with human output and stable JSON. A skill may explain or invoke these commands; no operational behavior may depend on a harness or an agent session.
 
-State: active. IAC-1 through IAC-6 and IAC-10 through IAC-11 are accepted: the repository has the validated inventory, read-only host snapshots, the resource ledger, selected artifact digests, the plan and apply engine, the shared-edge renderer, the tailnet renderer, inventory-scope coverage, CLI and tests. IAC-7 through IAC-9 are in flight.
+State: active. IAC-1 through IAC-11 are accepted: the repository has the validated inventory, read-only host snapshots, the resource ledger, selected artifact digests, the plan and apply engine, the edge, stats, stuff, discover and tailnet renderers, inventory-scope coverage, CLI and tests. IAC-12 is next.
 
 ### Decisions
 
@@ -103,7 +103,7 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`, IAC-4 `2f6ccb3`, IAC-5 `74f2f22`, IAC-6 `cd66345`, IAC-7 `0f2f7b4`, IAC-9 `5929ede`, IAC-10 `6dd081f`, IAC-11 `af3103b`; stats `9b7256fdabf9`; stuff pushed `0e85c0237137`, local `stuf-147` `2a901f5b6da2` (moved from `cd07724f70a` through `214a36afd1d` and `ff0be942801a`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
+| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`, IAC-4 `2f6ccb3`, IAC-5 `74f2f22`, IAC-6 `cd66345`, IAC-7 `0f2f7b4`, IAC-8 `ddd2a6d`, IAC-9 `5929ede`, IAC-10 `6dd081f`, IAC-11 `af3103b`; stats `9b7256fdabf9`; stuff pushed `0e85c0237137`, local `stuf-147` `2a901f5b6da2` (moved from `cd07724f70a` through `214a36afd1d` and `ff0be942801a`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
 | Working trees | stats clean; stuff clean on local `stuf-147` (ahead three commits, not pushed); discover untracked `handoff.md` (owner work, preserve); usr clean |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
@@ -115,10 +115,10 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 | Host lists | `usr/tailscale/policy.json` names `work`, `lisa`, `threadripper`, `m1-max`; `stats/deploy/hosts.json` names `threadripper`, `lisa`, `stats-recovery-vm`, `stuff-primary`. Neither is complete. |
 | Artifacts | 2026-11-30: four Stats binaries (lisa/threadripper `6f48…`, stuff-primary/guest `b866…`, source revision unknown), the active Stuff release `native-db5c4ad01313` (`db5c…`, source `bb011147…`, verified), and the three Discover release trees (production `485b…`, preview `a505…`, wine `8cb2…`, source unknown). Unknown revisions stay `unverified`. |
 | Observation | 2026-11-30: lisa 44 services, 133 files, 9 secret files, 11 containers; threadripper 35/126/2/1; stuff-primary 34/118/5/1; stats-recovery-vm 30/92/1/0. Threadripper containers include transient source-mounted build containers, which the ledger ignores. Secret files record path, mode, owner, group and variable names only; snapshots are mode 0600 under `.work/obs/`. |
-| STUF-147 cutover | 2026-11-30 19:57 UTC: guest `stuff-primary` store moved to `/var/lib/stuff-native` (ext4 label `stuff-data` on `/dev/vdb`), service/container `stuff-store`, network `stuff-native`/`stuff0` at `172.29.80.0/24`, cgroup `stuff.slice`, admin `/run/stuff-native/store-admin`. 247,536 data files, 86 version files, 2 IAM files and the publisher state hashes are unchanged; readers, publisher and replica sync report healthy. Source is local `stuf-147` `482b2999c1c`. At 20:36 UTC the installed reader/publisher unit was corrected from `after oo-store` to `after stuff-store`, and `/etc/conf.d/oo-ingress` moved to the rollback directory; canary, 24-hour window, reboot, header/identity rename and old-state removal remain. |
+| STUF-147 cutover | 2026-11-30 19:57 UTC: guest `stuff-primary` store moved to `/var/lib/stuff-native` (ext4 label `stuff-data` on `/dev/vdb`), service/container `stuff-store`, network `stuff-native`/`stuff0` at `172.29.80.0/24`, cgroup `stuff.slice`, admin `/run/stuff-native/store-admin`. 247,536 data files, 86 version files, 2 IAM files and the publisher state hashes are unchanged; readers, publisher and replica sync report healthy. Source is local `stuf-147` `482b2999c1c`. At 20:36 UTC the installed reader/publisher unit was corrected from `after oo-store` to `after stuff-store`, and `/etc/conf.d/oo-ingress` moved to the rollback directory. At 20:51:38 UTC the canary published `stuf147-canary:canary` as generation `6ca93ff7dbb4aa6731e85f97` (manifest `sha256:82bf5f49…`); replica sync, 24-hour window, reboot, header/identity rename and old-state removal remain. |
 | Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fdabf9`; stuff CI was repaired on 2026-11-30 and its pushed tree is clean at `0e85c0237137`, while the local `stuf-147` migration branch is unpushed; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test`; STUF-147 still needs a canary publish, 24 clean hours, a guest reboot and the header/identity rename |
 | Host risk | Threadripper shows `jbd2_log_wait_commit` stalls on the shared NVMe; do not run heavy IO or drills there. The 2026-11-27 recovery-VM disk deletion and empty rebuild have no completed boot rehearsal. |
-| Loop | `make check`: 4.1s warm (96 tests, 41 resources, 8 artifacts); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s; `make accept-inventory`: 2.2s; `make accept-artifacts`: 4.3s; `make accept-engine`: 0.8s; `make accept-scope SCOPE=edge`: 1.9s; `make accept-scope SCOPE=stats`: 5.9s; `make accept-scope SCOPE=discover`: 4.3s; `make accept-scope SCOPE=usr`: 0.1s. Drills are not measured until IAC-12. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
+| Loop | `make check`: 3.5s warm (119 tests, 41 resources, 8 artifacts); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s; `make accept-inventory`: 2.2s; `make accept-artifacts`: 4.3s; `make accept-engine`: 0.8s; `make accept-scope SCOPE=edge`: 1.9s; `make accept-scope SCOPE=stats`: 5.9s; `make accept-scope SCOPE=discover`: 4.3s; `make accept-scope SCOPE=stuff`: 15.0s; `make accept-scope SCOPE=usr`: 0.1s. Drills are not measured until IAC-12. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
 
 ### Acceptance
 
