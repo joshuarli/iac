@@ -1,0 +1,16 @@
+schema = 1
+
+[[deployments]]
+id = "discover/iac-preview"
+scope = "discover"
+host = "lisa"
+mode = "iac-preview"
+container = "discover-iac-preview-workerd"
+port = 18466
+installed_root = "/home/josh/.work/discover-iac-preview"
+staging_root = "/home/josh/.cache/discover-iac-preview"
+worker_name = "discover-preview"
+health_host = "hq-iac-preview.17166969.xyz"
+image = "debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
+user = "65532:65532"
+disposable = true

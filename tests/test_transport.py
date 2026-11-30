@@ -1,0 +1,85 @@
+import tempfile
+import types
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+from tools.iac.inventory import Inventory
+from tools.iac.transport import Transport, TransportError
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Upload(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.inventory = Inventory.load(ROOT)
+        cls.transport = Transport(cls.inventory.hosts)
+
+    def test_ssh_upload_streams_into_an_elevated_cat(self) -> None:
+        host = self.inventory.hosts["lisa"]
+        command = self.transport.upload_command(host, "/home/josh/.cache/ownership/release.tar")
+        self.assertEqual(command[0], "ssh")
+        self.assertEqual(command[command.index("--") + 1], "josh@lisa")
+        self.assertEqual(
+            command[-1],
+            "doas -n sh -c 'umask 077; cat > /home/josh/.cache/ownership/release.tar'",
+        )
+
+    def test_ssh_config_upload_keeps_the_transport_facts(self) -> None:
+        host = self.inventory.hosts["stuff-primary"]
+        command = self.transport.upload_command(host, "/tmp/release.tar")
+        self.assertIn("-F", command)
+        self.assertEqual(command[command.index("-F") + 1], str(Path(host.ssh_config).expanduser()))
+        self.assertEqual(command[command.index("--") + 1], "stuff-primary")
+        self.assertEqual(command[-1], "sh -c 'umask 077; cat > /tmp/release.tar'")
+
+    def test_guest_ssh_cannot_upload(self) -> None:
+        host = self.inventory.hosts["stats-recovery-vm"]
+        with self.assertRaisesRegex(TransportError, "cannot upload"):
+            self.transport.upload_command(host, "/tmp/release.tar")
+
+    def test_relative_destination_is_refused(self) -> None:
+        with self.assertRaisesRegex(TransportError, "absolute"):
+            self.transport.upload_command(self.inventory.hosts["lisa"], "release.tar")
+
+    def test_local_upload_copies_the_file(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / "release.tar"
+        source.write_bytes(b"artifact bytes")
+        destination = root / "copy.tar"
+        host = replace(self.inventory.hosts["lisa"], transport="local", ssh=None, elevate="none")
+        Transport({**self.inventory.hosts, "lisa": host}).upload(host, source, str(destination))
+        self.assertEqual(destination.read_bytes(), b"artifact bytes")
+
+    def test_upload_feeds_the_archive_to_the_command(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / "release.tar"
+        source.write_bytes(b"streamed artifact")
+        host = self.inventory.hosts["lisa"]
+        captured: dict[str, object] = {}
+
+        def fake_run(command, **kwargs):
+            captured["command"] = command
+            captured["data"] = kwargs["stdin"].read()
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            result = self.transport.upload(host, source, "/home/josh/.cache/release.tar")
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(captured["data"], b"streamed artifact")
+        self.assertEqual(captured["command"], self.transport.upload_command(host, "/home/josh/.cache/release.tar"))
+
+    def test_upload_failure_is_a_transport_error(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / "release.tar"
+        source.write_bytes(b"artifact")
+        host = self.inventory.hosts["lisa"]
+
+        def fake_run(command, **kwargs):
+            return types.SimpleNamespace(returncode=1, stdout="", stderr="cat: no space left\n")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            with self.assertRaisesRegex(TransportError, "no space left"):
+                self.transport.upload(host, source, "/home/josh/.cache/release.tar")

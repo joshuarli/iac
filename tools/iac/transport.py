@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from .inventory import Host
 
@@ -53,6 +55,53 @@ class Transport:
         else:
             raise TransportError(host.id, f"transport {host.transport!r} cannot run commands")
         return self._invoke(host.id, command + [self._elevated(host, script)], timeout)
+
+    def upload(
+        self, host: Host, source: Path, destination: str, *, timeout: int = COMMAND_TIMEOUT
+    ) -> CommandResult:
+        if not destination.startswith("/"):
+            raise TransportError(host.id, "upload destination must be absolute")
+        if host.transport == "local":
+            try:
+                shutil.copyfile(source, Path(destination))
+            except OSError as error:
+                raise TransportError(host.id, f"upload failed: {error.strerror or error}") from error
+            return CommandResult(stdout="", stderr="")
+        command = self.upload_command(host, destination)
+        try:
+            stream: BinaryIO = source.open("rb")
+        except OSError as error:
+            raise TransportError(host.id, f"cannot read {source}: {error.strerror or error}") from error
+        with stream:
+            try:
+                completed = subprocess.run(
+                    command,
+                    stdin=stream,
+                    text=True,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=False,
+                )
+            except FileNotFoundError as error:
+                raise TransportError(host.id, f"missing command {error.filename!r}") from error
+            except subprocess.TimeoutExpired as error:
+                raise TransportError(host.id, f"timed out after {timeout}s") from error
+        if completed.returncode != 0:
+            detail = completed.stderr.strip().splitlines()
+            suffix = f": {detail[-1][:200]}" if detail else ""
+            raise TransportError(host.id, f"command exited {completed.returncode}{suffix}")
+        return CommandResult(stdout=completed.stdout, stderr=completed.stderr)
+
+    def upload_command(self, host: Host, destination: str) -> list[str]:
+        if not destination.startswith("/"):
+            raise TransportError(host.id, "upload destination must be absolute")
+        if host.transport == "ssh":
+            command = self._ssh(host)
+        elif host.transport == "ssh_config":
+            command = self._ssh_config(host)
+        else:
+            raise TransportError(host.id, f"transport {host.transport!r} cannot upload")
+        return command + [self._elevated(host, "umask 077; cat > " + shlex.quote(destination))]
 
     def _invoke(self, host_id: str, command: list[str], timeout: int) -> CommandResult:
         try:

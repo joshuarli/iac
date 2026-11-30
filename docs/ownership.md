@@ -1,0 +1,166 @@
+# Deployment ownership
+
+`iac` selects and verifies the immutable Discover artifact, selects the
+disposable target, invokes the application's own activator, verifies the
+installed bytes and behavior, and records a receipt. The application keeps
+build, packaging, schema, protocol and atomic activation, swap, drain and
+rollback. No production deployment has been exercised through this path yet.
+
+## Deployment contract
+
+A deployment record is committed under `inventory/deployments/`. Each file
+carries `schema = 1` and one or more `[[deployments]]` tables. Every field is
+required and unknown fields fail:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `scope/name`, matching the record location |
+| `scope`, `host` | An existing scope that contains an existing managed host |
+| `mode` | The activator mode; only `iac-preview` is accepted |
+| `container` | The target container name |
+| `port` | The loopback port published by the target |
+| `installed_root` | The target root, under `/home/<user>/.work` |
+| `staging_root` | The upload and extraction root, under `/home/<user>/.cache` |
+| `worker_name` | The expected `wrangler.json` name |
+| `health_host` | The `Host` header the target answers on |
+| `image` | The pinned bootstrap image; the activator reuses it for updates |
+| `user` | The container user; `65532:65532` |
+| `disposable` | Must be `true` |
+
+The committed record is `discover/iac-preview`: scope `discover`, host `lisa`,
+container `discover-iac-preview-workerd`, port `18466`, installed root
+`/home/josh/.work/discover-iac-preview`, staging root
+`/home/josh/.cache/discover-iac-preview`.
+
+`tools/iac/ownership.py` derives the application layout from the installed
+root: releases under `releases/<mode>-<release>`, configuration under
+`config/<mode>/wrangler-<release>.json`, state under `state/`, and locks under
+the activator's own `run/` directory. It never reimplements the activator.
+
+## Artifact descriptor
+
+The application produces an `artifact.json` beside its archive. `iac` requires
+schema 1 and rejects unknown keys. The descriptor must carry:
+
+- `scope`, `mode`, `host`, `container`, `port` and `root`, all equal to the
+  deployment record.
+- `source_revision` (40 lowercase hex) and `release` (12 lowercase hex and the
+  revision prefix).
+- `artifact.path`, `artifact.sha256` and `artifact.bytes` for the archive.
+- `tree_sha256` and `files`, one entry per regular file with `path`, `mode`,
+  `sha256` and `bytes`.
+- `worker_prefix` (`worker`), the `activator_sha256`, `descriptor_sha256` and
+  `runtime_sha256` digests.
+- `environment.vars` and `environment.secrets`. Secret values never appear:
+  a variable named in `secrets` cannot appear in `vars`, and a secret-shaped
+  variable name outside `secrets` fails.
+
+The tree digest is the SHA-256 of the newline-joined lines
+`<mode> <bytes> <sha256> <path>` in path order. The archive must hold exactly
+the manifest files, with no absolute paths, parent components, symlinks,
+hardlinks, devices or duplicate members. Each member's digest, size and mode
+must match; `activate.mjs`, `serve-config.mjs`, `wrangler.json`, `workerd` and
+at least one `worker/` file must exist; the three recorded digests must match
+their files; `wrangler.json` must name the target worker and carry the
+artifact release, `workerd` runtime and `iac-preview` space.
+
+This module implements the iac side of that contract. The discover
+`discover-preview` branch currently emits `artifact.json` without `files` and
+`worker_prefix`, its `treeDigest` hashes `<mode> <sha256> <path>`, and its
+activator still names port `18464`, which Lisa already publishes for
+`nanoshop-native`. The descriptor and activator must use `18466` before a real
+artifact is accepted; until then a real descriptor fails closed rather than
+passing unverified.
+
+## Resolution and refusal
+
+Every resolution runs before any host contact. `iac` fails a target unless all
+of these hold:
+
+1. The deployment record loads, names a known scope and host, and the host is
+   managed and a member of that scope.
+2. `disposable` is `true` and the mode is not `production`, `preview` or
+   `wine`; only `iac-preview` is accepted.
+3. The container is not the name of any inventory resource with
+   `apply = true`.
+4. The installed root is an absolute path under `/home/<user>/.work`, the
+   staging root under the same home's `.cache`, and they differ.
+5. The descriptor target equals the record, and the archive, manifest, tree
+   digest, required files and environment all verify.
+
+A production scope is still refused unless the disposable record is exact:
+`discover` has `production_apply = true`, but only `iac-preview` with the
+committed root, container, port, image, user and worker name passes.
+
+## Execution
+
+1. Read the target container with `docker inspect`. On update, the image and
+   user must already match the record; a mismatch fails before any upload.
+2. Create a unique run directory under the staging root, stream the archive
+   there over SSH (`umask 077; cat > <path>`), and re-check its SHA-256 and
+   byte count on the host.
+3. Extract it into a unique `stage` directory, reject any non-file entry, and
+   recompute the tree digest with the record formula.
+4. Run `node <stage>/activate.mjs iac-preview <release> <stage>` with the
+   host's elevation (`doas -n` on lisa). The activator performs its own
+   bootstrap, stop, rename, start, health wait and rollback.
+
+## Verification
+
+After activation, and again from the read-only `verify` path:
+
+- The target container exists, is running, and has the record image and user.
+- Mounts are exactly `/app` (release, read-only), `/app/wrangler.json`
+  (config, read-only) and `/state` (read-write), plus `/tmp`; no CA or
+  `serve.capnp` mount appears.
+- The restart policy, loopback port binding and `discover.release` label match.
+- The release path and config path are the derived paths for the release.
+- Every `worker/` file matches its digest and size, with the read bits the
+  activator grants; `workerd` matches the recorded runtime digest, size and
+  mode `0755`; the release `wrangler.json` is the empty placeholder; the
+  installed config names the target worker, release, runtime, environment and
+  space.
+- `/healthz` returns `ok: true` and the artifact release; a `name` field, when
+  present, must be the target worker name.
+
+## Receipts
+
+`deploy` writes one atomic JSON receipt under
+`~/.local/state/iac/deployments/` for every attempt, including failures. The
+receipt records:
+
+- `schema`, `started_at`, `finished_at`, `scope`, `host` and the full `target`.
+- `source_revision`, `release`, `artifact` path/sha256/bytes/tree digest and the
+  activator digest.
+- `before` and `after` container facts and release, `health` facts, and the
+  installed release/config paths, worker count and installed worker tree
+  digest.
+- `cleanup`: the staging run directory and whether it was removed, with the
+  error when it was not.
+- The exact command argument vector and the elevation used.
+- `result`: `deployed`, `failed` or `rolled-back`, and every error.
+
+No environment value, secret name value, process argument containing a secret
+or configuration content enters a receipt. On any failure `deploy` writes the
+receipt and raises `DeploymentFailed`; only a fully verified run reports
+`deployed`.
+
+## Resolution, activation, verification and recovery
+
+These are separate proofs. Artifact resolution proves the inputs iac selected;
+activation proves the application installed them; verification proves the
+installed bytes and `/healthz` match the selected release. None of them proves
+recovery. A receipt advances deployment ownership only: it does not prove a
+backup, a restore, a rejected candidate or rollback of application state.
+
+## Remaining for OWN-7
+
+- The exact artifact creates state through the application and a supported
+  backup or export is captured.
+- The real activator rejects an invalid candidate and performs its real
+  rollback.
+- Authenticated reads and writes and restart persistence are proven while the
+  restored service is unavailable.
+- The application descriptor emits `files`, `worker_prefix` and the tree digest
+  formula above so a real artifact can be accepted.
+- The CLI wiring for `deploy` and `verify` is integrated separately.
