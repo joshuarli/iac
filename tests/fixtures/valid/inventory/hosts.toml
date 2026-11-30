@@ -1,0 +1,22 @@
+schema = 1
+
+[hosts.alpha]
+kind = "host"
+managed = true
+transport = "ssh"
+ssh = "josh@alpha"
+init = "openrc"
+elevate = "doas"
+tailnet = "100.64.0.1"
+provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
+
+[hosts.beta]
+kind = "vm"
+managed = true
+transport = "guest_ssh"
+placement = "alpha"
+port = 22
+key_reference = "~/.ssh/beta"
+init = "openrc"
+elevate = "root"
+provisioner = { profile = "vm", revision = "unknown" }

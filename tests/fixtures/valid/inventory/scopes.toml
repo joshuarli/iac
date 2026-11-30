@@ -1,0 +1,7 @@
+schema = 1
+
+[scopes.core]
+kind = "deployment"
+description = "Fixture scope"
+hosts = ["alpha", "beta"]
+production_apply = true

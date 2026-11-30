@@ -1,0 +1,62 @@
+schema = 1
+
+[hosts.work]
+kind = "workstation"
+managed = false
+transport = "unknown"
+init = "unknown"
+elevate = "unknown"
+tailnet = "100.107.2.101"
+provisioner = { profile = "macos", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
+
+[hosts.lisa]
+kind = "host"
+managed = true
+transport = "ssh"
+ssh = "josh@lisa"
+init = "openrc"
+elevate = "doas"
+tailnet = "100.68.104.43"
+provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
+
+[hosts.threadripper]
+kind = "host"
+managed = true
+transport = "ssh"
+ssh = "josh@threadripper"
+init = "openrc"
+elevate = "doas"
+tailnet = "100.98.145.91"
+provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
+
+[hosts.m1-max]
+kind = "workstation"
+managed = false
+transport = "unknown"
+init = "unknown"
+elevate = "unknown"
+tailnet = "100.67.125.73"
+provisioner = { profile = "macos", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
+
+[hosts.stuff-primary]
+kind = "vm"
+managed = true
+transport = "ssh_config"
+ssh_config = "~/.config/stuff/primary/ssh_config"
+ssh_host = "stuff-primary"
+init = "openrc"
+elevate = "root"
+placement = "threadripper"
+provisioner = { profile = "vm", revision = "unknown" }
+
+[hosts.stats-recovery-vm]
+kind = "vm"
+managed = true
+transport = "guest_ssh"
+placement = "threadripper"
+port = 49177
+key_reference = "~/.local/share/stats-live-recovery/20261118/live-forward"
+known_hosts_reference = "~/.local/share/stats-live-recovery/20261118/known_hosts"
+init = "openrc"
+elevate = "root"
+provisioner = { profile = "vm", revision = "unknown" }

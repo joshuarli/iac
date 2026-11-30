@@ -1,0 +1,252 @@
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from tools.iac.cli import EXAMPLES, FOOTER, main
+from tools.iac.inventory import Inventory, InventoryError
+
+ROOT = Path(__file__).resolve().parents[1]
+VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
+
+CASES = [
+    ("bad-schema", "hosts.toml", "schema = 1", "schema = 2", "inventory/hosts.toml", "schema"),
+    ("missing-transport", "hosts.toml", 'transport = "ssh"\n', "", "inventory/hosts.toml", "hosts.alpha.transport"),
+    (
+        "unknown-transport",
+        "hosts.toml",
+        'transport = "ssh"',
+        'transport = "carrier-pigeon"',
+        "inventory/hosts.toml",
+        "hosts.alpha.transport",
+    ),
+    (
+        "managed-unknown",
+        "hosts.toml",
+        'transport = "ssh"',
+        'transport = "unknown"',
+        "inventory/hosts.toml",
+        "hosts.alpha.transport",
+    ),
+    (
+        "bad-tailnet",
+        "hosts.toml",
+        'tailnet = "100.64.0.1"',
+        'tailnet = "not-an-ip"',
+        "inventory/hosts.toml",
+        "hosts.alpha.tailnet",
+    ),
+    (
+        "bad-placement",
+        "hosts.toml",
+        'placement = "alpha"',
+        'placement = "ghost"',
+        "inventory/hosts.toml",
+        "hosts.beta.placement",
+    ),
+    (
+        "unknown-key",
+        "hosts.toml",
+        "[hosts.alpha]\n",
+        '[hosts.alpha]\ncolour = "blue"\n',
+        "inventory/hosts.toml",
+        "hosts.alpha.colour",
+    ),
+    ("bad-toml", "hosts.toml", "schema = 1", "schema =", "inventory/hosts.toml", "line "),
+    (
+        "scope-unknown-host",
+        "scopes.toml",
+        'hosts = ["alpha", "beta"]',
+        'hosts = ["alpha", "ghost"]',
+        "inventory/scopes.toml",
+        "scopes.core.hosts",
+    ),
+    (
+        "duplicate-scope-host",
+        "scopes.toml",
+        'hosts = ["alpha", "beta"]',
+        'hosts = ["alpha", "alpha"]',
+        "inventory/scopes.toml",
+        "scopes.core.hosts",
+    ),
+    (
+        "bad-scope-kind",
+        "scopes.toml",
+        'kind = "deployment"',
+        'kind = "drift"',
+        "inventory/scopes.toml",
+        "scopes.core.kind",
+    ),
+    (
+        "control-apply",
+        "scopes.toml",
+        'kind = "deployment"',
+        'kind = "control"',
+        "inventory/scopes.toml",
+        "scopes.core.production_apply",
+    ),
+]
+
+
+class Tty(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+class InventoryTests(unittest.TestCase):
+    def mutate(self, file: str, old: str, new: str) -> Path:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "inventory"
+        directory.mkdir()
+        for name in ("hosts.toml", "scopes.toml"):
+            shutil.copyfile(VALID / "inventory" / name, directory / name)
+        path = directory / file
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        return root
+
+    def run_cli(self, *arguments: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
+        environment = os.environ.copy()
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run(
+            [sys.executable, "-m", "tools.iac", *arguments],
+            cwd=cwd,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    def test_committed_inventory(self) -> None:
+        inventory = Inventory.load(ROOT)
+        self.assertEqual(
+            sorted(inventory.hosts),
+            ["lisa", "m1-max", "stats-recovery-vm", "stuff-primary", "threadripper", "work"],
+        )
+        self.assertEqual(
+            sorted(inventory.scopes),
+            ["discover", "edge", "inventory", "stats", "stuff", "usr"],
+        )
+        self.assertEqual(inventory.hosts["lisa"].transport, "ssh")
+        self.assertEqual(inventory.hosts["stats-recovery-vm"].placement, "threadripper")
+        self.assertFalse(inventory.scopes["usr"].production_apply)
+
+    def test_valid_fixture(self) -> None:
+        inventory = Inventory.load(VALID)
+        self.assertEqual(sorted(inventory.hosts), ["alpha", "beta"])
+        self.assertEqual(sorted(inventory.scopes), ["core"])
+        self.assertEqual(inventory.hosts["beta"].placement, "alpha")
+
+    def test_invalid_cases(self) -> None:
+        for name, file, old, new, path_fragment, location in CASES:
+            with self.subTest(name):
+                root = self.mutate(file, old, new)
+                with self.assertRaises(InventoryError) as caught:
+                    Inventory.load(root)
+                message = str(caught.exception)
+                self.assertIn(path_fragment, message)
+                self.assertIn(location, message)
+
+    def test_json_shape(self) -> None:
+        data = Inventory.load(ROOT).to_json()
+        self.assertEqual(data["schema"], 1)
+        self.assertEqual(len(data["hosts"]), 6)
+        self.assertEqual(len(data["scopes"]), 6)
+        self.assertEqual(data["hosts"][0]["id"], "lisa")
+        self.assertIn("provisioner_revision", data["hosts"][0])
+
+    def test_help(self) -> None:
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("usage:", "inventory", "validate", "iac inventory", "iac validate", "Maintained by Joshua Li"):
+            self.assertIn(text, result.stdout)
+
+    def test_command_help(self) -> None:
+        for command in ("inventory", "validate"):
+            for flag in ("-h", "--help"):
+                with self.subTest(command=command, flag=flag):
+                    result = self.run_cli(command, flag)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("usage:", result.stdout)
+                    self.assertIn("--root", result.stdout)
+                    self.assertIn("--version", result.stdout)
+
+    def test_examples(self) -> None:
+        for example in EXAMPLES:
+            with self.subTest(example):
+                out = io.StringIO()
+                err = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = main(shlex.split(example)[1:])
+                self.assertEqual(code, 0, err.getvalue())
+
+    def test_version(self) -> None:
+        result = self.run_cli("--version")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout.strip(), r"^iac 0\.1\.0 \(git (?:[0-9a-f]{12}|unknown)\)$")
+        self.assertNotIn(FOOTER, result.stdout)
+
+    def test_version_footer_on_tty(self) -> None:
+        buffer = Tty()
+        with redirect_stdout(buffer):
+            code = main(["--version"])
+        self.assertEqual(code, 0)
+        self.assertIn("Maintained by Joshua Li", buffer.getvalue())
+
+    def test_usage_error(self) -> None:
+        result = self.run_cli("bogus")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage:", result.stderr)
+        self.assertIn("invalid choice", result.stderr)
+        self.assertIn("Run 'iac -h' for usage.", result.stderr)
+
+    def test_cli_inventory_json(self) -> None:
+        result = self.run_cli("inventory", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(len(data["hosts"]), 6)
+        self.assertEqual(len(data["scopes"]), 6)
+
+    def test_cli_validate_json(self) -> None:
+        result = self.run_cli("validate", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"ok": True, "hosts": 6, "scopes": 6})
+
+    def test_cli_validate_invalid(self) -> None:
+        root = self.mutate("hosts.toml", 'transport = "ssh"', 'transport = "carrier-pigeon"')
+        result = self.run_cli("validate", "--root", str(root))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("inventory/hosts.toml", result.stderr)
+        self.assertIn("hosts.alpha.transport", result.stderr)
+
+    def test_cli_io_error(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "inventory"
+        directory.mkdir()
+        (directory / "hosts.toml").mkdir()
+        shutil.copyfile(VALID / "inventory" / "scopes.toml", directory / "scopes.toml")
+        result = self.run_cli("validate", "--root", str(root))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("inventory/hosts.toml", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_bin_iac(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "bin" / "iac"), "inventory", "--json"],
+                cwd=directory,
+                text=True,
+                capture_output=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)["hosts"]), 6)

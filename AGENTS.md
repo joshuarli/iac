@@ -4,6 +4,23 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 `iac` owns deployed infrastructure: hosts and VMs, service placement, environment values, shared ingress, selected artifacts, deployment and recovery orchestration. Application repositories own their software, build, schemas, runtime contract and atomic activation code.
 
+## Layout
+
+- `inventory/hosts.toml`: canonical hosts, VMs and workstations.
+- `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
+- `inventory/artifacts/`, `inventory/services/`: selected artifacts and service records, added by their slices.
+- `tools/iac/`: Python standard-library validator and CLI.
+- `bin/iac`: operator entry point.
+- `tests/`: unit tests and fixtures.
+
+## Commands
+
+- `make check`: validate the committed inventory and run the unit suite.
+- `bin/iac -h`: complete help and examples.
+- `bin/iac --version`: version and source revision.
+- `bin/iac inventory [--json]`: show hosts and scopes.
+- `bin/iac validate [--json]`: validate the inventory.
+
 ## Rules
 
 - Desired state is committed under `inventory/`. Observations go to `.work/obs/`; receipts to `~/.local/state/iac/`. Neither observations nor receipts are committed.

@@ -1,0 +1,37 @@
+schema = 1
+
+[scopes.edge]
+kind = "deployment"
+description = "Shared Lisa ingress, DNS, identity and tunnels"
+hosts = ["lisa"]
+production_apply = true
+
+[scopes.stats]
+kind = "deployment"
+description = "Stats agents, direct proxy, observer and recovery VM"
+hosts = ["lisa", "threadripper", "stuff-primary", "stats-recovery-vm"]
+production_apply = true
+
+[scopes.stuff]
+kind = "deployment"
+description = "Stuff store, replica, readers, publisher and tunnels"
+hosts = ["lisa", "threadripper", "stuff-primary"]
+production_apply = true
+
+[scopes.discover]
+kind = "deployment"
+description = "Discover workerd production, preview and wine instances"
+hosts = ["lisa"]
+production_apply = true
+
+[scopes.usr]
+kind = "control"
+description = "Tailnet policy and setup Worker placement"
+hosts = []
+production_apply = false
+
+[scopes.inventory]
+kind = "inventory"
+description = "Inventory-only workloads: nanoshop, agentctl, tansu, agent-mail-hub"
+hosts = ["lisa", "threadripper"]
+production_apply = false

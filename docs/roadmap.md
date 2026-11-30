@@ -36,7 +36,7 @@ Items IAC-6 through IAC-11 own disjoint files and may run in parallel after IAC-
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance |
 | --- | --- | --- | --- | --- |
-| IAC-1 | IAC | `AGENTS.md`, `README.md`, `Makefile`, `.gitignore`, `tools/iac/`, `inventory/hosts.toml`, `inventory/scopes.toml`, `tests/` | None | `make check` exits 0; each malformed fixture is rejected with a located diagnostic; `iac inventory` lists the six host records and every scope |
+| IAC-1 | IAC | `AGENTS.md`, `README.md`, `TODO.md`, `Makefile`, `.gitignore`, `bin/iac`, `tools/iac/`, `inventory/hosts.toml`, `inventory/scopes.toml`, `tests/` | None | `make check` exits 0; each malformed fixture is rejected with a located diagnostic; `iac inventory` lists the six host records and every scope |
 | IAC-2 | IAC | `tools/iac/{observe,transport}.py`, `tests/test_observe.py`, `tests/fixtures/obs/` | IAC-1 | `make accept-observe` snapshots lisa, threadripper, stuff-primary and stats-recovery-vm read-only and validates each snapshot; no write outside `.work/` |
 | IAC-3 | IAC | `inventory/` service and shared entries, `tools/iac/status.py`, `tests/test_status.py` | IAC-2 | `make accept-ledger` creates the minimal entry for every live resource with one writer and one state, lists each legacy writer with its removal item, and later scope items enrich those entries |
 | IAC-4 | IAC | `inventory/artifacts/`, `tools/iac/artifacts.py`, `tests/test_artifacts.py` | IAC-1 | `make accept-artifacts` verifies the observed stats, stuff and discover identities, rejects a wrong digest and a selected artifact with no digest, and keeps an unknown revision `unverified` |
@@ -103,19 +103,19 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init; roadmap commits follow); stats `9b7256fda`; stuff `cd07724f70a`; discover `354b4e57`; usr `2137ac89` |
-| Working trees | stats clean; stuff dirty in `crates/` (owner work, preserve); discover untracked `handoff.md` (owner work, preserve); usr clean |
+| Repository heads | iac `8f859ba` (init; IAC-1 follows); stats `9b7256fda`; stuff `214a36afd1d` (moved from `cd07724f70a` during preflight); discover `354b4e57`; usr `2137ac89` |
+| Working trees | stats clean; stuff clean at `214a36afd1d` and moving under another session; discover untracked `handoff.md` (owner work, preserve); usr clean |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
 | Threadripper services | `stats`, `stats-observer`, `openorange-rollout-watchdog`, `stats-recovery-vm`, `stats-recovery-vm-watchdog`, `stuff-primary-vm`, `stuff-primary-vm-watchdog`, `agentctl-node` |
-| Edge parity | `/etc/stuff-native/edge/{Caddyfile,Corefile}` and `/etc/init.d/stuff-{caddy,dns,identity,tunnel}` match `stuff/deploy/native/edge/` by sha256; store, replica and tunnel units also match |
+| Edge parity | `/etc/stuff-native/edge/{Caddyfile,Corefile}` and `/etc/init.d/stuff-{caddy,dns,identity,tunnel}` match `stuff/deploy/native/edge/` at `214a36afd1d` by sha256; store, replica and tunnel units also match |
 | Stuff identity | release `native-db5c4ad01313`, source `bb011147f1a99281dedbddc2c0217ef6482f1c50`, artifact `db5c4ad013138adb4bb666884f63c68a3f6eac518b66bb21a7a331b29552f8b6`; authority `native`, generation 2, changed 2026-11-26T05:14:02Z |
 | Discover releases | production `784137fa5640`, preview `2d5966d44f45`, wine `5cdec3e4639a`; Wine predates `activate.mjs`, so its first deployment through that script is unverified |
 | Stats agent | `/usr/local/bin/stats` sha256 `6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3`; source revision unknown |
 | Host lists | `usr/tailscale/policy.json` names `work`, `lisa`, `threadripper`, `m1-max`; `stats/deploy/hosts.json` names `threadripper`, `lisa`, `stats-recovery-vm`, `stuff-primary`. Neither is complete. |
-| Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fda`; stuff CI was repaired on 2026-11-30 but its tree is dirty; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test` |
+| Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fda`; stuff CI was repaired on 2026-11-30 and its tree is clean at `214a36afd1d`, with another session committing; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test` |
 | Host risk | Threadripper shows `jbd2_log_wait_commit` stalls on the shared NVMe; do not run heavy IO or drills there. The 2026-11-27 recovery-VM disk deletion and empty rebuild have no completed boot rehearsal. |
-| Loop | No iac loop exists. IAC-1 sets `make check`; target under 60 seconds locally, `make accept-scope` under 5 minutes, drills under 15 minutes. Record the first readings. |
+| Loop | `make check`: 0.50s cold, 0.34s warm (14 tests, 6 hosts, 6 scopes). Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, scope under 5 minutes, drill under 15 minutes. |
 
 ### Acceptance
 
