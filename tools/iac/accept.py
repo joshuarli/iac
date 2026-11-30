@@ -158,6 +158,6 @@ def write(root: Path, out: Path, files: tuple[RenderedFile, ...]) -> tuple[Path,
         )
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(item.content)
-        target.chmod(item.mode)
+            os.fchmod(stream.fileno(), item.mode)
         written.append(target)
     return tuple(written)
