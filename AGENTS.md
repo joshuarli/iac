@@ -27,7 +27,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-inventory`: check the inventory scope's records and removal fixtures.
 - `make accept-artifacts`: verify every selected artifact digest on its host.
 - `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
-- `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes.
+- `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
+- `make discover-drill`: run the effectful Discover replacement drill on Lisa; creates and removes one container and directory.
 - `make accept-close`: static close audit of writers, managed paths, sibling docs and the report; never contacts a host.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.

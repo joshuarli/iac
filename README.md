@@ -28,6 +28,7 @@ make accept-inventory
 make accept-artifacts
 make accept-engine
 make accept-scope SCOPE=edge
+make discover-drill
 make accept-drill
 make accept-delegation
 make accept-cutover SCOPE=edge

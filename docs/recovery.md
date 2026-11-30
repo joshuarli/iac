@@ -70,6 +70,21 @@ local drill. `bin/iac recover` runs every adopted scope; `--scope` selects one.
 `--offline` uses only cached inputs and local images. `--keep` leaves the
 session containers and files for inspection; without it the session is removed.
 
+### Discover acceptance and drill
+
+Read-only acceptance is `make accept-scope SCOPE=discover` or
+`bin/iac accept --scope discover`. It inspects the three live containers, reads
+their descriptors and health, and reads schedule databases in a read-only
+transaction that includes committed WAL. It creates no directory, container or
+other resource on a host.
+
+The replacement drill is separate and effectful: `make discover-drill` targets
+Lisa, creates `/home/josh/.work/discover-drill-<nonce>` and one wine-image
+container, checks `/healthz`, then removes both on exit or signal. Ctrl-C stops
+after the current remote step and the shell reports 130. It is not part of
+ordinary acceptance. An unreadable schedule database is a failure, never the
+previous schedule.
+
 Ctrl-C or SIGTERM stops after the current local operation, removes the drill
 session and container names it started, prints one interruption line to stderr,
 and dies by the signal so the shell reports 130. A second signal forces exit.
