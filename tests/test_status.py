@@ -116,10 +116,21 @@ class StatusTests(unittest.TestCase):
             "mounts": [{"source": "/home/josh/repo", "destination": "/work", "rw": True}],
             "env_names": [],
         }
+        buildkit = {
+            "name": "buildx_buildkit_test0",
+            "image": "moby/buildkit@sha256:" + "c" * 64,
+            "image_id": "sha256:" + "c" * 64,
+            "state": "running",
+            "started_at": "2026-11-30T00:00:00Z",
+            "user": "",
+            "ports": [],
+            "mounts": [{"source": "/var/lib/ctrs/volumes/state", "destination": "/var/lib/buildkit", "rw": True}],
+            "env_names": [],
+        }
         write(
             root,
             observations,
-            snapshot("alpha", ["sshd", "alpha-agent"], [build, self.container("alpha-example")]),
+            snapshot("alpha", ["sshd", "alpha-agent"], [build, buildkit, self.container("alpha-example")]),
         )
         write(root, observations, snapshot("beta", ["sshd"]))
         report = inspect(inventory, observations)

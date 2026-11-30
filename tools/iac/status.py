@@ -110,6 +110,10 @@ def _evidence(resource: Resource) -> tuple[str, str, str]:
 
 
 def _is_build_container(container: dict[str, object]) -> bool:
+    name = str(container.get("name", ""))
+    image = str(container.get("image", ""))
+    if name.startswith("buildx_buildkit_") or "moby/buildkit" in image:
+        return True
     mounts = container.get("mounts")
     return isinstance(mounts, list) and any(
         isinstance(mount, dict) and str(mount.get("source", "")).startswith("/home/") for mount in mounts
