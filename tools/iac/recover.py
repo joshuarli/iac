@@ -103,7 +103,6 @@ class Input:
     kind: str
     location: str
     documented_by: str
-    service: tuple[str, ...] = ()
     effect: str = ""
 
 
@@ -137,14 +136,12 @@ INPUTS = (
         "repo",
         "inventory/artifacts/discover.toml: discover/production",
         "inventory/artifacts/discover.toml",
-        service=("discover",),
     ),
     Input(
         "discover-release",
         "host",
         f"lisa:{DISCOVER_PATH}",
         "render/discover/contract.json: modes.production.release_path",
-        service=("discover",),
         effect="the real workerd bundle and release tree digest would not be exercised; the contract health fixture would stand in",
     ),
     Input(
@@ -152,7 +149,6 @@ INPUTS = (
         "image",
         DISCOVER_IMAGE,
         "render/discover/contract.json: modes.production.image",
-        service=("discover",),
         effect="the real workerd binary would not run; the contract health fixture would stand in",
     ),
     Input(
@@ -160,7 +156,6 @@ INPUTS = (
         "host",
         f"lisa:{CA_CERTIFICATE}",
         "tools/iac/adapters/discover.py: CA_CERTIFICATE mount",
-        service=("discover",),
         effect="the drill would use the local system CA bundle instead",
     ),
     Input(
@@ -168,14 +163,12 @@ INPUTS = (
         "repo",
         "inventory/artifacts/stuff.toml: stuff/native-release",
         "inventory/artifacts/stuff.toml",
-        service=("stuff",),
     ),
     Input(
         "stuff-release",
         "host",
         f"stuff-primary:{STUFF_PATH}",
         "inventory/artifacts/stuff.toml: stuff/native-release path",
-        service=("stuff",),
         effect="the reader rollback fixture would use a synthetic release directory",
     ),
     Input(
@@ -183,7 +176,6 @@ INPUTS = (
         "image",
         STUFF_IMAGE,
         "units/stuff/lisa/store.openrc: image",
-        service=("stuff",),
         effect="the scratch store could not be reconstructed",
     ),
     Input(
