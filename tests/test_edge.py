@@ -1,0 +1,140 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.iac.accept import AcceptError, verify, verify_files, write
+from tools.iac.adapters import RenderedFile, render_scope
+from tools.iac.inventory import Inventory
+from tools.iac.transport import CommandResult, TransportError
+
+ROOT = Path(__file__).resolve().parents[1]
+LIVE = {
+    "/etc/init.d/stuff-caddy": "a25f480937444cac25fcd488e892a35dc94b2665bc1a857b54af9370653d2b3d",
+    "/etc/init.d/stuff-dns": "737fa2bcaae7815ecbdf283d83b5c73e8447371175c5778b8b5d73f51e41fe29",
+    "/etc/init.d/stuff-identity": "117fd7b0b01e723a4beffcb7bd2554a0f3fb48214e84fe8817d84ae37fe3ec21",
+    "/etc/init.d/stuff-tunnel": "13e9682dcdc43b55af0675cb4843cb3a73a33ff9cca1e071a478086f23f8b9e2",
+    "/etc/stuff-native/edge/Caddyfile": "f70650ceffc94ca35e4b7cc0558d9d22e026f7099f61e454fe1574b03e2f31fd",
+    "/etc/stuff-native/edge/Corefile": "8922ebbb95a573555de14eee8f0020823fe263ca92f855ccc05e2cc8c3137302",
+}
+
+
+class FakeTransport:
+    def __init__(self, files: dict[str, tuple[int, str, str]], digest: dict[str, str] | None = None) -> None:
+        self.files = files
+        self.digest = digest or {}
+
+    def run(self, host, script):
+        for path, (mode, owner, group) in self.files.items():
+            if path in script:
+                value = self.digest.get(path, hashlib.sha256(b"").hexdigest())
+                return CommandResult(stdout=f"{mode:o} {owner} {group}\n{value}  {path}\n", stderr="")
+        raise TransportError(host.id, "command exited 1: missing")
+
+
+class EdgeTests(unittest.TestCase):
+    def render(self):
+        inventory = Inventory.load(ROOT)
+        return inventory, render_scope("edge", ROOT, inventory)
+
+    def test_rendered_hashes(self) -> None:
+        inventory, files = self.render()
+        self.assertEqual({item.host for item in files}, {"lisa"})
+        self.assertEqual({item.path for item in files}, set(LIVE))
+        for item in files:
+            self.assertEqual(item.sha256, LIVE[item.path], item.path)
+            self.assertTrue(item.content, item.path)
+            self.assertIn(item.source, {"units/edge/" + item.source.rsplit("/", 1)[-1], item.source})
+        self.assertTrue(inventory.hosts["lisa"].managed)
+
+    def test_byte_identical(self) -> None:
+        _, files = self.render()
+        transport = FakeTransport(
+            {
+                item.path: (item.mode, item.owner, item.group)
+                for item in files
+            },
+            {item.path: item.sha256 for item in files},
+        )
+        inventory = Inventory.load(ROOT)
+        self.assertEqual(verify_files(files, inventory.hosts, transport), ())
+
+    def test_negative_fixture_per_file(self) -> None:
+        inventory, files = self.render()
+        for item in files:
+            with self.subTest(item.path):
+                changed = item.content[:-1] + bytes([item.content[-1] ^ 1])
+                transport = FakeTransport(
+                    {entry.path: (entry.mode, entry.owner, entry.group) for entry in files},
+                    {
+                        entry.path: (
+                            hashlib.sha256(changed).hexdigest()
+                            if entry.path == item.path
+                            else entry.sha256
+                        )
+                        for entry in files
+                    },
+                )
+                errors = verify_files(files, inventory.hosts, transport)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(item.path, errors[0])
+                self.assertIn("digest", errors[0])
+
+    def test_missing_file(self) -> None:
+        inventory, files = self.render()
+        transport = FakeTransport(
+            {item.path: (item.mode, item.owner, item.group) for item in files[:-1]},
+            {item.path: item.sha256 for item in files},
+        )
+        errors = verify_files(files, inventory.hosts, transport)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(files[-1].path, errors[0])
+        self.assertIn("missing or unreadable", errors[0])
+
+    def test_mode_mismatch(self) -> None:
+        inventory, files = self.render()
+        transport = FakeTransport(
+            {
+                item.path: (
+                    0o644 if item.path.startswith("/etc/init.d/") else item.mode,
+                    item.owner,
+                    item.group,
+                )
+                for item in files
+            },
+            {item.path: item.sha256 for item in files},
+        )
+        errors = verify_files(files, inventory.hosts, transport)
+        self.assertEqual(len(errors), 4, errors)
+        for error in errors:
+            self.assertIn("mode 644, expected 755", error)
+
+    def test_unknown_scope(self) -> None:
+        inventory = Inventory.load(ROOT)
+        with self.assertRaises(AcceptError):
+            verify(inventory, ROOT, "ghost", ROOT / ".work" / "obs", FakeTransport({}), "abc123")
+
+    def test_write_rejects_escape(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        item = RenderedFile(
+            host="lisa",
+            path="/../../escape",
+            source="units/edge/caddy.openrc",
+            mode=0o644,
+            owner="root",
+            group="root",
+            content=b"x",
+        )
+        with self.assertRaises(AcceptError):
+            write(root, root / ".work" / "render", (item,))
+        self.assertFalse((root / "escape").exists())
+
+    def test_write(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        inventory = Inventory.load(ROOT)
+        files = render_scope("edge", ROOT, inventory)
+        written = write(root, root / ".work" / "render" / "edge", files)
+        self.assertEqual(len(written), len(files))
+        for item, path in zip(files, written):
+            self.assertEqual(path.read_bytes(), item.content)
+            self.assertEqual(path.stat().st_mode & 0o777, item.mode)

@@ -1,0 +1,18 @@
+crates-blobs.17166969.xyz crates.17166969.xyz hq-preview.17166969.xyz hq.17166969.xyz mirror.17166969.xyz npm.17166969.xyz oci-blobs.17166969.xyz oci.17166969.xyz pypi.17166969.xyz research-preview.17166969.xyz research.17166969.xyz shop.17166969.xyz stuff.17166969.xyz wine-research.17166969.xyz wine.17166969.xyz {
+    bind 100.68.104.43
+    template IN A {
+        match (?i)^(crates-blobs[.]17166969[.]xyz|crates[.]17166969[.]xyz|hq-preview[.]17166969[.]xyz|hq[.]17166969[.]xyz|mirror[.]17166969[.]xyz|npm[.]17166969[.]xyz|oci-blobs[.]17166969[.]xyz|oci[.]17166969[.]xyz|pypi[.]17166969[.]xyz|research-preview[.]17166969[.]xyz|research[.]17166969[.]xyz|shop[.]17166969[.]xyz|stuff[.]17166969[.]xyz|wine-research[.]17166969[.]xyz|wine[.]17166969[.]xyz)[.]$
+        answer "{{ .Name }} 60 IN A 100.68.104.43"
+        fallthrough
+    }
+    template IN AAAA {
+        match (?i)^(crates-blobs[.]17166969[.]xyz|crates[.]17166969[.]xyz|hq-preview[.]17166969[.]xyz|hq[.]17166969[.]xyz|mirror[.]17166969[.]xyz|npm[.]17166969[.]xyz|oci-blobs[.]17166969[.]xyz|oci[.]17166969[.]xyz|pypi[.]17166969[.]xyz|research-preview[.]17166969[.]xyz|research[.]17166969[.]xyz|shop[.]17166969[.]xyz|stuff[.]17166969[.]xyz|wine-research[.]17166969[.]xyz|wine[.]17166969[.]xyz)[.]$
+        rcode NOERROR
+        fallthrough
+    }
+    forward . 1.1.1.1 1.0.0.1 {
+        max_concurrent 64
+    }
+    cache 60
+    errors
+}

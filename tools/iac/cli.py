@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+from .accept import AcceptError, verify as verify_scope, write as write_scope
+from .adapters import AdapterError, render_scope
 from .apply import ApplyError, apply as apply_plan
 from .artifacts import ArtifactError, Report as ArtifactReport, load as load_artifacts, verify as verify_artifacts
 from .inventory import Inventory, InventoryError
@@ -47,6 +49,8 @@ EXAMPLES = (
     "iac artifacts --verify",
     "iac plan --scope edge",
     "iac apply --plan plan.json",
+    "iac render --scope edge",
+    "iac accept --scope edge",
 )
 
 
@@ -70,17 +74,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "validate", "observe", "status", "artifacts", "plan", "apply"),
-        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op",
+        choices=("inventory", "validate", "observe", "status", "artifacts", "plan", "apply", "render", "accept"),
+        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
     parser.add_argument("--host", action="append", metavar="HOST", help="observe only this host (repeatable)")
-    parser.add_argument("--out", help="snapshot directory under .work/ (default: .work/obs)")
-    parser.add_argument("--obs", help="snapshot directory used by status --check (default: .work/obs)")
+    parser.add_argument("--out", help="output directory under .work/ for observe or render")
+    parser.add_argument("--obs", help="snapshot directory used by status --check or accept (default: .work/obs)")
     parser.add_argument("--check", action="store_true", help="check existing snapshots and ledger without connecting")
     parser.add_argument("--verify", action="store_true", help="verify selected artifact digests on their hosts")
-    parser.add_argument("--scope", help="scope for plan")
+    parser.add_argument("--scope", help="scope for plan, render or accept")
     parser.add_argument("--plan", help="plan file for apply")
     parser.add_argument("--state", help="state directory for locks and receipts (default: ~/.local/state/iac)")
     parser.add_argument("--version", action="version", version=f"iac {VERSION} (git {REVISION})")
@@ -213,6 +217,64 @@ def _plan(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0 if plan.empty else 1
 
 
+def _render(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.scope:
+        print("iac: error: render needs --scope\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    out = Path(args.out or f".work/render/{args.scope}")
+    if not out.is_absolute():
+        out = root / out
+    try:
+        files = render_scope(args.scope, root, inventory)
+        written = write_scope(root, out, files)
+    except (AdapterError, ObservationError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "scope": args.scope,
+                    "files": [
+                        {"path": item.path, "source": item.source, "output": str(path), "sha256": item.sha256}
+                        for item, path in zip(files, written)
+                    ],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    else:
+        for item, path in zip(files, written):
+            print(f"{item.path} -> {path}")
+    return 0
+
+
+def _accept(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.scope:
+        print("iac: error: accept needs --scope\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    if args.scope not in inventory.scopes:
+        print(f"iac: error: unknown scope {args.scope!r}", file=sys.stderr)
+        return 2
+    transport = Transport(inventory.hosts)
+    try:
+        observations = _observations(root, args.obs)
+        for host in inventory.scopes[args.scope].hosts:
+            write(root, observations, collect(inventory.hosts[host], transport))
+        report = verify_scope(inventory, root, args.scope, observations, transport, REVISION)
+    except (AcceptError, AdapterError, ObservationError, TransportError, PlanError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report.to_json(), indent=2, sort_keys=True))
+    else:
+        print(report.render_text())
+        for error in report.errors:
+            print(f"iac: {error}", file=sys.stderr)
+    return 0 if report.ok else 1
+
+
 def _apply(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     if not args.plan:
         print("iac: error: apply needs --plan\nRun 'iac -h' for usage.", file=sys.stderr)
@@ -273,6 +335,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.host or args.check or args.verify or args.scope or args.out:
             parser.error("only --plan, --obs, --state and --json are valid with apply")
         return _apply(inventory, root, args)
+    if args.command == "render":
+        if args.host or args.check or args.verify or args.plan or args.state or args.obs:
+            parser.error("only --scope, --out and --json are valid with render")
+        return _render(inventory, root, args)
+    if args.command == "accept":
+        if args.host or args.out or args.check or args.verify or args.plan or args.state:
+            parser.error("only --scope, --obs and --json are valid with accept")
+        return _accept(inventory, root, args)
 
     if args.command == "observe":
         if args.obs or args.verify or args.scope or args.plan or args.state:
@@ -288,13 +358,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.host or args.out:
         parser.error("--host and --out are only valid with observe")
     if args.obs:
-        parser.error("--obs is only valid with status, plan or apply")
+        parser.error("--obs is only valid with status, plan, apply or accept")
     if args.check:
         parser.error("--check is only valid with observe or status")
     if args.verify:
         parser.error("--verify is only valid with artifacts")
     if args.scope:
-        parser.error("--scope is only valid with plan")
+        parser.error("--scope is only valid with plan, render or accept")
     if args.plan:
         parser.error("--plan is only valid with apply")
     if args.state:

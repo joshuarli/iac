@@ -1,0 +1,513 @@
+{
+	admin unix//run/caddy/admin.sock
+	auto_https disable_redirects
+	grace_period 15s
+	skip_install_trust
+	log {
+		output stdout
+		format console
+	}
+}
+
+# Stats (tailnet)
+stats.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18489 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_RECOVERY_STATS}
+		}
+	}
+}
+
+# Stuff registries (tailnet)
+stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blobs.17166969.xyz, npm.17166969.xyz, pypi.17166969.xyz, oci.17166969.xyz, oci-blobs.17166969.xyz, mirror.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18493 127.0.0.1:18494 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_RECOVERY_STUFF}
+			lb_policy first
+			lb_try_duration 5s
+			lb_try_interval 100ms
+			health_uri /.well-known/stuff-native/ready
+			health_interval 1s
+			health_timeout 2s
+			health_fails 1
+			health_passes 2
+			fail_duration 5s
+		}
+	}
+}
+
+# Tansu (native)
+tansu.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:3001 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_TANSU}
+		}
+	}
+}
+
+# Discover (tailnet)
+hq.17166969.xyz, research.17166969.xyz, hq-admin.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18462 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_DISCOVER}
+		}
+	}
+}
+
+# Discover (preview) (tailnet)
+hq-preview.17166969.xyz, research-preview.17166969.xyz, hq-preview-admin.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18461 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_DISCOVER_PREVIEW}
+		}
+	}
+}
+
+# Nanoshop (tailnet)
+shop.17166969.xyz, shop-admin.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18464 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_NANOSHOP}
+		}
+	}
+}
+
+# agentctl (tailnet)
+agentctl.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18465 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_AGENTCTL}
+		}
+	}
+}
+
+# Stats scale fixture (native)
+stats-next.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 172.31.90.2:8787 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_STATS_PERF}
+		}
+	}
+}
+
+# Discover Wine (tailnet)
+wine.17166969.xyz, wine-research.17166969.xyz, wine-admin.17166969.xyz {
+	bind 100.68.104.43
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	route {
+		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+		respond @unverifiedPeer 403
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress tailnet
+		forward_auth unix//run/identity/identity.sock {
+			uri /auth
+			header_up X-OO-Peer {http.request.remote}
+			copy_headers Stats-Tailnet-Identity
+		}
+		reverse_proxy 127.0.0.1:18463 {
+			header_up Stats-Gateway-Secret {$GW_SECRET_DISCOVER_WINE}
+		}
+	}
+}
+
+# Public listener: plain HTTP on loopback only, reached by the outbound cloudflared tunnel.
+# No identity sidecar and no gateway secret: the app sees `X-OO-Ingress: public` and nothing else.
+# Stuff registries (public)
+http://stuff.17166969.xyz:18480, http://crates.17166969.xyz:18480, http://crates-blobs.17166969.xyz:18480, http://npm.17166969.xyz:18480, http://pypi.17166969.xyz:18480, http://oci.17166969.xyz:18480, http://oci-blobs.17166969.xyz:18480, http://mirror.17166969.xyz:18480 {
+	bind 127.0.0.1
+	route {
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress public
+		@deny0 path /_s3 /_s3/*
+		respond @deny0 404
+		@denyre0 path_regexp (?i)^/+(?:\.{1,2}/+)*_s3(?:[/;]|$)
+		respond @denyre0 404
+		@deny1 path /_publication /_publication/*
+		respond @deny1 404
+		@denyre1 path_regexp (?i)^/+(?:\.{1,2}/+)*_publication(?:[/;]|$)
+		respond @denyre1 404
+		@deny2 path /admin /admin/*
+		respond @deny2 404
+		@denyre2 path_regexp (?i)^/+(?:\.{1,2}/+)*admin(?:[/;]|$)
+		respond @denyre2 404
+		@private_method not method GET HEAD
+		header @private_method Allow "GET, HEAD"
+		respond @private_method 405
+		reverse_proxy 127.0.0.1:18493 127.0.0.1:18494 {
+			header_up X-Forwarded-Proto https
+			lb_policy first
+			lb_try_duration 5s
+			lb_try_interval 100ms
+			health_uri /.well-known/stuff-native/ready
+			health_interval 1s
+			health_timeout 2s
+			health_fails 1
+			health_passes 2
+			fail_duration 5s
+		}
+	}
+}
+
+# Discover (public)
+http://hq.17166969.xyz:18480, http://research.17166969.xyz:18480 {
+	bind 127.0.0.1
+	route {
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress public
+		@deny0 path /admin /admin/*
+		respond @deny0 404
+		@denyre0 path_regexp (?i)^/+(?:\.{1,2}/+)*admin(?:[/;]|$)
+		respond @denyre0 404
+		reverse_proxy 127.0.0.1:18462 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+
+# Discover (preview) (public)
+http://hq-preview.17166969.xyz:18480, http://research-preview.17166969.xyz:18480 {
+	bind 127.0.0.1
+	route {
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress public
+		@deny0 path /admin /admin/*
+		respond @deny0 404
+		@denyre0 path_regexp (?i)^/+(?:\.{1,2}/+)*admin(?:[/;]|$)
+		respond @denyre0 404
+		reverse_proxy 127.0.0.1:18461 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+
+# Nanoshop (public)
+http://shop.17166969.xyz:18480 {
+	bind 127.0.0.1
+	route {
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress public
+		@deny0 path /admin /admin/*
+		respond @deny0 404
+		@denyre0 path_regexp (?i)^/+(?:\.{1,2}/+)*admin(?:[/;]|$)
+		respond @denyre0 404
+		reverse_proxy 127.0.0.1:18464 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+
+# Discover Wine (public)
+http://wine.17166969.xyz:18480, http://wine-research.17166969.xyz:18480 {
+	bind 127.0.0.1
+	route {
+		request_header -Tailscale-*
+		request_header -Stats-Gateway-Secret
+		request_header -Stats-Tailnet-Identity
+		request_header -X-OO-Peer
+		request_header -X-OO-Ingress
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header X-OO-Ingress public
+		@deny0 path /admin /admin/*
+		respond @deny0 404
+		@denyre0 path_regexp (?i)^/+(?:\.{1,2}/+)*admin(?:[/;]|$)
+		respond @denyre0 404
+		reverse_proxy 127.0.0.1:18463 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+
+# Any other Host on the public listener
+http://:18480 {
+	bind 127.0.0.1
+	respond "not found" 404
+}

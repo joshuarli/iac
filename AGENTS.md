@@ -10,7 +10,10 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `units/`: committed service units grouped by scope.
+- `render/`: committed rendered configuration grouped by scope.
 - `tools/iac/`: Python standard-library validator, observer and CLI.
+- `tools/iac/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point.
 - `tests/`: unit tests and fixtures.
 
@@ -21,6 +24,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-ledger`: observe, then check every live workload has one ledger entry.
 - `make accept-artifacts`: verify every selected artifact digest on its host.
 - `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
+- `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.
@@ -33,6 +37,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac artifacts --verify`: hash each selected artifact on its host.
 - `bin/iac plan --scope SCOPE`: write a scope plan from the current snapshots.
 - `bin/iac apply --plan FILE`: apply an empty plan and write a no-change receipt.
+- `bin/iac render --scope SCOPE`: write a scope's rendered files under `.work/render/`.
+- `bin/iac accept --scope SCOPE`: refresh the scope's snapshots and verify its live bytes.
 
 ## Rules
 

@@ -10,7 +10,9 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `units/`, `render/`: committed units and rendered configuration by scope.
 - `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
+- `tools/iac/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point.
 - `tests/`: unit tests and fixtures.
 
@@ -22,6 +24,7 @@ make accept-observe
 make accept-ledger
 make accept-artifacts
 make accept-engine
+make accept-scope SCOPE=edge
 bin/iac -h
 bin/iac --version
 bin/iac inventory
@@ -38,6 +41,8 @@ bin/iac artifacts
 bin/iac artifacts --verify
 bin/iac plan --scope edge
 bin/iac apply --plan .work/plans/edge.json
+bin/iac render --scope edge
+bin/iac accept --scope edge
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -59,6 +64,10 @@ fails on a digest mismatch. An artifact with an unknown source revision stays
 the observed boot identities and the ledger resources; applying it rechecks those
 identities, takes one lock per scope, refuses any non-empty change set, and writes a
 no-change receipt under `~/.local/state/iac/`. Plan files stay under `.work/plans/`.
+
+`make accept-scope SCOPE=edge` refreshes the scope's read-only snapshots, requires an
+empty plan, renders the committed files and compares each live file's bytes, mode and
+owner through the scope adapter. Render output stays under `.work/render/`.
 
 ## Safety
 

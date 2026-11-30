@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# Cloudflare tunnel for the shared edge. No OpenOrange runtime dependency.
+
+description="Stuff edge cloudflared tunnel"
+supervisor=supervise-daemon
+command=/usr/local/bin/docker
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+output_log="/var/log/stuff-native/tunnel.log"
+error_log="/var/log/stuff-native/tunnel.log"
+retry="TERM/30/KILL/5"
+
+depend() {
+	need ctrs net
+}
+
+start_pre() {
+	[ -r /etc/stuff-native/tunnel.env ] || { eerror "missing /etc/stuff-native/tunnel.env"; return 1; }
+	/bin/mkdir -p /var/log/stuff-native || return 1
+	/usr/local/bin/docker rm -f stuff-tunnel >/dev/null 2>&1 || true
+	command_args="run --rm --log-driver none --security-opt no-new-privileges --cap-drop ALL --name stuff-tunnel --network host --read-only --user 10001:10001 --env-file /etc/stuff-native/tunnel.env --memory 128m --cpus 0.5 --pids-limit 64 --tmpfs /tmp docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba tunnel --no-autoupdate --metrics 127.0.0.1:18486 run"
+}
+
+stop_post() {
+	/usr/local/bin/docker rm -f stuff-tunnel >/dev/null 2>&1 || true
+}

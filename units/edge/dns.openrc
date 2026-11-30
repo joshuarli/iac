@@ -1,0 +1,43 @@
+#!/sbin/openrc-run
+# Recursive DNS for the shared tailnet hostnames. No OpenOrange runtime dependency.
+
+description="Stuff edge CoreDNS"
+supervisor=supervise-daemon
+command=/usr/local/bin/docker
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+output_log="/var/log/stuff-native/dns.log"
+error_log="/var/log/stuff-native/dns.log"
+retry="TERM/10/KILL/5"
+
+depend() {
+	need ctrs net
+	after tailscale
+}
+
+start_pre() {
+	[ -r /etc/stuff-native/edge/Corefile ] || { eerror "missing Corefile"; return 1; }
+	/bin/mkdir -p /var/log/stuff-native || return 1
+	/usr/local/bin/docker rm -f stuff-dns >/dev/null 2>&1 || true
+	command_args="run --rm --log-driver none --security-opt no-new-privileges --cap-drop ALL --cap-add NET_BIND_SERVICE --name stuff-dns --network host --read-only --stop-timeout 10 --user 10001:10001 --memory 64m --cpus 0.25 --pids-limit 64 -v /etc/stuff-native/edge/Corefile:/Corefile:ro docker.io/coredns/coredns@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26 -conf /Corefile"
+}
+
+start_post() {
+	n=0
+	while [ "$n" -lt 10 ]; do
+		if answer=$(timeout 1 nslookup hq.17166969.xyz 100.68.104.43 2>/dev/null); then
+			case "$answer" in
+				*'Address: 100.68.104.43') return 0 ;;
+			esac
+		fi
+		n=$((n + 1))
+		sleep 1
+	done
+	eerror "native DNS did not answer on its tailnet address"
+	return 1
+}
+
+stop_post() {
+	/usr/local/bin/docker rm -f stuff-dns >/dev/null 2>&1 || true
+}
