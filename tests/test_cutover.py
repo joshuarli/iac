@@ -66,8 +66,8 @@ def resource(
     removal_item: str | None = "IAC-14",
 ) -> Resource:
     return Resource(
-        id=f"stats/alpha-{name}",
-        scope="stats",
+        id=f"core/alpha-{name}",
+        scope="core",
         kind=kind,
         host="alpha",
         name=name,
@@ -148,13 +148,13 @@ class FixtureRepo:
         self.git("init")
         self.write("inventory/hosts.toml", "schema = 1\n")
         self.write("inventory/scopes.toml", "schema = 1\n")
-        self.write("inventory/services/stats.toml", "schema = 1\n")
+        self.write("inventory/services/core.toml", "schema = 1\n")
         self.write(
-            "units/stats/worker.openrc",
+            "units/core/worker.openrc",
             'command="/usr/local/bin/worker"\n'
             'command_args="--config /etc/worker/config.json --name worker"\n',
         )
-        self.write("render/stats/worker.txt", "render\n")
+        self.write("render/core/worker.txt", "render\n")
         self.git("add", "-A")
         self.git("commit", "-m", "fixture")
         self.git("update-ref", "refs/remotes/origin/master", "HEAD")
@@ -240,9 +240,9 @@ class ParseTests(unittest.TestCase):
 class FilterTests(unittest.TestCase):
     def test_distinctive_names_and_paths(self) -> None:
         unit = parse_unit(
-            "units/stats/worker.openrc",
+            "units/core/worker.openrc",
             'command="/bin/setpriv"\n'
-            'command_args="--reuid=stats /usr/local/bin/worker --config /etc/worker/config.json --name worker"\n',
+            'command_args="--reuid=core /usr/local/bin/worker --config /etc/worker/config.json --name worker"\n',
             None,
         )
         anchors = unit.anchors[0]
@@ -253,7 +253,7 @@ class FilterTests(unittest.TestCase):
 
     def test_variants_are_alternatives(self) -> None:
         unit = parse_unit(
-            "units/stats/worker.openrc",
+            "units/core/worker.openrc",
             'command="/usr/local/bin/worker"\n'
             'command_args="--one /etc/one"\n'
             'command_args="--two /etc/two"\n',
@@ -269,7 +269,7 @@ class FilterTests(unittest.TestCase):
 
     def test_qemu_uses_disk_basenames(self) -> None:
         unit = parse_unit(
-            "units/stats/vm.openrc",
+            "units/core/vm.openrc",
             "qemu=/usr/bin/qemu-system-x86_64\n"
             "start() {\n"
             '  start-stop-daemon --exec "$qemu" -- -drive file="$vm_dir/data.qcow2" -cdrom seed.iso\n'
@@ -288,23 +288,23 @@ class FilterTests(unittest.TestCase):
             root=root,
             hosts={"alpha": host()},
             scopes={
-                "stats": Scope(
-                    id="stats",
+                "core": Scope(
+                    id="core",
                     kind="deployment",
                     description="fixture",
                     hosts=("alpha",),
                     production_apply=True,
                 )
             },
-            resources={"stats/alpha-worker": resource("worker")},
+            resources={"core/alpha-worker": resource("worker")},
         )
         with self.assertRaisesRegex(CutoverError, "no committed unit"):
-            filters(root, inventory, "stats")
+            filters(root, inventory, "core")
 
     def test_filter_maps_unit_to_resource(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (root / "units" / "stats").mkdir(parents=True)
-        (root / "units" / "stats" / "worker.openrc").write_text(
+        (root / "units" / "core").mkdir(parents=True)
+        (root / "units" / "core" / "worker.openrc").write_text(
             'command="/usr/local/bin/worker"\n'
             'command_args="--config /etc/worker/config.json"\n',
             encoding="utf-8",
@@ -313,24 +313,24 @@ class FilterTests(unittest.TestCase):
             root=root,
             hosts={"alpha": host()},
             scopes={
-                "stats": Scope(
-                    id="stats",
+                "core": Scope(
+                    id="core",
                     kind="deployment",
                     description="fixture",
                     hosts=("alpha",),
                     production_apply=True,
                 )
             },
-            resources={"stats/alpha-worker": resource("worker")},
+            resources={"core/alpha-worker": resource("worker")},
         )
-        rules = filters(root, inventory, "stats")["alpha"]
+        rules = filters(root, inventory, "core")["alpha"]
         self.assertEqual(len(rules), 1)
         self.assertTrue(rules[0].matches("/usr/local/bin/worker --config /etc/worker/config.json"))
 
     def test_rendered_unit_is_read(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (root / "render" / "stats").mkdir(parents=True)
-        (root / "render" / "stats" / "worker.openrc").write_text(
+        (root / "render" / "core").mkdir(parents=True)
+        (root / "render" / "core" / "worker.openrc").write_text(
             'command="/usr/local/bin/worker"\n',
             encoding="utf-8",
         )
@@ -338,17 +338,17 @@ class FilterTests(unittest.TestCase):
             root=root,
             hosts={"alpha": host()},
             scopes={
-                "stats": Scope(
-                    id="stats",
+                "core": Scope(
+                    id="core",
                     kind="deployment",
                     description="fixture",
                     hosts=("alpha",),
                     production_apply=True,
                 )
             },
-            resources={"stats/alpha-worker": resource("worker")},
+            resources={"core/alpha-worker": resource("worker")},
         )
-        self.assertEqual(filters(root, inventory, "stats")["alpha"][0].source, "render/stats/worker.openrc")
+        self.assertEqual(filters(root, inventory, "core")["alpha"][0].source, "render/core/worker.openrc")
 
 
 class IdentityTests(unittest.TestCase):
@@ -405,7 +405,7 @@ class IdentityTests(unittest.TestCase):
         self.assertTrue(any("container start" in error for error in errors))
 
     def test_coverage_requires_live_service(self) -> None:
-        rules = (Rule("stats/alpha-worker", "fixture", ("/usr/local/bin/worker",)),)
+        rules = (Rule("core/alpha-worker", "fixture", ("/usr/local/bin/worker",)),)
         document = observation(["worker"])
         with self.assertRaisesRegex(CutoverError, "no live process"):
             _capture_identity(
@@ -417,7 +417,7 @@ class IdentityTests(unittest.TestCase):
             )
 
     def test_missing_container_is_refused(self) -> None:
-        rules = (Rule("stats/alpha-worker", "fixture", ("worker",)),)
+        rules = (Rule("core/alpha-worker", "fixture", ("worker",)),)
         document = observation(["worker"])
         with self.assertRaisesRegex(CutoverError, "container 'bundle' is not observed"):
             _capture_identity(
@@ -479,7 +479,7 @@ class RevisionTests(unittest.TestCase):
     def test_inventory_drift_is_refused(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         repo = FixtureRepo(root)
-        repo.write("inventory/services/stats.toml", "schema = 1\nchanged = true\n")
+        repo.write("inventory/services/core.toml", "schema = 1\nchanged = true\n")
         repo.git("add", "-A")
         repo.git("commit", "-m", "inventory")
         with self.assertRaisesRegex(CutoverError, "differ from the working tree"):
@@ -501,8 +501,8 @@ class RunTests(unittest.TestCase):
             root=root,
             hosts={"alpha": host()},
             scopes={
-                "stats": Scope(
-                    id="stats",
+                "core": Scope(
+                    id="core",
                     kind="deployment",
                     description="fixture",
                     hosts=("alpha",),
@@ -524,7 +524,7 @@ class RunTests(unittest.TestCase):
             {"alpha": [observation(["worker"]), observation(["worker"])]},
             {"alpha": [self.processes(), self.processes()]},
         )
-        report = run(inventory, "stats", root, observations, root / "state", probe=probe, now=NOW)
+        report = run(inventory, "core", root, observations, root / "state", probe=probe, now=NOW, drilled=("core",))
         self.assertTrue(report.ok, report.errors)
         self.assertTrue(report.receipt)
         self.assertTrue(Path(report.receipt).is_file())
@@ -534,6 +534,8 @@ class RunTests(unittest.TestCase):
         receipt = json.loads(Path(report.receipt).read_text(encoding="utf-8"))
         self.assertEqual(receipt["outcome"], "no-change")
         self.assertEqual(receipt["revision"], resolve_revision(root))
+        self.assertEqual(receipt["identity_digest"], report.plan.identity.digest())
+        self.assertEqual(report.to_json()["verification"], "live")
 
     def test_nonempty_plan_is_not_applied(self) -> None:
         root, inventory, observations = self.fixture((resource("worker"),))
@@ -544,13 +546,14 @@ class RunTests(unittest.TestCase):
         )
         report = run(
             inventory,
-            "stats",
+            "core",
             root,
             observations,
             root / "state",
             probe=probe,
             applier=lambda *args, **kwargs: called.append(args),
             now=NOW,
+            drilled=("core",),
         )
         self.assertFalse(report.ok)
         self.assertEqual(report.receipt, None)
@@ -566,13 +569,14 @@ class RunTests(unittest.TestCase):
         )
         report = run(
             inventory,
-            "stats",
+            "core",
             root,
             observations,
             root / "state",
             probe=probe,
             applier=lambda *args, **kwargs: called.append(args),
             now=NOW,
+            drilled=("core",),
         )
         self.assertFalse(report.ok)
         self.assertEqual(called, [])
@@ -589,13 +593,14 @@ class RunTests(unittest.TestCase):
         )
         report = run(
             inventory,
-            "stats",
+            "core",
             root,
             observations,
             root / "state",
             probe=probe,
             applier=lambda *args, **kwargs: called.append(args),
             now=NOW,
+            drilled=("core",),
         )
         self.assertFalse(report.ok)
         self.assertEqual(called, [])
@@ -607,7 +612,7 @@ class RunTests(unittest.TestCase):
             {"alpha": [observation(["worker"]), observation(["worker"])]},
             {"alpha": [self.processes(100), self.processes(101)]},
         )
-        report = run(inventory, "stats", root, observations, root / "state", probe=probe, now=NOW)
+        report = run(inventory, "core", root, observations, root / "state", probe=probe, now=NOW, drilled=("core",))
         self.assertFalse(report.ok)
         self.assertTrue(report.receipt)
         self.assertTrue(any("100 disappeared" in error for error in report.errors))
@@ -622,7 +627,7 @@ class RunTests(unittest.TestCase):
 
         def tampered(*args, **kwargs):
             receipt = apply_plan(*args, **kwargs)
-            path = next((root / "state" / "receipts").glob("*-stats.json"))
+            path = next((root / "state" / "receipts").glob("*-core.json"))
             document = json.loads(path.read_text(encoding="utf-8"))
             document["outcome"] = "applied"
             path.write_text(json.dumps(document), encoding="utf-8")
@@ -630,16 +635,48 @@ class RunTests(unittest.TestCase):
 
         report = run(
             inventory,
-            "stats",
+            "core",
             root,
             observations,
             root / "state",
             probe=probe,
             applier=tampered,
             now=NOW,
+            drilled=("core",),
         )
         self.assertFalse(report.ok)
         self.assertTrue(any("outcome is not no-change" in error for error in report.errors))
+
+    def test_inconsistent_identity_receipt_is_refused(self) -> None:
+        root, inventory, observations = self.fixture((resource("worker"),))
+        probe = FakeProbe(
+            {"alpha": [observation(["worker"]), observation(["worker"])]},
+            {"alpha": [self.processes(), self.processes()]},
+        )
+
+        def tampered(*args, **kwargs):
+            receipt = apply_plan(*args, **kwargs)
+            path = next((root / "state" / "receipts").glob("*-core.json"))
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["identity_digest"] = "f" * 64
+            path.write_text(json.dumps(document), encoding="utf-8")
+            return receipt
+
+        report = run(
+            inventory,
+            "core",
+            root,
+            observations,
+            root / "state",
+            probe=probe,
+            applier=tampered,
+            now=NOW,
+            drilled=("core",),
+        )
+        self.assertFalse(report.ok)
+        self.assertTrue(
+            any("identity digest" in error for error in report.errors), report.errors
+        )
 
     def test_changed_container_after_apply_is_refused(self) -> None:
         root, inventory, observations = self.fixture(
@@ -651,7 +688,7 @@ class RunTests(unittest.TestCase):
             {"alpha": [before, after]},
             {"alpha": [self.processes(), self.processes()]},
         )
-        report = run(inventory, "stats", root, observations, root / "state", probe=probe, now=NOW)
+        report = run(inventory, "core", root, observations, root / "state", probe=probe, now=NOW, drilled=("core",))
         self.assertFalse(report.ok)
         self.assertTrue(any("container start" in error for error in report.errors))
 
@@ -683,6 +720,7 @@ class RunTests(unittest.TestCase):
         )
         self.assertTrue(report.ok)
         self.assertFalse(report.production_apply)
+        self.assertEqual(report.to_json()["verification"], "none")
         self.assertEqual(report.receipt, None)
         self.assertEqual(called, [])
         self.assertEqual(list((root / "state").glob("receipts/*")), [])

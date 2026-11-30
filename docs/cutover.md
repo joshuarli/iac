@@ -50,7 +50,47 @@ IAC-14 records the cutover. The branches are merged; the owner removes each lega
 an empty plan from the pushed iac revision, captures process and container
 identity, applies the empty plan, and requires the same identity afterwards.
 `SCOPE=usr` reports that the scope has no production apply; it observes nothing
-and writes no receipt.
+and writes no receipt. The report records `verification: live` for the four
+deployment scopes and `verification: none` for `usr`.
+
+### Plan identity
+
+A plan is accepted only while its identity matches the current inputs.
+`tools/iac/identity.py` defines that identity once for `plan`, `apply` and
+`cutover`:
+
+- **Desired inventory.** Canonical bytes of the scope record, the host records
+  for the scope's resources and every resource record in the scope.
+- **Rendered configuration.** The scope renderer's files through
+  `tools.iac.adapters.render_scope`, digesting host, path, source, mode, owner,
+  group and content. A scope with no renderer records `renderer: "absent"`
+  rather than inventing an empty success.
+- **Selected artifacts.** The artifact records whose owner is recorded by one
+  of the scope's resources, with digest, source revision, provenance and state.
+- **Implementation.** The selected iac revision and a digest of `tools/iac/*.py`,
+  so a changed tool cannot reuse an identity whose revision looks current.
+- **Observed facts.** Each resource's observed service state, container image,
+  image ID, state and start time, and the observed hash and mode of every
+  rendered configuration path the snapshot records.
+- **Freshness.** Every contributing host's `observed_at` and the 300-second
+  bound. The bound is stored in the plan, so a later apply cannot extend it.
+
+`iac plan` writes the identity under `.work/plans/`. `stale` recomputes it from
+the current selected revision and the current inputs; it never rebuilds with the
+old plan's revision. `apply` runs the same check under the scope lock before it
+writes a receipt. A stopped service still named in the snapshot, a changed
+container image or image ID, a changed installed configuration hash, a changed
+committed rendered byte, a changed transport or target, a changed selected
+artifact, an unrelated revision, a substituted plan revision and an expired
+observation all fail.
+
+Offline snapshot evaluation and live verification are separate. `plan`, `stale`
+and `apply` evaluate the identity against the snapshot set supplied on disk and
+contact no host. `accept-cutover` performs live verification: it observes the
+scope's hosts again, builds and applies under the same identity check, then
+re-observes and compares process, service, container and boot identity. The
+apply receipt records both the plan digest and the identity digest, so a
+receipt cannot be reused for inputs it did not bind.
 
 ```sh
 make accept-cutover SCOPE=edge
@@ -70,7 +110,9 @@ and the working tree's `inventory/`, `units/` and `render/` to match the
 selected revision. A dirty tracked tree, an unpushed revision, a missing
 `origin/master`, or a working tree that differs from the selected revision
 fails before any host is contacted. Local helper commits stay out of the
-recorded revision.
+recorded revision. The plan identity also carries the implementation digest, so
+a dirty `tools/iac/` tree invalidates a plan even when the requested revision
+still resolves.
 
 ### Preconditions
 
@@ -138,26 +180,29 @@ accepting a changed PID.
 
 The only production effect is the empty-plan apply, which writes one
 `no-change` receipt under `~/.local/state/iac/receipts/`. The helper verifies the
-receipt's schema, scope, revision, plan digest, resource list, `no-change`
-outcome and timestamp. Observations and plans stay under `.work/`; neither is
-committed.
+receipt's schema, scope, revision, plan digest, identity digest, resource list,
+`no-change` outcome and timestamp. Observations and plans stay under `.work/`;
+neither is committed.
 
 ### Failure summary
 
 | Condition | Result |
 | --- | --- |
-| Scope has no production apply (`usr`) | Reports `no production apply`; no observation, apply or receipt |
+| Scope has no production apply (`usr`) | Reports `no production apply`, `verification: none`; no observation, apply or receipt |
 | Revision unpushed, dirty tree, inventory drift, missing `origin/master` | Fails before contact |
 | Missing legacy writer or removal item | Fails before the plan |
-| Stale observation | Fails before the plan |
-| Non-empty plan | Reports each change; no apply |
+| Stale or future observation, or one past the plan's bound | Fails before the plan |
+| Non-empty plan, including a stopped service or absent container | Reports each change; no apply |
+| Changed container image, image ID, configuration hash, transport, rendered byte, selected artifact or implementation identity | Identity mismatch; no apply |
 | Missing process/container or live filter ambiguity | Fails before apply |
-| Apply receipt missing or inconsistent | Fails after apply |
+| Apply receipt missing or inconsistent, including a changed identity digest | Fails after apply |
 | Any PID, start time, service state, container or boot identity change | Fails after apply |
 
 `make check` covers the parsers, filter derivation, revision rules, freshness,
-legacy-writer check, the empty-plan receipt and every identity failure with
-fixtures; it contacts no host.
+legacy-writer check, plan-identity binding for desired inventory, rendered
+configuration, selected artifacts, observed facts, implementation identity and
+revision, the empty-plan receipt and every identity failure with fixtures; it
+contacts no host.
 
 ## Close
 

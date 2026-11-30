@@ -13,8 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .apply import SCHEMA as RECEIPT_SCHEMA
 from .apply import ApplyError, Receipt, apply as apply_plan
 from .cli import VERSION
+from .identity import MAX_OBSERVATION_AGE_S, freshness_errors
 from .inventory import Host, Inventory, InventoryError, Resource
 from .lock import LockError
 from .observe import ObservationError, collect, work_directory, write
@@ -29,7 +31,6 @@ except ImportError:
 
 SCHEMA = 1
 PS_COMMAND = "ps -eo pid=,lstart=,args="
-MAX_OBSERVATION_AGE_S = 300
 DRILL = "passed (IAC-12)"
 WRAPPERS = {
     "/bin/sh",
@@ -101,6 +102,7 @@ class Report:
     scope: str
     revision: str
     drill: str
+    verification: str
     production_apply: bool
     plan: Plan | None
     receipt: str | None
@@ -120,6 +122,7 @@ class Report:
             "scope": self.scope,
             "revision": self.revision,
             "drill": self.drill,
+            "verification": self.verification,
             "production_apply": self.production_apply,
             "plan": None
             if self.plan is None
@@ -140,6 +143,7 @@ class Report:
             lines.append(f"{self.scope}: production_apply is false; no production apply")
             lines.append(f"{self.scope}: {self.detail}")
             return "\n".join(lines)
+        lines.append(f"{self.scope}: verification live")
         if self.plan is not None:
             lines.append(
                 f"{self.scope}: {len(self.plan.resources)} resources, "
@@ -508,18 +512,7 @@ def compare_identity(
 
 
 def _freshness(document: dict[str, Any], now: datetime, max_age: int) -> tuple[str, ...]:
-    try:
-        observed = datetime.strptime(
-            str(document["observed_at"]), "%Y-%m-%dT%H:%M:%SZ"
-        ).replace(tzinfo=timezone.utc)
-    except (KeyError, ValueError):
-        return ("observation has no valid observed_at",)
-    age = (now - observed).total_seconds()
-    if age > max_age:
-        return (f"observation is stale by {int(age)}s",)
-    if age < -60:
-        return ("observation is in the future",)
-    return ()
+    return freshness_errors(document, now, max_age)
 
 
 def _legacy_errors(inventory: Inventory, scope: str) -> tuple[str, ...]:
@@ -593,7 +586,7 @@ def _check_receipt(path: Path, receipt: Receipt, plan: Plan) -> tuple[str, ...]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         return (f"{path}: unreadable receipt: {error}",)
     errors = []
-    if document.get("schema") != 1:
+    if document.get("schema") != RECEIPT_SCHEMA:
         errors.append(f"{path}: unsupported receipt schema")
     if document.get("scope") != plan.scope:
         errors.append(f"{path}: receipt scope is not {plan.scope}")
@@ -601,6 +594,8 @@ def _check_receipt(path: Path, receipt: Receipt, plan: Plan) -> tuple[str, ...]:
         errors.append(f"{path}: receipt revision is not the plan revision")
     if document.get("plan_digest") != plan.digest():
         errors.append(f"{path}: receipt plan digest does not match the empty plan")
+    if document.get("identity_digest") != plan.identity.digest():
+        errors.append(f"{path}: receipt identity digest does not match the plan identity")
     if document.get("outcome") != "no-change":
         errors.append(f"{path}: receipt outcome is not no-change")
     if tuple(document.get("resources", ())) != plan.resources:
@@ -649,6 +644,7 @@ def run(
             scope=scope,
             revision="",
             drill=DRILL,
+            verification="none",
             production_apply=False,
             plan=None,
             receipt=None,
@@ -672,6 +668,7 @@ def run(
             scope=scope,
             revision=resolved,
             drill=DRILL,
+            verification="live",
             production_apply=True,
             plan=None,
             receipt=None,
@@ -680,12 +677,13 @@ def run(
             detail="refused before observing the plan",
             errors=tuple(errors),
         )
-    plan = build(inventory, scope, directory, resolved)
+    plan = build(inventory, scope, directory, resolved, now=moment, max_age=max_age)
     if plan.changes:
         return Report(
             scope=scope,
             revision=resolved,
             drill=DRILL,
+            verification="live",
             production_apply=True,
             plan=plan,
             receipt=None,
@@ -710,7 +708,9 @@ def run(
                 processes,
             )
         )
-    receipt = applier(plan, inventory, directory, state_dir, now=moment)
+    receipt = applier(
+        plan, inventory, directory, state_dir, now=moment, revision=resolved
+    )
     receipt_path = _receipt_file(state_dir, receipt)
     errors.extend(_check_receipt(receipt_path, receipt, plan))
     after = []
@@ -733,6 +733,7 @@ def run(
         scope=scope,
         revision=resolved,
         drill=DRILL,
+        verification="live",
         production_apply=True,
         plan=plan,
         receipt=str(receipt_path),

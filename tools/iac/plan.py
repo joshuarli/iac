@@ -5,13 +5,20 @@ import json
 import os
 import secrets
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .identity import (
+    MAX_OBSERVATION_AGE_S,
+    Identity,
+    IdentityError,
+    compute,
+)
 from .inventory import Inventory, Resource
-from .observe import ObservationError, read, work_directory
+from .observe import work_directory
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 class PlanError(Exception):
@@ -19,13 +26,6 @@ class PlanError(Exception):
         self.location = location
         self.message = message
         super().__init__(f"{location}: {message}")
-
-
-@dataclass(frozen=True)
-class Observation:
-    host: str
-    observed_at: str
-    boot_id: str
 
 
 @dataclass(frozen=True)
@@ -37,8 +37,7 @@ class Change:
 @dataclass(frozen=True)
 class Plan:
     scope: str
-    revision: str
-    observations: tuple[Observation, ...]
+    identity: Identity
     resources: tuple[str, ...]
     changes: tuple[Change, ...]
 
@@ -46,12 +45,17 @@ class Plan:
     def empty(self) -> bool:
         return not self.changes
 
+    @property
+    def revision(self) -> str:
+        return self.identity.revision
+
     def to_json(self) -> dict[str, Any]:
         return {
             "schema": SCHEMA,
             "scope": self.scope,
             "revision": self.revision,
-            "observations": [asdict(item) for item in self.observations],
+            "evaluation": "offline-snapshot",
+            "identity": self.identity.to_json(),
             "resources": list(self.resources),
             "changes": [asdict(change) for change in self.changes],
         }
@@ -68,31 +72,35 @@ def _evidence(resource: Resource) -> tuple[str, str, str]:
     return parts[1], parts[2], parts[3]
 
 
-def _observations(inventory: Inventory, scope: str, directory: Path) -> tuple[Observation, ...]:
-    resources = [resource for resource in inventory.resources.values() if resource.scope == scope]
-    if not resources:
-        raise PlanError(scope, "scope has no resources")
-    records: list[Observation] = []
-    for host in sorted({resource.host for resource in resources}):
-        path = directory / f"{host}.json"
-        try:
-            document = read(path)
-        except ObservationError as error:
-            raise PlanError(scope, str(error)) from error
-        system = document["system"]
-        if not isinstance(system, dict):
-            raise PlanError(scope, f"{path}: system is not a table")
-        records.append(
-            Observation(
-                host=host,
-                observed_at=str(document["observed_at"]),
-                boot_id=str(system["boot_id"]),
-            )
-        )
-    return tuple(records)
+def _changes(
+    resources: tuple[Resource, ...], identity: Identity
+) -> tuple[Change, ...]:
+    services = {fact.resource: fact for fact in identity.services}
+    containers = {fact.resource: fact for fact in identity.containers}
+    changes: list[Change] = []
+    for resource in resources:
+        host, kind, name = _evidence(resource)
+        if (host, kind, name) != (resource.host, resource.kind, resource.name):
+            raise PlanError(resource.id, "evidence does not match the resource")
+        if resource.state != "active":
+            changes.append(Change(resource.id, f"state is {resource.state}"))
+            continue
+        if resource.kind == "service":
+            fact = services.get(resource.id)
+            if fact is None or fact.state == "absent":
+                changes.append(Change(resource.id, f"service {resource.name!r} is not observed"))
+            elif fact.state != "started":
+                changes.append(Change(resource.id, f"service {resource.name!r} is {fact.state}"))
+        else:
+            fact = containers.get(resource.id)
+            if fact is None:
+                changes.append(Change(resource.id, f"container {resource.name!r} is not observed"))
+            elif fact.state != "running":
+                changes.append(Change(resource.id, f"container {resource.name!r} is {fact.state}"))
+    return tuple(changes)
 
 
-def build(inventory: Inventory, scope: str, observations: Path, revision: str) -> Plan:
+def _resources(inventory: Inventory, scope: str) -> tuple[Resource, ...]:
     if scope not in inventory.scopes:
         raise PlanError(scope, "unknown scope")
     resources = tuple(
@@ -103,41 +111,53 @@ def build(inventory: Inventory, scope: str, observations: Path, revision: str) -
     )
     if not resources:
         raise PlanError(scope, "scope has no resources")
-    records = _observations(inventory, scope, observations)
-    observed: dict[str, set[tuple[str, str]]] = {}
-    for record in records:
-        document = read(observations / f"{record.host}.json")
-        observed[record.host] = {
-            ("service", str(item["name"])) for item in document["services"] if isinstance(item, dict)
-        } | {
-            ("container", str(item["name"])) for item in document["containers"] if isinstance(item, dict)
-        }
+    return resources
 
-    changes: list[Change] = []
-    for resource in resources:
-        host, kind, name = _evidence(resource)
-        if (host, kind, name) != (resource.host, resource.kind, resource.name):
-            raise PlanError(resource.id, "evidence does not match the resource")
-        if resource.state != "active":
-            changes.append(Change(resource.id, f"state is {resource.state}"))
-            continue
-        if (resource.kind, resource.name) not in observed.get(resource.host, set()):
-            changes.append(Change(resource.id, f"{resource.kind} {resource.name!r} is not observed"))
+
+def build(
+    inventory: Inventory,
+    scope: str,
+    observations: Path,
+    revision: str,
+    *,
+    now: datetime | None = None,
+    max_age: int = MAX_OBSERVATION_AGE_S,
+) -> Plan:
+    resources = _resources(inventory, scope)
+    try:
+        identity = compute(
+            inventory, scope, observations, revision, now=now, max_age=max_age
+        )
+    except IdentityError as error:
+        raise PlanError(error.location, error.message) from error
     return Plan(
         scope=scope,
-        revision=revision,
-        observations=records,
+        identity=identity,
         resources=tuple(resource.id for resource in resources),
-        changes=tuple(changes),
+        changes=_changes(resources, identity),
     )
 
 
-def stale(plan: Plan, inventory: Inventory, observations: Path) -> bool:
+def stale(
+    plan: Plan,
+    inventory: Inventory,
+    observations: Path,
+    *,
+    revision: str,
+    now: datetime | None = None,
+) -> bool:
     try:
-        current = build(inventory, plan.scope, observations, plan.revision)
-    except (ObservationError, PlanError):
+        current = compute(
+            inventory,
+            plan.scope,
+            observations,
+            revision,
+            now=now,
+            max_age=plan.identity.max_age,
+        )
+    except IdentityError:
         return True
-    return current != plan
+    return current != plan.identity
 
 
 def atomic_json(directory: Path, name: str, document: dict[str, Any]) -> Path:
@@ -192,21 +212,18 @@ def load(path: Path) -> Plan:
         raise PlanError(str(path), f"unsupported schema {document.get('schema')!r}")
     scope = document.get("scope")
     revision = document.get("revision")
-    observations = document.get("observations")
     resources = document.get("resources")
     changes = document.get("changes")
     if not isinstance(scope, str) or not isinstance(revision, str):
         raise PlanError(str(path), "scope and revision must be strings")
-    if not isinstance(observations, list) or not isinstance(resources, list) or not isinstance(changes, list):
-        raise PlanError(str(path), "observations, resources and changes must be arrays")
-    records = []
-    for index, item in enumerate(observations):
-        if not isinstance(item, dict):
-            raise PlanError(str(path), f"observations[{index}] is not a table")
-        try:
-            records.append(Observation(str(item["host"]), str(item["observed_at"]), str(item["boot_id"])))
-        except KeyError as error:
-            raise PlanError(str(path), f"observations[{index}].{error.args[0]} is missing") from error
+    if not isinstance(resources, list) or not isinstance(changes, list):
+        raise PlanError(str(path), "resources and changes must be arrays")
+    try:
+        identity = Identity.from_json(document.get("identity"), str(path))
+    except IdentityError as error:
+        raise PlanError(error.location, error.message) from error
+    if identity.scope != scope or identity.revision != revision:
+        raise PlanError(str(path), "plan scope or revision does not match its identity")
     entries = []
     for index, item in enumerate(changes):
         if not isinstance(item, dict):
@@ -217,8 +234,7 @@ def load(path: Path) -> Plan:
             raise PlanError(str(path), f"changes[{index}].{error.args[0]} is missing") from error
     return Plan(
         scope=scope,
-        revision=revision,
-        observations=tuple(records),
+        identity=identity,
         resources=tuple(str(item) for item in resources),
         changes=tuple(entries),
     )

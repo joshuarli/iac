@@ -5,11 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .identity import current_revision
 from .inventory import Inventory
 from .lock import ScopeLock
 from .plan import Plan, atomic_json, stale
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 class ApplyError(Exception):
@@ -18,7 +19,7 @@ class ApplyError(Exception):
 
 class StalePlan(ApplyError):
     def __init__(self, scope: str) -> None:
-        super().__init__(f"{scope}: observation or ledger changed since the plan was written")
+        super().__init__(f"{scope}: plan identity no longer matches the current inputs")
 
 
 class NonEmptyPlan(ApplyError):
@@ -31,6 +32,7 @@ class Receipt:
     scope: str
     revision: str
     plan_digest: str
+    identity_digest: str
     observations: tuple[dict[str, str], ...]
     resources: tuple[str, ...]
     outcome: str
@@ -42,6 +44,7 @@ class Receipt:
             "scope": self.scope,
             "revision": self.revision,
             "plan_digest": self.plan_digest,
+            "identity_digest": self.identity_digest,
             "observations": list(self.observations),
             "resources": list(self.resources),
             "outcome": self.outcome,
@@ -55,8 +58,10 @@ def apply(
     observations: Path,
     state_dir: Path,
     *,
+    revision: str | None = None,
     now: datetime | None = None,
 ) -> Receipt:
+    selected = revision or current_revision()
     if plan.scope not in inventory.scopes:
         raise ApplyError(f"{plan.scope}: unknown scope")
     if not inventory.scopes[plan.scope].production_apply:
@@ -67,7 +72,7 @@ def apply(
     if set(plan.resources) != expected:
         raise ApplyError(f"{plan.scope}: plan resources do not match the ledger")
     with ScopeLock(state_dir, plan.scope):
-        if stale(plan, inventory, observations):
+        if stale(plan, inventory, observations, revision=selected, now=now):
             raise StalePlan(plan.scope)
         if plan.changes:
             raise NonEmptyPlan(plan.scope, len(plan.changes))
@@ -76,7 +81,8 @@ def apply(
             scope=plan.scope,
             revision=plan.revision,
             plan_digest=plan.digest(),
-            observations=tuple(asdict(item) for item in plan.observations),
+            identity_digest=plan.identity.digest(),
+            observations=tuple(asdict(item) for item in plan.identity.observations),
             resources=plan.resources,
             outcome="no-change",
             applied_at=moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
