@@ -1,0 +1,25 @@
+schema = 1
+
+[scopes.stats]
+repository = "stats"
+worktree = "iac-13-stats"
+remote = "https://github.com/joshuarli/stats.git"
+revision = "62065ad0c3c4aa4bcbaab39f73cc9d838ce903a1"
+
+[scopes.stuff]
+repository = "laputa-systems/stuff"
+worktree = "iac-13-stuff"
+remote = "https://github.com/laputa-systems/stuff.git"
+revision = "73511f5d5e389fa59dbb9879b511e1309c39a2cf"
+
+[scopes.discover]
+repository = "discover"
+worktree = "iac-13-discover"
+remote = "https://github.com/joshuarli/discover.git"
+revision = "7ed4cb2b9d351b80fe64b132303be3c7488ce936"
+
+[scopes.usr]
+repository = "usr"
+worktree = "iac-13-usr"
+remote = "https://github.com/joshuarli/usr.git"
+revision = "083fd14a29f5b93c1cd5ccc2b0d58bc4899ad80c"

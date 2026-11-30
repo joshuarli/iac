@@ -4,6 +4,13 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 `iac` owns deployed infrastructure: hosts and VMs, service placement, environment values, shared ingress, selected artifacts, deployment and recovery orchestration. Application repositories own their software, build, schemas, runtime contract and atomic activation code.
 
+## Prerequisites
+
+- Python 3.12 or newer. The fleet's 3.15 (3.15.1) remains the production pin.
+- `jaq` 3.0 or newer on `PATH`; the fleet pins 3.2.0.
+
+`make check-prereqs` prints both versions and fails with one diagnostic naming the missing or unsupported tool.
+
 ## Layout
 
 - `inventory/hosts.toml`: canonical hosts, VMs and workstations.
@@ -22,6 +29,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 ## Commands
 
 - `make check`: validate the committed inventory and run the unit suite; never contacts a host.
+- `make check-prereqs`: check the Python floor (3.12) and a supported `jaq` (3.0 or newer; pinned 3.2.0).
+- `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
 - `make accept-ledger`: observe, then check every live workload has one ledger entry.
 - `make accept-inventory`: check the inventory scope's records and removal fixtures.
@@ -55,6 +64,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - Secrets are references only: names, paths and modes. Values never enter the repository, a snapshot, a receipt, a log or a fixture.
 - `iac` selects and invokes an application's activation command. It never reimplements install, swap, drain, rollback or handoff.
 - Python standard library only; no third-party runtime dependency. `make` targets are thin POSIX `sh`.
+- Cross-repository comparisons use the revisions in `tests/fixtures/delegation/integration.toml`; a checkout at another revision fails instead of passing silently.
 - Scratch and worktrees live under `.work/`, never `/tmp`.
 - Commits are Conventional Commits. Code comments never cite the roadmap.
 - No formatters. Run the narrowest check that proves the change.

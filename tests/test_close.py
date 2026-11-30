@@ -1,11 +1,14 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.iac.adapters import AdapterError, RenderedFile
 from tools.iac.close import (
     DELEGATION_LINE,
     REPORT,
+    _sibling_overrides,
     audit,
     audit_delegations,
     audit_paths,
@@ -443,6 +446,43 @@ class DelegationTests(unittest.TestCase):
         self.assertEqual(findings, ())
         self.assertEqual({item.state for item in delegations}, {"skipped"})
 
+    def test_override_is_used_without_roots(self) -> None:
+        checkout = self.root / "checkouts" / "stats"
+        (checkout / "docs").mkdir(parents=True)
+        (checkout / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
+        delegations, findings = audit_delegations((), {"stats": str(checkout)})
+        self.assertEqual(findings, ())
+        states = {item.scope: (item.state, item.path) for item in delegations}
+        self.assertEqual(states["stats"], ("historical", str(checkout)))
+        self.assertEqual(states["stuff"], ("skipped", ""))
+
+    def test_override_wins_over_roots(self) -> None:
+        self.write("stats")
+        checkout = self.root / "checkouts" / "stats"
+        (checkout / "docs").mkdir(parents=True)
+        (checkout / "docs" / "delegation.md").write_text("current\n", encoding="utf-8")
+        delegations, findings = audit_delegations((self.root,), {"stats": str(checkout)})
+        item = next(item for item in delegations if item.scope == "stats")
+        self.assertEqual((item.state, item.path), ("stale", str(checkout)))
+        self.assertEqual([finding.subject for finding in findings], ["stats"])
+
+    def test_absent_override_is_a_finding(self) -> None:
+        delegations, findings = audit_delegations(
+            (), {"usr": str(self.root / "absent")}
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("IAC_SIBLING_USR", findings[0].detail)
+        item = next(item for item in delegations if item.scope == "usr")
+        self.assertEqual(item.state, "absent")
+
+    def test_environment_overrides_are_named_per_scope(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"IAC_SIBLING_STATS": "/checkouts/stats", "IAC_SIBLING_USR": "  "},
+            clear=True,
+        ):
+            self.assertEqual(_sibling_overrides(), {"stats": "/checkouts/stats"})
+
 
 class AuditTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -473,6 +513,25 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(report.paths, 1)
         self.assertEqual(report.review.state, "recorded")
         self.assertEqual({item.state for item in report.delegations}, {"skipped"})
+
+    def test_overrides_reach_the_report(self) -> None:
+        checkout = self.root / "checkouts" / "stats"
+        (checkout / "docs").mkdir(parents=True)
+        (checkout / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
+        items = inventory(
+            [resource("alpha/one", legacy="app:deploy", removal="IAC-14")],
+            scopes={"alpha": scope("alpha")},
+        )
+        report = audit(
+            items,
+            self.root,
+            render=Renderer({"alpha": ()}),
+            siblings=(),
+            overrides={"stats": str(checkout)},
+        )
+        self.assertTrue(report.ok, report.findings)
+        item = next(item for item in report.delegations if item.scope == "stats")
+        self.assertEqual((item.state, item.path), ("historical", str(checkout)))
 
     def test_every_failure_kind_is_aggregated(self) -> None:
         stale = self.root / "stale"

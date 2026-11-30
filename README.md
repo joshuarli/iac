@@ -5,6 +5,25 @@
 The single plan and resume point is [docs/roadmap.md](docs/roadmap.md). The
 campaign close report is [docs/report.md](docs/report.md).
 
+## Prerequisites
+
+- Python 3.12 or newer. The fleet runs 3.15 (3.15.1), which stays the production
+  pin; the code keeps to the 3.12 floor.
+- `jaq` 3.0 or newer on `PATH`; the fleet pins 3.2.0.
+
+`make check-prereqs` reports both versions and fails with one diagnostic naming the
+missing or unsupported tool. `make check` and `make accept-delegation` depend on it,
+so an absent `jaq` is one message rather than a broken suite.
+
+`make accept-delegation` compares the four sibling repositories at the revisions
+pinned in `tests/fixtures/delegation/integration.toml`. It requires a checkout per
+scope: `IAC_SIBLING_STATS`, `IAC_SIBLING_STUFF`, `IAC_SIBLING_DISCOVER` and
+`IAC_SIBLING_USR` point at a checkout directly, and `IAC_SIBLINGS` (default
+`~/repos`) finds `<repository>/.work/wt/iac-13-<scope>`. `make accept-delegation`
+sets `IAC_REQUIRE_SIBLINGS=1`, so an absent checkout or a checkout at another
+revision fails. `make check` runs the same comparison when a checkout is present and
+prints why it skipped one when it is absent.
+
 ## Layout
 
 - `inventory/hosts.toml`: canonical hosts, VMs and workstations.
@@ -21,6 +40,7 @@ campaign close report is [docs/report.md](docs/report.md).
 ## Commands
 
 ```sh
+make check-prereqs
 make check
 make accept-observe
 make accept-ledger
@@ -58,6 +78,11 @@ bin/iac accept --scope edge
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
 
+`.github/workflows/check.yml` runs `make check`, `make accept-engine`, `make accept-close`
+and `make accept-delegation` on push and pull request with the installed Python floor
+and pin and the pinned `jaq`; it checks out the four sibling repositories at the
+revisions in `tests/fixtures/delegation/integration.toml`.
+
 `make accept-observe` reads the four managed hosts without changing them and writes
 schema-checked snapshots under `.work/obs/`; `bin/iac observe --check` validates them
 again without a connection. The host helper is Linux-only and uses the host's
@@ -86,10 +111,11 @@ no writer, an unmatched legacy writer and removal item, a writer identical to it
 legacy writer, or an empty ledger; on a managed path that two scopes claim or
 that carries different bytes; on a missing `docs/report.md` section or a Review
 section without the recorded no-P1/P2 result; and on a sibling
-`docs/delegation.md` that is present without the historical marker. Sibling worktrees are found under
-`IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent
-worktree or file is recorded and does not fail. Set `IAC_SIBLINGS=` to skip that
-comparison.
+`docs/delegation.md` that is present without the historical marker. A sibling is
+found through `IAC_SIBLING_<SCOPE>` when set, otherwise under `IAC_SIBLINGS`
+(default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file
+is recorded and does not fail, and an override that is not a directory is a finding.
+Set `IAC_SIBLINGS=` to skip the root search for scopes without an override.
 
 ## Safety
 

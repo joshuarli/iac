@@ -7,7 +7,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .adapters import AdapterError, RenderedFile, render_scope
 from .cli import VERSION
@@ -26,6 +26,7 @@ DELEGATION_LINE = (
     "build, activation and rollback."
 )
 DELEGATION_SCOPES = ("stats", "stuff", "discover", "usr")
+SIBLING_OVERRIDE = "IAC_SIBLING_{}"
 SIBLING_REPOSITORIES = {
     "stats": "stats",
     "stuff": "laputa-systems/stuff",
@@ -364,25 +365,49 @@ def _sibling_roots(value: str | None) -> tuple[Path, ...]:
     return (Path.home() / "repos",)
 
 
+def _sibling_overrides() -> dict[str, str]:
+    overrides = {}
+    for scope in DELEGATION_SCOPES:
+        value = os.environ.get(SIBLING_OVERRIDE.format(scope.upper()), "").strip()
+        if value:
+            overrides[scope] = value
+    return overrides
+
+
 def audit_delegations(
     roots: Sequence[Path],
+    overrides: Mapping[str, str] | None = None,
 ) -> tuple[tuple[Delegation, ...], tuple[Finding, ...]]:
+    selected = dict(overrides or {})
     delegations = []
     findings = []
     for scope in DELEGATION_SCOPES:
-        if not roots:
-            delegations.append(Delegation(scope, "", "skipped", "IAC_SIBLINGS is empty"))
-            continue
         worktree = None
-        for root in roots:
-            candidate = root / SIBLING_REPOSITORIES[scope] / ".work" / "wt" / f"iac-13-{scope}"
-            if candidate.is_dir():
-                worktree = candidate
-                break
+        override = selected.get(scope, "")
+        if override:
+            worktree = Path(override).expanduser()
+            if not worktree.is_dir():
+                name = SIBLING_OVERRIDE.format(scope.upper())
+                delegations.append(
+                    Delegation(scope, str(worktree), "absent", f"{name} is not a directory")
+                )
+                findings.append(
+                    Finding("delegation", scope, f"{name}={worktree}: not a directory")
+                )
+                continue
+        else:
+            for root in roots:
+                candidate = root / SIBLING_REPOSITORIES[scope] / ".work" / "wt" / f"iac-13-{scope}"
+                if candidate.is_dir():
+                    worktree = candidate
+                    break
         if worktree is None:
-            delegations.append(
-                Delegation(scope, "", "absent", "delegation worktree is absent")
-            )
+            if not roots:
+                delegations.append(Delegation(scope, "", "skipped", "IAC_SIBLINGS is empty"))
+            else:
+                delegations.append(
+                    Delegation(scope, "", "absent", "delegation worktree is absent")
+                )
             continue
         path = worktree / DELEGATION_FILE
         try:
@@ -417,6 +442,7 @@ def audit(
     *,
     render: Callable[[str, Path, Inventory], tuple[RenderedFile, ...]] = render_scope,
     siblings: Sequence[Path] | None = None,
+    overrides: Mapping[str, str] | None = None,
 ) -> Report:
     root = (root or inventory.root).resolve()
     findings = list(audit_writers(inventory))
@@ -433,7 +459,8 @@ def audit(
         report_findings, review = audit_report(text)
         findings.extend(report_findings)
     delegations, delegation_findings = audit_delegations(
-        (Path.home() / "repos",) if siblings is None else siblings
+        (Path.home() / "repos",) if siblings is None else siblings,
+        overrides,
     )
     findings.extend(delegation_findings)
     return Report(
@@ -471,7 +498,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument(
         "--siblings",
-        help="colon-separated sibling roots; an empty value skips delegation worktrees",
+        help=(
+            "colon-separated sibling roots for delegation worktrees; an empty value "
+            "skips them; IAC_SIBLING_<SCOPE> overrides one scope"
+        ),
     )
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
     parser.add_argument(
@@ -493,7 +523,12 @@ def main(argv: list[str] | None = None) -> int:
         siblings = _sibling_roots(None)
     try:
         inventory = Inventory.load(root)
-        report = audit(inventory, root, siblings=siblings)
+        report = audit(
+            inventory,
+            root,
+            siblings=siblings,
+            overrides=_sibling_overrides(),
+        )
     except (CloseError, InventoryError, OSError) as error:
         print(f"iac: {error}", file=sys.stderr)
         return 1

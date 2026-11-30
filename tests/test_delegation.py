@@ -3,34 +3,29 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
+from tools.iac.close import SIBLING_OVERRIDE
 from tools.iac.inventory import Inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "delegation"
 BLOCK = FIXTURES / "require-iac.sh"
 BLOCK_TEXT = BLOCK.read_text(encoding="utf-8")
+INTEGRATION = FIXTURES / "integration.toml"
 SIBLINGS_ENV = "IAC_SIBLINGS"
-SIBLING_REPOS = {
-    "stats": "stats",
-    "stuff": "laputa-systems/stuff",
-    "discover": "discover",
-    "usr": "usr",
-}
+REQUIRE_ENV = "IAC_REQUIRE_SIBLINGS"
+SIBLING_SCOPES = ("stats", "stuff", "discover", "usr")
 SIBLING_FILES = {
     "stats": (("deploy/deploy-host.sh", "sh"),),
     "stuff": (("Makefile", "make"),),
     "discover": (("Makefile", "make"),),
     "usr": (("tailscale/Makefile", "make"), ("host/setup-deploy", "sh")),
-}
-WORKTREES = {
-    "stats": "iac-13-stats",
-    "stuff": "iac-13-stuff",
-    "discover": "iac-13-discover",
-    "usr": "iac-13-usr",
 }
 SCOPES = {
     "stats": ("stats", "lisa"),
@@ -38,6 +33,94 @@ SCOPES = {
     "discover": ("discover", "lisa"),
     "usr": ("usr", ""),
 }
+REVISION = re.compile(r"^[0-9a-f]{40}$")
+
+
+class ContractError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Contract:
+    scope: str
+    repository: str
+    worktree: str
+    remote: str
+    revision: str
+
+
+def load_contracts(path: Path = INTEGRATION) -> dict[str, Contract]:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    if data.get("schema") != 1:
+        raise ContractError(f"{path}: schema is not 1")
+    scopes = data.get("scopes")
+    if not isinstance(scopes, dict) or set(scopes) != set(SIBLING_SCOPES):
+        raise ContractError(f"{path}: scopes must name {', '.join(SIBLING_SCOPES)}")
+    contracts = {}
+    for scope in SIBLING_SCOPES:
+        entry = scopes[scope]
+        if not isinstance(entry, dict):
+            raise ContractError(f"{path}: scopes.{scope} must be a table")
+        missing = [
+            key
+            for key in ("repository", "worktree", "remote", "revision")
+            if not isinstance(entry.get(key), str) or not entry[key]
+        ]
+        if missing:
+            raise ContractError(f"{path}: scopes.{scope} is missing {', '.join(missing)}")
+        if REVISION.match(entry["revision"]) is None:
+            raise ContractError(
+                f"{path}: scopes.{scope}.revision must be a full 40-character revision"
+            )
+        contracts[scope] = Contract(
+            scope=scope,
+            repository=entry["repository"],
+            worktree=entry["worktree"],
+            remote=entry["remote"],
+            revision=entry["revision"],
+        )
+    return contracts
+
+
+def resolve_sibling(
+    contract: Contract, roots: tuple[Path, ...], override: str = ""
+) -> Path | None:
+    if override:
+        path = Path(override).expanduser()
+        if not path.is_dir():
+            raise ContractError(
+                f"{SIBLING_OVERRIDE.format(contract.scope.upper())} points at {path}, "
+                "which is not a directory"
+            )
+        return path
+    for root in roots:
+        candidate = Path(root) / contract.repository / ".work" / "wt" / contract.worktree
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def checkout_revision(path: Path) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "HEAD"],
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        raise ContractError(
+            f"cannot read the revision at {path}: {result.stderr.strip() or 'git failed'}"
+        )
+    return result.stdout.strip()
+
+
+def verify_revision(contract: Contract, path: Path) -> None:
+    head = checkout_revision(path)
+    if head != contract.revision:
+        raise ContractError(
+            f"{contract.scope}: {path} is at {head}, expected {contract.revision} "
+            "from tests/fixtures/delegation/integration.toml"
+        )
+
 
 STATS_MAPPING = r'''field() {
   printf '%s\n' "$inventory" | jaq -r --arg host "$name" --arg field "$1" ".hosts[] | select(.id == \$host) | .[\$field] // \"\""
@@ -450,23 +533,141 @@ class Delegation(unittest.TestCase):
         self.assertEqual(self.log.read_text(encoding="utf-8"), "")
 
 
+class IntegrationContractTests(unittest.TestCase):
+    def test_contract_covers_every_scope(self) -> None:
+        contracts = load_contracts()
+        self.assertEqual(set(contracts), set(SIBLING_SCOPES))
+        for scope, contract in contracts.items():
+            with self.subTest(scope=scope):
+                self.assertEqual(contract.scope, scope)
+                self.assertTrue(contract.remote.startswith("https://github.com/"))
+                self.assertRegex(contract.revision, REVISION)
+
+    def test_wrong_revision_fails(self) -> None:
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(path),
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+            check=True,
+        )
+        contract = Contract(
+            scope="stats",
+            repository="stats",
+            worktree="iac-13-stats",
+            remote="https://github.com/joshuarli/stats.git",
+            revision="0" * 40,
+        )
+        with self.assertRaises(ContractError) as raised:
+            verify_revision(contract, path)
+        self.assertIn(contract.revision, str(raised.exception))
+
+    def test_matching_revision_passes(self) -> None:
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(path),
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+            check=True,
+        )
+        contract = Contract(
+            scope="stats",
+            repository="stats",
+            worktree="iac-13-stats",
+            remote="https://github.com/joshuarli/stats.git",
+            revision=checkout_revision(path),
+        )
+        verify_revision(contract, path)
+
+    def test_scope_override_wins_over_roots(self) -> None:
+        contract = load_contracts()["stats"]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        layout = root / contract.repository / ".work" / "wt" / contract.worktree
+        layout.mkdir(parents=True)
+        override = root / "checkout"
+        override.mkdir()
+        self.assertEqual(
+            resolve_sibling(contract, (root,), str(override)), override
+        )
+        self.assertEqual(resolve_sibling(contract, (root,)), layout)
+
+    def test_absent_checkout_is_not_an_error(self) -> None:
+        contract = load_contracts()["stuff"]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assertIsNone(resolve_sibling(contract, (root,)))
+
+    def test_override_must_exist(self) -> None:
+        contract = load_contracts()["usr"]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with self.assertRaises(ContractError) as raised:
+            resolve_sibling(contract, (root,), str(root / "absent"))
+        self.assertIn("IAC_SIBLING_USR", str(raised.exception))
+
+
 class SiblingDelegation(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        roots = os.environ.get(SIBLINGS_ENV, "")
-        cls.roots = [Path(item) for item in roots.split(":") if item]
+        roots = os.environ.get(SIBLINGS_ENV)
+        if roots is None:
+            roots = str(Path.home() / "repos")
+        cls.roots = tuple(
+            Path(item).expanduser() for item in roots.split(":") if item
+        )
+        cls.require = os.environ.get(REQUIRE_ENV, "") == "1"
+        cls.contracts = load_contracts()
 
-    def worktree(self, app: str) -> Path | None:
-        for root in self.roots:
-            candidate = root / SIBLING_REPOS[app] / ".work" / "wt" / WORKTREES[app]
-            if candidate.is_dir():
-                return candidate
-        return None
+    def find_checkout(self, app: str) -> Path | None:
+        contract = self.contracts[app]
+        override = os.environ.get(SIBLING_OVERRIDE.format(app.upper()), "")
+        path: Path | None = None
+        try:
+            path = resolve_sibling(contract, self.roots, override)
+            if path is not None:
+                verify_revision(contract, path)
+        except ContractError as error:
+            self.fail(str(error))
+        return path
+
+    def checkout(self, app: str) -> Path:
+        path = self.find_checkout(app)
+        if path is None:
+            contract = self.contracts[app]
+            message = (
+                f"{app} needs a checkout at {contract.revision}; set "
+                f"{SIBLING_OVERRIDE.format(app.upper())} to one, or {SIBLINGS_ENV} "
+                f"to a root holding {contract.repository}/.work/wt/{contract.worktree}"
+            )
+            if self.require:
+                self.fail(f"{REQUIRE_ENV} is set and {message}")
+            self.skipTest(f"not compared: {message}")
+        return path
 
     def sibling_files(self, app: str) -> dict[str, str]:
-        worktree = self.worktree(app)
-        if worktree is None:
-            self.skipTest(f"{app} delegation worktree is not present")
+        worktree = self.checkout(app)
         files: dict[str, str] = {}
         for relative, _ in SIBLING_FILES[app]:
             path = worktree / relative
@@ -507,9 +708,7 @@ class SiblingDelegation(unittest.TestCase):
                 self.assertTrue(any(recipe in normalize(text) for text in makefiles), app)
 
     def test_stats_script_reaches_activation_with_iac_fields(self) -> None:
-        worktree = self.worktree("stats")
-        if worktree is None:
-            self.skipTest("stats delegation worktree is not present")
+        worktree = self.checkout("stats")
         inventory = Path(self.enterContext(tempfile.TemporaryDirectory())) / "inventory.json"
         inventory.write_text(
             json.dumps(Inventory.load(ROOT).to_json(), sort_keys=True),
@@ -580,11 +779,25 @@ class SiblingDelegation(unittest.TestCase):
                 ["sh", "-n", "host/setup-deploy"],
             ],
         }
-        present = [app for app in checks if self.worktree(app) is not None]
+        present = {}
+        missing = []
+        for app in checks:
+            path = self.find_checkout(app)
+            if path is None:
+                missing.append(app)
+            else:
+                present[app] = path
+        if missing:
+            message = (
+                f"{', '.join(missing)} have no pinned delegation checkout; set "
+                "IAC_SIBLING_<SCOPE> or IAC_SIBLINGS"
+            )
+            if self.require:
+                self.fail(f"{REQUIRE_ENV} is set and {message}")
+            print(f"delegation: not compared: {message}", file=sys.stderr)
         if not present:
-            self.skipTest("no delegation worktree is present")
-        for app in present:
-            worktree = self.worktree(app)
+            self.skipTest("no pinned delegation checkout is present")
+        for app, worktree in present.items():
             with tempfile.TemporaryDirectory() as directory:
                 poison = Path(directory)
                 log = poison / "poison.log"
