@@ -6,10 +6,10 @@ This is the single plan for this repository: all current and future work, and th
 
 - **State:** active. Campaign **IAC**; IAC-1 through IAC-3 accepted; IAC-4 is next.
 - **Integration:** `master` holds IAC-3 (`a5f1244`); `make check` is green.
-- **Last accepted:** IAC-3 at `a5f1244` (36 tests, 41 resources, 32 legacy writers; `make check` 2.6s warm, `make accept-ledger` 2.2s).
+- **Last accepted:** IAC-3 at `a5f1244` (37 tests, 41 resources, 34 legacy writers; `make check` 2.8s warm, `make accept-ledger` 2.2s).
 - **Next slice:** IAC-4, selected artifacts.
 - **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-4.
-- **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff `0e85c0237137` clean and moving under another session; discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean.
+- **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff pushed `0e85c0237137`, local `stuf-147` at `ed54934a05f` (STUF-147, not pushed); discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean.
 - **Production:** all adopted services are unchanged.
 
 ## Charter
@@ -103,8 +103,8 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`; stats `9b7256fdabf9`; stuff `0e85c0237137` (moved from `cd07724f70a` through `214a36afd1d` and `ff0be942801a`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
-| Working trees | stats clean; stuff clean at `0e85c0237137` and moving under another session; discover untracked `handoff.md` (owner work, preserve); usr clean |
+| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`; stats `9b7256fdabf9`; stuff pushed `0e85c0237137`, local `stuf-147` `ed54934a05f` (moved from `cd07724f70a` through `214a36afd1d` and `ff0be942801a`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
+| Working trees | stats clean; stuff clean on local `stuf-147` (ahead two commits, not pushed); discover untracked `handoff.md` (owner work, preserve); usr clean |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
 | Threadripper services | `stats`, `stats-observer`, `openorange-rollout-watchdog`, `stats-recovery-vm`, `stats-recovery-vm-watchdog`, `stuff-primary-vm`, `stuff-primary-vm-watchdog`, `agentctl-node` |
@@ -114,9 +114,10 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 | Stats agent | `/usr/local/bin/stats` sha256 `6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3`; source revision unknown |
 | Host lists | `usr/tailscale/policy.json` names `work`, `lisa`, `threadripper`, `m1-max`; `stats/deploy/hosts.json` names `threadripper`, `lisa`, `stats-recovery-vm`, `stuff-primary`. Neither is complete. |
 | Observation | 2026-11-30: lisa 44 services, 133 files, 9 secret files, 11 containers; threadripper 35/126/2/1; stuff-primary 34/118/5/1; stats-recovery-vm 30/92/1/0. Threadripper containers include transient source-mounted build containers, which the ledger ignores. Secret files record path, mode, owner, group and variable names only; snapshots are mode 0600 under `.work/obs/`. |
-| Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fdabf9`; stuff CI was repaired on 2026-11-30 and its tree is clean at `ff0be942801a`, with another session committing; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test` |
+| STUF-147 cutover | 2026-11-30 19:57 UTC: guest `stuff-primary` store moved to `/var/lib/stuff-native` (ext4 label `stuff-data` on `/dev/vdb`), service/container `stuff-store`, network `stuff-native`/`stuff0` at `172.29.80.0/24`, cgroup `stuff.slice`, admin `/run/stuff-native/store-admin`. 247,536 data files, 86 version files, 2 IAM files and the publisher state hashes are unchanged; readers, publisher and replica sync report healthy. Source is local `stuf-147` `482b2999c1c`; canary, 24-hour window, reboot, header/identity rename and old-state removal remain. |
+| Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fdabf9`; stuff CI was repaired on 2026-11-30 and its pushed tree is clean at `0e85c0237137`, while the local `stuf-147` migration branch is unpushed; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test`; STUF-147 still needs a canary publish, 24 clean hours, a guest reboot and the header/identity rename |
 | Host risk | Threadripper shows `jbd2_log_wait_commit` stalls on the shared NVMe; do not run heavy IO or drills there. The 2026-11-27 recovery-VM disk deletion and empty rebuild have no completed boot rehearsal. |
-| Loop | `make check`: 2.6s warm (36 tests, 41 resources); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s. Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
+| Loop | `make check`: 2.8s warm (37 tests, 41 resources); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s. Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
 
 ### Acceptance
 

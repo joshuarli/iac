@@ -67,26 +67,30 @@ apply = true
 evidence = "obs:lisa:service:stuff-store-tunnel"
 
 [[resources]]
-id = "stuff/stuff-primary-oo-store-container"
+id = "stuff/stuff-primary-stuff-store-container"
 kind = "container"
 host = "stuff-primary"
-name = "oo-store"
-owner = "openorange"
-writer = "openorange:deploy"
-state = "parked"
-apply = false
-evidence = "obs:stuff-primary:container:oo-store"
+name = "stuff-store"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/guest-store.openrc"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:stuff-primary:container:stuff-store"
 
 [[resources]]
-id = "stuff/stuff-primary-oo-store-service"
+id = "stuff/stuff-primary-stuff-store-service"
 kind = "service"
 host = "stuff-primary"
-name = "oo-store"
-owner = "openorange"
-writer = "openorange:deploy"
-state = "parked"
-apply = false
-evidence = "obs:stuff-primary:service:oo-store"
+name = "stuff-store"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/guest-store.openrc"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:stuff-primary:service:stuff-store"
 
 [[resources]]
 id = "stuff/stuff-primary-stuff-native-publisher"
