@@ -125,8 +125,8 @@ class Transport:
                 "-o",
                 "UserKnownHostsFile=" + _remote_path(host.known_hosts_reference or ""),
                 "-p",
-                str(host.port),
-                "root@127.0.0.1",
+                shlex.quote(str(host.port)),
+                shlex.quote("root@127.0.0.1"),
                 shlex.quote(self._elevated(host, script)),
             ]
         )

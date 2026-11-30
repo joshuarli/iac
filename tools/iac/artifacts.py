@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import shlex
 import tomllib
@@ -198,11 +199,13 @@ def load(root: Path, hosts: dict[str, Host]) -> dict[str, Artifact]:
 def _digest_command(artifact: Artifact) -> str:
     path = shlex.quote(artifact.path)
     if artifact.kind == "file":
-        return f"sha256sum {path} | cut -d' ' -f1"
-    return (
-        f"cd {path} && find . -type f -exec sha256sum {{}} \\; "
-        "| LC_ALL=C sort | sha256sum | cut -d' ' -f1"
-    )
+        return f"sha256sum {path}"
+    return f"cd {path} && find . -type f -exec sha256sum {{}} \\;"
+
+
+def _tree_digest(lines: list[str]) -> str:
+    canonical = "".join(f"{line}\n" for line in sorted(lines))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def verify(artifacts: dict[str, Artifact], hosts: dict[str, Host], transport: Transport) -> Report:
@@ -214,10 +217,15 @@ def verify(artifacts: dict[str, Artifact], hosts: dict[str, Host], transport: Tr
         except (TransportError, OSError) as error:
             errors.append(f"{artifact.id}: {error}")
             continue
-        actual = result.stdout.strip().splitlines()
-        if not actual or not SHA256.fullmatch(actual[0]):
+        lines = [line for line in result.stdout.splitlines() if line]
+        if artifact.kind == "file":
+            fields = lines[0].split() if lines else []
+            actual = fields[0] if fields else ""
+        else:
+            actual = _tree_digest(lines)
+        if not SHA256.fullmatch(actual):
             errors.append(f"{artifact.id}: verifier returned no digest")
             continue
-        if actual[0] != artifact.sha256:
-            errors.append(f"{artifact.id}: expected {artifact.sha256}, observed {actual[0]}")
+        if actual != artifact.sha256:
+            errors.append(f"{artifact.id}: expected {artifact.sha256}, observed {actual}")
     return Report(artifacts=ordered, errors=tuple(errors))

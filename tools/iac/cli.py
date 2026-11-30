@@ -11,7 +11,7 @@ from .inventory import Inventory, InventoryError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
 from .status import inspect as inspect_ledger
 from .status import ledger
-from .transport import Transport
+from .transport import Transport, TransportError
 
 try:
     from ._version import REVISION
@@ -110,7 +110,7 @@ def _observe(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
                 document = collect(inventory.hosts[name], Transport(inventory.hosts))
                 write(root, directory, document)
             summaries.append(Summary.of(document))
-        except (ObservationError, OSError) as error:
+        except (ObservationError, TransportError, OSError) as error:
             print(error, file=sys.stderr)
             failed = True
     if failed:
@@ -179,10 +179,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     args = parser.parse_args(arguments)
 
+    artifacts = {}
     try:
         root = _root(args.root)
         inventory = Inventory.load(root)
-        artifacts = load_artifacts(root, inventory.hosts)
+        if args.command in {"validate", "artifacts"}:
+            artifacts = load_artifacts(root, inventory.hosts)
     except InventoryError as error:
         print(error, file=sys.stderr)
         return 1
