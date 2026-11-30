@@ -7,10 +7,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.iac.inventory import Inventory, InventoryError
 from tools.iac.observe import write
-from tools.iac.status import inspect, ledger
+from tools.iac.status import EPHEMERAL_BUILD_EXEMPTIONS, inspect, ledger
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
@@ -127,20 +128,56 @@ class StatusTests(unittest.TestCase):
             "mounts": [{"source": "/var/lib/ctrs/volumes/state", "destination": "/var/lib/buildkit", "rw": True}],
             "env_names": [],
         }
+        declared = {
+            **self.container("alpha-build"),
+            "mounts": [{"source": "/home/josh/worktree", "destination": "/work", "rw": True}],
+        }
+        with patch.dict(EPHEMERAL_BUILD_EXEMPTIONS, {("alpha", "alpha-build"): "declared test build"}):
+            write(
+                root,
+                observations,
+                snapshot(
+                    "alpha",
+                    ["sshd", "alpha-agent"],
+                    [build, buildkit, declared, self.container("alpha-example")],
+                ),
+            )
+            write(root, observations, snapshot("beta", ["sshd"]))
+            report = inspect(inventory, observations)
+            self.assertFalse(report.ok)
+            self.assertIn("container 'build' has no ledger entry", " ".join(report.errors))
+            reasons = {exclusion.container: exclusion.reason for exclusion in report.exclusions}
+            self.assertIn("buildx_buildkit_test0", reasons)
+            self.assertEqual(reasons["alpha-build"], "declared test build")
+            text = report.render_text()
+            self.assertIn("excluded buildx_buildkit_test0 on alpha", text)
+            self.assertIn("declared test build", text)
+            self.assertEqual(
+                {item["container"] for item in report.to_json()["exclusions"]},
+                {"buildx_buildkit_test0", "alpha-build"},
+            )
+
+            extra = snapshot("alpha", ["sshd", "alpha-agent", "alpha-extra"], [buildkit, declared])
+            write(root, observations, extra)
+            report = inspect(inventory, observations)
+            self.assertFalse(report.ok)
+            self.assertIn("alpha-extra", " ".join(report.errors))
+
+    def test_unrecorded_container(self) -> None:
+        root = self.fixture_root()
+        inventory = Inventory.load(root)
+        observations = root / ".work" / "obs"
+        orphan = self.container("alpha-orphan")
         write(
             root,
             observations,
-            snapshot("alpha", ["sshd", "alpha-agent"], [build, buildkit, self.container("alpha-example")]),
+            snapshot("alpha", ["sshd", "alpha-agent"], [orphan, self.container("alpha-example")]),
         )
         write(root, observations, snapshot("beta", ["sshd"]))
         report = inspect(inventory, observations)
-        self.assertTrue(report.ok, report.errors)
-
-        extra = snapshot("alpha", ["sshd", "alpha-agent", "alpha-extra"], [build])
-        write(root, observations, extra)
-        report = inspect(inventory, observations)
         self.assertFalse(report.ok)
-        self.assertIn("alpha-extra", " ".join(report.errors))
+        self.assertIn("container 'alpha-orphan' has no ledger entry", " ".join(report.errors))
+        self.assertEqual(report.exclusions, ())
 
     def test_evidence_mismatch(self) -> None:
         root = self.fixture_root()
@@ -185,6 +222,46 @@ class StatusTests(unittest.TestCase):
         result = self.run_cli(ROOT, "observe", "--check", "--obs", ".work/obs")
         self.assertEqual(result.returncode, 2)
         self.assertIn("only --host, --out, --check and --json are valid with observe", result.stderr)
+
+    def test_status_check_prints_exclusions(self) -> None:
+        root = self.fixture_root()
+        observations = root / ".work" / "obs"
+        buildkit = {
+            "name": "buildx_buildkit_test0",
+            "image": "moby/buildkit@sha256:" + "c" * 64,
+            "image_id": "sha256:" + "c" * 64,
+            "state": "running",
+            "started_at": "2026-11-30T00:00:00Z",
+            "user": "",
+            "ports": [],
+            "mounts": [],
+            "env_names": [],
+        }
+        write(
+            root,
+            observations,
+            snapshot("alpha", ["sshd", "alpha-agent"], [buildkit, self.container("alpha-example")]),
+        )
+        write(root, observations, snapshot("beta", ["sshd"]))
+        result = self.run_cli(root, "status", "--check", "--obs", str(observations))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "excluded buildx_buildkit_test0 on alpha: docker buildx builder name and moby/buildkit image",
+            result.stdout,
+        )
+        result = self.run_cli(root, "status", "--check", "--obs", str(observations), "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(
+            data["exclusions"],
+            [
+                {
+                    "host": "alpha",
+                    "container": "buildx_buildkit_test0",
+                    "reason": "docker buildx builder name and moby/buildkit image",
+                }
+            ],
+        )
 
     def test_status_check_cli(self) -> None:
         root = self.fixture_root()

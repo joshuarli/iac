@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import re
 import secrets
 import shlex
+import signal
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..inventory import Host, Inventory
+from ..inventory import Host, Inventory, InventoryError
 from ..transport import Transport, TransportError
 from . import AdapterError, RenderedFile
 
@@ -475,6 +479,7 @@ def _schedule(host: Host, transport: Transport, contract: Contract) -> tuple[str
 import glob
 import json
 import sqlite3
+from urllib.parse import quote
 
 roots = {roots}
 result = {{}}
@@ -483,20 +488,25 @@ for mode, root in roots.items():
     problems = []
     for path in sorted(glob.glob(root + "/*/*.sqlite")):
         try:
-            connection = sqlite3.connect("file:" + path + "?immutable=1", uri=True)
+            connection = sqlite3.connect("file:" + quote(path, safe="/") + "?mode=ro", uri=True, timeout=5.0)
             try:
-                names = {{
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    )
-                }}
-                if "snapshot_schedule" in names:
-                    rows.append(
-                        connection.execute(
-                            "SELECT interval_ms, retention FROM snapshot_schedule WHERE id = 'snapshot'"
-                        ).fetchone()
-                    )
+                connection.execute("PRAGMA query_only = ON")
+                connection.execute("BEGIN")
+                try:
+                    names = {{
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT name FROM sqlite_master WHERE type = 'table'"
+                        )
+                    }}
+                    if "snapshot_schedule" in names:
+                        rows.append(
+                            connection.execute(
+                                "SELECT interval_ms, retention FROM snapshot_schedule WHERE id = 'snapshot'"
+                            ).fetchone()
+                        )
+                finally:
+                    connection.execute("ROLLBACK")
             finally:
                 connection.close()
         except sqlite3.Error as error:
@@ -587,6 +597,19 @@ printf '%s\\n' "$body"
     return DrillReport(mode.container, health, ())
 
 
+def drill(inventory: Inventory, transport: Transport, mode_name: str = "wine") -> DrillReport:
+    try:
+        contract = load_contract(inventory.root)
+    except AdapterError as error:
+        return DrillReport(mode_name, None, (str(error),))
+    host = inventory.hosts.get(HOST)
+    if host is None:
+        return DrillReport(mode_name, None, (f"{HOST}: host is not in the inventory",))
+    if mode_name not in contract.modes:
+        return DrillReport(mode_name, None, (f"{mode_name}: no such discover mode",))
+    return _drill(host, transport, contract.modes[mode_name])
+
+
 def verify(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     try:
         contract = load_contract(inventory.root)
@@ -602,5 +625,73 @@ def verify(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
         errors.extend(_descriptor(host, transport, mode))
         errors.extend(_health(host, transport, mode))
     errors.extend(_schedule(host, transport, contract))
-    errors.extend(_drill(host, transport, contract.modes["wine"]).errors)
     return tuple(errors)
+
+
+def _main(argv: list[str] | None = None) -> int:
+    from ..cli import FOOTER
+
+    parser = argparse.ArgumentParser(
+        prog="python -m tools.iac.adapters.discover",
+        description="Discover scope adapter",
+        epilog=(
+            "examples:\n"
+            "  python -m tools.iac.adapters.discover --drill\n"
+            "  python -m tools.iac.adapters.discover --drill --json\n\n"
+            "Read-only acceptance is `iac accept --scope discover`; it never creates a host resource. "
+            "The --drill command is separate and effectful: on lisa it creates "
+            "/home/josh/.work/discover-drill-<nonce> and one wine container, then removes both. "
+            "Ctrl-C stops after the current remote step and the shell sees 130.\n\n"
+            + FOOTER
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--drill", action="store_true", help="run the effectful replacement drill on lisa")
+    parser.add_argument("--json", action="store_true", help="emit stable JSON")
+    parser.add_argument("--root", help="repository root (default: this checkout)")
+    args = parser.parse_args(argv)
+    if not args.drill:
+        parser.print_help()
+        return 0
+    root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[3]
+    try:
+        inventory = Inventory.load(root)
+    except (InventoryError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    try:
+        report = drill(inventory, Transport(inventory.hosts))
+    except KeyboardInterrupt:
+        print("iac: interrupted; the drill trap removes the container and directory", file=sys.stderr)
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGINT)
+        return 130
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": not report.errors,
+                    "container": report.container,
+                    "health": report.health,
+                    "errors": list(report.errors),
+                    "target": f"{HOST}: wine replacement drill (creates and removes a container and directory)",
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    else:
+        print(
+            f"discover drill: target {HOST}; creates a wine replacement container and "
+            "/home/josh/.work/discover-drill-<nonce>, removes both on exit"
+        )
+        if report.errors:
+            for error in report.errors:
+                print(f"iac: {error}", file=sys.stderr)
+        else:
+            print(f"discover drill: {report.container} healthy")
+    return 0 if not report.errors else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

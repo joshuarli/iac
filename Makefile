@@ -4,7 +4,7 @@ TMPDIR := $(CURDIR)/.work/tmp
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope coverage accept-inventory drill accept-drill delegation accept-delegation cutover accept-cutover close accept-close version
+.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill coverage accept-inventory drill accept-drill delegation accept-delegation cutover accept-cutover close accept-close version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -45,6 +45,9 @@ render:
 
 accept-scope: version
 	$(PY) -m tools.iac accept --scope $(SCOPE)
+
+discover-drill: version
+	$(PY) -m tools.iac.adapters.discover --drill
 
 accept-ledger: version
 	mkdir -p "$(CURDIR)/.work/obs"

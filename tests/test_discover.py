@@ -1,12 +1,22 @@
+import contextlib
 import hashlib
+import inspect as pyinspect
+import io
 import json
+import sqlite3
+import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import quote
 
 from tools.iac.accept import verify_files
 from tools.iac.adapters import AdapterError, render_scope
+from tools.iac.adapters import discover
 from tools.iac.adapters.discover import (
+    MODES,
     compare_container,
     compare_descriptor,
     load_contract,
@@ -34,6 +44,41 @@ class FakeTransport:
                 value = self.digest.get(path, hashlib.sha256(b"").hexdigest())
                 return CommandResult(stdout=f"{mode:o} {owner} {group}\n{value}  {path}\n", stderr="")
         raise TransportError(host.id, "command exited 1: missing")
+
+
+class LocalTransport:
+    def __init__(self) -> None:
+        self.scripts: list[str] = []
+
+    def run(self, host, script):
+        self.scripts.append(script)
+        result = subprocess.run(
+            ["sh", "-c", script],
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            raise TransportError(host.id, f"command exited {result.returncode}: {result.stderr.strip()}")
+        return CommandResult(stdout=result.stdout, stderr=result.stderr)
+
+
+def schedule_database(path: Path, interval_ms: int) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA wal_autocheckpoint = 0")
+    connection.execute(
+        "CREATE TABLE snapshot_schedule (id TEXT PRIMARY KEY, interval_ms INTEGER NOT NULL, retention INTEGER NOT NULL)"
+    )
+    connection.execute(
+        "INSERT INTO snapshot_schedule (id, interval_ms, retention) VALUES ('snapshot', ?, 7)",
+        (interval_ms,),
+    )
+    connection.commit()
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    connection.commit()
+    return connection
 
 
 def container_document(mode) -> dict:
@@ -234,3 +279,88 @@ class DiscoverTests(unittest.TestCase):
         path.write_text(json.dumps(document), encoding="utf-8")
         with self.assertRaisesRegex(AdapterError, "unsupported schema"):
             load_contract(root)
+
+    def local_contract(self, roots: dict[str, Path]):
+        contract = load_contract(ROOT)
+        modes = {
+            name: replace(mode, state=str(roots[name]))
+            for name, mode in contract.modes.items()
+        }
+        return replace(contract, interval_ms=3_600_000, modes=modes)
+
+    def test_wal_only_schedule_change_observed(self) -> None:
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        roots = {name: base / name for name in MODES}
+        writer = schedule_database(roots["production"] / "space" / "db.sqlite", 86_400_000)
+        writer.execute(
+            "UPDATE snapshot_schedule SET interval_ms = ? WHERE id = 'snapshot'",
+            (3_600_000,),
+        )
+        writer.commit()
+        self.assertTrue((roots["production"] / "space" / "db.sqlite-wal").exists())
+        for name in ("preview", "wine"):
+            schedule_database(roots[name] / "space" / "db.sqlite", 3_600_000).close()
+
+        contract = self.local_contract(roots)
+        inventory = Inventory.load(ROOT)
+        transport = LocalTransport()
+        try:
+            self.assertEqual(discover._schedule(inventory.hosts["lisa"], transport, contract), ())
+            immutable = sqlite3.connect(
+                "file:"
+                + quote(str(roots["production"] / "space" / "db.sqlite"), safe="/")
+                + "?immutable=1",
+                uri=True,
+            )
+            try:
+                self.assertEqual(
+                    immutable.execute(
+                        "SELECT interval_ms FROM snapshot_schedule WHERE id = 'snapshot'"
+                    ).fetchone(),
+                    (86_400_000,),
+                )
+            finally:
+                immutable.close()
+        finally:
+            writer.close()
+
+    def test_unreadable_schedule_reports_failure(self) -> None:
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        roots = {name: base / name for name in MODES}
+        for name in MODES:
+            path = roots[name] / "space" / "db.sqlite"
+            path.parent.mkdir(parents=True)
+            if name == "production":
+                path.write_bytes(b"not a sqlite database")
+            else:
+                schedule_database(path, 3_600_000).close()
+        errors = discover._schedule(Inventory.load(ROOT).hosts["lisa"], LocalTransport(), self.local_contract(roots))
+        self.assertTrue(errors)
+        joined = " ".join(errors)
+        self.assertIn("snapshot schedule", joined)
+        self.assertIn("db.sqlite", joined)
+
+    def test_read_only_verify_does_not_drill(self) -> None:
+        inventory = Inventory.load(ROOT)
+        with (
+            patch.object(discover, "_container", return_value=()),
+            patch.object(discover, "_descriptor", return_value=()),
+            patch.object(discover, "_health", return_value=()),
+            patch.object(discover, "_schedule", return_value=()),
+            patch.object(discover, "_drill", side_effect=AssertionError("drill ran during read-only verify")),
+        ):
+            self.assertEqual(discover.verify(inventory, object()), ())
+        self.assertNotIn("_drill(", pyinspect.getsource(discover.verify))
+
+    def test_drill_interrupt_returns_130(self) -> None:
+        stderr = io.StringIO()
+        with (
+            patch.object(discover, "drill", side_effect=KeyboardInterrupt),
+            patch.object(discover.signal, "signal"),
+            patch.object(discover.os, "kill") as kill,
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = discover._main(["--drill", "--root", str(ROOT)])
+        self.assertEqual(code, 130)
+        kill.assert_called_once()
+        self.assertIn("interrupted", stderr.getvalue())

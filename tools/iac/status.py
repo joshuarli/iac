@@ -68,9 +68,23 @@ BASE_SERVICES = {
 
 
 @dataclass(frozen=True)
+class Exclusion:
+    host: str
+    container: str
+    reason: str
+
+    def to_json(self) -> dict[str, str]:
+        return {"host": self.host, "container": self.container, "reason": self.reason}
+
+    def render_text(self) -> str:
+        return f"  excluded {self.container} on {self.host}: {self.reason}"
+
+
+@dataclass(frozen=True)
 class Report:
     resources: tuple[Resource, ...]
     legacy: tuple[Resource, ...]
+    exclusions: tuple[Exclusion, ...]
     errors: tuple[str, ...]
 
     @property
@@ -82,6 +96,7 @@ class Report:
             "ok": self.ok,
             "resources": len(self.resources),
             "legacy_writers": len(self.legacy),
+            "exclusions": [exclusion.to_json() for exclusion in self.exclusions],
             "errors": list(self.errors),
         }
 
@@ -97,6 +112,11 @@ class Report:
                     f"  {resource.id:<40} {resource.kind:<9} {resource.host:<18} "
                     f"{resource.state:<10} {resource.writer}{legacy}"
                 )
+        if self.exclusions:
+            lines.append("")
+            lines.append("exclusions:")
+            for exclusion in self.exclusions:
+                lines.append(exclusion.render_text())
         lines.append("")
         lines.append(f"resources: {len(self.resources)}; legacy writers: {len(self.legacy)}")
         return "\n".join(lines)
@@ -109,25 +129,31 @@ def _evidence(resource: Resource) -> tuple[str, str, str]:
     return parts[1], parts[2], parts[3]
 
 
-def _is_build_container(container: dict[str, object]) -> bool:
+EPHEMERAL_BUILD_EXEMPTIONS: dict[tuple[str, str], str] = {
+    ("threadripper", "buildx_buildkit_ctrs-build0"): "declared ctrs buildx builder",
+}
+
+
+def _is_ephemeral_build(host: str, container: dict[str, object]) -> str | None:
     name = str(container.get("name", ""))
     image = str(container.get("image", ""))
-    if name.startswith("buildx_buildkit_") or "moby/buildkit" in image:
-        return True
-    mounts = container.get("mounts")
-    return isinstance(mounts, list) and any(
-        isinstance(mount, dict) and str(mount.get("source", "")).startswith("/home/") for mount in mounts
-    )
+    declared = EPHEMERAL_BUILD_EXEMPTIONS.get((host, name))
+    if declared is not None:
+        return declared
+    if name.startswith("buildx_buildkit_") and "moby/buildkit" in image:
+        return "docker buildx builder name and moby/buildkit image"
+    return None
 
 
 def ledger(inventory: Inventory) -> Report:
     resources = tuple(inventory.resources[name] for name in sorted(inventory.resources))
     legacy = tuple(resource for resource in resources if resource.legacy_writer)
-    return Report(resources=resources, legacy=legacy, errors=())
+    return Report(resources=resources, legacy=legacy, exclusions=(), errors=())
 
 
 def inspect(inventory: Inventory, observations: Path) -> Report:
     errors: list[str] = []
+    exclusions: list[Exclusion] = []
     resources = tuple(inventory.resources[name] for name in sorted(inventory.resources))
     legacy = tuple(resource for resource in resources if resource.legacy_writer)
     recorded: set[tuple[str, str, str]] = set()
@@ -188,8 +214,10 @@ def inspect(inventory: Inventory, observations: Path) -> Report:
             container_name = str(container["name"])
             if (host, "container", container_name) in recorded:
                 continue
-            if _is_build_container(container):
+            reason = _is_ephemeral_build(host, container)
+            if reason is not None:
+                exclusions.append(Exclusion(host=host, container=container_name, reason=reason))
                 continue
             errors.append(f"{host}: container {container_name!r} has no ledger entry")
 
-    return Report(resources=resources, legacy=legacy, errors=tuple(errors))
+    return Report(resources=resources, legacy=legacy, exclusions=tuple(exclusions), errors=tuple(errors))
