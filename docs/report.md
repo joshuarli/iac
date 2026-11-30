@@ -237,3 +237,17 @@ the owner merge actions. No P1 or P2 remains.
 
 The baseline at the reviewed revision is `make check` with 192 tests, 41
 resources and 8 artifacts; the close slice raises the suite to 223 tests.
+
+Known P3 follow-ups, none blocking adoption:
+
+- `iac validate` accepts an empty services directory; `make check` catches the
+  empty ledger, but the operator command does not.
+- `writer == legacy_writer` is rejected by `make accept-close`, not by
+  `iac validate`; the prescribed `iac validate --strict` does not exist.
+- The env-file name extractor can mistake a continuation line inside a quoted
+  value for a variable name. Occurrence is unproven; snapshots are local and
+  mode 0600.
+- Standalone `iac apply` compares observation content but has no observation-age
+  bound; the cutover helper adds one.
+- `make check` skips the sibling contract comparison unless `IAC_SIBLINGS` is
+  set; `make accept-delegation` runs it explicitly.
