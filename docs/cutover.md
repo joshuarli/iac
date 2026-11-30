@@ -12,7 +12,7 @@ Every former deploy or select entry point resolves `iac` the same way:
 4. Require `schema == 1`.
 5. Require the named scope, and the named host when the command selects one, in that scope's host list.
 
-The check runs before any remote command, artifact install, local mutation or upload. There is no sibling-checkout fallback, no relative-path lookup and no network call in the check itself. Diagnostics name the missing scope or host and the resolution that failed.
+The check runs before any remote command, artifact install, local mutation or upload. There is no sibling-checkout fallback, no relative-path lookup and no network call in the check itself. Diagnostics name the missing scope or host and the resolution that failed. A failed check exits 1; command-line usage errors keep exit 2. The stats script therefore no longer uses 2 for an unknown host or scope.
 
 The checked inventory is the only host authority. `stats/deploy/hosts.json` keeps the build target and is compared with `iac`'s `stats` scope host list, so it is a projection rather than a second authority.
 
