@@ -13,6 +13,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
+- `docs/report.md`: the campaign close report.
 - `tools/iac/`: Python standard-library validator, observer and CLI.
 - `tools/iac/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point.
@@ -27,6 +28,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-artifacts`: verify every selected artifact digest on its host.
 - `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes.
+- `make accept-close`: static close audit of writers, managed paths, sibling docs and the report; never contacts a host.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.

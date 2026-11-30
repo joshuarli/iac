@@ -33,7 +33,7 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 
 The same module compares the fixture contract with a delegation worktree when one is present. Worktrees are found under `IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; set `IAC_SIBLINGS=` to skip that comparison. When present, it checks the accepted block or make recipe verbatim, runs the stats script against a fake `ssh`, and dry-runs each application's build, test and packaging targets with a poisoned `iac` first on `PATH`.
 
-After the owner merges a branch and confirms one deployment, IAC-14 records the cutover and IAC-15 removes the legacy-writer entries.
+IAC-14 records the cutover. The owner removes the legacy-writer entries after merging the delegation branch and confirming one deployment; IAC-15 keeps them recorded with that outstanding action.
 
 ## Scope cutover
 
@@ -71,8 +71,9 @@ recorded revision.
   campaign, and `recover.ADOPTED` names the scopes the drill covers. The
   cutover report records `drill: passed (IAC-12)`.
 - Every active resource in the scope still records both `legacy_writer` and
-  `removal_item`. The cutover does not remove a legacy writer; IAC-15 does that
-  after the owner merges the delegation branch.
+  `removal_item`. The cutover does not remove a legacy writer. The owner removes
+  it after merging the delegation branch and confirming one deployment; IAC-15
+  keeps it recorded with that outstanding action.
 - Every host observation is at most 300 seconds old. A stale observation
   fails; the cutover does not reuse an earlier `.work/obs/` snapshot.
 - The plan has no changes. The helper reports the changes and does not call
@@ -147,3 +148,18 @@ committed.
 `make check` covers the parsers, filter derivation, revision rules, freshness,
 legacy-writer check, the empty-plan receipt and every identity failure with
 fixtures; it contacts no host.
+
+## Close
+
+`make accept-close` is the static close audit after the cutover. It reads the
+committed inventory, renders every scope from committed files, and fails on an
+active resource with no writer, an unmatched legacy writer and removal item, a
+writer identical to its legacy writer, or an empty ledger; on a managed path
+claimed by two scopes or carrying different bytes; on a missing section in
+`docs/report.md` or a Review section without the recorded no-P1/P2 result; and
+on a present sibling `docs/delegation.md` that lacks the historical delegation
+marker. The sibling
+worktrees are found under `IAC_SIBLINGS` (default `~/repos`) at
+`<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file is recorded without
+failing. Set `IAC_SIBLINGS=` to skip that comparison. The audit contacts no
+host and reads no credential.

@@ -2,7 +2,8 @@
 
 `iac` owns deployed infrastructure: hosts and VMs, placement, environment values, shared ingress, selected artifacts, and deployment and recovery orchestration. Application repositories keep their software, build, schemas, runtime contract and atomic activation code.
 
-The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
+The single plan and resume point is [docs/roadmap.md](docs/roadmap.md). The
+campaign close report is [docs/report.md](docs/report.md).
 
 ## Layout
 
@@ -27,6 +28,10 @@ make accept-inventory
 make accept-artifacts
 make accept-engine
 make accept-scope SCOPE=edge
+make accept-drill
+make accept-delegation
+make accept-cutover SCOPE=edge
+make accept-close
 bin/iac -h
 bin/iac --version
 bin/iac inventory
@@ -72,6 +77,17 @@ no-change receipt under `~/.local/state/iac/`. Plan files stay under `.work/plan
 `make accept-scope SCOPE=edge` refreshes the scope's read-only snapshots, requires an
 empty plan, renders the committed files and compares each live file's bytes, mode and
 owner through the scope adapter. Render output stays under `.work/render/`.
+
+`make accept-close` is the static close audit. It reads committed files only, so
+it contacts no host and reads no credential. It fails on an active resource with
+no writer, an unmatched legacy writer and removal item, a writer identical to its
+legacy writer, or an empty ledger; on a managed path that two scopes claim or
+that carries different bytes; on a missing `docs/report.md` section or a Review
+section without the recorded no-P1/P2 result; and on a sibling
+`docs/delegation.md` that is present without the historical marker. Sibling worktrees are found under
+`IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent
+worktree or file is recorded and does not fail. Set `IAC_SIBLINGS=` to skip that
+comparison.
 
 ## Safety
 
