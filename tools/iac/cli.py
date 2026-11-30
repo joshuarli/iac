@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import NoReturn
 
+from .apply import ApplyError, apply as apply_plan
 from .artifacts import ArtifactError, Report as ArtifactReport, load as load_artifacts, verify as verify_artifacts
 from .inventory import Inventory, InventoryError
+from .lock import LockError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
+from .plan import PlanError, build as build_plan, load as load_plan, write as write_plan
 from .status import inspect as inspect_ledger
 from .status import ledger
 from .transport import Transport, TransportError
@@ -41,6 +45,8 @@ EXAMPLES = (
     "iac status --check",
     "iac artifacts",
     "iac artifacts --verify",
+    "iac plan --scope edge",
+    "iac apply --plan plan.json",
 )
 
 
@@ -64,8 +70,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "validate", "observe", "status", "artifacts"),
-        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks selected digests",
+        choices=("inventory", "validate", "observe", "status", "artifacts", "plan", "apply"),
+        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
@@ -74,6 +80,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--obs", help="snapshot directory used by status --check (default: .work/obs)")
     parser.add_argument("--check", action="store_true", help="check existing snapshots and ledger without connecting")
     parser.add_argument("--verify", action="store_true", help="verify selected artifact digests on their hosts")
+    parser.add_argument("--scope", help="scope for plan")
+    parser.add_argument("--plan", help="plan file for apply")
+    parser.add_argument("--state", help="state directory for locks and receipts (default: ~/.local/state/iac)")
     parser.add_argument("--version", action="version", version=f"iac {VERSION} (git {REVISION})")
     return parser
 
@@ -165,6 +174,62 @@ def _artifacts(inventory: Inventory, artifacts: dict, args: argparse.Namespace) 
     return 0 if report.ok else 1
 
 
+def _state_dir(value: str | None) -> Path:
+    if value:
+        return Path(value).resolve()
+    configured = os.environ.get("IAC_STATE_DIR")
+    if configured:
+        return Path(configured).resolve()
+    return Path.home() / ".local" / "state" / "iac"
+
+
+def _observations(root: Path, value: str | None) -> Path:
+    path = Path(value or ".work/obs")
+    if not path.is_absolute():
+        path = root / path
+    return work_directory(root, path)
+
+
+def _plan(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.scope:
+        print("iac: error: plan needs --scope\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    out = Path(args.out or ".work/plans")
+    if not out.is_absolute():
+        out = root / out
+    try:
+        observations = _observations(root, args.obs)
+        plan = build_plan(inventory, args.scope, observations, REVISION)
+        path = write_plan(root, out, plan)
+    except (ObservationError, PlanError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"path": str(path), **plan.to_json()}, indent=2, sort_keys=True))
+    else:
+        print(f"{plan.scope}: {len(plan.resources)} resources, {len(plan.changes)} changes; wrote {path}")
+        for change in plan.changes:
+            print(f"  {change.resource}: {change.detail}")
+    return 0 if plan.empty else 1
+
+
+def _apply(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.plan:
+        print("iac: error: apply needs --plan\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    try:
+        plan = load_plan(Path(args.plan))
+        receipt = apply_plan(plan, inventory, _observations(root, args.obs), _state_dir(args.state))
+    except (ApplyError, LockError, ObservationError, PlanError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(receipt.to_json(), indent=2, sort_keys=True))
+    else:
+        print(f"{receipt.scope}: no-change; receipt plan {receipt.plan_digest[:12]} at {receipt.applied_at}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments == ["--version"]:
@@ -196,17 +261,26 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.command == "artifacts":
-        if args.host or args.out or args.obs or args.check:
-            parser.error("--host, --out, --obs and --check are not valid with artifacts")
+        if args.host or args.out or args.obs or args.check or args.scope or args.plan or args.state:
+            parser.error("only --json and --verify are valid with artifacts")
         return _artifacts(inventory, artifacts, args)
 
+    if args.command == "plan":
+        if args.host or args.check or args.verify or args.plan or args.state:
+            parser.error("only --scope, --obs, --out and --json are valid with plan")
+        return _plan(inventory, root, args)
+    if args.command == "apply":
+        if args.host or args.check or args.verify or args.scope or args.out:
+            parser.error("only --plan, --obs, --state and --json are valid with apply")
+        return _apply(inventory, root, args)
+
     if args.command == "observe":
-        if args.obs or args.verify:
-            parser.error("--obs and --verify are only valid with status and artifacts")
+        if args.obs or args.verify or args.scope or args.plan or args.state:
+            parser.error("only --host, --out, --check and --json are valid with observe")
         return _observe(inventory, root, args)
     if args.command == "status":
-        if args.host or args.out or args.verify:
-            parser.error("--host, --out and --verify are only valid with observe and artifacts")
+        if args.host or args.out or args.verify or args.scope or args.plan or args.state:
+            parser.error("only --check, --obs and --json are valid with status")
         if args.obs and not args.check:
             parser.error("--obs requires --check")
         return _status(inventory, root, args)
@@ -214,11 +288,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.host or args.out:
         parser.error("--host and --out are only valid with observe")
     if args.obs:
-        parser.error("--obs is only valid with status")
+        parser.error("--obs is only valid with status, plan or apply")
     if args.check:
         parser.error("--check is only valid with observe or status")
     if args.verify:
         parser.error("--verify is only valid with artifacts")
+    if args.scope:
+        parser.error("--scope is only valid with plan")
+    if args.plan:
+        parser.error("--plan is only valid with apply")
+    if args.state:
+        parser.error("--state is only valid with apply")
 
     if args.command == "inventory":
         if args.json:

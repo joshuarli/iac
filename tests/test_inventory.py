@@ -211,7 +211,7 @@ class InventoryTests(unittest.TestCase):
     def test_examples(self) -> None:
         self.assertTrue(any(example.startswith("iac observe") for example in EXAMPLES))
         for example in EXAMPLES:
-            if example.startswith("iac observe") or example in {"iac status --check", "iac artifacts --verify"}:
+            if example.startswith("iac observe") or example in {"iac status --check", "iac artifacts --verify", "iac plan --scope edge", "iac apply --plan plan.json"}:
                 continue
             with self.subTest(example):
                 out = io.StringIO()

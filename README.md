@@ -21,6 +21,7 @@ make check
 make accept-observe
 make accept-ledger
 make accept-artifacts
+make accept-engine
 bin/iac -h
 bin/iac --version
 bin/iac inventory
@@ -35,6 +36,8 @@ bin/iac status --json
 bin/iac status --check
 bin/iac artifacts
 bin/iac artifacts --verify
+bin/iac plan --scope edge
+bin/iac apply --plan .work/plans/edge.json
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -51,6 +54,11 @@ longer matches the snapshot.
 `make accept-artifacts` hashes every selected file or release tree on its host and
 fails on a digest mismatch. An artifact with an unknown source revision stays
 `unverified`; it is never promoted by inference.
+
+`make accept-engine` proves the plan contract on fixtures. A plan records the scope,
+the observed boot identities and the ledger resources; applying it rechecks those
+identities, takes one lock per scope, refuses any non-empty change set, and writes a
+no-change receipt under `~/.local/state/iac/`. Plan files stay under `.work/plans/`.
 
 ## Safety
 

@@ -20,6 +20,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
 - `make accept-ledger`: observe, then check every live workload has one ledger entry.
 - `make accept-artifacts`: verify every selected artifact digest on its host.
+- `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.
@@ -30,6 +31,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac status --check [--obs DIR]`: compare the ledger with snapshots and report gaps.
 - `bin/iac artifacts [--json]`: list selected artifacts and provenance.
 - `bin/iac artifacts --verify`: hash each selected artifact on its host.
+- `bin/iac plan --scope SCOPE`: write a scope plan from the current snapshots.
+- `bin/iac apply --plan FILE`: apply an empty plan and write a no-change receipt.
 
 ## Rules
 
