@@ -30,6 +30,7 @@ make accept-engine
 make accept-scope SCOPE=edge
 make discover-drill
 make accept-drill
+make accept-recovery
 make accept-delegation
 make accept-cutover SCOPE=edge
 make accept-close

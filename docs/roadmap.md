@@ -5,10 +5,10 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 - **State:** active. Campaign **OWN**; the IAC adoption campaign is accepted, and the migration stays open until one real deployment and recovery path is proven.
-- **Integration:** `master` holds IAC-15 (`3f9ad16`) and the ownership review records; `make check` is green.
-- **Last accepted:** IAC-15 at `3f9ad16` (223 tests, 41 resources, 8 artifacts; `make check` 11.4s; `make accept-close` 36 managed paths across five rendered scopes, no findings; `make accept-drill` 14.3s warm and 119.3s cold; `make accept-delegation` 21 tests; ultrareview found no P1/P2 after the two recorded fixes). The close report is [docs/report.md](report.md).
-- **Next slice:** OWN-1, recovery and drill evidence.
-- **Resume:** "resume the roadmap"; then run `git status --short` and start OWN-1.
+- **Integration:** `master` holds IAC-15 (`3f9ad16`), OWN-4 (`9eebb70`), OWN-3 (`d2d98d6`) and OWN-1 (`f51c1a8`); `make check` is green at 253 tests.
+- **Last accepted:** OWN-1, OWN-3 and OWN-4. OWN-4 separates read-only Discover acceptance from the effectful drill, includes committed WAL in schedule reads and removes the `/home` coverage heuristic; OWN-3 binds plan identity to current inventory, rendered bytes, artifacts, implementation, observed facts and freshness; OWN-1 makes integrity failure fail, separates verified/synthetic/missing/invalid/not-exercised evidence, and adds `make accept-recovery` (real gate passed in 13.9s; `make accept-drill` 13.6s, 253 tests, 41 resources, 8 artifacts).
+- **Next slice:** OWN-2, drill evidence binding; OWN-5, reproducible verification, is in progress.
+- **Resume:** "resume the roadmap"; then run `git status --short` and continue OWN-2 or integrate OWN-5.
 - **Sibling state:** the four delegation branches are merged and pushed to their default branches: stats `master` `62065ad0c3c4`, stuff `main` `73511f5d5e3`, discover `main` `7ed4cb2b9d35`, usr `main` `083fd14a29f5`. The branches carry the delegation preflight and `docs/delegation.md`; stuff also carries the `fleet/catalog.toml` iac entry. They are a host/scope preflight, not yet artifact selection. The `stuf-147` branch remains local and unpushed at `7a8739a6039`; nanoshop `334ea66` is live on lisa. No deployment authority has been exercised through iac.
 - **Production:** all adopted services are unchanged.
 
