@@ -24,15 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .adapters.discover import CA_CERTIFICATE, Contract, Mode, load_contract
-from .artifacts import ArtifactError, load as load_artifacts
-from .identity import (
-    IdentityError,
-    _artifacts_digest,
-    _configuration,
-    _inventory_digest,
-    current_revision,
-    tools_digest,
-)
+from .identity import IdentityError, current_revision, desired, tools_digest
 from .inventory import Host, Inventory
 from .plan import atomic_json
 
@@ -2037,43 +2029,25 @@ class ScopeIdentity:
 
 def scope_identity(inventory: Inventory, scope: str) -> ScopeIdentity:
     try:
-        if scope not in inventory.scopes:
-            raise DrillError(f"{scope}: unknown scope")
-        resources = tuple(
-            sorted(
-                (
-                    resource
-                    for resource in inventory.resources.values()
-                    if resource.scope == scope
-                ),
-                key=lambda resource: resource.id,
-            )
-        )
-        artifacts = load_artifacts(inventory.root, inventory.hosts)
-        renderer, _, configuration = _configuration(scope, inventory)
-        owners = {resource.owner for resource in resources}
-        selected = tuple(
-            ArtifactRef(
-                id=artifacts[name].id,
-                name=artifacts[name].name,
-                path=artifacts[name].path,
-                sha256=artifacts[name].sha256,
-            )
-            for name in sorted(artifacts)
-            if artifacts[name].owner in owners
-        )
+        target = desired(inventory, scope, allow_empty=True)
         return ScopeIdentity(
             scope=scope,
-            inventory_sha256=_inventory_digest(inventory, scope, resources),
-            renderer=renderer,
-            configuration_sha256=configuration,
-            artifacts_sha256=_artifacts_digest(inventory, resources),
-            artifacts=selected,
+            inventory_sha256=target.inventory_sha256,
+            renderer=target.renderer,
+            configuration_sha256=target.configuration_sha256,
+            artifacts_sha256=target.artifacts_sha256,
+            artifacts=tuple(
+                ArtifactRef(
+                    id=artifact.id,
+                    name=artifact.name,
+                    path=artifact.path,
+                    sha256=artifact.sha256,
+                )
+                for artifact in target.artifacts
+            ),
         )
     except IdentityError as error:
         raise DrillError(f"{error.location}: {error.message}") from error
-    except ArtifactError as error:
-        raise DrillError(str(error)) from error
 
 
 def _record(

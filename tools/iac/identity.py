@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters import AdapterError, RenderedFile, render_scope
-from .artifacts import ArtifactError, load as load_artifacts
+from .artifacts import Artifact, ArtifactError, load as load_artifacts
 from .inventory import Inventory, Resource
 from .observe import ObservationError, read
 
@@ -105,6 +105,18 @@ class FileFact:
     path: str
     sha256: str | None
     mode: str | None
+
+
+@dataclass(frozen=True)
+class Desired:
+    scope: str
+    resources: tuple[Resource, ...]
+    rendered: tuple[RenderedFile, ...]
+    inventory_sha256: str
+    renderer: str
+    configuration_sha256: str
+    artifacts_sha256: str
+    artifacts: tuple[Artifact, ...]
 
 
 @dataclass(frozen=True)
@@ -303,7 +315,9 @@ def tools_digest() -> str:
     return _digest(records)
 
 
-def _scoped(inventory: Inventory, scope: str) -> tuple[Resource, ...]:
+def _scoped(
+    inventory: Inventory, scope: str, *, allow_empty: bool = False
+) -> tuple[Resource, ...]:
     if scope not in inventory.scopes:
         raise IdentityError(scope, "unknown scope")
     resources = tuple(
@@ -312,7 +326,7 @@ def _scoped(inventory: Inventory, scope: str) -> tuple[Resource, ...]:
             key=lambda resource: resource.id,
         )
     )
-    if not resources:
+    if not resources and not allow_empty:
         raise IdentityError(scope, "scope has no resources")
     return resources
 
@@ -379,18 +393,37 @@ def _configuration(
     return "present", ordered, digest
 
 
-def _artifacts_digest(inventory: Inventory, resources: tuple[Resource, ...]) -> str:
+def _selected_artifacts(
+    inventory: Inventory, resources: tuple[Resource, ...]
+) -> tuple[Artifact, ...]:
     try:
         artifacts = load_artifacts(inventory.root, inventory.hosts)
     except ArtifactError as error:
         raise IdentityError("inventory/artifacts", str(error)) from error
     owners = {resource.owner for resource in resources}
-    selected = [
-        artifacts[name].to_json()
+    return tuple(
+        artifacts[name]
         for name in sorted(artifacts)
         if artifacts[name].owner in owners
-    ]
-    return _digest(selected)
+    )
+
+
+def desired(
+    inventory: Inventory, scope: str, *, allow_empty: bool = False
+) -> Desired:
+    resources = _scoped(inventory, scope, allow_empty=allow_empty)
+    renderer, rendered, configuration = _configuration(scope, inventory)
+    artifacts = _selected_artifacts(inventory, resources)
+    return Desired(
+        scope=scope,
+        resources=resources,
+        rendered=rendered,
+        inventory_sha256=_inventory_digest(inventory, scope, resources),
+        renderer=renderer,
+        configuration_sha256=configuration,
+        artifacts_sha256=_digest([artifact.to_json() for artifact in artifacts]),
+        artifacts=artifacts,
+    )
 
 
 def _service_facts(
@@ -482,26 +515,25 @@ def compute(
     now: datetime | None = None,
     max_age: int = MAX_OBSERVATION_AGE_S,
 ) -> Identity:
-    resources = _scoped(inventory, scope)
+    target = desired(inventory, scope)
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    records, documents = _documents(resources, observations)
+    records, documents = _documents(target.resources, observations)
     for record in records:
         problems = freshness_errors(documents[record.host], moment, max_age)
         if problems:
             raise IdentityError(record.host, problems[0])
-    renderer, rendered, configuration_digest = _configuration(scope, inventory)
     return Identity(
         scope=scope,
         revision=revision,
         tools_sha256=tools_digest(),
-        inventory_sha256=_inventory_digest(inventory, scope, resources),
-        renderer=renderer,
-        configuration_sha256=configuration_digest,
-        artifacts_sha256=_artifacts_digest(inventory, resources),
+        inventory_sha256=target.inventory_sha256,
+        renderer=target.renderer,
+        configuration_sha256=target.configuration_sha256,
+        artifacts_sha256=target.artifacts_sha256,
         observations=records,
-        services=_service_facts(resources, documents),
-        containers=_container_facts(resources, documents),
-        files=_file_facts(rendered, documents),
+        services=_service_facts(target.resources, documents),
+        containers=_container_facts(target.resources, documents),
+        files=_file_facts(target.rendered, documents),
         observed_at=min(record.observed_at for record in records),
         max_age=max_age,
     )
