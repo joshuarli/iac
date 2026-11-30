@@ -225,6 +225,15 @@ def _fail(path: Path, root: Path, location: str, message: str) -> None:
     raise InventoryError(_display(path, root), location, message)
 
 
+def toml_error(error: BaseException) -> tuple[str, str]:
+    line = getattr(error, "lineno", None)
+    column = getattr(error, "colno", None)
+    message = getattr(error, "msg", None) or str(error)
+    if isinstance(line, int) and isinstance(column, int):
+        return f"line {line}, column {column}", f"invalid TOML: {message}"
+    return "invalid TOML", str(message)
+
+
 def _read_toml(path: Path, root: Path) -> dict[str, Any]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -237,7 +246,8 @@ def _read_toml(path: Path, root: Path) -> dict[str, Any]:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        _fail(path, root, f"line {error.lineno}, column {error.colno}", f"invalid TOML: {error.msg}")
+        location, detail = toml_error(error)
+        _fail(path, root, location, detail)
     if not isinstance(data, dict):
         _fail(path, root, "document", "expected a table")
     return data

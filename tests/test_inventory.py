@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from tools.iac.cli import EXAMPLES, FOOTER, main
-from tools.iac.inventory import Inventory, InventoryError
+from tools.iac.inventory import Inventory, InventoryError, toml_error
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
@@ -115,6 +115,28 @@ CASES = [
 class Tty(io.StringIO):
     def isatty(self) -> bool:
         return True
+
+
+class TomlErrorTests(unittest.TestCase):
+    def test_older_interpreter_without_location_attributes(self) -> None:
+        class LegacyTomlError(ValueError):
+            pass
+
+        self.assertEqual(
+            toml_error(LegacyTomlError("bad TOML")),
+            ("invalid TOML", "bad TOML"),
+        )
+
+    def test_location_attributes_when_present(self) -> None:
+        class LocatedTomlError(ValueError):
+            lineno = 2
+            colno = 7
+            msg = "bad value"
+
+        self.assertEqual(
+            toml_error(LocatedTomlError()),
+            ("line 2, column 7", "invalid TOML: bad value"),
+        )
 
 
 class InventoryTests(unittest.TestCase):

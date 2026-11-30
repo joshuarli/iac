@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from ..inventory import Inventory
+from ..inventory import Inventory, toml_error
 from ..transport import Transport, TransportError
 from . import AdapterError, RenderedFile
 
@@ -191,7 +191,8 @@ def load_cloudflare(root: Path) -> Cloudflare:
     except OSError as error:
         raise AdapterError(f"{SHARED}: {error.strerror or error}") from error
     except tomllib.TOMLDecodeError as error:
-        raise AdapterError(f"{SHARED}: line {error.lineno}, column {error.colno}: {error.msg}") from None
+        location, detail = toml_error(error)
+        raise AdapterError(f"{SHARED}: {location}: {detail}") from None
     if not isinstance(data, dict):
         raise AdapterError(f"{SHARED}: expected a table")
     unknown = set(data) - {"schema", "zone", "tunnel", "worker", "hosts"}

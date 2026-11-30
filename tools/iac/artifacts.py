@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .inventory import REVISION, Host
+from .inventory import REVISION, Host, toml_error
 from .transport import Transport, TransportError
 
 SCHEMA = 1
@@ -119,7 +119,8 @@ def load(root: Path, hosts: dict[str, Host]) -> dict[str, Artifact]:
         except OSError as error:
             _fail(path, "file", error.strerror or str(error))
         except tomllib.TOMLDecodeError as error:
-            _fail(path, f"line {error.lineno}, column {error.colno}", f"invalid TOML: {error.msg}")
+            location, detail = toml_error(error)
+            _fail(path, location, detail)
         if not isinstance(data, dict):
             _fail(path, "document", "expected a table")
         for key in data:
