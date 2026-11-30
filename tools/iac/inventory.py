@@ -499,6 +499,7 @@ def _validate_resources(
     if not services.is_dir():
         return {}
     resources: dict[str, Resource] = {}
+    identities: set[tuple[str, str, str]] = set()
     for path in sorted(services.glob("*.toml")):
         data = _read_toml(path, root)
         _check_schema(data, "resources", path, root, extra=("scope",))
@@ -534,6 +535,10 @@ def _validate_resources(
             if host_id not in scope.hosts:
                 _fail(path, root, f"{location}.host", f"host {host_id!r} is not in scope {scope_id!r}")
             name = _string(raw["name"], f"{location}.name", path, root)
+            identity = (host_id, kind, name)
+            if identity in identities:
+                _fail(path, root, f"{location}.name", f"duplicate {kind} {name!r} on {host_id!r}")
+            identities.add(identity)
             owner = _string(raw["owner"], f"{location}.owner", path, root)
             writer = _string(raw["writer"], f"{location}.writer", path, root)
             state = _string(raw["state"], f"{location}.state", path, root)

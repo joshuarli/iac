@@ -110,7 +110,7 @@ def _evidence(resource: Resource) -> tuple[str, str, str]:
 
 
 def _is_build_container(container: dict[str, object]) -> bool:
-    mounts = container["mounts"]
+    mounts = container.get("mounts")
     return isinstance(mounts, list) and any(
         isinstance(mount, dict) and str(mount.get("source", "")).startswith("/home/") for mount in mounts
     )
@@ -150,14 +150,19 @@ def inspect(inventory: Inventory, observations: Path) -> Report:
     for host, document in snapshots.items():
         services = document["services"]
         containers = document["containers"]
-        assert isinstance(services, list)
-        assert isinstance(containers, list)
+        if not isinstance(services, list) or not isinstance(containers, list):
+            errors.append(f"{host}: snapshot services or containers is not an array")
+            continue
         names: dict[str, set[str]] = {"service": set(), "container": set()}
         for service in services:
-            assert isinstance(service, dict)
+            if not isinstance(service, dict) or "name" not in service:
+                errors.append(f"{host}: malformed service record")
+                continue
             names["service"].add(str(service["name"]))
         for container in containers:
-            assert isinstance(container, dict)
+            if not isinstance(container, dict) or "name" not in container:
+                errors.append(f"{host}: malformed container record")
+                continue
             names["container"].add(str(container["name"]))
         for resource in resources:
             if resource.host != host:
@@ -174,7 +179,8 @@ def inspect(inventory: Inventory, observations: Path) -> Report:
             if (host, "service", service_name) not in recorded:
                 errors.append(f"{host}: service {service_name!r} has no ledger entry")
         for container in containers:
-            assert isinstance(container, dict)
+            if not isinstance(container, dict) or "name" not in container:
+                continue
             container_name = str(container["name"])
             if (host, "container", container_name) in recorded:
                 continue

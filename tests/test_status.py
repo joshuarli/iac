@@ -93,6 +93,14 @@ class StatusTests(unittest.TestCase):
                 self.assertIn(location, str(caught.exception))
                 self.assertIn("inventory/services/core.toml", str(caught.exception))
 
+    def test_duplicate_identity(self) -> None:
+        root = self.fixture_root()
+        self.mutate(root, 'kind = "container"', 'kind = "service"')
+        self.mutate(root, 'name = "alpha-example"', 'name = "alpha-agent"')
+        with self.assertRaises(InventoryError) as caught:
+            Inventory.load(root)
+        self.assertIn("duplicate service 'alpha-agent'", str(caught.exception))
+
     def test_coverage(self) -> None:
         root = self.fixture_root()
         inventory = Inventory.load(root)
