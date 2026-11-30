@@ -10,6 +10,7 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`, `render/`: committed units and rendered configuration by scope.
 - `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
 - `tools/iac/adapters/`: per-scope renderers and live byte checks.
@@ -29,6 +30,8 @@ bin/iac -h
 bin/iac --version
 bin/iac inventory
 bin/iac inventory --json
+bin/iac hosts
+bin/iac hosts --json
 bin/iac validate
 bin/iac validate --json
 bin/iac observe

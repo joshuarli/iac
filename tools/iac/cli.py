@@ -36,6 +36,8 @@ Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/inst
 
 EXAMPLES = (
     "iac inventory",
+    "iac hosts",
+    "iac hosts --json",
     "iac inventory --json",
     "iac validate",
     "iac validate --json",
@@ -74,8 +76,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "validate", "observe", "status", "artifacts", "plan", "apply", "render", "accept"),
-        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes",
+        choices=("inventory", "hosts", "validate", "observe", "status", "artifacts", "plan", "apply", "render", "accept"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
@@ -137,6 +139,16 @@ def _observe(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
                 f"{summary.host}: {summary.services} services, {summary.files} files, "
                 f"{summary.secret_files} secret files, {summary.containers} containers"
             )
+    return 0
+
+
+def _hosts(inventory: Inventory, args: argparse.Namespace) -> int:
+    hosts = inventory.host_map()
+    if args.json:
+        print(json.dumps({"hosts": hosts}, indent=2, sort_keys=True))
+    else:
+        for name, address in sorted(hosts.items()):
+            print(f"{name:<20} {address}")
     return 0
 
 
@@ -321,6 +333,11 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as error:
         print(f"iac: {error}", file=sys.stderr)
         return 1
+
+    if args.command == "hosts":
+        if args.host or args.out or args.obs or args.check or args.verify or args.scope or args.plan or args.state:
+            parser.error("only --json is valid with hosts")
+        return _hosts(inventory, args)
 
     if args.command == "artifacts":
         if args.host or args.out or args.obs or args.check or args.scope or args.plan or args.state:

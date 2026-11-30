@@ -73,6 +73,8 @@ def verify_files(
         if host is None:
             errors.append(f"{item.path}: unknown host {item.host!r}")
             continue
+        if not host.managed:
+            continue
         try:
             result = transport.run(host, _command(item))
         except TransportError as error:
@@ -113,10 +115,12 @@ def verify(
         raise AcceptError(f"{scope}: unknown scope")
     errors: list[str] = []
     plan: Plan | None = None
-    try:
-        plan = build(inventory, scope, observations, revision)
-    except PlanError as error:
-        errors.append(str(error))
+    resources = [resource for resource in inventory.resources.values() if resource.scope == scope]
+    if resources or inventory.scopes[scope].kind == "deployment":
+        try:
+            plan = build(inventory, scope, observations, revision)
+        except PlanError as error:
+            errors.append(str(error))
     try:
         adapter = adapter_for(scope)
         files = render_scope(scope, root, inventory)
@@ -129,7 +133,10 @@ def verify(
             errors.append(f"{change.resource}: {change.detail}")
     errors.extend(verify_files(files, inventory.hosts, transport))
     if adapter is not None and hasattr(adapter, "verify"):
-        errors.extend(adapter.verify(inventory, transport))
+        try:
+            errors.extend(adapter.verify(inventory, transport))
+        except AdapterError as error:
+            errors.append(str(error))
     return Report(scope=scope, plan=plan, files=files, errors=tuple(errors))
 
 

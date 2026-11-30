@@ -192,6 +192,7 @@ class InventoryTests(unittest.TestCase):
             "validate",
             "observe",
             "artifacts",
+            "hosts",
             "render",
             "accept",
             "iac inventory",
@@ -201,7 +202,7 @@ class InventoryTests(unittest.TestCase):
             self.assertIn(text, result.stdout)
 
     def test_command_help(self) -> None:
-        for command in ("inventory", "validate", "observe", "status", "artifacts", "render", "accept"):
+        for command in ("inventory", "hosts", "validate", "observe", "status", "artifacts", "render", "accept"):
             for flag in ("-h", "--help"):
                 with self.subTest(command=command, flag=flag):
                     result = self.run_cli(command, flag)

@@ -10,6 +10,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
 - `tools/iac/`: Python standard-library validator, observer and CLI.
@@ -28,6 +29,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.
+- `bin/iac hosts [--json]`: show the tailnet host map.
 - `bin/iac validate [--json]`: validate the inventory and artifacts.
 - `bin/iac observe [--host HOST] [--out DIR]`: write schema-checked host snapshots.
 - `bin/iac observe --check [--out DIR]`: validate existing snapshots without connecting.

@@ -169,6 +169,13 @@ class Inventory:
         _require_coverage(hosts, scopes, scopes_path, root)
         return cls(root=root, hosts=hosts, scopes=scopes, resources=resources)
 
+    def host_map(self) -> dict[str, str]:
+        return {
+            name: host.tailnet
+            for name, host in self.hosts.items()
+            if host.tailnet is not None
+        }
+
     def to_json(self) -> dict[str, Any]:
         return {
             "schema": SCHEMA,

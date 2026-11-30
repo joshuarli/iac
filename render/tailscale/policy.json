@@ -1,0 +1,42 @@
+{
+	"hosts": {
+		"work":         "100.107.2.101",
+		"lisa":         "100.68.104.43",
+		"threadripper": "100.98.145.91",
+		"m1-max":       "100.67.125.73"
+	},
+	"tagOwners": {
+		"tag:tim": ["autogroup:admin"]
+	},
+	"acls": [
+		{"action": "accept", "src": ["*"], "dst": ["*:*"]}
+	],
+	"ssh": [
+		{
+			"action": "accept",
+			"src":    ["autogroup:member"],
+			"dst":    ["autogroup:self"],
+			"users":  ["autogroup:nonroot"]
+		},
+		{
+			"action":      "check",
+			"src":         ["autogroup:member"],
+			"dst":         ["autogroup:self"],
+			"users":       ["root"],
+			"checkPeriod": "1h"
+		},
+		{
+			"action": "accept",
+			"src":    ["autogroup:member"],
+			"dst":    ["tag:tim"],
+			"users":  ["autogroup:nonroot"]
+		},
+		{
+			"action":      "check",
+			"src":         ["autogroup:member"],
+			"dst":         ["tag:tim"],
+			"users":       ["root"],
+			"checkPeriod": "1h"
+		}
+	]
+}
