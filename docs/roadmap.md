@@ -5,10 +5,10 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 - **State:** active. Campaign **OWN**; the IAC adoption campaign is accepted, and the migration stays open until one real deployment and recovery path is proven.
-- **Integration:** `master` holds IAC-15 (`3f9ad16`), OWN-4 (`9eebb70`), OWN-3 (`d2d98d6`) and OWN-1 (`f51c1a8`); `make check` is green at 253 tests.
-- **Last accepted:** OWN-1, OWN-3 and OWN-4. OWN-4 separates read-only Discover acceptance from the effectful drill, includes committed WAL in schedule reads and removes the `/home` coverage heuristic; OWN-3 binds plan identity to current inventory, rendered bytes, artifacts, implementation, observed facts and freshness; OWN-1 makes integrity failure fail, separates verified/synthetic/missing/invalid/not-exercised evidence, and adds `make accept-recovery` (real gate passed in 13.9s; `make accept-drill` 13.6s, 253 tests, 41 resources, 8 artifacts).
-- **Next slice:** OWN-2, drill evidence binding; OWN-5, reproducible verification, is in progress.
-- **Resume:** "resume the roadmap"; then run `git status --short` and continue OWN-2 or integrate OWN-5.
+- **Integration:** `master` holds IAC-15 (`3f9ad16`), OWN-4 (`9eebb70`), OWN-3 (`d2d98d6`), OWN-1 (`f51c1a8`) and OWN-5 (`ddb6fe2`); `make check` is green at 279 tests in 34.0s with `check-prereqs: Python 3.15.1, jaq 3.2.0`.
+- **Last accepted:** OWN-1, OWN-3, OWN-4 and the local part of OWN-5. OWN-5 declares the Python 3.12 and jaq 3.0 floors, pins the four sibling revisions in `tests/fixtures/delegation/integration.toml`, fails a wrong or absent checkout in `make accept-delegation`, makes the close audit use the per-scope overrides, and adds `.github/workflows/check.yml`. The workflow's first hosted run (`46539331795`, `ddb6fe2`) did not start: GitHub refused both jobs because the account's Actions billing or spending limit is blocked. Hosted evidence is not accepted; the same gate passed locally on a clean checkout.
+- **Next slice:** OWN-2, drill evidence binding, is in progress; OWN-6, first deployment ownership, is in progress.
+- **Resume:** "resume the roadmap"; then run `git status --short` and continue OWN-2 or OWN-6.
 - **Sibling state:** the four delegation branches are merged and pushed to their default branches: stats `master` `62065ad0c3c4`, stuff `main` `73511f5d5e3`, discover `main` `7ed4cb2b9d35`, usr `main` `083fd14a29f5`. The branches carry the delegation preflight and `docs/delegation.md`; stuff also carries the `fleet/catalog.toml` iac entry. They are a host/scope preflight, not yet artifact selection. The `stuf-147` branch remains local and unpushed at `7a8739a6039`; nanoshop `334ea66` is live on lisa. No deployment authority has been exercised through iac.
 - **Production:** all adopted services are unchanged.
 
@@ -257,7 +257,7 @@ Review of `dffa3a3` and the current deployment paths, reproduced in local fixtur
 
 - **Disposable Discover preview.** A local container or VM under `.work/` that can run the real artifact and its activator; no production artifact change until OWN-6 proves the path.
 - **Python and jaq.** The declared minimum interpreter and a pinned `jaq` on the clean-checkout runner and the hosted workflow.
-- **Hosted workflow.** The repository gains `.github/workflows/check.yml`; this campaign owns it.
+- **Hosted workflow.** `.github/workflows/check.yml` exists and its steps ran locally. GitHub refused the first hosted jobs before start because Actions billing or the spending limit is blocked; fix the account billing or register a self-hosted runner, then rerun.
 - **Owner credentials.** The usr policy apply and setup Worker deploy remain owner-run; the campaign prepares their canonical inputs.
 - **Sibling push authority.** The four delegation branches are merged. Further sibling changes require explicit owner consent for that post.
 
