@@ -4,12 +4,12 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **State:** active. Campaign **IAC**; IAC-1 and IAC-2 accepted; IAC-3 is next.
-- **Integration:** `master` holds IAC-1 (`548548e`) and IAC-2 (`f3202b0`); `make check` is green.
-- **Last accepted:** IAC-2 at `f3202b0` (28 tests, 6 hosts, 6 scopes, 4 snapshots; `make check` 2.3s warm, `make accept-observe` 2.0s).
-- **Next slice:** IAC-3, service and shared ledger.
-- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-3.
-- **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff `ff0be942801a` clean and moving under another session; discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean.
+- **State:** active. Campaign **IAC**; IAC-1 through IAC-3 accepted; IAC-4 is next.
+- **Integration:** `master` holds IAC-3 (`a5f1244`); `make check` is green.
+- **Last accepted:** IAC-3 at `a5f1244` (36 tests, 41 resources, 32 legacy writers; `make check` 2.6s warm, `make accept-ledger` 2.2s).
+- **Next slice:** IAC-4, selected artifacts.
+- **Resume:** "resume the roadmap"; then run `git status --short` and start IAC-4.
+- **Sibling state, preserve:** stats `9b7256fdabf9` clean; stuff `0e85c0237137` clean and moving under another session; discover `354b4e57ea25` with untracked `handoff.md`; usr `2137ac89ba0a` clean.
 - **Production:** all adopted services are unchanged.
 
 ## Charter
@@ -60,7 +60,7 @@ Make `joshuarli/iac` the authoritative source for deployed infrastructure: host 
 
 The operator surface is `iac inventory`, `status`, `validate`, `observe`, `plan`, `apply`, `check`, `verify`, `recover` and `hosts`, each with human output and stable JSON. A skill may explain or invoke these commands; no operational behavior may depend on a harness or an agent session.
 
-State: active. IAC-1 is accepted at `548548e` and IAC-2 at `f3202b0`: the private repository has the validated inventory, read-only host snapshots, CLI and tests. IAC-3 is next.
+State: active. IAC-1 through IAC-3 are accepted: the repository has the validated inventory, read-only host snapshots, the resource ledger, CLI and tests. IAC-4 is next.
 
 ### Decisions
 
@@ -103,20 +103,20 @@ Recorded 2026-11-30; the executor rechecks each value in IAC-1 and records the n
 
 | Fact | Value |
 | --- | --- |
-| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`; stats `9b7256fdabf9`; stuff `ff0be942801a` (moved from `cd07724f70a` during preflight, then from `214a36afd1d`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
-| Working trees | stats clean; stuff clean at `ff0be942801a` and moving under another session; discover untracked `handoff.md` (owner work, preserve); usr clean |
+| Repository heads | iac `8f859ba` (init), IAC-1 `548548e`, IAC-2 `f3202b0`, IAC-3 `a5f1244`; stats `9b7256fdabf9`; stuff `0e85c0237137` (moved from `cd07724f70a` through `214a36afd1d` and `ff0be942801a`); discover `354b4e57ea25`; usr `2137ac89ba0a` |
+| Working trees | stats clean; stuff clean at `0e85c0237137` and moving under another session; discover untracked `handoff.md` (owner work, preserve); usr clean |
 | Live access | `ssh josh@lisa`, `ssh josh@threadripper`; `ssh -F ~/.config/stuff/primary/ssh_config stuff-primary`; stats guest through `stats/deploy/native/guest-ssh.sh` |
 | Lisa services | `stuff-caddy`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, `stuff-store`, `stuff-reader-tunnel`, `stuff-store-tunnel`, `stuff-replica-sync`, `stats-direct-proxy`, `stats-live-tunnel`, `tansu`, `tansu-http-redirect`, `agent-mail-hub`; containers `nanoshop-native`, `agentctl-workerd`, `discover-production-workerd`, `discover-preview-workerd`, `discover-wine-workerd` |
 | Threadripper services | `stats`, `stats-observer`, `openorange-rollout-watchdog`, `stats-recovery-vm`, `stats-recovery-vm-watchdog`, `stuff-primary-vm`, `stuff-primary-vm-watchdog`, `agentctl-node` |
-| Edge parity | `/etc/stuff-native/edge/{Caddyfile,Corefile}` and `/etc/init.d/stuff-{caddy,dns,identity,tunnel}` match `stuff/deploy/native/edge/` at `ff0be942801a` by sha256 |
+| Edge parity | `/etc/stuff-native/edge/{Caddyfile,Corefile}` match Stuff at `0e85c0237137`; the installed `stuff-{caddy,dns,identity,tunnel}` units match `ff0be942801a`, while Stuff HEAD changed only their first-line comments in `266fb0c81e8`. IAC-6 must render the installed bytes and record the comment drift; no unit is updated to HEAD during adoption. |
 | Stuff identity | release `native-db5c4ad01313`, source `bb011147f1a99281dedbddc2c0217ef6482f1c50`, artifact `db5c4ad013138adb4bb666884f63c68a3f6eac518b66bb21a7a331b29552f8b6`; authority `native`, generation 2, changed 2026-11-26T05:14:02Z |
 | Discover releases | production `784137fa5640`, preview `2d5966d44f45`, wine `5cdec3e4639a`; Wine predates `activate.mjs`, so its first deployment through that script is unverified |
 | Stats agent | `/usr/local/bin/stats` sha256 `6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3`; source revision unknown |
 | Host lists | `usr/tailscale/policy.json` names `work`, `lisa`, `threadripper`, `m1-max`; `stats/deploy/hosts.json` names `threadripper`, `lisa`, `stats-recovery-vm`, `stuff-primary`. Neither is complete. |
-| Observation | 2026-11-30: lisa 44 services, 133 files, 9 secret files, 11 containers; threadripper 35/126/2/1; stuff-primary 34/118/5/1; stats-recovery-vm 30/92/1/0. Secret files record path, mode, owner, group and variable names only; snapshots are mode 0600 under `.work/obs/`. |
+| Observation | 2026-11-30: lisa 44 services, 133 files, 9 secret files, 11 containers; threadripper 35/126/2/1; stuff-primary 34/118/5/1; stats-recovery-vm 30/92/1/0. Threadripper containers include transient source-mounted build containers, which the ledger ignores. Secret files record path, mode, owner, group and variable names only; snapshots are mode 0600 under `.work/obs/`. |
 | Known red | stats is `exempt-ci` and its roadmap records `7065c9e` as last accepted while HEAD is `9b7256fdabf9`; stuff CI was repaired on 2026-11-30 and its tree is clean at `ff0be942801a`, with another session committing; discover's untracked handoff reports its gate on `73e7f607` timed out under host load and Wine is undeployed; usr USR-117 keeps `sync hosts` out of `make test` |
 | Host risk | Threadripper shows `jbd2_log_wait_commit` stalls on the shared NVMe; do not run heavy IO or drills there. The 2026-11-27 recovery-VM disk deletion and empty rebuild have no completed boot rehearsal. |
-| Loop | `make check`: 2.3s warm (28 tests, 6 hosts, 6 scopes); `make accept-observe`: 2.0s (4 snapshots). Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, observe and scope under 5 minutes, drill under 15 minutes. |
+| Loop | `make check`: 2.6s warm (36 tests, 41 resources); `make accept-observe`: 2.0s (4 snapshots); `make accept-ledger`: 2.2s. Scope acceptance and drills are not measured until IAC-6 and IAC-12. Budgets: check under 60 seconds, observe, ledger and scope under 5 minutes, drill under 15 minutes. |
 
 ### Acceptance
 
