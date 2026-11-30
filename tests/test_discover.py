@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from tools.iac.accept import verify_files
-from tools.iac.adapters import render_scope
+from tools.iac.adapters import AdapterError, render_scope
 from tools.iac.adapters.discover import (
     compare_container,
     compare_descriptor,
@@ -232,5 +232,5 @@ class DiscoverTests(unittest.TestCase):
         document = json.loads((ROOT / "render/discover/contract.json").read_text(encoding="utf-8"))
         document["schema"] = 2
         path.write_text(json.dumps(document), encoding="utf-8")
-        with self.assertRaisesRegex(Exception, "unsupported schema"):
+        with self.assertRaisesRegex(AdapterError, "unsupported schema"):
             load_contract(root)
