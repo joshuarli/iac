@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shlex
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -134,15 +135,29 @@ def verify(
 
 def write(root: Path, out: Path, files: tuple[RenderedFile, ...]) -> tuple[Path, ...]:
     directory = work_directory(root, out)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     written = []
     for item in files:
-        target = (directory / item.path.lstrip("/")).resolve()
-        if target != directory and directory not in target.parents:
+        relative = Path(item.path)
+        parts = relative.parts[1:] if relative.is_absolute() else ()
+        if not parts or any(part in {"", ".", ".."} for part in parts):
             raise AcceptError(f"{item.path}: rendered path escapes {directory}")
+        parent = directory
+        for part in parts[:-1]:
+            parent = parent / part
+            if parent.is_symlink():
+                raise AcceptError(f"{item.path}: rendered path traverses a symlink")
+            parent.mkdir(mode=0o700, exist_ok=True)
+        target = parent / parts[-1]
         if target.is_symlink():
             raise AcceptError(f"{item.path}: rendered path is a symlink")
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        target.write_bytes(item.content)
+        descriptor = os.open(
+            target,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            item.mode,
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(item.content)
         target.chmod(item.mode)
         written.append(target)
     return tuple(written)

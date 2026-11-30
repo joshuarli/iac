@@ -129,6 +129,25 @@ class EdgeTests(unittest.TestCase):
             write(root, root / ".work" / "render", (item,))
         self.assertFalse((root / "escape").exists())
 
+    def test_write_rejects_symlinked_parent(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / ".work" / "render"
+        directory.mkdir(parents=True)
+        (directory / "etc").symlink_to(outside)
+        item = RenderedFile(
+            host="lisa",
+            path="/etc/stuff",
+            source="units/edge/caddy.openrc",
+            mode=0o644,
+            owner="root",
+            group="root",
+            content=b"x",
+        )
+        with self.assertRaises(AcceptError):
+            write(root, directory, (item,))
+        self.assertFalse((outside / "stuff").exists())
+
     def test_write(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         inventory = Inventory.load(ROOT)

@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from types import ModuleType
 
-from ..inventory import Inventory
+from ..inventory import HOST_ID, Inventory
 
 
 class AdapterError(Exception):
@@ -29,12 +29,17 @@ class RenderedFile:
 
 
 def adapter_for(scope: str) -> ModuleType:
+    if not HOST_ID.fullmatch(scope):
+        raise AdapterError(f"{scope!r}: invalid scope name")
+    module = f".{scope.replace('-', '_')}"
     try:
-        return importlib.import_module(f".{scope}", __name__)
+        return importlib.import_module(module, __name__)
     except ModuleNotFoundError as error:
-        if error.name == f"{__name__}.{scope}":
+        if error.name == f"{__name__}{module}":
             raise AdapterError(f"{scope}: no renderer for this scope") from None
-        raise
+        raise AdapterError(f"{scope}: adapter import failed: {error}") from error
+    except ImportError as error:
+        raise AdapterError(f"{scope}: adapter import failed: {error}") from error
 
 
 def render_scope(scope: str, root: Path, inventory: Inventory) -> tuple[RenderedFile, ...]:
