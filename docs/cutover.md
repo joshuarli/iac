@@ -46,12 +46,14 @@ IAC-14 records the cutover. The branches are merged; the owner removes each lega
 ## Scope cutover
 
 `make accept-cutover SCOPE=<scope>` is the production adoption proof for `edge`,
-`stats`, `stuff` and `discover`. It observes the scope's hosts read-only, builds
-an empty plan from the pushed iac revision, captures process and container
-identity, applies the empty plan, and requires the same identity afterwards.
-`SCOPE=usr` reports that the scope has no production apply; it observes nothing
-and writes no receipt. The report records `verification: live` for the four
-deployment scopes and `verification: none` for `usr`.
+`stats`, `stuff` and `discover`. It consumes the recovery drill evidence for the
+scope, observes the scope's hosts read-only, builds an empty plan from the pushed
+iac revision, captures process and container identity, applies the empty plan,
+and requires the same identity afterwards. `SCOPE=usr` reports that the scope has
+no production apply; it observes nothing and writes no receipt. The report
+records `verification: live` and a real-evidence drill claim for the four
+deployment scopes, and `verification: none` with
+`drill: not required (no production apply)` for `usr`.
 
 ### Plan identity
 
@@ -100,6 +102,42 @@ make accept-cutover SCOPE=discover
 make accept-cutover SCOPE=usr
 ```
 
+### Drill evidence
+
+`bin/iac recover --require-real --evidence <path>` writes a versioned drill
+record; the default is `~/.local/state/iac/drills/latest.json` and
+`make accept-recovery` writes the same default. The record carries:
+
+- `schema`, `kind` and `produced_at`.
+- The implementation revision and the `tools/iac/*.py` digest from
+  `tools.iac.identity`.
+- The desired identity for every selected scope: inventory digest, renderer,
+  configuration digest, artifact digest, and each selected artifact's id, name,
+  path and digest.
+- Every rollback and reconstruction result with its scope, kind, name and
+  outcome.
+- Every input's state and detail, including `verified`, `synthetic`, `missing`,
+  `invalid` and `not-exercised`.
+- The real-gate mode (`require_real`, `offline`, `real_gate`) and the exact
+  omission lines.
+- `ok`, `complete` and the drill errors.
+
+The record contains no secret values. A failed drill is still recorded with
+`ok: false`; an interrupted write is `complete: false`. A cutover therefore
+rejects a failed or aborted record instead of treating absence as success.
+
+`cutover` reads the record before it resolves a revision or observes a host. It
+rejects a record when the implementation revision or digest, scope identity,
+selected artifacts, configuration, inventory digest, drill result, mode or
+omissions do not match the current inputs. A production scope requires real
+evidence: a local record with `mode.real_gate = "not-required"` proves the local
+mechanics but is not a cutover prerequisite. A matching real record lets the
+report claim `drill: passed (real evidence <revision> at <time>)`. A synthetic
+record is reported by `recover`; it never produces a cutover drill claim.
+
+`--evidence <path>` on `cutover` selects another record. The `drill` field is
+always a fact about the consumed record, never a constant.
+
 ### Revision
 
 The plan and receipt revision is the pushed inventory revision, by default
@@ -112,16 +150,19 @@ selected revision. A dirty tracked tree, an unpushed revision, a missing
 fails before any host is contacted. Local helper commits stay out of the
 recorded revision. The plan identity also carries the implementation digest, so
 a dirty `tools/iac/` tree invalidates a plan even when the requested revision
-still resolves.
+still resolves. Drill evidence carries the running implementation revision and
+the same tools digest; a record from another implementation fails the cutover
+even when its desired inputs otherwise match.
 
 ### Preconditions
 
 - The scope is a deployment scope with `production_apply = true`.
-- Its rollback drill passed under IAC-12. This is a historical campaign
-  assertion: the constant and `recover.ADOPTED` membership are not bound to the
-  selected artifact, configuration or implementation. The cutover report records
-  `drill: passed (IAC-12)` as that historical label. OWN-2 replaces it with
-  evidence bound to the exercised path.
+- A real-mode recovery evidence record matches this scope's implementation
+  revision and digest, inventory, selected artifacts and configuration, and it
+  records a passing result for the scope. A missing, failed, aborted, local-mode
+  or mismatched record fails before any host is contacted. The cutover report
+  names the evidence file it consumed. `usr` has no production apply and reports
+  `drill: not required (no production apply)`.
 - Every active resource in the scope still records both `legacy_writer` and
   `removal_item`. The cutover does not remove a legacy writer. The owner removes
   it after merging the delegation branch and confirming one deployment; IAC-15
@@ -182,13 +223,19 @@ The only production effect is the empty-plan apply, which writes one
 `no-change` receipt under `~/.local/state/iac/receipts/`. The helper verifies the
 receipt's schema, scope, revision, plan digest, identity digest, resource list,
 `no-change` outcome and timestamp. Observations and plans stay under `.work/`;
-neither is committed.
+neither is committed. The report records the evidence file that supplied the
+drill claim, so a receipt is never paired with an unrecorded drill.
 
 ### Failure summary
 
 | Condition | Result |
 | --- | --- |
-| Scope has no production apply (`usr`) | Reports `no production apply`, `verification: none`; no observation, apply or receipt |
+| Scope has no production apply (`usr`) | Reports `no production apply`, `verification: none`, `drill: not required (no production apply)`; no evidence read, observation, apply or receipt |
+| Evidence file absent, unreadable or wrong schema | Fails before contact, naming the file |
+| Evidence from a failed, aborted, local-mode or gate-failed drill | Fails before contact |
+| Evidence implementation revision or digest, inventory, configuration, selected artifacts or renderer differs | Fails before contact |
+| Evidence omits the scope, its identity or its rollback result, or a result failed | Fails before contact |
+| Evidence omits an input state or an omission for a non-verified input | Fails before contact |
 | Revision unpushed, dirty tree, inventory drift, missing `origin/master` | Fails before contact |
 | Missing legacy writer or removal item | Fails before the plan |
 | Stale or future observation, or one past the plan's bound | Fails before the plan |
@@ -201,8 +248,8 @@ neither is committed.
 `make check` covers the parsers, filter derivation, revision rules, freshness,
 legacy-writer check, plan-identity binding for desired inventory, rendered
 configuration, selected artifacts, observed facts, implementation identity and
-revision, the empty-plan receipt and every identity failure with fixtures; it
-contacts no host.
+revision, the empty-plan receipt, drill-evidence binding and every evidence
+failure with fixtures; it contacts no host.
 
 ## Close
 

@@ -16,12 +16,22 @@ from typing import Any, Callable, Iterable
 from .apply import SCHEMA as RECEIPT_SCHEMA
 from .apply import ApplyError, Receipt, apply as apply_plan
 from .cli import VERSION
-from .identity import MAX_OBSERVATION_AGE_S, freshness_errors
+from .identity import MAX_OBSERVATION_AGE_S, current_revision, freshness_errors, tools_digest
 from .inventory import Host, Inventory, InventoryError, Resource
 from .lock import LockError
 from .observe import ObservationError, collect, work_directory, write
 from .plan import Plan, PlanError, build
-from .recover import ADOPTED, interrupted_signal, interrupts
+from .recover import (
+    INPUTS,
+    DrillError,
+    Evidence,
+    InputStatus,
+    ScopeIdentity,
+    default_evidence_path,
+    interrupted_signal,
+    interrupts,
+    scope_identity,
+)
 from .transport import Transport, TransportError
 
 try:
@@ -31,7 +41,6 @@ except ImportError:
 
 SCHEMA = 1
 PS_COMMAND = "ps -eo pid=,lstart=,args="
-DRILL = "passed (IAC-12)"
 WRAPPERS = {
     "/bin/sh",
     "/bin/setpriv",
@@ -110,6 +119,7 @@ class Report:
     after: tuple[HostIdentity, ...]
     detail: str
     errors: tuple[str, ...]
+    evidence: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -122,6 +132,7 @@ class Report:
             "scope": self.scope,
             "revision": self.revision,
             "drill": self.drill,
+            "evidence": self.evidence,
             "verification": self.verification,
             "production_apply": self.production_apply,
             "plan": None
@@ -620,6 +631,106 @@ def _write_observations(
     return documents
 
 
+def load_evidence(path: Path) -> Evidence:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise CutoverError(
+            f"{path}: recovery drill evidence is missing; "
+            f"run bin/iac recover --require-real --evidence {path}"
+        ) from None
+    except UnicodeDecodeError as error:
+        raise CutoverError(f"{path}: evidence is not UTF-8: {error}") from error
+    except OSError as error:
+        raise CutoverError(f"{path}: {error.strerror or error}") from error
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise CutoverError(f"{path}: invalid JSON: {error.msg}") from error
+    try:
+        return Evidence.from_json(document, str(path))
+    except DrillError as error:
+        raise CutoverError(str(error)) from error
+
+
+def evidence_errors(
+    evidence: Evidence,
+    current: ScopeIdentity,
+    scope: str,
+    *,
+    revision: str,
+    tools_sha256: str,
+    source: str,
+) -> tuple[str, ...]:
+    errors: list[str] = []
+    if not evidence.complete:
+        errors.append(f"{source}: evidence record is incomplete; the drill was aborted")
+    if evidence.errors:
+        errors.append(f"{source}: drill recorded {len(evidence.errors)} error(s): {evidence.errors[0]}")
+    if not evidence.ok:
+        errors.append(f"{source}: drill did not pass")
+    if evidence.revision != revision:
+        errors.append(f"{source}: implementation revision {evidence.revision!r} is not {revision!r}")
+    if evidence.tools_sha256 != tools_sha256:
+        errors.append(
+            f"{source}: implementation digest {evidence.tools_sha256[:12]} "
+            f"is not {tools_sha256[:12]}"
+        )
+    if not evidence.require_real:
+        errors.append(
+            f"{source}: drill mode was local; a production cutover requires real evidence "
+            "from --require-real"
+        )
+    if evidence.real_gate != "passed":
+        errors.append(f"{source}: real gate was {evidence.real_gate}, not passed")
+    if scope not in evidence.scopes:
+        errors.append(
+            f"{source}: scope {scope!r} is not in evidence scopes {list(evidence.scopes)}"
+        )
+    recorded = evidence.identity(scope)
+    if recorded is None:
+        errors.append(f"{source}: scope {scope!r} has no identity in the evidence")
+    else:
+        for field in ("inventory_sha256", "renderer", "configuration_sha256", "artifacts_sha256"):
+            if getattr(recorded, field) != getattr(current, field):
+                errors.append(f"{source}: {scope} {field} in evidence is not the current {field}")
+        if recorded.artifacts != current.artifacts:
+            errors.append(
+                f"{source}: {scope} selected artifacts in evidence are not the current selection"
+            )
+    results = evidence.scope_results(scope)
+    if not results:
+        errors.append(f"{source}: scope {scope!r} has no rollback result in the evidence")
+    for result in results:
+        if not result["ok"]:
+            errors.append(
+                f"{source}: {scope} {result['kind']} {result['name']} result failed: "
+                f"{result['detail']}"
+            )
+    if results and not any(
+        result["kind"] == "application" and result["ok"] for result in results
+    ):
+        errors.append(f"{source}: scope {scope!r} has no application rollback result")
+    for result in evidence.scope_reconstruction(scope):
+        if not result["ok"]:
+            errors.append(f"{source}: {scope} reconstruction failed: {result['detail']}")
+    states = evidence.input_states()
+    known = {status.value for status in InputStatus}
+    for item in INPUTS:
+        state = states.get(item.id)
+        if state is None:
+            errors.append(f"{source}: input {item.id!r} has no recorded state")
+        elif state not in known:
+            errors.append(f"{source}: input {item.id!r} has unknown state {state!r}")
+        elif state in {"synthetic", "missing", "invalid", "not-exercised"} and not any(
+            line.split(":", 1)[0].strip() == item.id for line in evidence.omissions
+        ):
+            errors.append(
+                f"{source}: input {item.id!r} is {state} but no omission records its effect"
+            )
+    return tuple(errors)
+
+
 def run(
     inventory: Inventory,
     scope: str,
@@ -632,18 +743,16 @@ def run(
     applier: Callable[..., Receipt] = apply_plan,
     now: datetime | None = None,
     max_age: int = MAX_OBSERVATION_AGE_S,
-    drilled: tuple[str, ...] = ADOPTED,
+    evidence_path: Path | None = None,
 ) -> Report:
     if scope not in inventory.scopes:
         raise CutoverError(f"{scope}: unknown scope")
-    if scope not in drilled:
-        raise CutoverError(f"{scope}: no rollback drill is recorded")
     scoped = inventory.scopes[scope]
     if not scoped.production_apply:
         return Report(
             scope=scope,
             revision="",
-            drill=DRILL,
+            drill="not required (no production apply)",
             verification="none",
             production_apply=False,
             plan=None,
@@ -653,6 +762,23 @@ def run(
             detail="scope has production_apply = false",
             errors=(),
         )
+    source = evidence_path or default_evidence_path()
+    recorded = load_evidence(source)
+    try:
+        current = scope_identity(inventory, scope)
+    except DrillError as error:
+        raise CutoverError(str(error)) from error
+    problems = evidence_errors(
+        recorded,
+        current,
+        scope,
+        revision=current_revision(),
+        tools_sha256=tools_digest(),
+        source=str(source),
+    )
+    if problems:
+        raise CutoverError("\n".join(problems))
+    drill = f"passed (real evidence {recorded.revision} at {recorded.produced_at})"
     errors = list(_legacy_errors(inventory, scope))
     resolved = resolve_revision(root, revision)
     moment = now or datetime.now(timezone.utc)
@@ -667,7 +793,7 @@ def run(
         return Report(
             scope=scope,
             revision=resolved,
-            drill=DRILL,
+            drill=drill,
             verification="live",
             production_apply=True,
             plan=None,
@@ -676,13 +802,14 @@ def run(
             after=(),
             detail="refused before observing the plan",
             errors=tuple(errors),
+            evidence=str(source),
         )
     plan = build(inventory, scope, directory, resolved, now=moment, max_age=max_age)
     if plan.changes:
         return Report(
             scope=scope,
             revision=resolved,
-            drill=DRILL,
+            drill=drill,
             verification="live",
             production_apply=True,
             plan=plan,
@@ -693,6 +820,7 @@ def run(
             errors=tuple(
                 f"{change.resource}: {change.detail}" for change in plan.changes
             ),
+            evidence=str(source),
         )
     host_rules = filters(root, inventory, scope)
     grouped = _scope_resources_by_host(inventory, scope)
@@ -732,7 +860,7 @@ def run(
     return Report(
         scope=scope,
         revision=resolved,
-        drill=DRILL,
+        drill=drill,
         verification="live",
         production_apply=True,
         plan=plan,
@@ -743,6 +871,7 @@ def run(
         if not errors
         else "identity or receipt check failed",
         errors=tuple(errors),
+        evidence=str(source),
     )
 
 
@@ -779,6 +908,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--obs", help="snapshot directory under .work/ (default: .work/cutover/obs)")
     parser.add_argument("--state", help="state directory (default: ~/.local/state/iac)")
     parser.add_argument(
+        "--evidence",
+        help="recovery drill evidence (default: ~/.local/state/iac/drills/latest.json)",
+    )
+    parser.add_argument(
         "--revision",
         help="pushed iac revision to record (default: IAC_REVISION or origin/master)",
     )
@@ -803,6 +936,7 @@ def main(argv: list[str] | None = None) -> int:
     observations = Path(args.obs or ".work/cutover/obs")
     if not observations.is_absolute():
         observations = root / observations
+    evidence = Path(args.evidence).resolve() if args.evidence else default_evidence_path()
     try:
         with interrupts():
             inventory = Inventory.load(root)
@@ -814,6 +948,7 @@ def main(argv: list[str] | None = None) -> int:
                 _state_dir(args.state),
                 revision=args.revision or os.environ.get("IAC_REVISION"),
                 max_age=args.max_age,
+                evidence_path=evidence,
             )
     except KeyboardInterrupt:
         number = interrupted_signal() or signal.SIGINT

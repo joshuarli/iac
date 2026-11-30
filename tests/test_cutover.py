@@ -3,7 +3,10 @@ import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
 
 from tools.iac.apply import apply as apply_plan
@@ -17,7 +20,10 @@ from tools.iac.cutover import (
     _freshness,
     capture_processes,
     compare_identity,
+    evidence_errors,
     filters,
+    load_evidence,
+    main as cutover_main,
     parse_proc,
     parse_ps,
     parse_unit,
@@ -25,11 +31,27 @@ from tools.iac.cutover import (
     run,
     _capture_identity,
 )
+from tools.iac.identity import current_revision, tools_digest
 from tools.iac.inventory import Host, Inventory, Resource, Scope
+from tools.iac.recover import (
+    INPUTS,
+    ArtifactRef,
+    Evidence,
+    InputState,
+    InputStatus,
+    PathResult,
+    ReconstructMode,
+    ReconstructResult,
+    Report as DrillReport,
+    build_evidence,
+    scope_identity,
+)
 from tools.iac.transport import CommandResult, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "obs" / "valid.json"
+TEMP = ROOT / ".work" / "tmp"
+TEMP.mkdir(parents=True, exist_ok=True)
 NOW = datetime(2026, 11, 30, 0, 0, 30, tzinfo=timezone.utc)
 OBSERVED = "2026-11-30T00:00:00Z"
 
@@ -155,6 +177,22 @@ class FixtureRepo:
             'command_args="--config /etc/worker/config.json --name worker"\n',
         )
         self.write("render/core/worker.txt", "render\n")
+        self.write(
+            "inventory/artifacts/core.toml",
+            "schema = 1\n\n"
+            "[[artifacts]]\n"
+            'id = "core/worker-release"\n'
+            'owner = "owner"\n'
+            'kind = "file"\n'
+            'host = "alpha"\n'
+            'name = "worker-release"\n'
+            'path = "/opt/worker/release"\n'
+            f'sha256 = "{"a" * 64}"\n'
+            f'source_revision = "{"b" * 40}"\n'
+            'provenance = "verified"\n'
+            'state = "active"\n'
+            'evidence = "obs:alpha:file:/opt/worker/release"\n',
+        )
         self.git("add", "-A")
         self.git("commit", "-m", "fixture")
         self.git("update-ref", "refs/remotes/origin/master", "HEAD")
@@ -493,6 +531,54 @@ class RevisionTests(unittest.TestCase):
             resolve_revision(root)
 
 
+class EvidenceFixture:
+    def __init__(self, root: Path, inventory: Inventory, scope: str = "core") -> None:
+        self.root = root
+        self.inventory = inventory
+        self.scope = scope
+
+    def report(
+        self,
+        *,
+        ok: bool = True,
+        results: tuple[PathResult, ...] | None = None,
+        reconstruction: tuple[ReconstructResult, ...] = (),
+        errors: tuple[str, ...] = (),
+    ) -> DrillReport:
+        return DrillReport(
+            ok=ok,
+            elapsed_s=0.0,
+            started_at=OBSERVED,
+            inputs=tuple(
+                InputState(item, InputStatus.VERIFIED, "fixture") for item in INPUTS
+            ),
+            reconstruction=reconstruction,
+            paths=results
+            if results is not None
+            else (PathResult(self.scope, "application", "worker", True, "restored"),),
+            errors=errors,
+            probes=(),
+            work=".work/drill",
+        )
+
+    def evidence(self, **overrides) -> Evidence:
+        report = overrides.pop("report", None) or self.report()
+        require_real = overrides.pop("require_real", True)
+        return build_evidence(
+            report,
+            self.inventory,
+            (self.scope,),
+            require_real=require_real,
+            offline=True,
+        )
+
+    def path(self, name: str = "evidence.json", **overrides) -> Path:
+        evidence = self.evidence(**overrides)
+        path = self.root / name
+        path.write_text(json.dumps(evidence.to_json()), encoding="utf-8")
+        return path
+
+
 class RunTests(unittest.TestCase):
     def fixture(self, resources: tuple[Resource, ...]) -> tuple[Path, Inventory, Path]:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -518,13 +604,26 @@ class RunTests(unittest.TestCase):
             Process(pid, started, "/usr/local/bin/worker --config /etc/worker/config.json --name worker"),
         )
 
+    def evidence(self, root: Path, inventory: Inventory, name: str = "evidence.json") -> Path:
+        return EvidenceFixture(root, inventory).path(name)
+
     def test_empty_plan_writes_receipt(self) -> None:
         root, inventory, observations = self.fixture((resource("worker"),))
         probe = FakeProbe(
             {"alpha": [observation(["worker"]), observation(["worker"])]},
             {"alpha": [self.processes(), self.processes()]},
         )
-        report = run(inventory, "core", root, observations, root / "state", probe=probe, now=NOW, drilled=("core",))
+        evidence = self.evidence(root, inventory)
+        report = run(
+            inventory,
+            "core",
+            root,
+            observations,
+            root / "state",
+            probe=probe,
+            now=NOW,
+            evidence_path=evidence,
+        )
         self.assertTrue(report.ok, report.errors)
         self.assertTrue(report.receipt)
         self.assertTrue(Path(report.receipt).is_file())
@@ -535,7 +634,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(receipt["outcome"], "no-change")
         self.assertEqual(receipt["revision"], resolve_revision(root))
         self.assertEqual(receipt["identity_digest"], report.plan.identity.digest())
-        self.assertEqual(report.to_json()["verification"], "live")
+        self.assertEqual(payload["verification"], "live")
+        self.assertIn("real evidence", payload["drill"])
+        self.assertNotIn("IAC-12", payload["drill"])
+        self.assertEqual(payload["evidence"], str(evidence))
 
     def test_nonempty_plan_is_not_applied(self) -> None:
         root, inventory, observations = self.fixture((resource("worker"),))
@@ -553,7 +655,7 @@ class RunTests(unittest.TestCase):
             probe=probe,
             applier=lambda *args, **kwargs: called.append(args),
             now=NOW,
-            drilled=("core",),
+            evidence_path=self.evidence(root, inventory),
         )
         self.assertFalse(report.ok)
         self.assertEqual(report.receipt, None)
@@ -576,7 +678,7 @@ class RunTests(unittest.TestCase):
             probe=probe,
             applier=lambda *args, **kwargs: called.append(args),
             now=NOW,
-            drilled=("core",),
+            evidence_path=self.evidence(root, inventory),
         )
         self.assertFalse(report.ok)
         self.assertEqual(called, [])
@@ -600,7 +702,7 @@ class RunTests(unittest.TestCase):
             probe=probe,
             applier=lambda *args, **kwargs: called.append(args),
             now=NOW,
-            drilled=("core",),
+            evidence_path=self.evidence(root, inventory),
         )
         self.assertFalse(report.ok)
         self.assertEqual(called, [])
@@ -612,7 +714,16 @@ class RunTests(unittest.TestCase):
             {"alpha": [observation(["worker"]), observation(["worker"])]},
             {"alpha": [self.processes(100), self.processes(101)]},
         )
-        report = run(inventory, "core", root, observations, root / "state", probe=probe, now=NOW, drilled=("core",))
+        report = run(
+            inventory,
+            "core",
+            root,
+            observations,
+            root / "state",
+            probe=probe,
+            now=NOW,
+            evidence_path=self.evidence(root, inventory),
+        )
         self.assertFalse(report.ok)
         self.assertTrue(report.receipt)
         self.assertTrue(any("100 disappeared" in error for error in report.errors))
@@ -642,7 +753,7 @@ class RunTests(unittest.TestCase):
             probe=probe,
             applier=tampered,
             now=NOW,
-            drilled=("core",),
+            evidence_path=self.evidence(root, inventory),
         )
         self.assertFalse(report.ok)
         self.assertTrue(any("outcome is not no-change" in error for error in report.errors))
@@ -671,7 +782,7 @@ class RunTests(unittest.TestCase):
             probe=probe,
             applier=tampered,
             now=NOW,
-            drilled=("core",),
+            evidence_path=self.evidence(root, inventory),
         )
         self.assertFalse(report.ok)
         self.assertTrue(
@@ -688,7 +799,16 @@ class RunTests(unittest.TestCase):
             {"alpha": [before, after]},
             {"alpha": [self.processes(), self.processes()]},
         )
-        report = run(inventory, "core", root, observations, root / "state", probe=probe, now=NOW, drilled=("core",))
+        report = run(
+            inventory,
+            "core",
+            root,
+            observations,
+            root / "state",
+            probe=probe,
+            now=NOW,
+            evidence_path=self.evidence(root, inventory),
+        )
         self.assertFalse(report.ok)
         self.assertTrue(any("container start" in error for error in report.errors))
 
@@ -720,7 +840,10 @@ class RunTests(unittest.TestCase):
         )
         self.assertTrue(report.ok)
         self.assertFalse(report.production_apply)
-        self.assertEqual(report.to_json()["verification"], "none")
+        payload = report.to_json()
+        self.assertEqual(payload["verification"], "none")
+        self.assertEqual(payload["drill"], "not required (no production apply)")
+        self.assertIsNone(payload["evidence"])
         self.assertEqual(report.receipt, None)
         self.assertEqual(called, [])
         self.assertEqual(list((root / "state").glob("receipts/*")), [])
@@ -729,6 +852,242 @@ class RunTests(unittest.TestCase):
         root, inventory, observations = self.fixture((resource("worker"),))
         with self.assertRaisesRegex(CutoverError, "unknown scope"):
             run(inventory, "ghost", root, observations, root / "state", now=NOW)
+
+
+class EvidenceBindingTests(unittest.TestCase):
+    def fixture(self) -> tuple[Path, Inventory, EvidenceFixture]:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        FixtureRepo(root)
+        inventory = Inventory(
+            root=root,
+            hosts={"alpha": host()},
+            scopes={
+                "core": Scope(
+                    id="core",
+                    kind="deployment",
+                    description="fixture",
+                    hosts=("alpha",),
+                    production_apply=True,
+                )
+            },
+            resources={"core/alpha-worker": resource("worker")},
+        )
+        return root, inventory, EvidenceFixture(root, inventory)
+
+    def errors(self, evidence: Evidence, inventory: Inventory) -> tuple[str, ...]:
+        current = scope_identity(inventory, "core")
+        return evidence_errors(
+            evidence,
+            current,
+            "core",
+            revision=current_revision(),
+            tools_sha256=tools_digest(),
+            source="fixture",
+        )
+
+    def test_matching_evidence_passes(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        self.assertEqual(self.errors(evidence, inventory), ())
+        self.assertEqual(load_evidence(helper.path()).scopes, ("core",))
+
+    def test_absent_evidence_fails_before_observation(self) -> None:
+        root, inventory, _ = self.fixture()
+
+        class RefusingProbe:
+            def observe(self, host: Host) -> dict:
+                raise AssertionError("host contacted before evidence validation")
+
+            def processes(self, host: Host) -> tuple[Process, ...]:
+                raise AssertionError("host contacted before evidence validation")
+
+        with self.assertRaisesRegex(CutoverError, "evidence is missing"):
+            run(
+                inventory,
+                "core",
+                root,
+                root / ".work" / "obs",
+                root / "state",
+                probe=RefusingProbe(),
+                now=NOW,
+                evidence_path=root / "absent.json",
+            )
+
+    def test_mismatched_file_fails_before_observation(self) -> None:
+        root, inventory, helper = self.fixture()
+        document = helper.evidence().to_json()
+        document["identities"]["core"]["configuration_sha256"] = "f" * 64
+        path = root / "mismatched.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+        class RefusingProbe:
+            def observe(self, host: Host) -> dict:
+                raise AssertionError("host contacted before evidence validation")
+
+            def processes(self, host: Host) -> tuple[Process, ...]:
+                raise AssertionError("host contacted before evidence validation")
+
+        with self.assertRaisesRegex(CutoverError, "configuration_sha256"):
+            run(
+                inventory,
+                "core",
+                root,
+                root / ".work" / "obs",
+                root / "state",
+                probe=RefusingProbe(),
+                now=NOW,
+                evidence_path=path,
+            )
+
+    def test_aborted_evidence_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        problems = self.errors(replace(helper.evidence(), complete=False), inventory)
+        self.assertTrue(any("incomplete" in error for error in problems), problems)
+
+    def test_failed_drill_evidence_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence(report=helper.report(ok=False, errors=("edge: failed",)))
+        problems = self.errors(evidence, inventory)
+        self.assertTrue(any("did not pass" in error for error in problems), problems)
+        self.assertTrue(any("real gate was failed" in error for error in problems), problems)
+
+    def test_failed_scope_result_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        results = (PathResult("core", "application", "worker", False, "rollback failed"),)
+        problems = self.errors(helper.evidence(report=helper.report(results=results)), inventory)
+        self.assertTrue(any("result failed" in error for error in problems), problems)
+
+    def test_failed_reconstruction_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        reconstruction = (
+            ReconstructResult("core", False, "tree digest mismatch", ReconstructMode.CONTAINER),
+        )
+        problems = self.errors(
+            helper.evidence(
+                report=helper.report(reconstruction=reconstruction, results=())
+            ),
+            inventory,
+        )
+        self.assertTrue(any("reconstruction failed" in error for error in problems), problems)
+
+    def test_wrong_scope_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        problems = self.errors(replace(helper.evidence(), scopes=("other",)), inventory)
+        self.assertTrue(any("is not in evidence scopes" in error for error in problems), problems)
+
+    def test_scope_omitted_from_identity_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        problems = self.errors(replace(helper.evidence(), identities=()), inventory)
+        self.assertTrue(any("has no identity" in error for error in problems), problems)
+
+    def test_wrong_inventory_digest_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        identity = replace(evidence.identity("core"), inventory_sha256="f" * 64)
+        problems = self.errors(replace(evidence, identities=(identity,)), inventory)
+        self.assertTrue(any("inventory_sha256" in error for error in problems), problems)
+
+    def test_wrong_configuration_digest_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        identity = replace(evidence.identity("core"), configuration_sha256="f" * 64)
+        problems = self.errors(replace(evidence, identities=(identity,)), inventory)
+        self.assertTrue(any("configuration_sha256" in error for error in problems), problems)
+
+    def test_wrong_artifact_digest_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        identity = replace(evidence.identity("core"), artifacts_sha256="f" * 64)
+        problems = self.errors(replace(evidence, identities=(identity,)), inventory)
+        self.assertTrue(any("artifacts_sha256" in error for error in problems), problems)
+
+    def test_wrong_selected_artifacts_fail(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        identity = replace(
+            evidence.identity("core"),
+            artifacts=(ArtifactRef("core/other", "other", "/opt/other", "c" * 64),),
+        )
+        problems = self.errors(replace(evidence, identities=(identity,)), inventory)
+        self.assertTrue(any("selected artifacts" in error for error in problems), problems)
+
+    def test_wrong_implementation_revision_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        problems = self.errors(replace(helper.evidence(), revision="f" * 12), inventory)
+        self.assertTrue(any("implementation revision" in error for error in problems), problems)
+
+    def test_wrong_implementation_digest_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        problems = self.errors(replace(helper.evidence(), tools_sha256="f" * 64), inventory)
+        self.assertTrue(any("implementation digest" in error for error in problems), problems)
+
+    def test_local_mode_evidence_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        problems = self.errors(helper.evidence(require_real=False), inventory)
+        self.assertTrue(any("drill mode was local" in error for error in problems), problems)
+
+    def test_missing_input_state_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        problems = self.errors(replace(evidence, inputs=evidence.inputs[:-1]), inventory)
+        self.assertTrue(any("has no recorded state" in error for error in problems), problems)
+
+    def test_unrecorded_omission_fails(self) -> None:
+        _, inventory, helper = self.fixture()
+        evidence = helper.evidence()
+        inputs = tuple(
+            {**item, "state": "synthetic"} if item["id"] == "discover-release" else item
+            for item in evidence.inputs
+        )
+        problems = self.errors(
+            replace(evidence, inputs=inputs, omissions=()), inventory
+        )
+        self.assertTrue(any("no omission records" in error for error in problems), problems)
+
+
+class CutoverCliTests(unittest.TestCase):
+    def test_usr_is_honest(self) -> None:
+        out = StringIO()
+        with redirect_stdout(out):
+            code = cutover_main(["--scope", "usr", "--root", str(ROOT)])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("usr: drill not required (no production apply)", text)
+        self.assertIn("production_apply is false", text)
+        self.assertNotIn("IAC-12", text)
+        self.assertNotIn("drill passed", text)
+
+    def test_absent_evidence_fails(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        err = StringIO()
+        with redirect_stderr(err):
+            code = cutover_main(
+                [
+                    "--scope",
+                    "edge",
+                    "--root",
+                    str(ROOT),
+                    "--evidence",
+                    str(root / "absent.json"),
+                ]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("evidence is missing", err.getvalue())
+
+    def test_mismatched_evidence_fails(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        inventory = Inventory.load(ROOT)
+        document = EvidenceFixture(ROOT, inventory, "edge").evidence().to_json()
+        document["identities"]["edge"]["configuration_sha256"] = "f" * 64
+        path = root / "mismatched.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        err = StringIO()
+        with redirect_stderr(err):
+            code = cutover_main(
+                ["--scope", "edge", "--root", str(ROOT), "--evidence", str(path)]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("configuration_sha256", err.getvalue())
 
 
 if __name__ == "__main__":

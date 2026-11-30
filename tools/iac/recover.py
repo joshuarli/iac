@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,9 +24,21 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .adapters.discover import CA_CERTIFICATE, Contract, Mode, load_contract
+from .artifacts import ArtifactError, load as load_artifacts
+from .identity import (
+    IdentityError,
+    _artifacts_digest,
+    _configuration,
+    _inventory_digest,
+    current_revision,
+    tools_digest,
+)
 from .inventory import Host, Inventory
+from .plan import atomic_json
 
 SCHEMA = 1
+EVIDENCE_SCHEMA = 1
+EVIDENCE_KIND = "iac-recovery-evidence"
 ADOPTED = ("edge", "stats", "stuff", "discover", "usr")
 REAL_INPUTS: dict[str, tuple[str, ...]] = {
     "discover": ("discover-release", "discover-image"),
@@ -1891,6 +1903,481 @@ class Report:
             gate = "required, passed" if self.ok else "required, FAILED"
         lines.append(f"real gate: {gate}")
         return "\n".join(lines)
+
+
+def default_evidence_path() -> Path:
+    configured = os.environ.get("IAC_STATE_DIR")
+    directory = (
+        Path(configured).resolve()
+        if configured
+        else Path.home() / ".local" / "state" / "iac"
+    )
+    return directory / "drills" / "latest.json"
+
+
+def _evidence_error(source: str, location: str, message: str) -> DrillError:
+    return DrillError(f"{source}: {location}: {message}")
+
+
+def _field(document: dict[str, Any], key: str, location: str, source: str) -> Any:
+    if key not in document:
+        raise _evidence_error(source, f"{location}.{key}", "is missing")
+    return document[key]
+
+
+def _evidence_text(value: Any, location: str, source: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise _evidence_error(source, location, "expected a non-empty string")
+    return value
+
+
+def _evidence_bool(value: Any, location: str, source: str) -> bool:
+    if not isinstance(value, bool):
+        raise _evidence_error(source, location, "expected a boolean")
+    return value
+
+
+def _evidence_array(value: Any, location: str, source: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise _evidence_error(source, location, "expected an array")
+    return value
+
+
+def _evidence_timestamp(value: Any, location: str, source: str) -> str:
+    text = _evidence_text(value, location, source)
+    if not text.endswith("Z"):
+        raise _evidence_error(source, location, "is not a UTC timestamp")
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise _evidence_error(source, location, "is not a UTC timestamp") from error
+    if moment.utcoffset() != timezone.utc.utcoffset(None):
+        raise _evidence_error(source, location, "is not a UTC timestamp")
+    return text
+
+
+@dataclass(frozen=True)
+class ArtifactRef:
+    id: str
+    name: str
+    path: str
+    sha256: str
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_json(cls, document: Any, location: str, source: str) -> ArtifactRef:
+        if not isinstance(document, dict):
+            raise _evidence_error(source, location, "expected an object")
+        return cls(
+            _evidence_text(_field(document, "id", location, source), f"{location}.id", source),
+            _evidence_text(_field(document, "name", location, source), f"{location}.name", source),
+            _evidence_text(_field(document, "path", location, source), f"{location}.path", source),
+            _evidence_text(_field(document, "sha256", location, source), f"{location}.sha256", source),
+        )
+
+
+@dataclass(frozen=True)
+class ScopeIdentity:
+    scope: str
+    inventory_sha256: str
+    renderer: str
+    configuration_sha256: str
+    artifacts_sha256: str
+    artifacts: tuple[ArtifactRef, ...]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "scope": self.scope,
+            "inventory_sha256": self.inventory_sha256,
+            "renderer": self.renderer,
+            "configuration_sha256": self.configuration_sha256,
+            "artifacts_sha256": self.artifacts_sha256,
+            "artifacts": [artifact.to_json() for artifact in self.artifacts],
+        }
+
+    @classmethod
+    def from_json(cls, document: Any, location: str, source: str) -> ScopeIdentity:
+        if not isinstance(document, dict):
+            raise _evidence_error(source, location, "expected an object")
+        artifacts = tuple(
+            ArtifactRef.from_json(item, f"{location}.artifacts[{index}]", source)
+            for index, item in enumerate(
+                _evidence_array(
+                    _field(document, "artifacts", location, source),
+                    f"{location}.artifacts",
+                    source,
+                )
+            )
+        )
+        return cls(
+            scope=_evidence_text(_field(document, "scope", location, source), f"{location}.scope", source),
+            inventory_sha256=_evidence_text(
+                _field(document, "inventory_sha256", location, source),
+                f"{location}.inventory_sha256",
+                source,
+            ),
+            renderer=_evidence_text(
+                _field(document, "renderer", location, source), f"{location}.renderer", source
+            ),
+            configuration_sha256=_evidence_text(
+                _field(document, "configuration_sha256", location, source),
+                f"{location}.configuration_sha256",
+                source,
+            ),
+            artifacts_sha256=_evidence_text(
+                _field(document, "artifacts_sha256", location, source),
+                f"{location}.artifacts_sha256",
+                source,
+            ),
+            artifacts=artifacts,
+        )
+
+
+def scope_identity(inventory: Inventory, scope: str) -> ScopeIdentity:
+    try:
+        if scope not in inventory.scopes:
+            raise DrillError(f"{scope}: unknown scope")
+        resources = tuple(
+            sorted(
+                (
+                    resource
+                    for resource in inventory.resources.values()
+                    if resource.scope == scope
+                ),
+                key=lambda resource: resource.id,
+            )
+        )
+        artifacts = load_artifacts(inventory.root, inventory.hosts)
+        renderer, _, configuration = _configuration(scope, inventory)
+        owners = {resource.owner for resource in resources}
+        selected = tuple(
+            ArtifactRef(
+                id=artifacts[name].id,
+                name=artifacts[name].name,
+                path=artifacts[name].path,
+                sha256=artifacts[name].sha256,
+            )
+            for name in sorted(artifacts)
+            if artifacts[name].owner in owners
+        )
+        return ScopeIdentity(
+            scope=scope,
+            inventory_sha256=_inventory_digest(inventory, scope, resources),
+            renderer=renderer,
+            configuration_sha256=configuration,
+            artifacts_sha256=_artifacts_digest(inventory, resources),
+            artifacts=selected,
+        )
+    except IdentityError as error:
+        raise DrillError(f"{error.location}: {error.message}") from error
+    except ArtifactError as error:
+        raise DrillError(str(error)) from error
+
+
+def _record(
+    document: dict[str, Any], location: str, source: str, fields: dict[str, Any]
+) -> dict[str, Any]:
+    record = {}
+    for key, kind in fields.items():
+        value = _field(document, key, location, source)
+        if kind is bool:
+            record[key] = _evidence_bool(value, f"{location}.{key}", source)
+        elif kind is str:
+            record[key] = _evidence_text(value, f"{location}.{key}", source)
+        elif kind == "text":
+            if not isinstance(value, str):
+                raise _evidence_error(source, f"{location}.{key}", "expected a string")
+            record[key] = value
+        elif kind is dict:
+            if not isinstance(value, dict):
+                raise _evidence_error(source, f"{location}.{key}", "expected an object")
+            record[key] = dict(value)
+        elif value is not None:
+            record[key] = _evidence_text(value, f"{location}.{key}", source)
+        else:
+            record[key] = None
+    return record
+
+
+@dataclass(frozen=True)
+class Evidence:
+    schema: int
+    produced_at: str
+    complete: bool
+    revision: str
+    tools_sha256: str
+    require_real: bool
+    offline: bool
+    real_gate: str
+    ok: bool
+    scopes: tuple[str, ...]
+    identities: tuple[ScopeIdentity, ...]
+    results: tuple[dict[str, Any], ...]
+    reconstruction: tuple[dict[str, Any], ...]
+    inputs: tuple[dict[str, Any], ...]
+    omissions: tuple[str, ...]
+    errors: tuple[str, ...]
+
+    def identity(self, scope: str) -> ScopeIdentity | None:
+        return next((item for item in self.identities if item.scope == scope), None)
+
+    def scope_results(self, scope: str) -> tuple[dict[str, Any], ...]:
+        return tuple(item for item in self.results if item["scope"] == scope)
+
+    def scope_reconstruction(self, scope: str) -> tuple[dict[str, Any], ...]:
+        return tuple(item for item in self.reconstruction if item["target"] == scope)
+
+    def input_states(self) -> dict[str, str]:
+        return {str(item["id"]): str(item["state"]) for item in self.inputs}
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "schema": EVIDENCE_SCHEMA,
+            "kind": EVIDENCE_KIND,
+            "produced_at": self.produced_at,
+            "complete": self.complete,
+            "implementation": {
+                "revision": self.revision,
+                "tools_sha256": self.tools_sha256,
+            },
+            "mode": {
+                "require_real": self.require_real,
+                "offline": self.offline,
+                "real_gate": self.real_gate,
+            },
+            "ok": self.ok,
+            "scopes": list(self.scopes),
+            "identities": {
+                identity.scope: identity.to_json() for identity in self.identities
+            },
+            "results": [dict(item) for item in self.results],
+            "reconstruction": [dict(item) for item in self.reconstruction],
+            "inputs": [dict(item) for item in self.inputs],
+            "omissions": list(self.omissions),
+            "errors": list(self.errors),
+        }
+
+    @classmethod
+    def from_json(cls, document: Any, source: str) -> Evidence:
+        if not isinstance(document, dict):
+            raise _evidence_error(source, "document", "expected an object")
+        if document.get("schema") != EVIDENCE_SCHEMA:
+            raise _evidence_error(source, "schema", f"unsupported schema {document.get('schema')!r}")
+        if document.get("kind") != EVIDENCE_KIND:
+            raise _evidence_error(source, "kind", f"expected {EVIDENCE_KIND!r}")
+        implementation = _field(document, "implementation", "document", source)
+        mode = _field(document, "mode", "document", source)
+        identities = _field(document, "identities", "document", source)
+        for name, value in (
+            ("implementation", implementation),
+            ("mode", mode),
+            ("identities", identities),
+        ):
+            if not isinstance(value, dict):
+                raise _evidence_error(source, name, "expected an object")
+        real_gate = _evidence_text(
+            _field(mode, "real_gate", "mode", source), "mode.real_gate", source
+        )
+        if real_gate not in {"passed", "failed", "not-required"}:
+            raise _evidence_error(source, "mode.real_gate", f"unsupported mode {real_gate!r}")
+        scopes = tuple(
+            _evidence_text(item, f"scopes[{index}]", source)
+            for index, item in enumerate(
+                _evidence_array(
+                    _field(document, "scopes", "document", source), "scopes", source
+                )
+            )
+        )
+        if len(set(scopes)) != len(scopes):
+            raise _evidence_error(source, "scopes", "contains a duplicate scope")
+        parsed_identities = []
+        for name in sorted(identities):
+            identity = ScopeIdentity.from_json(
+                identities[name], f"identities.{name}", source
+            )
+            if identity.scope != name:
+                raise _evidence_error(
+                    source, f"identities.{name}.scope", f"is {identity.scope!r}"
+                )
+            parsed_identities.append(identity)
+        results = []
+        for index, item in enumerate(
+            _evidence_array(_field(document, "results", "document", source), "results", source)
+        ):
+            if not isinstance(item, dict):
+                raise _evidence_error(source, f"results[{index}]", "expected an object")
+            results.append(
+                _record(
+                    item,
+                    f"results[{index}]",
+                    source,
+                    {"scope": str, "kind": str, "name": str, "ok": bool, "detail": str},
+                )
+            )
+        reconstruction = []
+        for index, item in enumerate(
+            _evidence_array(
+                _field(document, "reconstruction", "document", source),
+                "reconstruction",
+                source,
+            )
+        ):
+            if not isinstance(item, dict):
+                raise _evidence_error(source, f"reconstruction[{index}]", "expected an object")
+            reconstruction.append(
+                _record(
+                    item,
+                    f"reconstruction[{index}]",
+                    source,
+                    {
+                        "target": str,
+                        "ok": bool,
+                        "mode": str,
+                        "detail": "text",
+                        "expected_sha256": str | None,
+                        "observed_sha256": str | None,
+                        "identity": dict,
+                    },
+                )
+            )
+        inputs = []
+        for index, item in enumerate(
+            _evidence_array(_field(document, "inputs", "document", source), "inputs", source)
+        ):
+            if not isinstance(item, dict):
+                raise _evidence_error(source, f"inputs[{index}]", "expected an object")
+            record = _record(
+                item,
+                f"inputs[{index}]",
+                source,
+                {
+                    "id": str,
+                    "kind": str,
+                    "location": str,
+                    "documented_by": str,
+                    "state": str,
+                    "available": bool,
+                    "detail": "text",
+                    "expected_sha256": str | None,
+                    "observed_sha256": str | None,
+                    "effect": "text",
+                },
+            )
+            if record["state"] not in {status.value for status in InputStatus}:
+                raise _evidence_error(
+                    source,
+                    f"inputs[{index}].state",
+                    f"unsupported state {record['state']!r}",
+                )
+            if any(existing["id"] == record["id"] for existing in inputs):
+                raise _evidence_error(
+                    source, f"inputs[{index}].id", f"duplicate input {record['id']!r}"
+                )
+            inputs.append(record)
+        omissions = tuple(
+            _evidence_text(item, f"omissions[{index}]", source)
+            for index, item in enumerate(
+                _evidence_array(
+                    _field(document, "omissions", "document", source),
+                    "omissions",
+                    source,
+                )
+            )
+        )
+        errors = tuple(
+            _evidence_text(item, f"errors[{index}]", source)
+            for index, item in enumerate(
+                _evidence_array(
+                    _field(document, "errors", "document", source), "errors", source
+                )
+            )
+        )
+        return cls(
+            schema=EVIDENCE_SCHEMA,
+            produced_at=_evidence_timestamp(
+                _field(document, "produced_at", "document", source), "produced_at", source
+            ),
+            complete=_evidence_bool(
+                _field(document, "complete", "document", source), "complete", source
+            ),
+            revision=_evidence_text(
+                _field(implementation, "revision", "implementation", source),
+                "implementation.revision",
+                source,
+            ),
+            tools_sha256=_evidence_text(
+                _field(implementation, "tools_sha256", "implementation", source),
+                "implementation.tools_sha256",
+                source,
+            ),
+            require_real=_evidence_bool(
+                _field(mode, "require_real", "mode", source), "mode.require_real", source
+            ),
+            offline=_evidence_bool(
+                _field(mode, "offline", "mode", source), "mode.offline", source
+            ),
+            real_gate=real_gate,
+            ok=_evidence_bool(_field(document, "ok", "document", source), "ok", source),
+            scopes=scopes,
+            identities=tuple(parsed_identities),
+            results=tuple(results),
+            reconstruction=tuple(reconstruction),
+            inputs=tuple(inputs),
+            omissions=omissions,
+            errors=errors,
+        )
+
+
+def evidence_omissions(report: Report) -> tuple[str, ...]:
+    lines = list(report.coverage_omitted())
+    for item in report.inputs:
+        if item.status in {InputStatus.MISSING, InputStatus.INVALID}:
+            lines.append(f"{item.input.id}: {item.status.value}; {item.input.effect or item.detail}")
+    return tuple(dict.fromkeys(lines))
+
+
+def build_evidence(
+    report: Report,
+    inventory: Inventory,
+    scopes: tuple[str, ...],
+    *,
+    require_real: bool,
+    offline: bool,
+) -> Evidence:
+    try:
+        tools = tools_digest()
+    except IdentityError as error:
+        raise DrillError(f"{error.location}: {error.message}") from error
+    return Evidence(
+        schema=EVIDENCE_SCHEMA,
+        produced_at=_now(),
+        complete=True,
+        revision=current_revision(),
+        tools_sha256=tools,
+        require_real=require_real,
+        offline=offline,
+        real_gate=(
+            "passed"
+            if require_real and report.ok
+            else "failed"
+            if require_real
+            else "not-required"
+        ),
+        ok=report.ok,
+        scopes=tuple(scopes),
+        identities=tuple(scope_identity(inventory, scope) for scope in scopes),
+        results=tuple(item.to_json() for item in report.paths),
+        reconstruction=tuple(item.to_json() for item in report.reconstruction),
+        inputs=tuple(item.to_json() for item in report.inputs),
+        omissions=evidence_omissions(report),
+        errors=tuple(report.errors),
+    )
+
+
+def write_evidence(path: Path, evidence: Evidence) -> Path:
+    return atomic_json(path.parent, path.name, evidence.to_json())
 
 
 def _probe_guard(sandbox: Sandbox) -> tuple[str, ...]:

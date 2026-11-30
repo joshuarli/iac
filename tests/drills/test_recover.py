@@ -2,9 +2,12 @@ import hashlib
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from tools.iac.artifacts import load as load_artifacts
+from tools.iac.cli import main as cli_main
 from tools.iac.inventory import Inventory
 from tools.iac.recover import (
     ADOPTED,
@@ -17,18 +20,23 @@ from tools.iac.recover import (
     STUFF_DIGEST,
     STUFF_PATH,
     STUFF_RELEASE,
+    Evidence,
     InputState,
     InputStatus,
+    PathResult,
     ReconstructMode,
     ReconstructResult,
     RecoveryPath,
+    Report,
     Sandbox,
     SelfDependentRecovery,
     UndocumentedInput,
     _SyntheticInstance,
     _discover_release,
     _stuff_release,
+    build_evidence,
     collect_inputs,
+    default_evidence_path,
     drill_discover,
     drill_edge,
     drill_stats,
@@ -36,8 +44,10 @@ from tools.iac.recover import (
     real_gate_errors,
     reconstruct_discover,
     run,
+    scope_identity,
     tree_digest,
     validate_paths,
+    write_evidence,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -347,6 +357,146 @@ class RealGateTests(unittest.TestCase):
         self.assertFalse(gated.ok)
         self.assertTrue(gated.require_real)
         self.assertTrue(any("real recovery requires" in error for error in gated.errors), gated.errors)
+
+
+class EvidenceTests(unittest.TestCase):
+    def report(
+        self,
+        scope: str = "usr",
+        *,
+        ok: bool = True,
+        results: tuple[PathResult, ...] | None = None,
+        reconstruction: tuple[ReconstructResult, ...] = (),
+        errors: tuple[str, ...] = (),
+    ) -> Report:
+        return Report(
+            ok=ok,
+            elapsed_s=0.0,
+            started_at="2026-11-30T00:00:00Z",
+            inputs=tuple(
+                InputState(item, InputStatus.VERIFIED, "fixture") for item in INPUTS
+            ),
+            reconstruction=reconstruction,
+            paths=results
+            if results is not None
+            else (PathResult(scope, "application", "usr-files", True, "restored"),),
+            errors=errors,
+            probes=(),
+            work=".work/drill/session",
+        )
+
+    def test_default_evidence_path_is_operator_state(self) -> None:
+        path = default_evidence_path()
+        self.assertEqual(path.name, "latest.json")
+        self.assertEqual(path.parent.name, "drills")
+
+    def test_evidence_records_the_drill_boundary(self) -> None:
+        inventory = Inventory.load(ROOT)
+        evidence = build_evidence(
+            self.report(), inventory, ("usr",), require_real=True, offline=False
+        )
+        document = evidence.to_json()
+        self.assertEqual(document["schema"], 1)
+        self.assertEqual(document["kind"], "iac-recovery-evidence")
+        self.assertTrue(document["complete"])
+        self.assertEqual(document["scopes"], ["usr"])
+        self.assertEqual(document["mode"]["require_real"], True)
+        self.assertEqual(document["mode"]["real_gate"], "passed")
+        self.assertEqual(document["implementation"]["revision"], evidence.revision)
+        self.assertEqual(
+            document["implementation"]["tools_sha256"], evidence.tools_sha256
+        )
+        self.assertEqual(len(document["inputs"]), len(INPUTS))
+        self.assertEqual(
+            [item["state"] for item in document["inputs"]],
+            ["verified"] * len(INPUTS),
+        )
+        self.assertNotIn("work", document)
+        self.assertIn("usr", document["identities"])
+        self.assertIsInstance(document["omissions"], list)
+        self.assertEqual(evidence.scope_results("usr")[0]["name"], "usr-files")
+
+    def test_local_mode_is_not_a_real_gate(self) -> None:
+        inventory = Inventory.load(ROOT)
+        evidence = build_evidence(
+            self.report(), inventory, ("usr",), require_real=False, offline=True
+        )
+        self.assertFalse(evidence.require_real)
+        self.assertEqual(evidence.real_gate, "not-required")
+
+    def test_failed_drill_is_recorded_as_failed(self) -> None:
+        inventory = Inventory.load(ROOT)
+        evidence = build_evidence(
+            self.report(ok=False, errors=("usr: rollback failed",)),
+            inventory,
+            ("usr",),
+            require_real=True,
+            offline=True,
+        )
+        self.assertFalse(evidence.ok)
+        self.assertEqual(evidence.real_gate, "failed")
+        self.assertEqual(evidence.errors, ("usr: rollback failed",))
+
+    def test_write_is_private_and_round_trips(self) -> None:
+        inventory = Inventory.load(ROOT)
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        evidence = build_evidence(
+            self.report(), inventory, ("usr",), require_real=True, offline=True
+        )
+        path = write_evidence(workspace / "drills" / "latest.json", evidence)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        loaded = Evidence.from_json(
+            json.loads(path.read_text(encoding="utf-8")), str(path)
+        )
+        self.assertEqual(loaded.to_json(), evidence.to_json())
+        self.assertEqual(loaded.identity("usr"), scope_identity(inventory, "usr"))
+
+    def test_evidence_carries_no_secret_value(self) -> None:
+        inventory = Inventory.load(ROOT)
+        evidence = build_evidence(
+            self.report(), inventory, ("usr",), require_real=True, offline=True
+        )
+        text = json.dumps(evidence.to_json())
+        self.assertNotIn("ROOT_SECRET_KEY", text)
+        self.assertNotIn("ROOT_ACCESS_KEY", text)
+        self.assertNotIn("work", evidence.to_json())
+
+
+class RecoverCliTests(unittest.TestCase):
+    def test_recover_cli_writes_evidence(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEMP)))
+        evidence_path = workspace / "evidence.json"
+        work = workspace / "drill"
+        out = StringIO()
+        with redirect_stdout(out):
+            code = cli_main(
+                [
+                    "recover",
+                    "--root",
+                    str(ROOT),
+                    "--scope",
+                    "usr",
+                    "--work",
+                    str(work),
+                    "--evidence",
+                    str(evidence_path),
+                    "--offline",
+                    "--require-real",
+                ]
+            )
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn(f"evidence: {evidence_path}", out.getvalue())
+        self.assertTrue(evidence_path.is_file())
+        document = json.loads(evidence_path.read_text(encoding="utf-8"))
+        self.assertEqual(document["schema"], 1)
+        self.assertEqual(document["kind"], "iac-recovery-evidence")
+        self.assertEqual(document["scopes"], ["usr"])
+        self.assertEqual(document["mode"]["real_gate"], "passed")
+        self.assertTrue(document["ok"])
+        self.assertEqual(len(document["inputs"]), len(INPUTS))
+        self.assertTrue(document["omissions"])
+        self.assertNotIn("work", document)
+        self.assertFalse(evidence_path.read_text(encoding="utf-8").find("ROOT_SECRET") >= 0)
 
 
 if __name__ == "__main__":

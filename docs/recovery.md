@@ -9,6 +9,7 @@
 | Rendered scope output | `.work/render/<scope>/` | disposable |
 | Plans | `.work/plans/` | disposable |
 | Drill inputs, targets and containers | `.work/drill/` | disposable |
+| Drill evidence | `~/.local/state/iac/drills/` | operator state |
 | Apply receipts and scope locks | `~/.local/state/iac/` | operator state |
 
 A receipt records the iac revision, scope, selected artifact, configuration identity,
@@ -17,6 +18,8 @@ affected resources, expected and observed state, verification result and the
 non-empty plan, a stale plan, or a scope that already holds its lock.
 
 Nothing under `.work/` is a durable handoff. The drill may be deleted at any time.
+An evidence file kept under `.work/` is disposable for the same reason; the
+default evidence path is operator state.
 
 ## Recovery rules
 
@@ -79,6 +82,7 @@ bin/iac recover
 bin/iac recover --require-real
 bin/iac recover --scope discover
 bin/iac recover --scope stuff --offline
+bin/iac recover --require-real --evidence .work/evidence.json
 bin/iac recover --keep --work .work/drill
 bin/iac recover --json
 ```
@@ -140,10 +144,40 @@ A passing drill does all of the following:
    drill. A missing Discover release or runtime image falls back to the contract
    health fixture, and the report marks the input `synthetic` and lists the
    omitted coverage. An invalid input fails the drill.
+6. Writes the drill evidence record described below.
 
 `bin/iac recover` exits 0 only when the drill passed. `--require-real` also
 requires the `verified` states and the real reconstruction modes described
 above, so a successful synthetic drill is not recovery evidence.
+
+### Drill evidence
+
+`bin/iac recover --evidence <path>` writes a versioned JSON record of the run;
+the default is `~/.local/state/iac/drills/latest.json`, and
+`make accept-recovery` writes the same default. `--require-real` sets the
+record's mode to the real gate; without it the record says
+`real_gate: not-required`.
+
+The record carries:
+
+- `schema`, `kind` and `produced_at`.
+- The implementation revision and the `tools/iac/*.py` digest from
+  `tools.iac.identity`.
+- The desired identity for every selected scope: inventory digest, renderer,
+  configuration digest, artifact digest, and each selected artifact's id, name,
+  path and digest.
+- Every rollback and reconstruction result with its scope, kind, name and
+  outcome.
+- Every input's state and detail, which stays one of `verified`, `synthetic`,
+  `missing`, `invalid` or `not-exercised`.
+- The real-gate mode (`require_real`, `offline`, `real_gate`), the exact
+  omission lines, the drill outcome and any errors.
+
+It contains no secret values and no drill session path. A failed drill is still
+recorded, with `ok: false`; an interrupted write is `complete: false`.
+`bin/iac cutover` consumes the record before contacting a host and rejects a
+missing, failed, aborted, local-mode or mismatched record. A local-mode record
+proves the local mechanics but cannot support a production cutover claim.
 
 The pinned Debian image is preferred. If it is unavailable, the contract health
 fixture stands in and the real workerd binary is not exercised. A local x86-64

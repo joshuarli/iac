@@ -16,7 +16,16 @@ from .inventory import Inventory, InventoryError
 from .lock import LockError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
 from .plan import PlanError, build as build_plan, load as load_plan, write as write_plan
-from .recover import ADOPTED, DrillError, interrupted_signal, interrupts, run as run_drill
+from .recover import (
+    ADOPTED,
+    DrillError,
+    build_evidence,
+    default_evidence_path,
+    interrupted_signal,
+    interrupts,
+    run as run_drill,
+    write_evidence,
+)
 from .status import inspect as inspect_ledger
 from .status import ledger
 from .transport import Transport, TransportError
@@ -57,6 +66,7 @@ EXAMPLES = (
     "iac accept --scope edge",
     "iac recover --scope edge",
     "iac recover --require-real",
+    "iac recover --require-real --evidence .work/evidence.json",
 )
 
 
@@ -94,6 +104,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--plan", help="plan file for apply")
     parser.add_argument("--state", help="state directory for locks and receipts (default: ~/.local/state/iac)")
     parser.add_argument("--work", help="drill directory under .work/ (default: .work/drill)")
+    parser.add_argument(
+        "--evidence",
+        help="recover writes drill evidence here (default: ~/.local/state/iac/drills/latest.json)",
+    )
     parser.add_argument("--offline", action="store_true", help="recover uses only cached or local inputs")
     parser.add_argument("--keep", action="store_true", help="recover keeps its drill containers and session files")
     parser.add_argument(
@@ -307,6 +321,7 @@ def _recover(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     if not work.is_absolute():
         work = root / work
     scopes = (args.scope,) if args.scope else ADOPTED
+    evidence_path = Path(args.evidence).resolve() if args.evidence else default_evidence_path()
     try:
         with interrupts():
             report = run_drill(
@@ -318,6 +333,14 @@ def _recover(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
                 keep=args.keep,
                 require_real=args.require_real,
             )
+            evidence = build_evidence(
+                report,
+                inventory,
+                scopes,
+                require_real=args.require_real,
+                offline=args.offline,
+            )
+            written = write_evidence(evidence_path, evidence)
     except KeyboardInterrupt:
         number = interrupted_signal() or signal.SIGINT
         print("iac: interrupted; the drill session was cleaned up", file=sys.stderr)
@@ -328,9 +351,12 @@ def _recover(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
         print(f"iac: {error}", file=sys.stderr)
         return 1
     if args.json:
-        print(json.dumps(report.to_json(), indent=2, sort_keys=True))
+        payload = report.to_json()
+        payload["evidence"] = str(written)
+        print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print(report.render_text())
+        print(f"evidence: {written}")
     return 0 if report.ok else 1
 
 
@@ -382,42 +408,42 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.command == "hosts":
-        if args.host or args.out or args.obs or args.check or args.verify or args.scope or args.plan or args.state or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.out or args.obs or args.check or args.verify or args.scope or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --json is valid with hosts")
         return _hosts(inventory, args)
 
     if args.command == "artifacts":
-        if args.host or args.out or args.obs or args.check or args.scope or args.plan or args.state or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.out or args.obs or args.check or args.scope or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --json and --verify are valid with artifacts")
         return _artifacts(inventory, artifacts, args)
 
     if args.command == "plan":
-        if args.host or args.check or args.verify or args.plan or args.state or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.check or args.verify or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --scope, --obs, --out and --json are valid with plan")
         return _plan(inventory, root, args)
     if args.command == "apply":
-        if args.host or args.check or args.verify or args.scope or args.out or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.check or args.verify or args.scope or args.out or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --plan, --obs, --state and --json are valid with apply")
         return _apply(inventory, root, args)
     if args.command == "render":
-        if args.host or args.check or args.verify or args.plan or args.state or args.obs or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.check or args.verify or args.plan or args.state or args.obs or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --scope, --out and --json are valid with render")
         return _render(inventory, root, args)
     if args.command == "accept":
-        if args.host or args.out or args.check or args.verify or args.plan or args.state or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.out or args.check or args.verify or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --scope, --obs and --json are valid with accept")
         return _accept(inventory, root, args)
     if args.command == "recover":
         if args.host or args.out or args.obs or args.check or args.verify or args.plan or args.state:
-            parser.error("only --scope, --work, --offline, --keep, --require-real and --json are valid with recover")
+            parser.error("only --scope, --work, --evidence, --offline, --keep, --require-real and --json are valid with recover")
         return _recover(inventory, root, args)
 
     if args.command == "observe":
-        if args.obs or args.verify or args.scope or args.plan or args.state or args.work or args.offline or args.keep or args.require_real:
+        if args.obs or args.verify or args.scope or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --host, --out, --check and --json are valid with observe")
         return _observe(inventory, root, args)
     if args.command == "status":
-        if args.host or args.out or args.verify or args.scope or args.plan or args.state or args.work or args.offline or args.keep or args.require_real:
+        if args.host or args.out or args.verify or args.scope or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --check, --obs and --json are valid with status")
         if args.obs and not args.check:
             parser.error("--obs requires --check")
@@ -439,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--state is only valid with apply")
     if args.work:
         parser.error("--work is only valid with recover")
+    if args.evidence:
+        parser.error("--evidence is only valid with recover")
     if args.offline:
         parser.error("--offline is only valid with recover")
     if args.keep:
