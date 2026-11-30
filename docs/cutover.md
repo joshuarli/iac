@@ -34,3 +34,116 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 The same module compares the fixture contract with a delegation worktree when one is present. Worktrees are found under `IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; set `IAC_SIBLINGS=` to skip that comparison. When present, it checks the accepted block or make recipe verbatim, runs the stats script against a fake `ssh`, and dry-runs each application's build, test and packaging targets with a poisoned `iac` first on `PATH`.
 
 After the owner merges a branch and confirms one deployment, IAC-14 records the cutover and IAC-15 removes the legacy-writer entries.
+
+## Scope cutover
+
+`make accept-cutover SCOPE=<scope>` is the production adoption proof for `edge`,
+`stats`, `stuff` and `discover`. It observes the scope's hosts read-only, builds
+an empty plan from the pushed iac revision, captures process and container
+identity, applies the empty plan, and requires the same identity afterwards.
+`SCOPE=usr` reports that the scope has no production apply; it observes nothing
+and writes no receipt.
+
+```sh
+make accept-cutover SCOPE=edge
+make accept-cutover SCOPE=stats
+make accept-cutover SCOPE=stuff
+make accept-cutover SCOPE=discover
+make accept-cutover SCOPE=usr
+```
+
+### Revision
+
+The plan and receipt revision is the pushed inventory revision, by default
+`git rev-parse origin/master`, or `IAC_REVISION` when set. The helper does not
+require the local branch to equal `origin/master`; it requires the selected
+revision to be reachable from `origin/master`, the tracked tree to be clean,
+and the working tree's `inventory/`, `units/` and `render/` to match the
+selected revision. A dirty tracked tree, an unpushed revision, a missing
+`origin/master`, or a working tree that differs from the selected revision
+fails before any host is contacted. Local helper commits stay out of the
+recorded revision.
+
+### Preconditions
+
+- The scope is a deployment scope with `production_apply = true`.
+- Its rollback drill passed under IAC-12. The accepted drill is recorded by the
+  campaign, and `recover.ADOPTED` names the scopes the drill covers. The
+  cutover report records `drill: passed (IAC-12)`.
+- Every active resource in the scope still records both `legacy_writer` and
+  `removal_item`. The cutover does not remove a legacy writer; IAC-15 does that
+  after the owner merges the delegation branch.
+- Every host observation is at most 300 seconds old. A stale observation
+  fails; the cutover does not reuse an earlier `.work/obs/` snapshot.
+- The plan has no changes. The helper reports the changes and does not call
+  `apply`. `tools.iac.apply` independently refuses a non-empty plan.
+
+### Process filter
+
+The filter is derived from committed facts, never from the live process list:
+
+1. Read every `*.openrc` file under `units/<scope>/` and `render/<scope>/`.
+2. Take each `command=`, `command_args=`, `agent_args=` and `qemu=` assignment.
+   Multiple argument assignments in one unit are alternatives. Tokens with
+   shell expansions are dropped.
+3. Keep distinctive tokens: executable and configuration paths, `--name`
+   values, `HostKeyAlias=` and `UserKnownHostsFile=` values, loopback tunnel
+   endpoints, and qemu disk or ISO basenames. Generic wrappers (`/bin/sh`,
+   `/bin/setpriv`, `/usr/local/bin/docker`, `/usr/bin/docker`, `/usr/bin/ssh`)
+   are dropped.
+4. Map a unit to a resource when its file stem equals the resource name, is the
+   resource name without a `stuff-` prefix, is the resource name's dot-suffix
+   prefix (`stats-node` for `stats-node.main`), or is `native` for a
+   `stuff-native.*` instance.
+5. A process matches a rule when every retained token is present in its
+   arguments. The capture keeps every process matching any rule. A service
+   resource must have at least one matching live process or the cutover fails.
+
+Typical scope filters:
+
+| Scope | Filters |
+| --- | --- |
+| edge | four docker units: `--name stuff-edge`, `stuff-dns`, `stuff-identity`, `stuff-tunnel`, with their image and configuration paths |
+| stats | Stats agent and observer paths, the direct-proxy container name and image, the SSH tunnel endpoint and key paths, the recovery-VM qemu path with `stats.qcow2`, and both watchdogs |
+| stuff | store container names and images, registry node path, replica-sync script, both tunnel endpoints, the primary-VM qemu path with `os.qcow2`/`data.qcow2`, and its watchdog |
+| discover | no OpenRC units; the identity is the observed container name and `started_at` for production, preview and wine |
+
+The capture command is `ps -eo pid=,lstart=,args=` over `tools.iac.transport`.
+Alpine BusyBox `ps` does not implement `lstart`; on those hosts the helper
+falls back to `/proc/sys/kernel/random/boot_id` and field 22 of each
+`/proc/<pid>/stat`, producing the same stable start identity. The cutover's own
+`ps`, SSH and observation commands match no unit rule, so they are not compared;
+a service whose unit facts match is always compared.
+
+Containers use `containers[].started_at` from the observation and require the
+same container set. Service state and boot identity are compared too. A
+disappeared PID, a new PID, a changed start time or arguments, a changed
+container start time, a changed service state, or a changed boot id fails the
+cutover. If the filter is ambiguous the helper names the resource and category
+and stops; the filter is corrected from committed unit facts, never by
+accepting a changed PID.
+
+### Receipt
+
+The only production effect is the empty-plan apply, which writes one
+`no-change` receipt under `~/.local/state/iac/receipts/`. The helper verifies the
+receipt's schema, scope, revision, plan digest, resource list, `no-change`
+outcome and timestamp. Observations and plans stay under `.work/`; neither is
+committed.
+
+### Failure summary
+
+| Condition | Result |
+| --- | --- |
+| Scope has no production apply (`usr`) | Reports `no production apply`; no observation, apply or receipt |
+| Revision unpushed, dirty tree, inventory drift, missing `origin/master` | Fails before contact |
+| Missing legacy writer or removal item | Fails before the plan |
+| Stale observation | Fails before the plan |
+| Non-empty plan | Reports each change; no apply |
+| Missing process/container or live filter ambiguity | Fails before apply |
+| Apply receipt missing or inconsistent | Fails after apply |
+| Any PID, start time, service state, container or boot identity change | Fails after apply |
+
+`make check` covers the parsers, filter derivation, revision rules, freshness,
+legacy-writer check, the empty-plan receipt and every identity failure with
+fixtures; it contacts no host.

@@ -4,7 +4,7 @@ TMPDIR := $(CURDIR)/.work/tmp
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope coverage accept-inventory drill accept-drill delegation accept-delegation version
+.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope coverage accept-inventory drill accept-drill delegation accept-delegation cutover accept-cutover version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -69,3 +69,9 @@ delegation:
 	IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m unittest tests.test_delegation -v
 
 accept-delegation: version delegation
+
+cutover:
+	mkdir -p "$(TMPDIR)"
+	$(PY) -m tools.iac.cutover --scope $(SCOPE)
+
+accept-cutover: version cutover
