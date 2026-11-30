@@ -1,6 +1,8 @@
 # Cutover and delegation
 
-Application repositories keep their build, test, packaging and atomic activation code. This document covers the one thing they now delegate: choosing the host and proving that `iac` describes it. The delegation changes live on local `iac/delegate-<scope>` branches; the owner merges them. Until a branch is merged, the previous command remains the recorded legacy writer for its scope.
+Application repositories keep their build, test, packaging and atomic activation code. This document covers the delegation that is integrated today: choosing the host and proving that `iac` describes it. The four `iac/delegate-<scope>` branches are merged to their default branches. The previous command remains the recorded legacy writer until one deployment through `iac` is confirmed for that scope.
+
+The merged wrapper is a preflight, not artifact selection. It proves the `iac` executable, inventory schema, scope and host; the application still builds, selects and stages its own artifact. The deployment-ownership campaign (`docs/roadmap.md`) replaces that limit with `iac`-resolved artifact, configuration, target and expected state passed to the existing activator.
 
 ## Delegation contract
 
@@ -27,13 +29,19 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 
 `make check`, `make test`, `make agent-build`, `make worker-bundle`, `make cloud-build` and the usr `check` target do not consult `iac`.
 
+### Current limit
+
+The "Taken from `iac`" column is deliberately narrow. Stats obtains transport, SSH configuration, init, elevation and placement; Stuff, Discover and usr obtain scope and host membership only. Changing the selected artifact in `iac` therefore does not yet change what the ordinary application command installs. The application checkout can pass the preflight and proceed with its own selection.
+
+The next contract is: `iac` resolves the selected immutable artifact, environment configuration, target and expected current state, passes those verified inputs to the application's existing activator, then verifies the installed result. The application keeps the activation implementation. OWN-6 demonstrates this on one disposable Discover preview path before the other scopes transfer.
+
 ## Verification
 
 `make accept-delegation` runs `tests/test_delegation.py`: disposable fixture commands and a fake `iac` shim prove `IAC_ROOT` resolution, `PATH` resolution, `IAC_ROOT` precedence, fail-closed with no `iac`, fail-closed on a set-but-invalid `IAC_ROOT`, schema and host/scope mismatch, and application build/test/package independence. It contacts no host and reads no credential.
 
 The same module compares the fixture contract with a delegation worktree when one is present. Worktrees are found under `IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; set `IAC_SIBLINGS=` to skip that comparison. When present, it checks the accepted block or make recipe verbatim, runs the stats script against a fake `ssh`, and dry-runs each application's build, test and packaging targets with a poisoned `iac` first on `PATH`.
 
-IAC-14 records the cutover. The owner removes the legacy-writer entries after merging the delegation branch and confirming one deployment; IAC-15 keeps them recorded with that outstanding action.
+IAC-14 records the cutover. The branches are merged; the owner removes each legacy-writer entry only after confirming one deployment through `iac` for that scope. The close audit keeps them recorded with the outstanding `owner:deploy-through-iac-<scope>` action.
 
 ## Scope cutover
 
@@ -67,9 +75,11 @@ recorded revision.
 ### Preconditions
 
 - The scope is a deployment scope with `production_apply = true`.
-- Its rollback drill passed under IAC-12. The accepted drill is recorded by the
-  campaign, and `recover.ADOPTED` names the scopes the drill covers. The
-  cutover report records `drill: passed (IAC-12)`.
+- Its rollback drill passed under IAC-12. This is a historical campaign
+  assertion: the constant and `recover.ADOPTED` membership are not bound to the
+  selected artifact, configuration or implementation. The cutover report records
+  `drill: passed (IAC-12)` as that historical label. OWN-2 replaces it with
+  evidence bound to the exercised path.
 - Every active resource in the scope still records both `legacy_writer` and
   `removal_item`. The cutover does not remove a legacy writer. The owner removes
   it after merging the delegation branch and confirming one deployment; IAC-15

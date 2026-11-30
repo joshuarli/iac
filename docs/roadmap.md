@@ -4,12 +4,12 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **State:** complete. Campaign **IAC**; IAC-1 through IAC-15 are accepted.
-- **Integration:** `master` holds IAC-15 (`3f9ad16`); `make check` is green.
+- **State:** active. Campaign **OWN**; the IAC adoption campaign is accepted, and the migration stays open until one real deployment and recovery path is proven.
+- **Integration:** `master` holds IAC-15 (`3f9ad16`) and the ownership review records; `make check` is green.
 - **Last accepted:** IAC-15 at `3f9ad16` (223 tests, 41 resources, 8 artifacts; `make check` 11.4s; `make accept-close` 36 managed paths across five rendered scopes, no findings; `make accept-drill` 14.3s warm and 119.3s cold; `make accept-delegation` 21 tests; ultrareview found no P1/P2 after the two recorded fixes). The close report is [docs/report.md](report.md).
-- **Next slice:** none for IAC. The remaining owner actions are the four sibling merges and one deployment per scope; STUF-147 waits for the window ending `2026-12-01T21:12:43Z`.
-- **Resume:** "resume the roadmap"; then run `git status --short`. No IAC slice remains; the STUF-147 window-end deployment is scheduled.
-- **Sibling state, preserve:** stats `9b7256fdabf9` clean with local `iac/delegate-stats` `62065ad0c3c4`; stuff `origin/main` `c4920fbd0223`, local `stuf-147` `7a8739a6039` (header rename source, not deployed) and local `iac/delegate-stuff` `78df635ec1df`; discover `354b4e57ea25` with untracked `handoff.md` and local `iac/delegate-discover` `7ed4cb2b9d35`; usr `origin/main` `56c84e6bbc2b` with local `iac/delegate-usr` `083fd14a29f5`; nanoshop local `stuf-147-ingress` at `334ea66` (dual ingress acceptance, rejects conflicting names, not pushed, deployed live on lisa). All four delegation branches are local only and carry their `docs/delegation.md` historical marker; the stuff branch also carries the `fleet/catalog.toml` iac entry.
+- **Next slice:** OWN-1, recovery and drill evidence.
+- **Resume:** "resume the roadmap"; then run `git status --short` and start OWN-1.
+- **Sibling state:** the four delegation branches are merged and pushed to their default branches: stats `master` `62065ad0c3c4`, stuff `main` `73511f5d5e3`, discover `main` `7ed4cb2b9d35`, usr `main` `083fd14a29f5`. The branches carry the delegation preflight and `docs/delegation.md`; stuff also carries the `fleet/catalog.toml` iac entry. They are a host/scope preflight, not yet artifact selection. The `stuf-147` branch remains local and unpushed at `7a8739a6039`; nanoshop `334ea66` is live on lisa. No deployment authority has been exercised through iac.
 - **Production:** all adopted services are unchanged.
 
 ## Charter
@@ -156,7 +156,7 @@ Parity is checked in this order, per scope:
 - **Setup Worker deploy.** The owner runs `sh host/setup-deploy` from `~/usr` with the `cf` login after the iac-rendered config is merged.
 - **Live stateful restore.** A real R2/store restore uses production credentials and stays an owner runbook; the campaign proves the local scratch path only.
 - **Recovery-VM boot rehearsal.** The owner reboots or provisions a disposable VM with the recovery disk; the campaign must not reboot production.
-- **Sibling merges.** The owner reviews and merges `iac/delegate-stats`, `iac/delegate-stuff`, `iac/delegate-discover` and `iac/delegate-usr`, then confirms one deployment through iac per scope.
+- **Sibling merges.** The four delegation branches are merged and pushed under the owner's authorization; their heads are in **Status**. One deployment through iac per scope remains.
 - **First real deployment.** After cutover, the owner runs one artifact-changing deployment through iac per scope; that is normal operations, not adoption.
 
 ### Execution boundary and non-goals
@@ -166,14 +166,14 @@ Authorized effects:
 - Read-only SSH and HTTPS observation of lisa, threadripper, `stuff-primary`, `stats-recovery-vm` and tailnet endpoints.
 - `doas -n` reads, including names-only extraction from root-only env files.
 - Local commits in iac and pushes to `joshuarli/iac` `origin/master`.
-- Local `iac/delegate-<scope>` branches in stats, stuff, discover and usr; no pushes.
+- The owner-authorized merge of the four `iac/delegate-<scope>` branches to their default branches; no further sibling pushes without new consent.
 - Scoped production `iac apply` only for an empty plan whose rollback drill passed; no change, restart or reload.
 - Local containers or VMs under `.work/`.
 
 Forbidden effects:
 
 - Artifact, runtime, storage, schema or credential changes; Caddy reloads; store writes; publication-authority handoffs.
-- Pushing, merging or opening pull requests in a sibling repository.
+- Further sibling pushes, merges or pull requests without explicit owner consent for that post.
 - Reading secret values or putting them in output, snapshots, receipts, fixtures or commits.
 - Touching other agents' dirty trees, processes or checkouts, including the stuff working tree, discover's `handoff.md`, and the host load described in discover's handoff.
 - Heavy IO on threadripper.
@@ -204,6 +204,70 @@ Non-goals:
 - Discover: `discover/deploy/workerd/deploy.sh:12`; `activate.mjs:8`, `:54`, `:86`, `:101`; `generate.mts:10`, `:28`; `serve-config.mjs`; `discover/apps/artists/cloudflare/cloudflare.config.ts`.
 - usr: `usr/tailscale/policy.json:2`; `usr/tailscale/Makefile`; `usr/tools/sync/fleet.py:28`, `:69`; `usr/host/setup-deploy:12`; `usr/host/workers/setup/worker.config.json`; `usr/host/alpine/provision.py:201`.
 - Upgrade planning, not duplicated: `laputa-systems/stuff/fleet/upgrades.toml`, `laputa-systems/stuff/docs/upgrades.md:3`, `laputa-systems/stuff/repomod/upgrades/manifest.py:139`.
+
+## Campaign: Deployment ownership
+
+### Goal and state
+
+Make the stated ownership executable. The adoption campaign proved inventory, byte parity, no-op cutovers and application-owned activation. It did not prove that `iac` selects what the ordinary application command installs: the merged wrappers only confirm that the scope and host exist, then the application still builds, selects and stages its own artifact. Several acceptance gates can also pass on synthetic or stale evidence. This campaign corrects those gates, then demonstrates one complete artifact-changing deployment and recovery through `iac` before the other scopes transfer.
+
+State: active. IAC-1 through IAC-15 are accepted. The four delegation branches are merged. No deployment authority has been exercised.
+
+### Decisions
+
+1. **Integrity failure is a failure.** A corrupted artifact, a digest mismatch or an unreadable required input can never become a successful synthetic reconstruction. Input states stay distinct: real artifact verified, synthetic fixture exercised, missing input, invalid artifact, operation not exercised. Only the first satisfies a real reconstruction gate. Expected and observed digests are separate fields.
+2. **A historical acceptance is not executable evidence.** The `DRILL = "passed (IAC-12)"` constant and `ADOPTED` scope membership may label the IAC-14 cutover as historical. An executable recovery prerequisite must bind the artifact, configuration, scope, implementation revision, exercise mode, results and coverage omissions; a mismatch or missing evidence fails.
+3. **Plans bind the facts that matter.** A plan identity covers relevant desired inventory, rendered configuration, selected artifact digests, implementation identity, observed runtime/configuration facts and an explicit freshness bound. `stale` evaluates the selected revision and current inputs, not the old plan's own revision. Offline snapshot evaluation and live verification are named separately. `iac apply` stays unable to mutate production until these guarantees hold.
+4. **Coverage and reads are explicit.** A `/home` mount never by itself makes a container disposable build infrastructure. Exclusions are label-driven and printed. Live SQLite schedule reads include committed WAL or fail unknown; they never use `immutable=1` to skip committed state.
+5. **Effects match command names.** Ordinary observe, check and accept are read-only. A drill that creates a container or writes on a host has its own command and an explicit target; it is not an invisible part of acceptance.
+6. **One complete path before reuse.** Choose Discover preview or an equivalent disposable instance. `iac` resolves the immutable artifact, environment configuration, target and expected current state, invokes the application's existing activator with those inputs, verifies the installed artifact/configuration and behavior, and records provenance. The application keeps build, packaging, schema, protocol semantics and atomic activation/drain/rollback.
+7. **Recovery is proven on the real application.** Synthetic fixtures stay fast tests, not recovery proof. The selected path starts the exact artifact with synthetic credentials, creates state through the application, captures a supported backup/export, attempts an invalid candidate through the real activator, verifies the real rollback, and proves authenticated reads, writes and restart persistence while the restored service is unavailable.
+8. **States are explicit.** Inventory, parity, delegation and exercised ownership are separate states. A no-op or process-continuity receipt advances only the facts it proves. A legacy writer is removed only after a deployment through `iac` on that scope.
+9. **Verification is reproducible.** A clean checkout declares or bootstraps the Python and `jaq` prerequisites, runs the cross-repository contract against known integration revisions, and does not silently skip required checks because a local sibling worktree is absent. A hosted check workflow runs the same gate.
+
+### Sequence
+
+| ID | Slice | Owned files | Prerequisites | Acceptance |
+| --- | --- | --- | --- | --- |
+| OWN-1 | Recovery integrity | `tools/iac/recover.py`, `tests/drills/`, `docs/recovery.md` | IAC-15 | `make accept-drill` fails a complete-looking Discover tree with wrong bytes; result fields separate expected/observed digests and the five input states; synthetic success cannot satisfy the real gate |
+| OWN-2 | Drill evidence binding | `tools/iac/cutover.py`, `tools/iac/recover.py`, tests, `docs/cutover.md` | OWN-1 | A cutover prerequisite consumes recovery evidence bound to artifact, config, scope, implementation, mode, results and omissions; the constant is gone or strictly historical; mismatched evidence fails |
+| OWN-3 | Plan binding | `tools/iac/plan.py`, `apply.py`, `cutover.py`, tests, `docs/cutover.md` | OWN-2 | A stopped service still named in the snapshot, a changed image, config hash, transport, artifact or implementation, an unrelated revision and an expired observation each fail; accept, plan and cutover share one success contract |
+| OWN-4 | Coverage, WAL and effects | `tools/iac/status.py`, `tools/iac/adapters/discover.py`, tests, `docs/recovery.md` | OWN-3 | A persistent `/home`-mounted unrecorded container fails coverage and every exclusion is printed; a WAL-only schedule change is observed; `accept-scope SCOPE=discover` creates and writes nothing; the drill has its own command and target |
+| OWN-5 | Reproducible verification | `Makefile`, `tests/test_delegation.py`, `.github/workflows/check.yml`, `README.md`, `AGENTS.md` | OWN-4 | A clean checkout with the declared Python/jaq runs `make check`, `accept-delegation` and the close audit; sibling contracts use known revisions or artifacts; required checks do not skip; the hosted workflow runs the same gate and reports the interpreter/tool versions |
+| OWN-6 | First deployment ownership | `tools/iac/ownership.py`, `inventory/`, `render/`, tests, `docs/ownership.md`, a discover-preview branch | OWN-5 | One artifact-changing deployment resolves the immutable artifact and environment, selects the target, invokes the application activator, verifies installed bytes/behavior and records the result; production mutation stays disabled outside the disposable target |
+| OWN-7 | Real recovery | same path, `docs/ownership.md`, recovery tests | OWN-6 | The exact artifact creates state through the application, a supported backup/export is captured, an invalid candidate is rejected by the real activator, the real rollback runs, and reads/writes/restart persist while the restored service is unavailable |
+| OWN-8 | Transition accuracy | `inventory/`, `docs/cutover.md`, `docs/report.md`, sibling docs, `accept-close` | OWN-7 | Status distinguishes inventoried, parity, delegation and exercised ownership; a no-op receipt advances only its facts; every ordinary deploy entry point is audited; usr exports a versioned canonical projection; legacy writers are removed only after their deployment |
+| OWN-9 | Close | `docs/report.md`, `accept-close`, roadmap | OWN-8 | The report states what each success means, the demonstrated deployment and recovery, scopes on iac's selection/execution path, integrated vs prepared changes, inventory-only resources, access blockers and clean-checkout/hosted results |
+
+### Baseline
+
+Review of `dffa3a3` and the current deployment paths, reproduced in local fixtures:
+
+| Finding | Current behavior | Required |
+| --- | --- | --- |
+| Corrupted Discover artifact | Digest mismatch becomes unavailable input; synthetic fixture returns `ok: true`; the cached directory is later reported available; expected digest is shown as observed identity | Integrity failure fails; expected and observed digests separate; synthetic exercise cannot satisfy real reconstruction |
+| Cutover drill evidence | `DRILL = "passed (IAC-12)"` and `ADOPTED` membership | Evidence bound to artifact/config/scope/implementation/mode/results/omissions, or a strict historical label |
+| Plan binding | Name presence only; `stale` rebuilds with the old revision; raw apply reads saved snapshots | Desired inputs, artifact, rendered bytes, implementation identity, observed facts and freshness are bound; stopped/image/config/transport/artifact/revision changes fail |
+| `/home` coverage | Any container with a `/home` mount is treated as a build container | Explicit labels or narrow exemptions; every exclusion printed; a persistent unrecorded `/home` container fails |
+| Discover SQLite | `immutable=1` ignores a committed WAL schedule change | Include WAL or fail unknown; regression with checkpointed then WAL-only change |
+| Discover acceptance | `verify()` creates a directory and container on Lisa | Read-only acceptance; drill has its own command and target |
+| Reproducibility | 17 tests need `jaq`; malformed-TOML diagnostic uses Python 3.12-incompatible attributes; 7 sibling checks skip | Declare/bootstrap Python and jaq; support the declared floor; pinned sibling integration; hosted gate |
+
+### Needs environment
+
+- **Disposable Discover preview.** A local container or VM under `.work/` that can run the real artifact and its activator; no production artifact change until OWN-6 proves the path.
+- **Python and jaq.** The declared minimum interpreter and a pinned `jaq` on the clean-checkout runner and the hosted workflow.
+- **Hosted workflow.** The repository gains `.github/workflows/check.yml`; this campaign owns it.
+- **Owner credentials.** The usr policy apply and setup Worker deploy remain owner-run; the campaign prepares their canonical inputs.
+- **Sibling push authority.** The four delegation branches are merged. Further sibling changes require explicit owner consent for that post.
+
+### Execution boundary and non-goals
+
+Authorized effects: read-only observation; local commits and pushes to `joshuarli/iac` `origin/master`; local containers or VMs under `.work/`; the merged sibling default branches; a disposable Discover preview deployment.
+
+Forbidden: production artifact, runtime, storage, schema, credential, ingress or service changes while OWN-1 through OWN-5 are incomplete; STUF-147 changes mixed into this campaign; heavy IO on threadripper; secret values in output, snapshots, receipts, fixtures or commits.
+
+Non-goals: new scopes before one path is proven; a new configuration language; reimplementing application activation; retiring inventory-only services.
 
 ## Later
 

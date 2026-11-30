@@ -6,6 +6,11 @@ the remaining work, the changed procedures and the review state. The close audit
 behind it is `make accept-close`, which reads committed files only: it contacts
 no host, opens no credential and writes nothing outside a temporary directory.
 
+The IAC adoption campaign is closed. The deployment-ownership campaign in
+`docs/roadmap.md` keeps the migration open: the merged wrappers are host and
+scope preflights, and no deployment authority has been exercised through `iac`
+yet.
+
 ## Ownership boundary
 
 Application repositories keep their software, build, schema, runtime contract and
@@ -45,35 +50,36 @@ The edge, stats, stuff and discover deployment surfaces were adopted under
 zero-diff acceptance; usr's rendered control surface was byte-verified. The inventory scope records the remaining live workloads
 with owner, writer, state and evidence; it changes nothing.
 
-The four delegation branches are local and await the owner's merge:
+The four delegation branches are merged and pushed to their default branches:
 
-| Repository | Branch | Head | Documentation |
+| Repository | Default branch | Head | Documentation |
 | --- | --- | --- | --- |
-| stats | `iac/delegate-stats` | `62065ad0c3c4` | `docs/delegation.md` marks host selection historical |
-| stuff | `iac/delegate-stuff` | `78df635ec1df` | `docs/delegation.md`; `fleet/catalog.toml` gains the iac entry |
-| discover | `iac/delegate-discover` | `7ed4cb2b9d35` | `docs/delegation.md` marks host selection historical |
-| usr | `iac/delegate-usr` | `083fd14a29f5` | `docs/delegation.md` marks host selection historical |
+| stats | `master` | `62065ad0c3c4` | `docs/delegation.md` marks host selection historical |
+| stuff | `main` | `73511f5d5e3` | `docs/delegation.md`; `fleet/catalog.toml` gains the iac entry |
+| discover | `main` | `7ed4cb2b9d35` | `docs/delegation.md` marks host selection historical |
+| usr | `main` | `083fd14a29f5` | `docs/delegation.md` marks host selection historical |
 
-Until those merges land, 34 active resources still record a `legacy_writer`.
-Each names the owner action that removes it:
+The merged wrapper is a preflight, not artifact selection. The 34 active
+resources still record a `legacy_writer` because no deployment through `iac` has
+been confirmed. Each removal action names that remaining deployment:
 
-| Removal action | Branch to merge | Resources |
-| --- | --- | --- |
-| `owner:merge-iac-delegate-stuff` | `iac/delegate-stuff` | 20 (edge 8, stuff 12) |
-| `owner:merge-iac-delegate-stats` | `iac/delegate-stats` | 11 |
-| `owner:merge-iac-delegate-discover` | `iac/delegate-discover` | 3 |
+| Removal action | Resources |
+| --- | --- |
+| `owner:deploy-through-iac-stuff` | 20 (edge 8, stuff 12) |
+| `owner:deploy-through-iac-stats` | 11 |
+| `owner:deploy-through-iac-discover` | 3 |
 
 | Legacy writer | Resources | Removal action |
 | --- | --- | --- |
-| `stuff:deploy/native` | 10 | `owner:merge-iac-delegate-stuff` |
-| `stuff:deploy/native/edge` | 8 | `owner:merge-iac-delegate-stuff` |
-| `stats:deploy/native` | 7 | `owner:merge-iac-delegate-stats` |
-| `discover:deploy/workerd/deploy.sh` | 3 | `owner:merge-iac-delegate-discover` |
-| `stuff:deploy/native/guest-store.openrc` | 2 | `owner:merge-iac-delegate-stuff` |
-| `stats:deploy/native/deploy.sh` | 1 | `owner:merge-iac-delegate-stats` |
-| `stats:deploy/observer/install.sh` | 1 | `owner:merge-iac-delegate-stats` |
-| `stats:deploy/native/stats-recovery-vm.openrc` | 1 | `owner:merge-iac-delegate-stats` |
-| `stats:deploy/native/stats-recovery-vm-watchdog.openrc` | 1 | `owner:merge-iac-delegate-stats` |
+| `stuff:deploy/native` | 10 | `owner:deploy-through-iac-stuff` |
+| `stuff:deploy/native/edge` | 8 | `owner:deploy-through-iac-stuff` |
+| `stats:deploy/native` | 7 | `owner:deploy-through-iac-stats` |
+| `discover:deploy/workerd/deploy.sh` | 3 | `owner:deploy-through-iac-discover` |
+| `stuff:deploy/native/guest-store.openrc` | 2 | `owner:deploy-through-iac-stuff` |
+| `stats:deploy/native/deploy.sh` | 1 | `owner:deploy-through-iac-stats` |
+| `stats:deploy/observer/install.sh` | 1 | `owner:deploy-through-iac-stats` |
+| `stats:deploy/native/stats-recovery-vm.openrc` | 1 | `owner:deploy-through-iac-stats` |
+| `stats:deploy/native/stats-recovery-vm-watchdog.openrc` | 1 | `owner:deploy-through-iac-stats` |
 
 The seven inventory-scope resources have one writer and no legacy path. The
 close audit fails on any active resource with no writer, an unmatched
@@ -197,9 +203,10 @@ production credentials; the drill proves the local scratch path only.
 
 ## Remaining blockers
 
-1. The owner merges the four local delegation branches and confirms one
-   deployment through `iac` per scope. The legacy-writer entries are removed
-   only after that confirmation.
+1. The four delegation branches are merged. One deployment through `iac` per
+   scope remains; the legacy-writer entries are removed only after that
+   confirmation. The deployment-ownership campaign exercises the first complete
+   path (OWN-6 and OWN-8).
 2. The STUF-147 window closes at `2026-12-01T21:12:43Z`. The Stuff dual and final
    release deployments, the edge and identity switch, acceptance and old-state
    removal are still pending.
