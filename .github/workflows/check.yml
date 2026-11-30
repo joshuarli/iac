@@ -45,62 +45,13 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Install jaq ${{ env.JAQ_VERSION }}
-        run: |
-          case "$(uname -m)" in
-            x86_64)
-              asset="jaq-x86_64-unknown-linux-musl.tar.xz"
-              sha256="$JAQ_SHA256_X86_64"
-              ;;
-            aarch64 | arm64)
-              asset="jaq-aarch64-unknown-linux-musl.tar.xz"
-              sha256="$JAQ_SHA256_AARCH64"
-              ;;
-            *)
-              printf '::error::no pinned jaq asset for %s\n' "$(uname -m)" >&2
-              exit 1
-              ;;
-          esac
-          url="https://github.com/laputa-systems/jaq/releases/download/${JAQ_RELEASE}/${asset}"
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/jaq.tar.xz" "$url"
-          printf '%s  %s\n' "$sha256" "$RUNNER_TEMP/jaq.tar.xz" > "$RUNNER_TEMP/jaq.sha256"
-          sha256sum -c "$RUNNER_TEMP/jaq.sha256"
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -C "$RUNNER_TEMP/bin" -xJf "$RUNNER_TEMP/jaq.tar.xz"
-          mv "$RUNNER_TEMP/bin/${asset%.tar.xz}" "$RUNNER_TEMP/bin/jaq"
-          printf '%s\n' "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          version="$("$RUNNER_TEMP/bin/jaq" --version)"
-          case "$version" in
-            "jaq $JAQ_VERSION"*) ;;
-            *)
-              printf '::error::jaq is %s, expected jaq %s\n' "$version" "$JAQ_VERSION" >&2
-              exit 1
-              ;;
-          esac
+        run: python -m tools.iac.workflow jaq
 
       - name: Check out the pinned sibling revisions
-        run: |
-          dest="$RUNNER_TEMP/siblings"
-          mkdir -p "$dest"
-          for scope in stats stuff discover usr; do
-            repository="$(jaq -e --from toml -r --arg scope "$scope" '.scopes[$scope].repository' tests/fixtures/delegation/integration.toml)"
-            remote="$(jaq -e --from toml -r --arg scope "$scope" '.scopes[$scope].remote' tests/fixtures/delegation/integration.toml)"
-            revision="$(jaq -e --from toml -r --arg scope "$scope" '.scopes[$scope].revision' tests/fixtures/delegation/integration.toml)"
-            checkout="$dest/$repository"
-            mkdir -p "$(dirname "$checkout")"
-            git init --quiet "$checkout"
-            git -C "$checkout" remote add origin "$remote"
-            git -C "$checkout" fetch --quiet --depth 1 origin "$revision"
-            git -C "$checkout" checkout --quiet --detach FETCH_HEAD
-            test "$(git -C "$checkout" rev-parse HEAD)" = "$revision"
-            printf 'IAC_SIBLING_%s=%s\n' "$(printf '%s' "$scope" | tr '[:lower:]' '[:upper:]')" "$checkout" >> "$GITHUB_ENV"
-          done
+        run: python -m tools.iac.workflow siblings
 
       - name: Report interpreter and tool versions
-        run: |
-          python --version
-          jaq --version
-          git rev-parse HEAD
-          uname -m
+        run: python -m tools.iac.workflow versions
 
       - name: make check
         run: make check
