@@ -1,0 +1,13 @@
+schema = 1
+scope = "inventory"
+
+[[resources]]
+id = "inventory/lisa-nanoshop-native"
+kind = "container"
+host = "lisa"
+name = "nanoshop-native"
+owner = "nanoshop"
+writer = "nanoshop:deploy/native/activate_linux.sh"
+state = "active"
+apply = false
+evidence = "obs:lisa:container:nanoshop-native"

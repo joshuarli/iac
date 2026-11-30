@@ -53,6 +53,7 @@ RESOURCE_KEYS = {
     "state",
     "apply",
     "evidence",
+    "protocol",
 }
 
 TRANSPORT_FIELDS = {
@@ -141,9 +142,13 @@ class Resource:
     state: str
     apply: bool
     evidence: str
+    protocol: str | None
 
     def to_json(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if data["protocol"] is None:
+            del data["protocol"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -557,6 +562,9 @@ def _validate_resources(
             if (scope.kind != "deployment" or state != "active") and apply:
                 _fail(path, root, f"{location}.apply", f"{state} {scope.kind} resources cannot apply")
             evidence = _string(raw["evidence"], f"{location}.evidence", path, root)
+            protocol = None
+            if "protocol" in raw:
+                protocol = _string(raw["protocol"], f"{location}.protocol", path, root)
 
             legacy_writer = None
             removal_item = None
@@ -582,6 +590,7 @@ def _validate_resources(
                 state=state,
                 apply=apply,
                 evidence=evidence,
+                protocol=protocol,
             )
     return resources
 

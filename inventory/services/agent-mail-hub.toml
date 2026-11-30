@@ -1,0 +1,13 @@
+schema = 1
+scope = "inventory"
+
+[[resources]]
+id = "inventory/lisa-agent-mail-hub"
+kind = "service"
+host = "lisa"
+name = "agent-mail-hub"
+owner = "agent-mail-hub"
+writer = "agent-mail-hub:deploy"
+state = "active"
+apply = false
+evidence = "obs:lisa:service:agent-mail-hub"

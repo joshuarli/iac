@@ -3,7 +3,7 @@ PY := PYTHONDONTWRITEBYTECODE=1 $(PYTHON)
 TMPDIR := $(CURDIR)/.work/tmp
 export TMPDIR
 
-.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope version
+.PHONY: check inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope coverage accept-inventory version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -49,3 +49,8 @@ accept-ledger: version
 	mkdir -p "$(CURDIR)/.work/obs"
 	$(PY) -m tools.iac observe --out "$(CURDIR)/.work/obs"
 	$(PY) -m tools.iac status --check --obs "$(CURDIR)/.work/obs"
+
+coverage:
+	$(PY) -m unittest tests.test_coverage -v
+
+accept-inventory: version accept-ledger coverage

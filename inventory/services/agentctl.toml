@@ -1,0 +1,25 @@
+schema = 1
+scope = "inventory"
+
+[[resources]]
+id = "inventory/lisa-agentctl-workerd"
+kind = "container"
+host = "lisa"
+name = "agentctl-workerd"
+owner = "agentctl"
+writer = "agentctl:deploy"
+state = "active"
+apply = false
+evidence = "obs:lisa:container:agentctl-workerd"
+protocol = "workerd"
+
+[[resources]]
+id = "inventory/threadripper-agentctl-node"
+kind = "service"
+host = "threadripper"
+name = "agentctl-node"
+owner = "agentctl"
+writer = "agentctl:deploy"
+state = "active"
+apply = false
+evidence = "obs:threadripper:service:agentctl-node"

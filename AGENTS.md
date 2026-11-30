@@ -23,6 +23,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make check`: validate the committed inventory and run the unit suite; never contacts a host.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
 - `make accept-ledger`: observe, then check every live workload has one ledger entry.
+- `make accept-inventory`: check the inventory scope's records and removal fixtures.
 - `make accept-artifacts`: verify every selected artifact digest on its host.
 - `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes.

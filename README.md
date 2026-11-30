@@ -23,6 +23,7 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 make check
 make accept-observe
 make accept-ledger
+make accept-inventory
 make accept-artifacts
 make accept-engine
 make accept-scope SCOPE=edge
