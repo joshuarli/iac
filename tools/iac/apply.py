@@ -59,6 +59,8 @@ def apply(
 ) -> Receipt:
     if plan.scope not in inventory.scopes:
         raise ApplyError(f"{plan.scope}: unknown scope")
+    if not inventory.scopes[plan.scope].production_apply:
+        raise ApplyError(f"{plan.scope}: scope does not allow production apply")
     expected = {
         resource.id for resource in inventory.resources.values() if resource.scope == plan.scope
     }

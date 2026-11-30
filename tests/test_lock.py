@@ -40,6 +40,14 @@ class LockTests(unittest.TestCase):
         self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
         self.assertEqual((state / "locks").stat().st_mode & 0o777, 0o700)
 
+    def test_symlink_refused(self) -> None:
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (state / "locks").mkdir(mode=0o700)
+        os.symlink(state / "target", state / "locks" / "core.lock")
+        with self.assertRaises(OSError):
+            with ScopeLock(state, "core"):
+                pass
+
     def test_different_scopes(self) -> None:
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with ScopeLock(state, "core"):

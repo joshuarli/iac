@@ -134,15 +134,10 @@ def build(inventory: Inventory, scope: str, observations: Path, revision: str) -
 
 def stale(plan: Plan, inventory: Inventory, observations: Path) -> bool:
     try:
-        current = _observations(inventory, plan.scope, observations)
-    except PlanError:
+        current = build(inventory, plan.scope, observations, plan.revision)
+    except (ObservationError, PlanError):
         return True
-    resources = tuple(
-        sorted(
-            resource.id for resource in inventory.resources.values() if resource.scope == plan.scope
-        )
-    )
-    return current != plan.observations or resources != plan.resources
+    return current != plan
 
 
 def atomic_json(directory: Path, name: str, document: dict[str, Any]) -> Path:

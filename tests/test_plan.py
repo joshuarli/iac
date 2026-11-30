@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import json
 import os
 import shutil
@@ -86,6 +87,26 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(StalePlan):
             apply(plan, inventory, observations, root / "state")
 
+    def test_stale_missing_snapshot(self) -> None:
+        root = self.fixture_root()
+        inventory = Inventory.load(root)
+        observations = self.snapshots(root)
+        plan = build(inventory, "core", observations, "abc123")
+        (observations / "alpha.json").unlink()
+        self.assertTrue(stale(plan, inventory, observations))
+        with self.assertRaises(StalePlan):
+            apply(plan, inventory, observations, root / "state")
+
+    def test_stale_ledger(self) -> None:
+        root = self.fixture_root()
+        inventory = Inventory.load(root)
+        observations = self.snapshots(root)
+        plan = build(inventory, "core", observations, "abc123")
+        inventory.resources["core/alpha-example"] = dataclasses.replace(
+            inventory.resources["core/alpha-example"], state="draining"
+        )
+        self.assertTrue(stale(plan, inventory, observations))
+
     def test_nonempty_refused(self) -> None:
         root = self.fixture_root()
         inventory = Inventory.load(root)
@@ -108,6 +129,17 @@ class PlanTests(unittest.TestCase):
         )
         with self.assertRaises(ApplyError):
             apply(crossed, inventory, observations, root / "state")
+
+    def test_nonapplying_scope_refused(self) -> None:
+        root = self.fixture_root()
+        inventory = Inventory.load(root)
+        observations = self.snapshots(root)
+        plan = build(inventory, "core", observations, "abc123")
+        inventory.scopes["core"] = dataclasses.replace(
+            inventory.scopes["core"], production_apply=False
+        )
+        with self.assertRaises(ApplyError):
+            apply(plan, inventory, observations, root / "state")
 
     def test_receipt(self) -> None:
         root = self.fixture_root()
