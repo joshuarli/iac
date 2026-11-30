@@ -1,0 +1,154 @@
+schema = 1
+scope = "stuff"
+
+[[resources]]
+id = "stuff/lisa-stuff-reader-tunnel"
+kind = "service"
+host = "lisa"
+name = "stuff-reader-tunnel"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-reader-tunnel"
+
+[[resources]]
+id = "stuff/lisa-stuff-replica-sync"
+kind = "service"
+host = "lisa"
+name = "stuff-replica-sync"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-replica-sync"
+
+[[resources]]
+id = "stuff/lisa-stuff-store"
+kind = "service"
+host = "lisa"
+name = "stuff-store"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-store"
+
+[[resources]]
+id = "stuff/lisa-stuff-store-container"
+kind = "container"
+host = "lisa"
+name = "stuff-store"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:stuff-store"
+
+[[resources]]
+id = "stuff/lisa-stuff-store-tunnel"
+kind = "service"
+host = "lisa"
+name = "stuff-store-tunnel"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-store-tunnel"
+
+[[resources]]
+id = "stuff/stuff-primary-oo-store-container"
+kind = "container"
+host = "stuff-primary"
+name = "oo-store"
+owner = "openorange"
+writer = "openorange:deploy"
+state = "parked"
+apply = false
+evidence = "obs:stuff-primary:container:oo-store"
+
+[[resources]]
+id = "stuff/stuff-primary-oo-store-service"
+kind = "service"
+host = "stuff-primary"
+name = "oo-store"
+owner = "openorange"
+writer = "openorange:deploy"
+state = "parked"
+apply = false
+evidence = "obs:stuff-primary:service:oo-store"
+
+[[resources]]
+id = "stuff/stuff-primary-stuff-native-publisher"
+kind = "service"
+host = "stuff-primary"
+name = "stuff-native.publisher"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:stuff-primary:service:stuff-native.publisher"
+
+[[resources]]
+id = "stuff/stuff-primary-stuff-native-reader-a"
+kind = "service"
+host = "stuff-primary"
+name = "stuff-native.reader-a"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:stuff-primary:service:stuff-native.reader-a"
+
+[[resources]]
+id = "stuff/stuff-primary-stuff-native-reader-b"
+kind = "service"
+host = "stuff-primary"
+name = "stuff-native.reader-b"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:stuff-primary:service:stuff-native.reader-b"
+
+[[resources]]
+id = "stuff/threadripper-stuff-primary-vm"
+kind = "service"
+host = "threadripper"
+name = "stuff-primary-vm"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stuff-primary-vm"
+
+[[resources]]
+id = "stuff/threadripper-stuff-primary-vm-watchdog"
+kind = "service"
+host = "threadripper"
+name = "stuff-primary-vm-watchdog"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stuff-primary-vm-watchdog"

@@ -1,0 +1,194 @@
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.iac.inventory import Inventory, InventoryError
+from tools.iac.observe import write
+from tools.iac.status import inspect, ledger
+
+ROOT = Path(__file__).resolve().parents[1]
+VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
+SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "obs" / "valid.json"
+
+
+def snapshot(host: str, services: list[str], containers: list[dict] | None = None) -> dict:
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    document["host"] = host
+    document["transport"] = "guest_ssh" if host == "beta" else "ssh"
+    document["services"] = [
+        {"name": name, "runlevel": "default", "state": "started"} for name in services
+    ]
+    document["containers"] = copy.deepcopy(containers or [])
+    return document
+
+
+class StatusTests(unittest.TestCase):
+    def fixture_root(self) -> Path:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(VALID / "inventory", root / "inventory")
+        return root
+
+    def mutate(self, root: Path, old: str, new: str) -> None:
+        path = root / "inventory" / "services" / "core.toml"
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def test_committed_ledger(self) -> None:
+        inventory = Inventory.load(ROOT)
+        self.assertGreaterEqual(len(inventory.resources), 41)
+        self.assertGreaterEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 32)
+        report = ledger(inventory)
+        self.assertGreaterEqual(len(report.resources), 41)
+        self.assertTrue(report.ok)
+
+    def test_resource_rules(self) -> None:
+        cases = [
+            ("missing-writer", 'writer = "iac"\n', "", "resources[0].writer"),
+            ("bad-state", 'state = "active"', 'state = "drift"', "resources[0].state"),
+            (
+                "legacy-without-removal",
+                'removal_item = "IAC-14"\n',
+                "",
+                "resources[0].removal_item",
+            ),
+            (
+                "removal-without-legacy",
+                'legacy_writer = "alpha:deploy"\n',
+                "",
+                "resources[0].removal_item",
+            ),
+            ("unknown-host", 'host = "alpha"', 'host = "ghost"', "resources[0].host"),
+            (
+                "duplicate-id",
+                'id = "core/alpha-example"',
+                'id = "core/alpha-agent"',
+                "resources[1].id",
+            ),
+            (
+                "scope-prefix",
+                'id = "core/alpha-agent"',
+                'id = "other/alpha-agent"',
+                "resources[0].id",
+            ),
+            (
+                "active-without-apply",
+                "apply = true",
+                "apply = false",
+                "resources[0].apply",
+            ),
+        ]
+        for name, old, new, location in cases:
+            with self.subTest(name):
+                root = self.fixture_root()
+                self.mutate(root, old, new)
+                with self.assertRaises(InventoryError) as caught:
+                    Inventory.load(root)
+                self.assertIn(location, str(caught.exception))
+                self.assertIn("inventory/services/core.toml", str(caught.exception))
+
+    def test_coverage(self) -> None:
+        root = self.fixture_root()
+        inventory = Inventory.load(root)
+        observations = root / ".work" / "obs"
+        build = {
+            "name": "build",
+            "image": "example/build:1",
+            "image_id": "sha256:" + "c" * 64,
+            "state": "running",
+            "started_at": "2026-11-30T00:00:00Z",
+            "user": "",
+            "ports": [],
+            "mounts": [{"source": "/home/josh/repo", "destination": "/work", "rw": True}],
+            "env_names": [],
+        }
+        write(
+            root,
+            observations,
+            snapshot("alpha", ["sshd", "alpha-agent"], [build, self.container("alpha-example")]),
+        )
+        write(root, observations, snapshot("beta", ["sshd"]))
+        report = inspect(inventory, observations)
+        self.assertTrue(report.ok, report.errors)
+
+        extra = snapshot("alpha", ["sshd", "alpha-agent", "alpha-extra"], [build])
+        write(root, observations, extra)
+        report = inspect(inventory, observations)
+        self.assertFalse(report.ok)
+        self.assertIn("alpha-extra", " ".join(report.errors))
+
+    def test_evidence_mismatch(self) -> None:
+        root = self.fixture_root()
+        self.mutate(root, "obs:alpha:service:alpha-agent", "obs:alpha:service:sshd")
+        inventory = Inventory.load(root)
+        observations = root / ".work" / "obs"
+        write(root, observations, snapshot("alpha", ["sshd", "alpha-agent"], [self.container("alpha-example")]))
+        write(root, observations, snapshot("beta", ["sshd"]))
+        report = inspect(inventory, observations)
+        self.assertFalse(report.ok)
+        self.assertIn("does not match", " ".join(report.errors))
+
+    def container(self, name: str) -> dict:
+        return {
+            "name": name,
+            "image": "example/" + name + ":1",
+            "image_id": "sha256:" + "d" * 64,
+            "state": "running",
+            "started_at": "2026-11-30T00:00:00Z",
+            "user": "",
+            "ports": [],
+            "mounts": [],
+            "env_names": [],
+        }
+
+    def test_status_cli(self) -> None:
+        result = self.run_cli(ROOT, "status", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertGreaterEqual(data["resources"], 41)
+        self.assertGreaterEqual(data["legacy_writers"], 32)
+
+    def test_status_flags(self) -> None:
+        cases = (("--host", "lisa"), ("--out", "snapshots"), ("--obs", ".work/obs"))
+        for flag in cases:
+            with self.subTest(flag):
+                result = self.run_cli(ROOT, "status", *flag)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("usage:", result.stderr)
+
+    def test_observe_rejects_obs(self) -> None:
+        result = self.run_cli(ROOT, "observe", "--check", "--obs", ".work/obs")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--obs is only valid with status", result.stderr)
+
+    def test_status_check_cli(self) -> None:
+        root = self.fixture_root()
+        observations = root / ".work" / "obs"
+        write(root, observations, snapshot("alpha", ["sshd", "alpha-agent"], [self.container("alpha-example")]))
+        write(root, observations, snapshot("beta", ["sshd"]))
+        result = self.run_cli(root, "status", "--check", "--obs", str(observations), "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["ok"])
+
+        write(root, observations, snapshot("alpha", ["sshd", "alpha-agent", "alpha-extra"], []))
+        failed = self.run_cli(root, "status", "--check", "--obs", str(observations))
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("alpha-extra", failed.stderr)
+
+    def run_cli(self, root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+        environment = os.environ.copy()
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run(
+            [sys.executable, "-m", "tools.iac", "--root", str(root), *arguments],
+            cwd=ROOT,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )

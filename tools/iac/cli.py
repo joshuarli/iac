@@ -8,6 +8,8 @@ from typing import NoReturn
 
 from .inventory import Inventory, InventoryError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
+from .status import inspect as inspect_ledger
+from .status import ledger
 from .transport import Transport
 
 try:
@@ -33,6 +35,9 @@ EXAMPLES = (
     "iac observe",
     "iac observe --host lisa",
     "iac observe --check",
+    "iac status",
+    "iac status --json",
+    "iac status --check",
 )
 
 
@@ -56,14 +61,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "validate", "observe"),
-        help="inventory shows hosts and scopes; validate checks the inventory; observe snapshots live hosts",
+        choices=("inventory", "validate", "observe", "status"),
+        help="inventory shows hosts and resources; validate checks them; observe snapshots live hosts; status reads the ledger",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
     parser.add_argument("--host", action="append", metavar="HOST", help="observe only this host (repeatable)")
     parser.add_argument("--out", help="snapshot directory under .work/ (default: .work/obs)")
-    parser.add_argument("--check", action="store_true", help="validate existing snapshots without connecting")
+    parser.add_argument("--obs", help="snapshot directory used by status --check (default: .work/obs)")
+    parser.add_argument("--check", action="store_true", help="check existing snapshots and ledger without connecting")
     parser.add_argument("--version", action="version", version=f"iac {VERSION} (git {REVISION})")
     return parser
 
@@ -117,6 +123,30 @@ def _observe(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def _status(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.check:
+        report = ledger(inventory)
+    else:
+        observations = Path(args.obs) if args.obs else Path(".work") / "obs"
+        if not observations.is_absolute():
+            observations = root / observations
+        try:
+            directory = work_directory(root, observations)
+        except ObservationError as error:
+            print(error, file=sys.stderr)
+            return 1
+        report = inspect_ledger(inventory, directory)
+    if args.json:
+        print(json.dumps(report.to_json(), indent=2, sort_keys=True))
+    else:
+        print(report.render_text())
+    if args.check and not report.ok:
+        for error in report.errors:
+            print(f"iac: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments == ["--version"]:
@@ -142,10 +172,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.command == "observe":
+        if args.obs:
+            parser.error("--obs is only valid with status")
         return _observe(inventory, root, args)
+    if args.command == "status":
+        if args.host or args.out:
+            parser.error("--host and --out are only valid with observe")
+        if args.obs and not args.check:
+            parser.error("--obs requires --check")
+        return _status(inventory, root, args)
 
-    if args.host or args.out or args.check:
-        parser.error("--host, --out and --check are only valid with observe")
+    if args.host or args.out:
+        parser.error("--host and --out are only valid with observe")
+    if args.obs:
+        parser.error("--obs is only valid with status")
+    if args.check:
+        parser.error("--check is only valid with observe or status")
 
     if args.command == "inventory":
         if args.json:
@@ -155,7 +197,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.json:
-        print(json.dumps({"ok": True, "hosts": len(inventory.hosts), "scopes": len(inventory.scopes)}))
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "hosts": len(inventory.hosts),
+                    "scopes": len(inventory.scopes),
+                    "resources": len(inventory.resources),
+                }
+            )
+        )
     else:
-        print(f"ok: {len(inventory.hosts)} hosts, {len(inventory.scopes)} scopes")
+        print(f"ok: {len(inventory.hosts)} hosts, {len(inventory.scopes)} scopes, {len(inventory.resources)} resources")
     return 0

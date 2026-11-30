@@ -8,8 +8,9 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 
 - `inventory/hosts.toml`: canonical hosts, VMs and workstations.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
-- `inventory/artifacts/`, `inventory/services/`: selected artifacts and service records, added by their slices.
-- `tools/iac/`: Python standard-library validator and CLI.
+- `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
+- `inventory/artifacts/`: selected artifacts, added by their slices.
+- `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
 - `bin/iac`: operator entry point.
 - `tests/`: unit tests and fixtures.
 
@@ -18,6 +19,7 @@ The single plan and resume point is [docs/roadmap.md](docs/roadmap.md).
 ```sh
 make check
 make accept-observe
+make accept-ledger
 bin/iac -h
 bin/iac --version
 bin/iac inventory
@@ -27,6 +29,9 @@ bin/iac validate --json
 bin/iac observe
 bin/iac observe --host lisa
 bin/iac observe --check
+bin/iac status
+bin/iac status --json
+bin/iac status --check
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -35,6 +40,10 @@ bin/iac observe --check
 schema-checked snapshots under `.work/obs/`; `bin/iac observe --check` validates them
 again without a connection. The host helper is Linux-only and uses the host's
 `python3` for file metadata; it installs nothing.
+
+`make accept-ledger` observes first, then fails when a live workload has no ledger
+entry, when a legacy writer has no removal item, or when an entry's evidence no
+longer matches the snapshot.
 
 ## Safety
 

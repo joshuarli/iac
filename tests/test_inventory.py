@@ -210,7 +210,7 @@ class InventoryTests(unittest.TestCase):
     def test_examples(self) -> None:
         self.assertTrue(any(example.startswith("iac observe") for example in EXAMPLES))
         for example in EXAMPLES:
-            if example.startswith("iac observe"):
+            if example.startswith("iac observe") or example == "iac status --check":
                 continue
             with self.subTest(example):
                 out = io.StringIO()
@@ -256,7 +256,11 @@ class InventoryTests(unittest.TestCase):
     def test_cli_validate_json(self) -> None:
         result = self.run_cli("validate", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"ok": True, "hosts": 6, "scopes": 6})
+        data = json.loads(result.stdout)
+        self.assertEqual(data["ok"], True)
+        self.assertEqual(data["hosts"], 6)
+        self.assertEqual(data["scopes"], 6)
+        self.assertGreaterEqual(data["resources"], 41)
 
     def test_cli_validate_invalid(self) -> None:
         root = self.mutate("hosts.toml", 'transport = "ssh"', 'transport = "carrier-pigeon"')

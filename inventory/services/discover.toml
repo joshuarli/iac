@@ -1,0 +1,41 @@
+schema = 1
+scope = "discover"
+
+[[resources]]
+id = "discover/lisa-discover-preview-workerd"
+kind = "container"
+host = "lisa"
+name = "discover-preview-workerd"
+owner = "discover"
+writer = "iac"
+legacy_writer = "discover:deploy/workerd/deploy.sh"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:discover-preview-workerd"
+
+[[resources]]
+id = "discover/lisa-discover-production-workerd"
+kind = "container"
+host = "lisa"
+name = "discover-production-workerd"
+owner = "discover"
+writer = "iac"
+legacy_writer = "discover:deploy/workerd/deploy.sh"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:discover-production-workerd"
+
+[[resources]]
+id = "discover/lisa-discover-wine-workerd"
+kind = "container"
+host = "lisa"
+name = "discover-wine-workerd"
+owner = "discover"
+writer = "iac"
+legacy_writer = "discover:deploy/workerd/deploy.sh"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:discover-wine-workerd"

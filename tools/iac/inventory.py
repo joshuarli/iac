@@ -9,6 +9,7 @@ from typing import Any
 
 SCHEMA = 1
 HOST_ID = re.compile(r"^[a-z][a-z0-9-]*$")
+RESOURCE_ID = re.compile(r"^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 
 HOST_KINDS = {"host", "vm", "workstation", "external"}
@@ -16,6 +17,8 @@ TRANSPORTS = {"ssh", "ssh_config", "guest_ssh", "local", "unknown"}
 INITS = {"openrc", "systemd", "launchd", "none", "unknown"}
 ELEVATIONS = {"doas", "sudo", "root", "none", "unknown"}
 SCOPE_KINDS = {"deployment", "control", "inventory"}
+RESOURCE_KINDS = {"service", "container"}
+RESOURCE_STATES = {"active", "standby", "parked", "retired", "unverified"}
 
 HOST_KEYS = {
     "kind",
@@ -38,6 +41,19 @@ HOST_KEYS = {
 }
 PROVISIONER_KEYS = {"profile", "revision"}
 SCOPE_KEYS = {"kind", "description", "hosts", "production_apply"}
+RESOURCE_KEYS = {
+    "id",
+    "kind",
+    "host",
+    "name",
+    "owner",
+    "writer",
+    "legacy_writer",
+    "removal_item",
+    "state",
+    "apply",
+    "evidence",
+}
 
 TRANSPORT_FIELDS = {
     "ssh": {"ssh"},
@@ -112,10 +128,30 @@ class Scope:
 
 
 @dataclass(frozen=True)
+class Resource:
+    id: str
+    scope: str
+    kind: str
+    host: str
+    name: str
+    owner: str
+    writer: str
+    legacy_writer: str | None
+    removal_item: str | None
+    state: str
+    apply: bool
+    evidence: str
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class Inventory:
     root: Path
     hosts: dict[str, Host]
     scopes: dict[str, Scope]
+    resources: dict[str, Resource]
 
     @classmethod
     def load(cls, root: Path | str) -> Inventory:
@@ -129,14 +165,16 @@ class Inventory:
         scopes_data = _read_toml(scopes_path, root)
         hosts = _validate_hosts(hosts_data, hosts_path, root)
         scopes = _validate_scopes(scopes_data, scopes_path, root, hosts)
+        resources = _validate_resources(directory, root, hosts, scopes)
         _require_coverage(hosts, scopes, scopes_path, root)
-        return cls(root=root, hosts=hosts, scopes=scopes)
+        return cls(root=root, hosts=hosts, scopes=scopes, resources=resources)
 
     def to_json(self) -> dict[str, Any]:
         return {
             "schema": SCHEMA,
             "hosts": [self.hosts[name].to_json() for name in sorted(self.hosts)],
             "scopes": [self.scopes[name].to_json() for name in sorted(self.scopes)],
+            "resources": [self.resources[name].to_json() for name in sorted(self.resources)],
         }
 
     def render_text(self) -> str:
@@ -152,6 +190,15 @@ class Inventory:
             apply = "apply" if scope.production_apply else "no-apply"
             hosts = ", ".join(scope.hosts) if scope.hosts else "-"
             lines.append(f"  {name:<20} {scope.kind:<12} {apply:<9} {hosts}")
+        lines.append("")
+        lines.append(f"resources ({len(self.resources)}):")
+        for name in sorted(self.resources):
+            resource = self.resources[name]
+            legacy = f" legacy {resource.legacy_writer} ({resource.removal_item})" if resource.legacy_writer else ""
+            lines.append(
+                f"  {name:<36} {resource.scope:<10} {resource.kind:<9} {resource.host:<18} "
+                f"{resource.state:<10} {resource.writer}{legacy}"
+            )
         return "\n".join(lines)
 
 
@@ -184,9 +231,12 @@ def _read_toml(path: Path, root: Path) -> dict[str, Any]:
     return data
 
 
-def _check_schema(data: dict[str, Any], section: str, path: Path, root: Path) -> None:
+def _check_schema(
+    data: dict[str, Any], section: str, path: Path, root: Path, extra: tuple[str, ...] = ()
+) -> None:
+    allowed = {"schema", section, *extra}
     for key in data:
-        if key not in {"schema", section}:
+        if key not in allowed:
             _fail(path, root, key, "unknown top-level key")
     if "schema" not in data:
         _fail(path, root, "schema", "missing required field")
@@ -440,6 +490,88 @@ def _validate_scopes(data: dict[str, Any], path: Path, root: Path, hosts: dict[s
             production_apply=production_apply,
         )
     return scopes
+
+
+def _validate_resources(
+    directory: Path, root: Path, hosts: dict[str, Host], scopes: dict[str, Scope]
+) -> dict[str, Resource]:
+    services = directory / "services"
+    if not services.is_dir():
+        return {}
+    resources: dict[str, Resource] = {}
+    for path in sorted(services.glob("*.toml")):
+        data = _read_toml(path, root)
+        _check_schema(data, "resources", path, root, extra=("scope",))
+        scope_id = _string(_require(data, "scope", "document", path, root), "scope", path, root)
+        if scope_id not in scopes:
+            _fail(path, root, "scope", f"unknown scope {scope_id!r}")
+        scope = scopes[scope_id]
+        raw_resources = data.get("resources")
+        if not isinstance(raw_resources, list):
+            _fail(path, root, "resources", "expected an array of resources")
+        for index, raw in enumerate(raw_resources):
+            location = f"resources[{index}]"
+            if not isinstance(raw, dict):
+                _fail(path, root, location, "expected a table")
+            for key in ("id", "kind", "host", "name", "owner", "writer", "state", "apply", "evidence"):
+                _require(raw, key, location, path, root)
+            _check_unknown(raw, RESOURCE_KEYS, location, path, root)
+
+            resource_id = _string(raw["id"], f"{location}.id", path, root)
+            if not RESOURCE_ID.fullmatch(resource_id):
+                _fail(path, root, f"{location}.id", "resource id must be scope/name")
+            if resource_id in resources:
+                _fail(path, root, f"{location}.id", f"duplicate resource id {resource_id!r}")
+            if not resource_id.startswith(f"{scope_id}/"):
+                _fail(path, root, f"{location}.id", f"resource id must start with {scope_id!r}")
+
+            kind = _string(raw["kind"], f"{location}.kind", path, root)
+            if kind not in RESOURCE_KINDS:
+                _fail(path, root, f"{location}.kind", f"unsupported resource kind {kind!r}")
+            host_id = _string(raw["host"], f"{location}.host", path, root)
+            if host_id not in hosts:
+                _fail(path, root, f"{location}.host", f"unknown host {host_id!r}")
+            if host_id not in scope.hosts:
+                _fail(path, root, f"{location}.host", f"host {host_id!r} is not in scope {scope_id!r}")
+            name = _string(raw["name"], f"{location}.name", path, root)
+            owner = _string(raw["owner"], f"{location}.owner", path, root)
+            writer = _string(raw["writer"], f"{location}.writer", path, root)
+            state = _string(raw["state"], f"{location}.state", path, root)
+            if state not in RESOURCE_STATES:
+                _fail(path, root, f"{location}.state", f"unsupported state {state!r}")
+            apply = _boolean(raw["apply"], f"{location}.apply", path, root)
+            if scope.kind == "deployment" and state == "active" and not apply:
+                _fail(path, root, f"{location}.apply", "active deployment resources must apply")
+            if (scope.kind != "deployment" or state != "active") and apply:
+                _fail(path, root, f"{location}.apply", f"{state} {scope.kind} resources cannot apply")
+            evidence = _string(raw["evidence"], f"{location}.evidence", path, root)
+
+            legacy_writer = None
+            removal_item = None
+            if "legacy_writer" in raw:
+                legacy_writer = _string(raw["legacy_writer"], f"{location}.legacy_writer", path, root)
+            if "removal_item" in raw:
+                removal_item = _string(raw["removal_item"], f"{location}.removal_item", path, root)
+            if legacy_writer is None and removal_item is not None:
+                _fail(path, root, f"{location}.removal_item", "a removal item needs a legacy writer")
+            if legacy_writer is not None and removal_item is None:
+                _fail(path, root, f"{location}.removal_item", "a legacy writer needs its removal item")
+
+            resources[resource_id] = Resource(
+                id=resource_id,
+                scope=scope_id,
+                kind=kind,
+                host=host_id,
+                name=name,
+                owner=owner,
+                writer=writer,
+                legacy_writer=legacy_writer,
+                removal_item=removal_item,
+                state=state,
+                apply=apply,
+                evidence=evidence,
+            )
+    return resources
 
 
 def _require_coverage(

@@ -1,0 +1,106 @@
+schema = 1
+scope = "edge"
+
+[[resources]]
+id = "edge/lisa-stuff-caddy"
+kind = "service"
+host = "lisa"
+name = "stuff-caddy"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-caddy"
+
+[[resources]]
+id = "edge/lisa-stuff-dns"
+kind = "service"
+host = "lisa"
+name = "stuff-dns"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-dns"
+
+[[resources]]
+id = "edge/lisa-stuff-dns-container"
+kind = "container"
+host = "lisa"
+name = "stuff-dns"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:stuff-dns"
+
+[[resources]]
+id = "edge/lisa-stuff-edge"
+kind = "container"
+host = "lisa"
+name = "stuff-edge"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:stuff-edge"
+
+[[resources]]
+id = "edge/lisa-stuff-identity"
+kind = "service"
+host = "lisa"
+name = "stuff-identity"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-identity"
+
+[[resources]]
+id = "edge/lisa-stuff-identity-container"
+kind = "container"
+host = "lisa"
+name = "stuff-identity"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:stuff-identity"
+
+[[resources]]
+id = "edge/lisa-stuff-tunnel"
+kind = "service"
+host = "lisa"
+name = "stuff-tunnel"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:service:stuff-tunnel"
+
+[[resources]]
+id = "edge/lisa-stuff-tunnel-container"
+kind = "container"
+host = "lisa"
+name = "stuff-tunnel"
+owner = "stuff"
+writer = "iac"
+legacy_writer = "stuff:deploy/native/edge"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:lisa:container:stuff-tunnel"

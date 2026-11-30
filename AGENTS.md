@@ -8,7 +8,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 - `inventory/hosts.toml`: canonical hosts, VMs and workstations.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
-- `inventory/artifacts/`, `inventory/services/`: selected artifacts and service records, added by their slices.
+- `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
+- `inventory/artifacts/`: selected artifacts, added by IAC-4.
 - `tools/iac/`: Python standard-library validator, observer and CLI.
 - `bin/iac`: operator entry point.
 - `tests/`: unit tests and fixtures.
@@ -17,12 +18,15 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 - `make check`: validate the committed inventory and run the unit suite; never contacts a host.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
+- `make accept-ledger`: observe, then check every live workload has one ledger entry.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
-- `bin/iac inventory [--json]`: show hosts and scopes.
+- `bin/iac inventory [--json]`: show hosts, scopes and resources.
 - `bin/iac validate [--json]`: validate the inventory.
 - `bin/iac observe [--host HOST] [--out DIR]`: write schema-checked host snapshots.
 - `bin/iac observe --check [--out DIR]`: validate existing snapshots without connecting.
+- `bin/iac status [--json]`: list the resource ledger and legacy writers.
+- `bin/iac status --check [--obs DIR]`: compare the ledger with snapshots and report gaps.
 
 ## Rules
 

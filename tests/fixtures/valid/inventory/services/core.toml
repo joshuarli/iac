@@ -1,0 +1,26 @@
+schema = 1
+scope = "core"
+
+[[resources]]
+id = "core/alpha-agent"
+kind = "service"
+host = "alpha"
+name = "alpha-agent"
+owner = "alpha"
+writer = "iac"
+legacy_writer = "alpha:deploy"
+removal_item = "IAC-14"
+state = "active"
+apply = true
+evidence = "obs:alpha:service:alpha-agent"
+
+[[resources]]
+id = "core/alpha-example"
+kind = "container"
+host = "alpha"
+name = "alpha-example"
+owner = "alpha"
+writer = "alpha:deploy"
+state = "active"
+apply = true
+evidence = "obs:alpha:container:alpha-example"
