@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters import AdapterError, RenderedFile, adapter_for, render_scope
-from .inventory import Host, Inventory
+from .inventory import HOST_ID, Host, Inventory
 from .observe import work_directory
 from .plan import Plan, PlanError, build
 from .transport import Transport, TransportError
@@ -145,11 +145,17 @@ def write(root: Path, out: Path, files: tuple[RenderedFile, ...]) -> tuple[Path,
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     written = []
     for item in files:
+        if not HOST_ID.fullmatch(item.host):
+            raise AcceptError(f"{item.path}: invalid host {item.host!r}")
         relative = Path(item.path)
         parts = relative.parts[1:] if relative.is_absolute() else ()
         if not parts or any(part in {"", ".", ".."} for part in parts):
             raise AcceptError(f"{item.path}: rendered path escapes {directory}")
-        parent = directory
+        host_directory = directory / item.host
+        if host_directory.is_symlink():
+            raise AcceptError(f"{item.path}: rendered path traverses a symlink")
+        host_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent = host_directory
         for part in parts[:-1]:
             parent = parent / part
             if parent.is_symlink():

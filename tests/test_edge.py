@@ -133,8 +133,8 @@ class EdgeTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
         directory = root / ".work" / "render"
-        directory.mkdir(parents=True)
-        (directory / "etc").symlink_to(outside)
+        (directory / "lisa").mkdir(parents=True)
+        (directory / "lisa" / "etc").symlink_to(outside)
         item = RenderedFile(
             host="lisa",
             path="/etc/stuff",
@@ -147,6 +147,25 @@ class EdgeTests(unittest.TestCase):
         with self.assertRaises(AcceptError):
             write(root, directory, (item,))
         self.assertFalse((outside / "stuff").exists())
+
+    def test_write_separates_hosts(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        inventory = Inventory.load(ROOT)
+        files = render_scope("edge", ROOT, inventory)
+        first, second = files[0], files[1]
+        shared = RenderedFile(
+            host="threadripper",
+            path=first.path,
+            source=first.source,
+            mode=first.mode,
+            owner=first.owner,
+            group=first.group,
+            content=second.content,
+        )
+        written = write(root, root / ".work" / "render" / "edge", (first, shared))
+        self.assertEqual(len(set(written)), 2)
+        self.assertEqual(written[0].read_bytes(), first.content)
+        self.assertEqual(written[1].read_bytes(), second.content)
 
     def test_write(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
