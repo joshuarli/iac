@@ -1,0 +1,9 @@
+stuff_release=db5c4ad01313
+stuff_source_commit=bb011147f1a99281dedbddc2c0217ef6482f1c50
+stuff_env=/etc/stuff-native/reader.env
+stuff_role=reader
+stuff_listen=127.0.0.1:8092
+stuff_control=127.0.0.1:8093
+stuff_drain_s=900
+export STUFF_NATIVE_PUBLICATION_UPSTREAM=127.0.0.1:8094
+stuff_user=stuff-reader

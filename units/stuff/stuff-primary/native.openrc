@@ -1,0 +1,63 @@
+#!/sbin/openrc-run
+# Install as /etc/init.d/stuff-native and link instances: ln -s stuff-native /etc/init.d/stuff-native.NAME
+# /etc/conf.d/stuff-native.NAME sets stuff_release (a directory under /opt/stuff-native/releases),
+# stuff_env (root-owned 0640 env file whose group is the instance user), stuff_role, stuff_listen, stuff_control,
+# stuff_state and stuff_user (default stuff-native; readers run as stuff-reader, which cannot read main.env).
+
+STUFF_INSTANCE="${RC_SVCNAME#stuff-native.}"
+description="Stuff native registry host (${STUFF_INSTANCE})"
+supervisor=supervise-daemon
+command="/opt/stuff-native/node-v26.13.1-linux-x64-musl/bin/node"
+command_args="/opt/stuff-native/releases/${stuff_release}/native/main.mjs"
+command_user="${stuff_user:-stuff-native}:${stuff_user:-stuff-native}"
+directory="/opt/stuff-native/releases/${stuff_release}"
+output_log="/var/log/stuff-native/${STUFF_INSTANCE}.log"
+error_log="/var/log/stuff-native/${STUFF_INSTANCE}.log"
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+if [ "${stuff_role}" = publisher ]; then
+	drain_s="${stuff_drain_s:-30}"
+	retry="TERM/$((drain_s + 5))"
+else
+	drain_s="${stuff_drain_s:-900}"
+	retry="TERM/${drain_s}/KILL/5"
+fi
+
+export STUFF_NATIVE_ENV_FILE="${stuff_env}"
+export STUFF_NATIVE_ROLE="${stuff_role}"
+export STUFF_NATIVE_NAME="${STUFF_INSTANCE}"
+export STUFF_NATIVE_RUNTIME_DIR="/run/stuff-native/${STUFF_INSTANCE}"
+export STUFF_NATIVE_LISTEN="${stuff_listen}"
+export STUFF_NATIVE_CONTROL="${stuff_control}"
+export STUFF_NATIVE_DRAIN_S="${drain_s}"
+export STUFF_RELEASE="native-${stuff_release}"
+[ -n "${stuff_state}" ] && export STUFF_NATIVE_STATE="${stuff_state}"
+[ -n "${stuff_source_commit}" ] && export STUFF_NATIVE_SOURCE_COMMIT="${stuff_source_commit}"
+
+depend() {
+	need net
+	after stuff-store
+}
+
+start_pre() {
+	[ "${STUFF_INSTANCE}" != "${RC_SVCNAME}" ] || { eerror "use an instance: stuff-native.NAME"; return 1; }
+	[ -f "/opt/stuff-native/releases/${stuff_release}/native/artifact.json" ] || { eerror "missing release ${stuff_release}"; return 1; }
+	[ -r "${stuff_env}" ] || { eerror "missing ${stuff_env}"; return 1; }
+	checkpath --directory --owner root:root --mode 0755 /var/log/stuff-native
+	checkpath --file --owner "${command_user}" --mode 0600 "${output_log}"
+	checkpath --directory --owner root:root --mode 0755 /run/stuff-native
+	checkpath --directory --owner "${command_user}" --mode 0700 "${STUFF_NATIVE_RUNTIME_DIR}"
+	[ -z "${stuff_state}" ] || checkpath --directory --owner stuff-native:stuff-native --mode 0700 "${stuff_state}"
+}
+
+start_post() {
+	i=0
+	while [ "$i" -lt 60 ]; do
+		wget -q -T 2 -O /dev/null "http://${stuff_control}/identity" && return 0
+		i=$((i + 1))
+		sleep 1
+	done
+	eerror "stuff-native.${STUFF_INSTANCE} did not become ready"
+	return 1
+}
