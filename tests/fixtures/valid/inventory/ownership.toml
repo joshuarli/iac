@@ -1,0 +1,13 @@
+schema = 1
+
+[scopes.core]
+production = true
+inventoried = true
+parity_verified = false
+delegation_integrated = false
+operation_exercised = false
+evidence = [
+  "inventory:services/core.toml",
+]
+
+[operations]

@@ -10,12 +10,16 @@ from tools.iac.close import (
     REPORT,
     _sibling_overrides,
     audit,
+    audit_cutover,
     audit_delegations,
+    audit_entry_points,
+    audit_ownership,
     audit_paths,
     audit_report,
     audit_writers,
 )
 from tools.iac.inventory import Host, Inventory, Resource, Scope
+from tools.iac.status import Ownership, OwnershipScope
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = (
@@ -142,6 +146,90 @@ def report_text(review: str = RECORDED, *, drop: str | None = None) -> str:
     return "\n".join(lines)
 
 
+CUTOVER_ROWS = (
+    "| Application | Entry point | `iac` query | Taken from `iac` | Stays in the application |",
+    "| --- | --- | --- | --- | --- |",
+    "| stats | `deploy/deploy-host.sh` | scope `stats`, host argument | transport and placement | agent build and activation |",
+    "| stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build and activation |",
+    "| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build and activation |",
+    "| usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes and setup payload |",
+)
+
+
+def cutover_text(drop: str | None = None, omit_limit: str | None = None) -> str:
+    lines = ["# Cutover", "", "## Per-application boundary", ""]
+    for row in CUTOVER_ROWS:
+        if drop and drop in row:
+            continue
+        if omit_limit and omit_limit in row:
+            cells = row.split("|")
+            cells[-2] = " "
+            row = "|".join(cells)
+        lines.append(row)
+    lines.extend(
+        [
+            "",
+            "### Current limit",
+            "",
+            "The application still selects its own artifact.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def ownership_text(
+    scope: str = "alpha",
+    *,
+    exercised: bool = False,
+    legacy_evidence: bool = True,
+) -> str:
+    evidence = ['  "inventory:services/core.toml",']
+    if exercised:
+        evidence.append('  "deployment:alpha/example@20261201T000000000000Z",')
+        evidence.append('  "recovery:alpha/example@20261201T000000000000Z",')
+    else:
+        evidence.append('  "receipt:no-change:alpha@20261201T000000000000Z",')
+    evidence.append('  "sibling:stats/docs/delegation.md",')
+    return (
+        "schema = 1\n\n"
+        f"[scopes.{scope}]\n"
+        "production = true\n"
+        "inventoried = true\n"
+        f"parity_verified = {'true' if legacy_evidence else 'false'}\n"
+        f"delegation_integrated = {'true' if legacy_evidence else 'false'}\n"
+        f"operation_exercised = {'true' if exercised else 'false'}\n"
+        "evidence = [\n" + "\n".join(evidence) + "\n]\n\n"
+        "[operations]\n"
+    )
+
+
+def ownership_scope(
+    name: str = "alpha",
+    *,
+    exercised: bool = False,
+    evidence: tuple[str, ...] = (),
+) -> OwnershipScope:
+    return OwnershipScope(
+        id=name,
+        production=True,
+        inventoried=True,
+        parity_verified=True,
+        delegation_integrated=True,
+        operation_exercised=exercised,
+        evidence=evidence
+        or (
+            "inventory:services/core.toml",
+            "receipt:no-change:alpha@20261201T000000000000Z",
+            "sibling:stats/docs/delegation.md",
+        ),
+    )
+
+
+def ownership(*records: OwnershipScope) -> Ownership:
+    return Ownership(scopes=records or (ownership_scope(),), operations=())
+
+
 class WriterTests(unittest.TestCase):
     def test_clean_writer(self) -> None:
         items = inventory(
@@ -205,6 +293,140 @@ class WriterTests(unittest.TestCase):
     def test_retired_without_writer_is_ignored(self) -> None:
         items = inventory([resource("alpha/one", state="retired", writer="")])
         self.assertEqual(audit_writers(items), ())
+
+
+class OwnershipAuditTests(unittest.TestCase):
+    def test_clean_legacy_writers(self) -> None:
+        items = inventory(
+            [resource("alpha/one", legacy="app:deploy", removal="owner:deploy")]
+        )
+        self.assertEqual(audit_ownership(items, ownership()), ())
+
+    def test_legacy_writer_removed_before_exercise(self) -> None:
+        items = inventory([resource("alpha/one")])
+        findings = audit_ownership(items, ownership())
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].kind, "ownership")
+        self.assertIn("legacy writer removed", findings[0].detail)
+
+    def test_exercised_scope_may_remove_legacy_writer(self) -> None:
+        items = inventory([resource("alpha/one")])
+        record = ownership_scope(
+            exercised=True,
+            evidence=(
+                "inventory:services/core.toml",
+                "deployment:alpha/example@20261201T000000000000Z",
+                "recovery:alpha/example@20261201T000000000000Z",
+            ),
+        )
+        self.assertEqual(audit_ownership(items, ownership(record)), ())
+
+    def test_production_exercise_needs_deployment_evidence(self) -> None:
+        items = inventory(
+            [resource("alpha/one", legacy="app:deploy", removal="owner:deploy")]
+        )
+        record = ownership_scope(
+            exercised=True,
+            evidence=(
+                "inventory:services/core.toml",
+                "receipt:no-change:alpha@20261201T000000000000Z",
+            ),
+        )
+        findings = audit_ownership(items, ownership(record))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("without deployment evidence", findings[0].detail)
+
+
+class CutoverAuditTests(unittest.TestCase):
+    def root(self, text: str) -> Path:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "docs").mkdir()
+        (root / "docs" / "cutover.md").write_text(text, encoding="utf-8")
+        return root
+
+    def test_complete_table(self) -> None:
+        self.assertEqual(audit_cutover(self.root(cutover_text())), ())
+
+    def test_missing_entry_point(self) -> None:
+        findings = audit_cutover(self.root(cutover_text(drop="make cloud-preview")))
+        self.assertGreaterEqual(len(findings), 1)
+        self.assertEqual({item.kind for item in findings}, {"entry-point"})
+        subjects = {item.subject for item in findings}
+        self.assertIn("make cloud-preview", subjects)
+        self.assertIn("make cloud-deploy", subjects)
+
+    def test_omitted_limit(self) -> None:
+        findings = audit_cutover(
+            self.root(cutover_text(omit_limit="deploy/deploy-host.sh"))
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].subject, "deploy/deploy-host.sh")
+        self.assertIn("documented limit", findings[0].detail)
+
+    def test_missing_current_limit(self) -> None:
+        text = cutover_text().replace("### Current limit", "### Boundary").replace(
+            "The application still selects its own artifact.", ""
+        )
+        findings = audit_cutover(self.root(text))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("current limit", findings[0].detail)
+
+    def test_missing_table(self) -> None:
+        findings = audit_cutover(self.root("# Cutover\n"))
+        self.assertGreater(len(findings), 1)
+
+
+class EntryPointAuditTests(unittest.TestCase):
+    def checkout(self, name: str) -> Path:
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / name
+        (path / "docs").mkdir(parents=True)
+        (path / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
+        return path
+
+    def test_make_bypass(self) -> None:
+        path = self.checkout("stuff")
+        (path / "Makefile").write_text(
+            "deploy:\n\t@printf 'deployed\\n'\n", encoding="utf-8"
+        )
+        findings = audit_entry_points((), {"stuff": str(path)})
+        details = " ".join(item.detail for item in findings)
+        self.assertIn("bypasses iac", details)
+        subjects = {item.subject for item in findings}
+        self.assertIn("make deploy", subjects)
+        self.assertIn("make worker-deploy", subjects)
+
+    def test_make_reaches_iac(self) -> None:
+        path = self.checkout("stuff")
+        (path / "Makefile").write_text(
+            "require-iac:\n"
+            "\t@inventory=$(iac) inventory --json; "
+            "printf '%s\\n' \"$$inventory\" | jaq -e '.schema == 1'\n"
+            "\n"
+            "worker-deploy: require-iac\n"
+            "\t@printf 'worker\\n'\n"
+            "\n"
+            "deploy: worker-deploy\n"
+            "\t@printf 'deploy\\n'\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(audit_entry_points((), {"stuff": str(path)}), ())
+
+    def test_script_bypass(self) -> None:
+        path = self.checkout("stats")
+        (path / "deploy").mkdir()
+        (path / "deploy" / "deploy-host.sh").write_text(
+            "#!/bin/sh\nprintf 'deployed\\n'\n", encoding="utf-8"
+        )
+        findings = audit_entry_points((), {"stats": str(path)})
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].subject, "deploy/deploy-host.sh")
+        self.assertIn("bypasses iac", findings[0].detail)
+
+    def test_missing_entry_file(self) -> None:
+        path = self.checkout("stats")
+        findings = audit_entry_points((), {"stats": str(path)})
+        self.assertEqual(len(findings), 1)
+        self.assertIn("entry point file is missing", findings[0].detail)
 
 
 class PathTests(unittest.TestCase):
@@ -491,6 +713,13 @@ class AuditTests(unittest.TestCase):
         (self.root / "docs" / "report.md").write_text(
             report_text(RECORDED), encoding="utf-8"
         )
+        (self.root / "docs" / "cutover.md").write_text(
+            cutover_text(), encoding="utf-8"
+        )
+        (self.root / "inventory").mkdir()
+        (self.root / "inventory" / "ownership.toml").write_text(
+            ownership_text(), encoding="utf-8"
+        )
 
     def test_success_path(self) -> None:
         items = inventory(
@@ -518,6 +747,12 @@ class AuditTests(unittest.TestCase):
         checkout = self.root / "checkouts" / "stats"
         (checkout / "docs").mkdir(parents=True)
         (checkout / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
+        (checkout / "deploy").mkdir()
+        (checkout / "deploy" / "deploy-host.sh").write_text(
+            "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
+            "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
+            encoding="utf-8",
+        )
         items = inventory(
             [resource("alpha/one", legacy="app:deploy", removal="IAC-14")],
             scopes={"alpha": scope("alpha")},
@@ -562,7 +797,17 @@ class AuditTests(unittest.TestCase):
         )
         self.assertFalse(report.ok)
         kinds = {finding.kind for finding in report.findings}
-        self.assertEqual(kinds, {"writer", "duplicate-path", "report", "delegation"})
+        self.assertEqual(
+            kinds,
+            {
+                "writer",
+                "duplicate-path",
+                "report",
+                "delegation",
+                "entry-point",
+                "ownership",
+            },
+        )
 
 
 if __name__ == "__main__":

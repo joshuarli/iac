@@ -1,0 +1,82 @@
+schema = 1
+
+[scopes.edge]
+production = true
+inventoried = true
+parity_verified = true
+delegation_integrated = true
+operation_exercised = false
+evidence = [
+  "inventory:services/edge.toml",
+  "receipt:no-change:edge@20261201T000001342379Z",
+  "sibling:stuff/docs/delegation.md",
+]
+
+[scopes.stats]
+production = true
+inventoried = true
+parity_verified = true
+delegation_integrated = true
+operation_exercised = false
+evidence = [
+  "inventory:services/stats.toml",
+  "receipt:no-change:stats@20261201T000003341213Z",
+  "sibling:stats/docs/delegation.md",
+]
+
+[scopes.stuff]
+production = true
+inventoried = true
+parity_verified = true
+delegation_integrated = true
+operation_exercised = false
+evidence = [
+  "inventory:services/stuff.toml",
+  "receipt:no-change:stuff@20261201T000011138602Z",
+  "sibling:stuff/docs/delegation.md",
+]
+
+[scopes.discover]
+production = true
+inventoried = true
+parity_verified = true
+delegation_integrated = true
+operation_exercised = false
+evidence = [
+  "inventory:services/discover.toml",
+  "receipt:no-change:discover@20261201T000016628830Z",
+  "sibling:discover/docs/delegation.md",
+]
+
+[scopes.usr]
+production = false
+inventoried = true
+parity_verified = true
+delegation_integrated = true
+operation_exercised = false
+evidence = [
+  "inventory:services/usr.toml",
+  "render:usr",
+  "sibling:usr/docs/delegation.md",
+]
+
+[scopes.inventory]
+production = false
+inventoried = true
+parity_verified = false
+delegation_integrated = false
+operation_exercised = false
+evidence = [
+  "inventory:services/inventory.toml",
+]
+
+[operations.discover-iac-preview]
+scope = "discover"
+production = false
+exercised = true
+evidence = [
+  "deployment:discover/iac-preview@20261201T002352139219Z",
+  "deployment:discover/iac-preview@20261201T003959419386Z",
+  "recovery:discover/iac-preview@20261201T003951612914Z",
+  "docs:docs/ownership.md",
+]

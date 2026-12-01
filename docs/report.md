@@ -8,8 +8,9 @@ no host, opens no credential and writes nothing outside a temporary directory.
 
 The IAC adoption campaign is closed. The deployment-ownership campaign in
 `docs/roadmap.md` keeps the migration open: the merged wrappers are host and
-scope preflights, and no deployment authority has been exercised through `iac`
-yet.
+scope preflights, the disposable Discover preview has been deployed and recovered
+through `iac`, and no production deployment authority has been exercised through
+`iac` yet. A no-change cutover receipt proves parity and continuity only.
 
 ## Ownership boundary
 
@@ -50,6 +51,20 @@ The edge, stats, stuff and discover deployment surfaces were adopted under
 zero-diff acceptance; usr's rendered control surface was byte-verified. The inventory scope records the remaining live workloads
 with owner, writer, state and evidence; it changes nothing.
 
+`inventory/ownership.toml` records the transition state for each scope and the
+disposable operation:
+
+| Record | Inventoried | Parity | Delegation | Exercised | Highest |
+| --- | --- | --- | --- | --- | --- |
+| edge, stats, stuff, discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| usr | yes | yes, rendered bytes | yes | no | delegated |
+| inventory | yes | no | no | no | inventoried |
+| operations.discover-iac-preview | n/a | n/a | n/a | yes | exercised |
+
+The Discover preview is the only exercised operation. Its deployment and
+recovery receipts are recorded in `docs/ownership.md`; production Discover is
+still at delegation. A no-change receipt never sets `operation_exercised`.
+
 The four delegation branches are merged and pushed to their default branches:
 
 | Repository | Default branch | Head | Documentation |
@@ -60,8 +75,10 @@ The four delegation branches are merged and pushed to their default branches:
 | usr | `main` | `083fd14a29f5` | `docs/delegation.md` marks host selection historical |
 
 The merged wrapper is a preflight, not artifact selection. The 34 active
-resources still record a `legacy_writer` because no deployment through `iac` has
-been confirmed. Each removal action names that remaining deployment:
+production resources still record a `legacy_writer` because no production
+deployment through `iac` has been confirmed; the disposable Discover preview does
+not exercise a production scope. Each removal action names that remaining
+deployment and stays until `make accept-close` sees the scope exercised:
 
 | Removal action | Resources |
 | --- | --- |
@@ -130,9 +147,12 @@ bin/iac validate --json                     # validation as stable JSON
 bin/iac observe                             # write schema-checked snapshots under .work/obs/
 bin/iac observe --host lisa                 # snapshot one host
 bin/iac observe --check                     # validate existing snapshots without connecting
-bin/iac status                              # list the resource ledger
-bin/iac status --json                       # the ledger as stable JSON
+bin/iac status                              # ledger, legacy writers and ownership states
+bin/iac status --json                       # the same as stable JSON
 bin/iac status --check                      # compare the ledger with snapshots
+bin/iac project --scope usr                 # emit the canonical usr projection
+bin/iac project --scope usr --json          # the same projection as stable JSON
+bin/iac project --scope usr --out FILE      # write the projection to a file
 bin/iac artifacts                           # list selected artifacts and provenance
 bin/iac artifacts --verify                  # hash each artifact on its host
 bin/iac plan --scope edge                   # write a scope plan from current snapshots
@@ -167,14 +187,22 @@ The IAC-14 acceptance loop recorded `make accept-observe` 2.0s (4 snapshots),
 and `make check` 192 tests in 11.4s. Every plan was empty.
 
 Production cutover receipts from the pushed revision
-`8222f7a62f649f09e3433c0dc9dc6364bb3c9d1c` are recorded under
+`1997cc4f15f4371dc75e072ee420bf923ff2e97a` are recorded under
 `~/.local/state/iac/receipts/` for edge, stats, stuff and discover. Each says
 `outcome = no-change`, carries the scope's 8, 11, 12 or 3 resources, and was
-written between 22:31Z and 22:38Z on 2026-11-30. Every process matched by
-committed unit facts, service state, container start time and boot identity were
-unchanged after the empty-plan apply.
+written at 00:00Z on 2026-12-01. Every process matched by committed unit facts,
+service state, container start time and boot identity were unchanged after the
+empty-plan apply. These receipts are the parity evidence in
+`inventory/ownership.toml`; they do not set `operation_exercised`.
 `make accept-cutover SCOPE=usr` reports that the control scope has no production
 apply, observes nothing and writes no receipt.
+
+The disposable Discover preview is the only exercised operation. Its four
+deployments and its recovery and rollback receipts are recorded in
+`docs/ownership.md` (`20261201T002352139219Z-discover.json`,
+`20261201T003951612914Z-discover.json` and
+`20261201T003959419386Z-discover.json`). Production Discover, edge, stats and
+stuff remain at delegated.
 
 **STUF-147 is not adopted.** Nanoshop `stuf-147-ingress` `334ea66` is deployed
 live on lisa with dual header acceptance, and the Stuff source rename is
@@ -203,17 +231,19 @@ production credentials; the drill proves the local scratch path only.
 
 ## Remaining blockers
 
-1. The four delegation branches are merged. One deployment through `iac` per
-   scope remains; the legacy-writer entries are removed only after that
-   confirmation. The deployment-ownership campaign exercises the first complete
-   path (OWN-6 and OWN-8).
+1. The four delegation branches are merged. One production deployment through
+   `iac` per scope remains; the disposable Discover preview is exercised, but no
+   production scope is. The 34 legacy-writer entries are removed only after that
+   confirmation, and `make accept-close` fails if one disappears first.
 2. The STUF-147 window closes at `2026-12-01T21:12:43Z`. The Stuff dual and final
    release deployments, the edge and identity switch, acceptance and old-state
    removal are still pending.
-3. After cutover, the first artifact-changing deployment through `iac` per scope
-   is a normal operation, not an adoption step, and is still ahead.
+3. The first artifact-changing production deployment through `iac` per scope is a
+   normal operation, not an adoption step, and is still ahead.
 4. The owner still runs the credential-bearing usr applies: `make -C tailscale
    apply` with `TS_API_KEY` and `sh host/setup-deploy` with the Cloudflare login.
+5. The hosted check workflow is still blocked by GitHub Actions billing or the
+   spending limit. The same gate runs locally; the hosted result stays open.
 
 ## Changed procedures
 

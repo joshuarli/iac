@@ -31,6 +31,7 @@ prints why it skipped one when it is absent.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
 - `inventory/deployments/`: disposable deployment targets and their pinned facts.
+- `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with its evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`, `render/`: committed units and rendered configuration by scope.
 - `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
@@ -69,6 +70,9 @@ bin/iac observe --check
 bin/iac status
 bin/iac status --json
 bin/iac status --check
+bin/iac project --scope usr
+bin/iac project --scope usr --json
+bin/iac project --scope usr --out .work/usr-projection.json
 bin/iac artifacts
 bin/iac artifacts --verify
 bin/iac plan --scope edge
@@ -97,6 +101,17 @@ again without a connection. The host helper is Linux-only and uses the host's
 entry, when a legacy writer has no removal item, or when an entry's evidence no
 longer matches the snapshot.
 
+`bin/iac status` also prints the four ownership states per scope from
+`inventory/ownership.toml`: inventoried, parity, delegation and exercised. A
+no-change cutover receipt advances parity only; it never sets
+`operation_exercised`. The disposable Discover preview is the one exercised
+operation, and the four production scopes remain at delegation.
+
+`bin/iac project --scope usr` emits the versioned, deterministic usr projection:
+schema 1, the host map, the usr scope record, the rendered policy and setup file
+host/path/sha256/mode, and the usr ownership state. `--out FILE` writes it
+atomically reproducible; any other scope is refused.
+
 `make accept-artifacts` hashes every selected file or release tree on its host and
 fails on a digest mismatch. An artifact with an unknown source revision stays
 `unverified`; it is never promoted by inference.
@@ -115,12 +130,15 @@ it contacts no host and reads no credential. It fails on an active resource with
 no writer, an unmatched legacy writer and removal item, a writer identical to its
 legacy writer, or an empty ledger; on a managed path that two scopes claim or
 that carries different bytes; on a missing `docs/report.md` section or a Review
-section without the recorded no-P1/P2 result; and on a sibling
-`docs/delegation.md` that is present without the historical marker. A sibling is
-found through `IAC_SIBLING_<SCOPE>` when set, otherwise under `IAC_SIBLINGS`
-(default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file
-is recorded and does not fail, and an override that is not a directory is a finding.
-Set `IAC_SIBLINGS=` to skip the root search for scopes without an override.
+section without the recorded no-P1/P2 result; on an ownership record that does
+not match the inventory, claims a production exercise without deployment
+evidence, or removes a legacy writer before its scope is exercised; and on a
+missing or bypassed deploy entry point in `docs/cutover.md` and its sibling
+checkout. A sibling is found through `IAC_SIBLING_<SCOPE>` when set, otherwise
+under `IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an
+absent worktree or file is recorded and does not fail, and an override that is
+not a directory is a finding. Set `IAC_SIBLINGS=` to skip the root search for
+scopes without an override.
 
 `bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact` selects
 the committed disposable target, verifies the immutable artifact, uploads it and

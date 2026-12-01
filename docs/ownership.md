@@ -6,6 +6,38 @@ installed bytes and behavior, and records a receipt. The application keeps
 build, packaging, schema, protocol and atomic activation, swap, drain and
 rollback. No production deployment has been exercised through this path yet.
 
+## Transition state
+
+`inventory/ownership.toml` is the authoritative transition record. Inventory,
+parity, delegation and an exercised operation are separate states; the highest
+state is reported only when every lower state holds. Each record names its
+evidence references, never a secret value.
+
+| Scope | Inventoried | Parity | Delegation | Exercised | Highest |
+| --- | --- | --- | --- | --- | --- |
+| edge | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stats | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stuff | yes | yes, no-change cutover receipt | yes | no | delegated |
+| discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| usr | yes | yes, rendered bytes | yes | no | delegated |
+| inventory | yes | no | no | no | inventoried |
+
+Parity for edge, stats, stuff and discover is the no-change cutover receipt at
+`20261201T000000...` and proves continuity, not deployment ownership. usr parity
+is `render:usr`, the committed policy and setup configuration bytes; the control
+scope has no production apply. The separate
+`operations.discover-iac-preview` record is the one exercised operation: scope
+`discover`, `production = false`, `exercised = true`, evidenced by the deployment
+and recovery receipts in `~/.local/state/iac/` and this document. The recovery
+receipt is `20261201T003951612914Z-discover.json`; the current deployment receipt
+is `20261201T002352139219Z-discover.json`; the rejected-candidate rollback is
+`20261201T003959419386Z-discover.json`. A no-change receipt never sets
+`operation_exercised`.
+
+No production scope has a deployment through `iac`, so all 34 legacy writers stay
+recorded with their removal items. The hosted workflow billing blocker remains in
+`docs/report.md`.
+
 ## Deployment contract
 
 A deployment record is committed under `inventory/deployments/`. Each file

@@ -12,6 +12,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from .adapters import AdapterError, RenderedFile, render_scope
 from .cli import VERSION
 from .inventory import Inventory, InventoryError
+from .status import Ownership, OwnershipError, load_ownership
 
 try:
     from ._version import REVISION
@@ -43,6 +44,9 @@ REQUIRED_SECTIONS = (
     "changed procedures",
     "review",
 )
+OWNERSHIP = "inventory/ownership.toml"
+CUTOVER = "docs/cutover.md"
+NO_CHANGE = "receipt:no-change:"
 HEADING = re.compile(r"^##\s+(.+?)\s*$")
 COMMIT = re.compile(r"\b[0-9a-f]{7,40}\b")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -54,6 +58,27 @@ COMMITTED = ("render", "units")
 
 class CloseError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class EntryPoint:
+    scope: str
+    command: str
+    kind: str
+    path: str
+    target: str = ""
+
+
+ENTRY_POINTS = (
+    EntryPoint("stats", "deploy/deploy-host.sh", "script", "deploy/deploy-host.sh"),
+    EntryPoint("stuff", "make worker-deploy", "make", "Makefile", "worker-deploy"),
+    EntryPoint("stuff", "make deploy", "make", "Makefile", "deploy"),
+    EntryPoint("discover", "make cloud-deploy", "make", "Makefile", "cloud-deploy"),
+    EntryPoint("discover", "make cloud-preview", "make", "Makefile", "cloud-preview"),
+    EntryPoint("discover", "make deploy", "make", "Makefile", "deploy"),
+    EntryPoint("usr", "make -C tailscale apply", "make", "tailscale/Makefile", "apply"),
+    EntryPoint("usr", "sh host/setup-deploy", "script", "host/setup-deploy"),
+)
 
 
 @dataclass(frozen=True)
@@ -185,6 +210,236 @@ def audit_writers(inventory: Inventory) -> tuple[Finding, ...]:
                 Finding("writer", resource_id, "writer and legacy writer are identical")
             )
     return tuple(findings)
+
+
+def audit_ownership(inventory: Inventory, ownership: Ownership) -> tuple[Finding, ...]:
+    findings: list[Finding] = []
+    for record in ownership.scopes:
+        if not record.production:
+            continue
+        if record.operation_exercised and not any(
+            item.startswith("deployment:") for item in record.evidence
+        ):
+            findings.append(
+                Finding(
+                    "ownership",
+                    record.id,
+                    "a production scope claims an exercised operation without deployment evidence",
+                )
+            )
+    for resource_id in sorted(inventory.resources):
+        resource = inventory.resources[resource_id]
+        if resource.state != "active":
+            continue
+        scope = inventory.scopes.get(resource.scope)
+        if scope is None or scope.kind != "deployment":
+            continue
+        record = ownership.scope(resource.scope)
+        if record is None:
+            continue
+        if not record.operation_exercised and not resource.legacy_writer:
+            findings.append(
+                Finding(
+                    "ownership",
+                    resource_id,
+                    "legacy writer removed before a deployment through iac exercised the scope",
+                )
+            )
+    return _unique(findings)
+
+
+def _table_rows(text: str) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) < 5 or all(set(cell) <= {"-", ":"} for cell in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def audit_cutover(root: Path) -> tuple[Finding, ...]:
+    path = root / CUTOVER
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return (Finding("entry-point", CUTOVER, "missing"),)
+    except (OSError, UnicodeDecodeError) as error:
+        return (Finding("entry-point", CUTOVER, getattr(error, "strerror", None) or str(error)),)
+    rows = _table_rows(text)
+    findings: list[Finding] = []
+    for entry in ENTRY_POINTS:
+        row = next((item for item in rows if entry.command in item[1]), None)
+        if row is None:
+            findings.append(
+                Finding("entry-point", entry.command, f"not listed in {CUTOVER}")
+            )
+            continue
+        if not row[3] or not row[4]:
+            findings.append(
+                Finding(
+                    "entry-point",
+                    entry.command,
+                    f"omits its documented limit in {CUTOVER}",
+                )
+            )
+    heading = re.search(r"^#{2,6}\s+current limit\s*$", text, re.IGNORECASE | re.MULTILINE)
+    if heading is None:
+        findings.append(
+            Finding("entry-point", CUTOVER, "omits its current limit section")
+        )
+    else:
+        body = text[heading.end() :]
+        next_heading = re.search(r"^#{1,3}\s+", body, re.MULTILINE)
+        if next_heading is not None:
+            body = body[: next_heading.start()]
+        if not body.strip():
+            findings.append(
+                Finding("entry-point", CUTOVER, "omits its current limit section")
+            )
+    return _unique(findings)
+
+
+def _make_targets(text: str) -> dict[str, tuple[set[str], list[str]]]:
+    targets: dict[str, tuple[set[str], list[str]]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if line.startswith("\t"):
+            if current is not None:
+                targets[current][1].append(line.strip())
+            continue
+        if not line or line.lstrip().startswith("#"):
+            current = None
+            continue
+        if ":" not in line:
+            current = None
+            continue
+        name, rest = line.split(":", 1)
+        name = name.strip()
+        if name.startswith(".") or re.fullmatch(r"[A-Za-z0-9_-]+", name) is None:
+            current = None
+            continue
+        if rest.lstrip().startswith("=") or any(
+            marker in rest for marker in (":=", "?=", "+=")
+        ):
+            prerequisites: set[str] = set()
+        else:
+            prerequisites = set(rest.split())
+        existing = targets.get(name, (set(), []))
+        targets[name] = (existing[0] | prerequisites, existing[1])
+        current = name
+    return targets
+
+
+def _make_reaches(
+    targets: Mapping[str, tuple[set[str], list[str]]],
+    name: str,
+    seen: frozenset[str] = frozenset(),
+) -> bool:
+    if name in seen or name not in targets:
+        return False
+    prerequisites, recipe = targets[name]
+    if "require-iac" in prerequisites:
+        return True
+    seen = seen | {name}
+    for prerequisite in prerequisites:
+        if _make_reaches(targets, prerequisite, seen):
+            return True
+    for token in re.findall(r"[A-Za-z0-9_.-]+", " ".join(recipe)):
+        if token != name and _make_reaches(targets, token, seen):
+            return True
+    return False
+
+
+def _script_uses_iac(text: str, scope: str) -> bool:
+    return (
+        "inventory --json" in text
+        and f"iac_scope={scope}" in text
+        and ".schema == 1" in text
+    )
+
+
+def _make_uses_iac(text: str, target: str) -> bool:
+    targets = _make_targets(text)
+    if target not in targets or "require-iac" not in targets:
+        return False
+    if not _make_reaches(targets, target):
+        return False
+    recipe = " ".join(targets["require-iac"][1])
+    return "inventory --json" in recipe and ".schema == 1" in recipe
+
+
+def _worktrees(
+    roots: Sequence[Path], overrides: Mapping[str, str] | None = None
+) -> dict[str, Path]:
+    selected = dict(overrides or {})
+    found: dict[str, Path] = {}
+    for scope in sorted({entry.scope for entry in ENTRY_POINTS}):
+        override = selected.get(scope, "")
+        if override:
+            path = Path(override).expanduser()
+            if path.is_dir():
+                found[scope] = path
+            continue
+        for root in roots:
+            candidate = (
+                root
+                / SIBLING_REPOSITORIES[scope]
+                / ".work"
+                / "wt"
+                / f"iac-13-{scope}"
+            )
+            if candidate.is_dir():
+                found[scope] = candidate
+                break
+    return found
+
+
+def audit_entry_points(
+    roots: Sequence[Path], overrides: Mapping[str, str] | None = None
+) -> tuple[Finding, ...]:
+    findings: list[Finding] = []
+    for scope, worktree in sorted(_worktrees(roots, overrides).items()):
+        for entry in ENTRY_POINTS:
+            if entry.scope != scope:
+                continue
+            path = worktree / entry.path
+            try:
+                text = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                findings.append(
+                    Finding(
+                        "entry-point",
+                        entry.command,
+                        f"{path}: entry point file is missing",
+                    )
+                )
+                continue
+            except (OSError, UnicodeDecodeError) as error:
+                findings.append(
+                    Finding(
+                        "entry-point",
+                        entry.command,
+                        f"{path}: {getattr(error, 'strerror', None) or error}",
+                    )
+                )
+                continue
+            if entry.kind == "script":
+                ok = _script_uses_iac(text, scope)
+            else:
+                ok = _make_uses_iac(text, entry.target)
+            if not ok:
+                findings.append(
+                    Finding(
+                        "entry-point",
+                        entry.command,
+                        f"{path}: bypasses iac or omits its inventory check",
+                    )
+                )
+    return _unique(findings)
 
 
 def _no_renderer(scope: str, error: AdapterError) -> bool:
@@ -446,6 +701,19 @@ def audit(
 ) -> Report:
     root = (root or inventory.root).resolve()
     findings = list(audit_writers(inventory))
+    try:
+        ownership = load_ownership(root, inventory)
+    except OwnershipError as error:
+        findings.append(Finding("ownership", OWNERSHIP, str(error)))
+    else:
+        findings.extend(audit_ownership(inventory, ownership))
+    findings.extend(audit_cutover(root))
+    findings.extend(
+        audit_entry_points(
+            (Path.home() / "repos",) if siblings is None else siblings,
+            overrides,
+        )
+    )
     path_findings, scopes, skipped, files, paths = audit_paths(
         inventory, root, render=render
     )

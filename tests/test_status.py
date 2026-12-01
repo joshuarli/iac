@@ -11,7 +11,13 @@ from unittest.mock import patch
 
 from tools.iac.inventory import Inventory, InventoryError
 from tools.iac.observe import write
-from tools.iac.status import EPHEMERAL_BUILD_EXEMPTIONS, inspect, ledger
+from tools.iac.status import (
+    EPHEMERAL_BUILD_EXEMPTIONS,
+    OwnershipError,
+    inspect,
+    ledger,
+    load_ownership,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
@@ -48,6 +54,99 @@ class StatusTests(unittest.TestCase):
         report = ledger(inventory)
         self.assertGreaterEqual(len(report.resources), 41)
         self.assertTrue(report.ok)
+
+    def test_committed_ownership(self) -> None:
+        inventory = Inventory.load(ROOT)
+        ownership = load_ownership(ROOT, inventory)
+        states = {item.id: item.state for item in ownership.scopes}
+        self.assertEqual(states["edge"], "delegated")
+        self.assertEqual(states["stats"], "delegated")
+        self.assertEqual(states["stuff"], "delegated")
+        self.assertEqual(states["discover"], "delegated")
+        self.assertEqual(states["usr"], "delegated")
+        self.assertEqual(states["inventory"], "inventoried")
+        for item in ownership.scopes:
+            self.assertFalse(item.operation_exercised)
+        operation = ownership.operation("discover-iac-preview")
+        self.assertIsNotNone(operation)
+        self.assertEqual(operation.scope, "discover")
+        self.assertFalse(operation.production)
+        self.assertTrue(operation.exercised)
+        self.assertIn("deployment:discover/iac-preview", " ".join(operation.evidence))
+
+    def write_ownership(self, root: Path, text: str) -> None:
+        (root / "inventory" / "ownership.toml").write_text(text, encoding="utf-8")
+
+    def ownership_text(self, **changes: str) -> str:
+        values = {
+            "production": "true",
+            "inventoried": "true",
+            "parity_verified": "true",
+            "delegation_integrated": "true",
+            "operation_exercised": "false",
+            "evidence": (
+                '[\n  "inventory:services/core.toml",\n'
+                '  "receipt:no-change:core@20261201T000000000000Z",\n'
+                '  "sibling:stats/docs/delegation.md",\n]'
+            ),
+        }
+        values.update(changes)
+        body = "\n".join(f"{key} = {value}" for key, value in values.items())
+        return f"schema = 1\n\n[scopes.core]\n{body}\n\n[operations]\n"
+
+    def test_ownership_rejects_unknown_field(self) -> None:
+        root = self.fixture_root()
+        text = self.ownership_text().replace(
+            "\n\n[operations]", "\nbogus = true\n\n[operations]"
+        )
+        self.write_ownership(root, text)
+        with self.assertRaises(OwnershipError) as caught:
+            load_ownership(root, Inventory.load(root))
+        self.assertIn("scopes.core.bogus", str(caught.exception))
+        self.assertIn("unknown key", str(caught.exception))
+
+    def test_ownership_rejects_missing_field(self) -> None:
+        root = self.fixture_root()
+        text = self.ownership_text().replace("production = true\n", "", 1)
+        self.write_ownership(root, text)
+        with self.assertRaises(OwnershipError) as caught:
+            load_ownership(root, Inventory.load(root))
+        self.assertIn("scopes.core.production", str(caught.exception))
+        self.assertIn("missing required field", str(caught.exception))
+
+    def test_ownership_rejects_no_change_receipt_as_exercised(self) -> None:
+        root = self.fixture_root()
+        self.write_ownership(
+            root,
+            self.ownership_text(operation_exercised="true"),
+        )
+        with self.assertRaises(OwnershipError) as caught:
+            load_ownership(root, Inventory.load(root))
+        self.assertIn("no-change receipt cannot set operation_exercised", str(caught.exception))
+
+    def test_ownership_rejects_production_exercise_without_deployment(self) -> None:
+        root = self.fixture_root()
+        self.write_ownership(
+            root,
+            self.ownership_text(
+                operation_exercised="true",
+                evidence=(
+                    '[\n  "inventory:services/core.toml",\n'
+                    '  "render:core",\n'
+                    '  "sibling:stats/docs/delegation.md",\n]'
+                ),
+            ),
+        )
+        with self.assertRaises(OwnershipError) as caught:
+            load_ownership(root, Inventory.load(root))
+        self.assertIn("requires deployment: evidence", str(caught.exception))
+
+    def test_ownership_rejects_inventory_scope_drift(self) -> None:
+        root = self.fixture_root()
+        self.write_ownership(root, "schema = 1\n\n[scopes.other]\n" + "production = false\n")
+        with self.assertRaises(OwnershipError) as caught:
+            load_ownership(root, Inventory.load(root))
+        self.assertIn("missing core", str(caught.exception))
 
     def test_resource_rules(self) -> None:
         cases = [
@@ -209,6 +308,22 @@ class StatusTests(unittest.TestCase):
         data = json.loads(result.stdout)
         self.assertGreaterEqual(data["resources"], 41)
         self.assertGreaterEqual(data["legacy_writers"], 32)
+        states = {item["id"]: item["state"] for item in data["ownership"]["scopes"]}
+        self.assertEqual(states["edge"], "delegated")
+        self.assertEqual(states["discover"], "delegated")
+        self.assertEqual(states["usr"], "delegated")
+        self.assertEqual(states["inventory"], "inventoried")
+        operations = {
+            item["id"]: item for item in data["ownership"]["operations"]
+        }
+        self.assertTrue(operations["discover-iac-preview"]["exercised"])
+
+        text = self.run_cli(ROOT, "status")
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("ownership:", text.stdout)
+        self.assertIn("state=delegated", text.stdout)
+        self.assertIn("operations:", text.stdout)
+        self.assertIn("exercised=yes", text.stdout)
 
     def test_status_flags(self) -> None:
         cases = (("--host", "lisa"), ("--out", "snapshots"), ("--obs", ".work/obs"))

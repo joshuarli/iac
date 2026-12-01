@@ -31,6 +31,7 @@ from .ownership_recovery import (
     verify_recovery,
 )
 from .plan import PlanError, build as build_plan, load as load_plan, write as write_plan
+from .projection import ProjectionError, build as build_projection, render_json, write as write_projection
 from .recover import (
     ADOPTED,
     DrillError,
@@ -41,8 +42,13 @@ from .recover import (
     run as run_drill,
     write_evidence,
 )
-from .status import inspect as inspect_ledger
-from .status import ledger
+from .status import (
+    Ownership,
+    OwnershipError,
+    inspect as inspect_ledger,
+    ledger,
+    load_ownership,
+)
 from .transport import Transport, TransportError
 
 try:
@@ -73,6 +79,9 @@ EXAMPLES = (
     "iac status",
     "iac status --json",
     "iac status --check",
+    "iac project --scope usr",
+    "iac project --scope usr --json",
+    "iac project --scope usr --out .work/usr-projection.json",
     "iac artifacts",
     "iac artifacts --verify",
     "iac plan --scope edge",
@@ -109,17 +118,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy selects and activates a disposable application artifact; Ctrl-C cleans up the drill and exits 130",
+        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy selects and activates a disposable application artifact; Ctrl-C cleans up the drill and exits 130",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
     parser.add_argument("--host", action="append", metavar="HOST", help="observe only this host (repeatable)")
-    parser.add_argument("--out", help="output directory under .work/ for observe or render")
+    parser.add_argument("--out", help="output file for project, or output directory under .work/ for observe or render")
     parser.add_argument("--obs", help="snapshot directory used by status --check or accept (default: .work/obs)")
     parser.add_argument("--check", action="store_true", help="check existing snapshots and ledger without connecting")
     parser.add_argument("--verify", action="store_true", help="verify selected artifact digests on their hosts")
-    parser.add_argument("--scope", help="scope for plan, render, accept or recover")
+    parser.add_argument("--scope", help="scope for plan, project, render, accept or recover")
     parser.add_argument("--plan", help="plan file for apply")
     parser.add_argument("--deployment", help="deployment record id for deploy")
     parser.add_argument("--artifact", help="artifact directory or artifact.json for deploy")
@@ -219,9 +228,14 @@ def _hosts(inventory: Inventory, args: argparse.Namespace) -> int:
     return 0
 
 
-def _status(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+def _status(
+    inventory: Inventory,
+    root: Path,
+    args: argparse.Namespace,
+    ownership: Ownership | None,
+) -> int:
     if not args.check:
-        report = ledger(inventory)
+        report = ledger(inventory, ownership)
     else:
         observations = Path(args.obs) if args.obs else Path(".work") / "obs"
         if not observations.is_absolute():
@@ -231,7 +245,7 @@ def _status(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
         except ObservationError as error:
             print(error, file=sys.stderr)
             return 1
-        report = inspect_ledger(inventory, directory)
+        report = inspect_ledger(inventory, directory, ownership)
     if args.json:
         print(json.dumps(report.to_json(), indent=2, sort_keys=True))
     else:
@@ -240,6 +254,43 @@ def _status(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
         for error in report.errors:
             print(f"iac: {error}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _project(
+    inventory: Inventory,
+    root: Path,
+    args: argparse.Namespace,
+    ownership: Ownership | None,
+) -> int:
+    if not args.scope:
+        print("iac: error: project needs --scope usr\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    if args.scope != "usr":
+        print(
+            f"iac: error: project supports only the usr scope, not {args.scope!r}\n"
+            "Run 'iac -h' for usage.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        projection = build_projection(inventory, args.scope, ownership)
+        text = render_json(projection)
+        if args.out:
+            path = Path(args.out)
+            if not path.is_absolute():
+                path = root / path
+            write_projection(path, projection)
+    except (ProjectionError, OwnershipError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    if args.json or not args.out:
+        print(text, end="")
+    else:
+        print(
+            f"{args.scope}: projection schema {projection['schema']} "
+            f"with {len(projection['files'])} files; wrote {path}"
+        )
     return 0
 
 
@@ -590,12 +641,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--app-root and --recovery-command require --recovery")
 
     artifacts = {}
+    ownership = None
     try:
         root = _root(args.root)
         inventory = Inventory.load(root)
         if args.command in {"validate", "artifacts"}:
             artifacts = load_artifacts(root, inventory.hosts)
-    except InventoryError as error:
+        if args.command in {"validate", "status", "project"}:
+            ownership = load_ownership(root, inventory)
+    except (InventoryError, OwnershipError) as error:
         print(error, file=sys.stderr)
         return 1
     except ArtifactError as error:
@@ -614,6 +668,23 @@ def main(argv: list[str] | None = None) -> int:
         if args.host or args.out or args.obs or args.check or args.scope or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --json and --verify are valid with artifacts")
         return _artifacts(inventory, artifacts, args)
+
+    if args.command == "project":
+        if (
+            args.host
+            or args.obs
+            or args.check
+            or args.verify
+            or args.plan
+            or args.state
+            or args.work
+            or args.evidence
+            or args.offline
+            or args.keep
+            or args.require_real
+        ):
+            parser.error("only --scope, --out and --json are valid with project")
+        return _project(inventory, root, args, ownership)
 
     if args.command == "plan":
         if args.host or args.check or args.verify or args.plan or args.state or args.work or args.evidence or args.offline or args.keep or args.require_real:
@@ -652,10 +723,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("only --check, --obs and --json are valid with status")
         if args.obs and not args.check:
             parser.error("--obs requires --check")
-        return _status(inventory, root, args)
+        return _status(inventory, root, args, ownership)
 
     if args.host or args.out:
-        parser.error("--host and --out are only valid with observe")
+        parser.error("--host is only valid with observe; --out is only valid with observe, render or project")
     if args.obs:
         parser.error("--obs is only valid with status, plan, apply or accept")
     if args.check:
@@ -663,7 +734,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify:
         parser.error("--verify is only valid with artifacts")
     if args.scope:
-        parser.error("--scope is only valid with plan, render or accept")
+        parser.error("--scope is only valid with plan, project, render or accept")
     if args.plan:
         parser.error("--plan is only valid with apply")
     if args.state:
@@ -695,12 +766,17 @@ def main(argv: list[str] | None = None) -> int:
                     "scopes": len(inventory.scopes),
                     "resources": len(inventory.resources),
                     "artifacts": len(artifacts),
+                    "ownership_scopes": len(ownership.scopes) if ownership else 0,
+                    "ownership_operations": (
+                        len(ownership.operations) if ownership else 0
+                    ),
                 }
             )
         )
     else:
         print(
             f"ok: {len(inventory.hosts)} hosts, {len(inventory.scopes)} scopes, "
-            f"{len(inventory.resources)} resources, {len(artifacts)} artifacts"
+            f"{len(inventory.resources)} resources, {len(artifacts)} artifacts, "
+            f"{len(ownership.scopes) if ownership else 0} ownership records"
         )
     return 0

@@ -17,6 +17,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
@@ -40,7 +41,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-recovery`: run the drill with the real-input gate; synthetic or invalid inputs fail.
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
 - `make discover-drill`: run the effectful Discover replacement drill on Lisa; creates and removes one container and directory.
-- `make accept-close`: static close audit of writers, managed paths, sibling docs and the report; never contacts a host.
+- `make accept-close`: static close audit of writers, managed paths, ownership records, deploy entry points, sibling docs and the report; never contacts a host.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.
@@ -48,8 +49,9 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac validate [--json]`: validate the inventory and artifacts.
 - `bin/iac observe [--host HOST] [--out DIR]`: write schema-checked host snapshots.
 - `bin/iac observe --check [--out DIR]`: validate existing snapshots without connecting.
-- `bin/iac status [--json]`: list the resource ledger and legacy writers.
+- `bin/iac status [--json]`: list the resource ledger, legacy writers, four ownership states per scope and the disposable operation.
 - `bin/iac status --check [--obs DIR]`: compare the ledger with snapshots and report gaps.
+- `bin/iac project --scope usr [--json] [--out FILE]`: emit the versioned, deterministic usr projection with the host map, usr scope, rendered files and ownership state; other scopes are refused.
 - `bin/iac artifacts [--json]`: list selected artifacts and provenance.
 - `bin/iac artifacts --verify`: hash each selected artifact on its host.
 - `bin/iac plan --scope SCOPE`: write a scope plan from the current snapshots.

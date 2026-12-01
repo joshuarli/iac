@@ -4,6 +4,10 @@ Application repositories keep their build, test, packaging and atomic activation
 
 The merged wrapper is a preflight, not artifact selection. It proves the `iac` executable, inventory schema, scope and host; the application still builds, selects and stages its own artifact. The deployment-ownership campaign (`docs/roadmap.md`) replaces that limit with `iac`-resolved artifact, configuration, target and expected state passed to the existing activator.
 
+A no-change cutover receipt proves parity and process continuity only. It does not
+prove deployment ownership and never sets `operation_exercised` in
+`inventory/ownership.toml`.
+
 ## Delegation contract
 
 Every former deploy or select entry point resolves `iac` the same way:
@@ -34,6 +38,25 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 The "Taken from `iac`" column is deliberately narrow. Stats obtains transport, SSH configuration, init, elevation and placement; Stuff, Discover and usr obtain scope and host membership only. Changing the selected artifact in `iac` therefore does not yet change what the ordinary application command installs. The application checkout can pass the preflight and proceed with its own selection.
 
 The next contract is: `iac` resolves the selected immutable artifact, environment configuration, target and expected current state, passes those verified inputs to the application's existing activator, then verifies the installed result. The application keeps the activation implementation. OWN-6 demonstrates this on one disposable Discover preview path before the other scopes transfer.
+
+## Ownership states
+
+`inventory/ownership.toml` separates the four claims for every scope. The
+highest state is reported only when the lower booleans hold.
+
+| Scope | Inventoried | Parity | Delegation | Exercised | Highest |
+| --- | --- | --- | --- | --- | --- |
+| edge, stats, stuff, discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| usr | yes | yes, rendered bytes | yes | no | delegated |
+| inventory | yes | no | no | no | inventoried |
+
+The disposable `operations.discover-iac-preview` record is the one exercised
+operation: scope `discover`, `production = false`, with deployment and recovery
+receipts plus `docs/ownership.md` as evidence. The four production scopes have no
+deployment through `iac`, so their 34 legacy writers remain recorded. A legacy
+writer is removed only after its scope is exercised; `make accept-close` fails
+when one disappears before then, when a production scope claims an exercise
+without deployment evidence, or when a no-change receipt is used as an exercise.
 
 ## Verification
 
@@ -249,7 +272,10 @@ drill claim, so a receipt is never paired with an unrecorded drill.
 legacy-writer check, plan-identity binding for desired inventory, rendered
 configuration, selected artifacts, observed facts, implementation identity and
 revision, the empty-plan receipt, drill-evidence binding and every evidence
-failure with fixtures; it contacts no host.
+failure with fixtures; it contacts no host. It also covers ownership-record
+fields and monotonic states, the no-change-versus-exercised distinction, the
+legacy-writer retention rule, the deploy entry-point table, a bypassed entry
+point, and the deterministic usr projection.
 
 ## Close
 
@@ -257,11 +283,19 @@ failure with fixtures; it contacts no host.
 committed inventory, renders every scope from committed files, and fails on an
 active resource with no writer, an unmatched legacy writer and removal item, a
 writer identical to its legacy writer, or an empty ledger; on a managed path
-claimed by two scopes or carrying different bytes; on a missing section in
-`docs/report.md` or a Review section without the recorded no-P1/P2 result; and
-on a present sibling `docs/delegation.md` that lacks the historical delegation
-marker. The sibling
-worktrees are found under `IAC_SIBLINGS` (default `~/repos`) at
-`<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file is recorded without
-failing. Set `IAC_SIBLINGS=` to skip that comparison. The audit contacts no
-host and reads no credential.
+claimed by two scopes or carrying different bytes; on an ownership record that
+does not match the inventory, claims a production exercise without deployment
+evidence, or drops a legacy writer before its scope is exercised; on a missing
+section in `docs/report.md` or a Review section without the recorded no-P1/P2
+result; on a missing or bypassed deploy entry point from the table in this
+document; and on a present sibling `docs/delegation.md` that lacks the historical
+delegation marker. The sibling worktrees are found under `IAC_SIBLINGS` (default
+`~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file is
+recorded without failing, while a present checkout that bypasses `iac` or omits
+its inventory check is a finding. Set `IAC_SIBLINGS=` to skip that comparison.
+The audit contacts no host and reads no credential.
+
+`bin/iac project --scope usr` emits the canonical usr projection: schema 1, the
+host map, the usr scope record, the rendered policy and setup file
+host/path/sha256/mode, and the usr ownership state. It is deterministic and
+refuses any other scope.
