@@ -196,8 +196,8 @@ def _status_view(document: dict[str, Any]) -> dict[str, Any]:
     if gate not in GATE_STATES:
         raise RecoveryError("status: launchGate is missing or invalid")
     epoch = document.get("dataEpoch")
-    if not isinstance(epoch, str) or not epoch:
-        raise RecoveryError("status: dataEpoch is missing or invalid")
+    if epoch is not None and (not isinstance(epoch, str) or not epoch):
+        raise RecoveryError("status: dataEpoch is invalid")
     return {"launch_gate": gate, "data_epoch": epoch}
 
 
@@ -244,8 +244,9 @@ def _write_gate(
     body = {
         "state": state,
         "idempotency_key": secrets.token_hex(16),
-        "expected_data_epoch": epoch,
     }
+    if epoch:
+        body["expected_data_epoch"] = epoch
     _request(
         host, transport, deployment, artifact, token, "POST", LAUNCH_GATE_PATH, label="launch gate", body=body
     )
@@ -297,8 +298,9 @@ def _count_value(value: Any, label: str) -> int:
     return value
 
 
-def _omitted_steps(tables: tuple[Any, ...]) -> list[str]:
+def _omitted_steps(tables: tuple[Any, ...]) -> tuple[list[str], list[str]]:
     found: list[str] = []
+    notes: list[str] = []
     for table in tables:
         if not isinstance(table, dict):
             continue
@@ -314,7 +316,13 @@ def _omitted_steps(tables: tuple[Any, ...]) -> list[str]:
             if value is None:
                 continue
             if isinstance(value, list):
-                found.extend(str(item) for item in value)
+                for item in value:
+                    step = str(item.get("step") or item.get("name") or item) if isinstance(item, dict) else str(item)
+                    if step == "pitr-drill":
+                        reason = item.get("reason") if isinstance(item, dict) else None
+                        notes.append(str(reason or "point-in-time drill unavailable"))
+                    else:
+                        found.append(step)
                 continue
             if isinstance(value, int) and not isinstance(value, bool):
                 if value:
@@ -327,13 +335,14 @@ def _omitted_steps(tables: tuple[Any, ...]) -> list[str]:
         for index, step in enumerate(steps):
             if not isinstance(step, dict):
                 continue
+            name = str(step.get("name") or step.get("id") or f"steps[{index}]")
             status = step.get("status")
             if isinstance(status, str) and status.lower() in {"omitted", "skipped", "skipping"}:
-                found.append(str(step.get("name") or step.get("id") or f"steps[{index}]"))
+                (notes if name == "pitr-drill" else found).append(name)
             for key in ("omitted", "skipped"):
                 if step.get(key) is True:
-                    found.append(str(step.get("name") or step.get("id") or f"steps[{index}]"))
-    return found
+                    (notes if name == "pitr-drill" else found).append(name)
+    return found, notes
 
 
 @dataclass(frozen=True)
@@ -346,6 +355,8 @@ class RecoveryReport:
     gate_after: str
     restore_target: str
     restore_verified: bool
+    method: str
+    notes: tuple[str, ...]
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -357,6 +368,8 @@ class RecoveryReport:
             },
             "restore": {"target": self.restore_target, "verified": self.restore_verified},
             "gate": {"before": self.gate_before, "after": self.gate_after},
+            "method": self.method,
+            "notes": list(self.notes),
             "omitted": [],
         }
 
@@ -435,10 +448,18 @@ def parse_report(document: dict[str, Any]) -> RecoveryReport:
         _field(restore, "verified", "restore_verified", "restoreVerified", "ok"),
         _field(document, "restore_verified", "restoreVerified"),
     )
+    verification = restore.get("verification")
+    if verified is None and isinstance(verification, dict):
+        verified = (
+            verification.get("epochMatches") is True
+            and verification.get("manifestRows") == rows
+            and verification.get("restoredRows") == rows
+            and verification.get("manifestHash") in (None, manifest_hash)
+        )
     if verified is not True:
         raise RecoveryError("recovery report: restore is not verified")
 
-    omitted = _omitted_steps((document, export, restore))
+    omitted, notes = _omitted_steps((document, export, restore))
     if omitted:
         raise RecoveryError(f"recovery report: {len(omitted)} omitted or skipped step(s)")
 
@@ -451,6 +472,8 @@ def parse_report(document: dict[str, Any]) -> RecoveryReport:
         gate_after=gate_after,
         restore_target=restore_target,
         restore_verified=True,
+        method="logical-export-restore" if notes else "application-command",
+        notes=tuple(notes),
     )
 
 

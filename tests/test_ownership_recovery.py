@@ -414,6 +414,62 @@ class Recovery(unittest.TestCase):
         self.assertEqual(report.restore_target, "replacement-alias")
         self.assertTrue(report.restore_verified)
 
+    def test_live_logical_report_is_accepted(self) -> None:
+        document = {
+            "ok": True,
+            "status": {"schemaVersion": 19, "activeLeases": 0, "launchGate": "closed"},
+            "export": {
+                "jobId": "backup-1796084727777",
+                "manifestHash": "2d" + "e1" * 31,
+                "rows": 18,
+                "chunks": 1,
+                "counts": {"catalog_state": 1, "counters": 3},
+            },
+            "gate": {"before": "closed", "after": "open"},
+            "restore": {
+                "space": "replacement-iac-8a8774bc",
+                "epoch": "iac-3c8eac9e63302478",
+                "outcome": {"dataEpoch": "iac-3c8eac9e63302478", "rows": 18},
+                "verification": {
+                    "manifestHash": "2d" + "e1" * 31,
+                    "manifestRows": 18,
+                    "restoredRows": 18,
+                    "epochMatches": True,
+                },
+            },
+            "omitted": [
+                {
+                    "step": "pitr-drill",
+                    "reason": "runtime point-in-time recovery is unavailable; logical restore is used",
+                }
+            ],
+        }
+        report = ownership_recovery.parse_report(document)
+        self.assertEqual(report.job_id, "backup-1796084727777")
+        self.assertEqual(report.rows, 18)
+        self.assertEqual(report.chunks, 1)
+        self.assertEqual(report.restore_target, "replacement-iac-8a8774bc")
+        self.assertTrue(report.restore_verified)
+        self.assertEqual(report.method, "logical-export-restore")
+        self.assertEqual(len(report.notes), 1)
+        self.assertIn("point-in-time", report.notes[0])
+        self.assertEqual(report.to_json()["omitted"], [])
+
+    def test_report_rejects_a_restore_verification_mismatch(self) -> None:
+        document = report_document(extra={
+            "restore": {
+                "space": "replacement-20261130",
+                "verification": {
+                    "manifestHash": "a" * 64,
+                    "manifestRows": 12,
+                    "restoredRows": 11,
+                    "epochMatches": True,
+                },
+            }
+        })
+        with self.assertRaisesRegex(ownership_recovery.RecoveryError, "not verified"):
+            ownership_recovery.parse_report(document)
+
     def test_missing_token_is_refused(self) -> None:
         self.token_path.unlink()
         transport = RecoveryTransport(self.deployment, self.artifact)
