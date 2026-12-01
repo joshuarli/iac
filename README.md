@@ -109,8 +109,8 @@ operation, and the four production scopes remain at delegation.
 
 `bin/iac project --scope usr` emits the versioned, deterministic usr projection:
 schema 1, the host map, the usr scope record, the rendered policy and setup file
-host/path/sha256/mode, and the usr ownership state. `--out FILE` writes it
-atomically reproducible; any other scope is refused.
+host/path/sha256/mode, and the usr ownership state. `--out FILE` writes the same
+bytes atomically; any other scope is refused.
 
 `make accept-artifacts` hashes every selected file or release tree on its host and
 fails on a digest mismatch. An artifact with an unknown source revision stays
