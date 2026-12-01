@@ -15,6 +15,12 @@ from .artifacts import ArtifactError, Report as ArtifactReport, load as load_art
 from .inventory import Inventory, InventoryError
 from .lock import LockError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
+from .ownership import (
+    DeploymentFailed,
+    OwnershipError,
+    deploy as deploy_artifact,
+    verify as verify_deployment,
+)
 from .plan import PlanError, build as build_plan, load as load_plan, write as write_plan
 from .recover import (
     ADOPTED,
@@ -67,6 +73,8 @@ EXAMPLES = (
     "iac recover --scope edge",
     "iac recover --require-real",
     "iac recover --require-real --evidence .work/evidence.json",
+    "iac deploy --deployment discover/iac-preview --artifact .work/artifact",
+    "iac deploy --deployment discover/iac-preview --artifact .work/artifact --check",
 )
 
 
@@ -90,8 +98,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "artifacts", "plan", "apply", "render", "accept", "recover"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; Ctrl-C cleans up the drill and exits 130",
+        choices=("inventory", "hosts", "validate", "observe", "status", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy selects and activates a disposable application artifact; Ctrl-C cleans up the drill and exits 130",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
@@ -102,6 +110,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--verify", action="store_true", help="verify selected artifact digests on their hosts")
     parser.add_argument("--scope", help="scope for plan, render, accept or recover")
     parser.add_argument("--plan", help="plan file for apply")
+    parser.add_argument("--deployment", help="deployment record id for deploy")
+    parser.add_argument("--artifact", help="artifact directory or artifact.json for deploy")
     parser.add_argument("--state", help="state directory for locks and receipts (default: ~/.local/state/iac)")
     parser.add_argument("--work", help="drill directory under .work/ (default: .work/drill)")
     parser.add_argument(
@@ -377,6 +387,58 @@ def _apply(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_receipt(receipt, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(receipt.to_json(), indent=2, sort_keys=True))
+        return
+    print(f"{receipt.scope}: {receipt.result} release {receipt.release or '-'} on {receipt.host}")
+    if receipt.health:
+        print(
+            f"{receipt.scope}: health release {receipt.health.get('release')} "
+            f"ok {receipt.health.get('ok')}"
+        )
+    print(f"{receipt.scope}: receipt {receipt.path}")
+
+
+def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.deployment or not args.artifact:
+        print("iac: error: deploy needs --deployment and --artifact\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    descriptor = Path(args.artifact)
+    if not descriptor.is_absolute():
+        descriptor = root / descriptor
+    if descriptor.is_dir():
+        descriptor = descriptor / "artifact.json"
+    transport = Transport(inventory.hosts)
+    try:
+        if args.check:
+            verification = verify_deployment(inventory, args.deployment, descriptor, transport)
+            if args.json:
+                print(json.dumps(verification.to_json(), indent=2, sort_keys=True))
+            else:
+                print(f"{args.deployment}: {'verified' if verification.ok else 'failed'}")
+                for error in verification.errors:
+                    print(f"iac: {error}", file=sys.stderr)
+            return 0 if verification.ok else 1
+        receipt = deploy_artifact(
+            inventory,
+            args.deployment,
+            descriptor,
+            transport,
+            state_dir=_state_dir(args.state),
+        )
+    except DeploymentFailed as error:
+        _print_receipt(error.receipt, args.json)
+        for item in error.receipt.errors:
+            print(f"iac: {item}", file=sys.stderr)
+        return 1
+    except (OwnershipError, TransportError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    _print_receipt(receipt, args.json)
+    return 0 if receipt.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments == ["--version"]:
@@ -390,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(arguments)
+    if args.command != "deploy" and (args.deployment or args.artifact):
+        parser.error("--deployment and --artifact are only valid with deploy")
 
     artifacts = {}
     try:
@@ -425,6 +489,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.host or args.check or args.verify or args.scope or args.out or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --plan, --obs, --state and --json are valid with apply")
         return _apply(inventory, root, args)
+    if args.command == "deploy":
+        if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.work or args.evidence or args.offline or args.keep or args.require_real:
+            parser.error("only --deployment, --artifact, --check, --state and --json are valid with deploy")
+        return _deploy(inventory, root, args)
     if args.command == "render":
         if args.host or args.check or args.verify or args.plan or args.state or args.obs or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --scope, --out and --json are valid with render")
@@ -454,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.obs:
         parser.error("--obs is only valid with status, plan, apply or accept")
     if args.check:
-        parser.error("--check is only valid with observe or status")
+        parser.error("--check is only valid with observe, status or deploy")
     if args.verify:
         parser.error("--verify is only valid with artifacts")
     if args.scope:
@@ -462,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan:
         parser.error("--plan is only valid with apply")
     if args.state:
-        parser.error("--state is only valid with apply")
+        parser.error("--state is only valid with apply or deploy")
     if args.work:
         parser.error("--work is only valid with recover")
     if args.evidence:

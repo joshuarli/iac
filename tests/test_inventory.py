@@ -224,7 +224,7 @@ class InventoryTests(unittest.TestCase):
             self.assertIn(text, result.stdout)
 
     def test_command_help(self) -> None:
-        for command in ("inventory", "hosts", "validate", "observe", "status", "artifacts", "render", "accept"):
+        for command in ("inventory", "hosts", "validate", "observe", "status", "artifacts", "render", "accept", "deploy"):
             for flag in ("-h", "--help"):
                 with self.subTest(command=command, flag=flag):
                     result = self.run_cli(command, flag)
@@ -236,7 +236,7 @@ class InventoryTests(unittest.TestCase):
     def test_examples(self) -> None:
         self.assertTrue(any(example.startswith("iac observe") for example in EXAMPLES))
         for example in EXAMPLES:
-            if example.startswith("iac observe") or example in {"iac status --check", "iac artifacts --verify", "iac plan --scope edge", "iac apply --plan plan.json", "iac render --scope edge", "iac accept --scope edge"}:
+            if example.startswith(("iac observe", "iac deploy")) or example in {"iac status --check", "iac artifacts --verify", "iac plan --scope edge", "iac apply --plan plan.json", "iac render --scope edge", "iac accept --scope edge"}:
                 continue
             with self.subTest(example):
                 out = io.StringIO()

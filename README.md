@@ -30,6 +30,7 @@ prints why it skipped one when it is absent.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `inventory/deployments/`: disposable deployment targets and their pinned facts.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`, `render/`: committed units and rendered configuration by scope.
 - `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
@@ -74,6 +75,8 @@ bin/iac plan --scope edge
 bin/iac apply --plan .work/plans/edge.json
 bin/iac render --scope edge
 bin/iac accept --scope edge
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --check
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
