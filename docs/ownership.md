@@ -195,9 +195,10 @@ The proof follows this order:
    The response is the credential summary; the token remains the credential
    for the later requests. No credential secret is recorded.
 3. `GET /api/v1/operator/status`, then write the launch gate to the opposite
-   of its current value with a unique idempotency key and the current
-   `dataEpoch`, and read the status back. This is iac's independent write/read
-   check; the application command performs its own gate work.
+   of its current value with a unique idempotency key and, when the status
+   carries one, the current `dataEpoch`, and read the status back. This is
+   iac's independent write/read check; the application command performs its
+   own gate work.
 4. Open an SSH local forward from `127.0.0.1:<port>` to `127.0.0.1:<port>` on
    the target and run the application command with
    `DISCOVER_RESEARCH_URL=http://127.0.0.1:<port>`,
@@ -246,16 +247,41 @@ prints logs. The canonical shape is:
 The parser accepts the documented aliases for these fields (for example
 `jobId`, `manifestHash`, `row_count`, `chunk_count`, `gate_before`,
 `gate_after`, `target`, `restore_verified`) and ignores extra non-secret
-fields. A restore target must start with `replacement-`; a missing job id,
+fields. It also accepts the app's current report shape, where `restore` carries
+`verification.epochMatches`, `manifestRows` and `restoredRows` instead of a
+single boolean, and where `omitted` lists the unavailable `pitr-drill` with the
+logical-restore reason; that entry is recorded as a method note, not a coverage
+omission. A restore target must start with `replacement-`; a missing job id,
 manifest hash, row or chunk count, invalid gate, unverified restore, or any
-omitted/skipped step fails the proof. The PITR drill is not used: this runtime
-answers `503` for `POST /api/v1/operator/drill/pitr`, so recovery is the
-application's logical export and restore.
+other omitted/skipped step fails the proof. The PITR drill itself is not used:
+this runtime answers `503` for `POST /api/v1/operator/drill/pitr`, so recovery
+is the application's logical export and restore.
 
 `iac` does not reimplement the export, restore or activation. It starts the
 application command and validates its report; the application owns the logical
 snapshot format, the replacement space, the restore verification and the
 rollback.
+
+### Demonstrated path
+
+On 2026-12-01 the disposable Lisa target was installed from absent and updated
+through four releases with iac receipts: `e0e76039f467`,
+`28f48a679877`, `ae1349e06ed4` and the current `3b90d9219924`
+(`~/.local/state/iac/deployments/20261201T002352139219Z-discover.json`). The
+target root, container name and port stayed fixed; production Discover
+containers and their start times did not change.
+
+The recovery run at
+`~/.local/state/iac/recoveries/20261201T003951612914Z-discover.json` recorded:
+bootstrap 200; export `backup-1796085595634`, manifest
+`66f64ac7b098627f287aa9b290ded4666290b257bc681e63e66e984b02dafcf9`, 20 rows and
+1 chunk; launch gate `closed` to `open`; restore into
+`replacement-iac-0a693f82` with 20 of 20 rows and `epochMatches`; the invalid
+candidate `0477621bc67c` rejected by the real activator and rolled back to
+`3b90d9219924` (`20261201T003959419386Z-discover.json`); a container restart
+with the same release healthy; and the gate still `open` after the rollback and
+restart. The token value is absent from the receipt. Production and the live
+preview/production/wine instances were not touched.
 
 ### Recovery receipt
 
