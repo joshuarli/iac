@@ -36,6 +36,7 @@ def build_artifact(
         "serve-config.mjs": (b"// serve config\n", 0o644),
         "worker/bundle/index.js": (b"export default {};\n", 0o644),
         "worker/assets/asset.txt": (b"asset\n", 0o644),
+        "ca-certificates.crt": (b"fake ca bundle\n", 0o644),
         "workerd": (b"\x7fELF fake runtime\n", 0o755),
     }
     descriptor = {
@@ -151,6 +152,7 @@ def container_document(
             {"Destination": "/app", "Source": deployment.release_path(release), "RW": False},
             {"Destination": "/state", "Source": deployment.state_root, "RW": True},
             {"Destination": "/app/wrangler.json", "Source": deployment.config_path(release), "RW": False},
+            {"Destination": "/etc/ssl/certs/ca-certificates.crt", "Source": f"{deployment.config_root}/ca-certificates.crt", "RW": False},
             {"Destination": "/tmp", "Source": "", "RW": True},
         ]
     if ports is None:
@@ -191,6 +193,7 @@ def installed_document(artifact: ownership.Artifact) -> dict[str, object]:
         "runtime": {"sha256": artifact.runtime_sha256, "bytes": workerd.bytes, "mode": "0755"},
         "release_wrangler_bytes": 0,
         "config_sha256": "f" * 64,
+        "ca_sha256": next(item for item in artifact.files if item.path == "ca-certificates.crt").sha256,
     }
 
 

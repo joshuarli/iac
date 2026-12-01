@@ -796,14 +796,14 @@ IAC_OWNERSHIP_TREE
 """
 
 INSTALLED_SCRIPT = """set -eu
-python3 - @ROOT@ @CONFIG@ <<'IAC_OWNERSHIP_INSTALLED'
+python3 - @ROOT@ @CONFIG@ @CA@ <<'IAC_OWNERSHIP_INSTALLED'
 import hashlib
 import json
 import os
 import stat
 import sys
 
-release, config = sys.argv[1:3]
+release, config, ca = sys.argv[1:4]
 worker = os.path.join(release, "worker")
 lines = []
 for directory, names, filenames in os.walk(worker):
@@ -815,8 +815,8 @@ for directory, names, filenames in os.walk(worker):
             data = stream.read()
         relative = os.path.relpath(path, worker).replace(os.sep, "/")
         mode = stat.S_IMODE(os.stat(path).st_mode)
-        lines.append(f"{mode:04o} {len(data)} {hashlib.sha256(data).hexdigest()} worker/{relative}")
-canonical = "".join(line + "\\n" for line in lines)
+        lines.append((relative, f"{mode:04o} {len(data)} {hashlib.sha256(data).hexdigest()} worker/{relative}"))
+canonical = "".join(line + "\\n" for _, line in sorted(lines))
 runtime = os.path.join(release, "workerd")
 with open(runtime, "rb") as stream:
     runtime_data = stream.read()
@@ -824,6 +824,8 @@ with open(os.path.join(release, "wrangler.json"), "rb") as stream:
     placeholder = stream.read()
 with open(config, "rb") as stream:
     config_data = stream.read()
+with open(ca, "rb") as stream:
+    ca_data = stream.read()
 print(json.dumps({
     "worker_files": len(lines),
     "worker_tree_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
@@ -834,6 +836,7 @@ print(json.dumps({
     },
     "release_wrangler_bytes": len(placeholder),
     "config_sha256": hashlib.sha256(config_data).hexdigest(),
+    "ca_sha256": hashlib.sha256(ca_data).hexdigest(),
 }, sort_keys=True))
 IAC_OWNERSHIP_INSTALLED
 """
@@ -983,6 +986,7 @@ def _verify_installed(
         "/app": {"source": expected_release, "rw": False},
         "/app/wrangler.json": {"source": expected_config, "rw": False},
         "/state": {"source": deployment.state_root, "rw": True},
+        CA_PATH: {"source": f"{deployment.config_root}/ca-certificates.crt", "rw": False},
     }
     for destination, expected in expected_mounts.items():
         if mounts.get(destination) != expected:
@@ -990,8 +994,6 @@ def _verify_installed(
     for destination in mounts:
         if destination not in expected_mounts and destination != "/tmp":
             errors.append(f"{deployment.container}: unexpected mount {destination}")
-    if CA_PATH in mounts:
-        errors.append(f"{deployment.container}: unexpected mount {CA_PATH}")
     if "/app/serve.capnp" in mounts:
         errors.append(f"{deployment.container}: unexpected mount /app/serve.capnp")
 
@@ -1006,8 +1008,10 @@ def _verify_installed(
         if summary.get(key) != expected:
             errors.append(f"{expected_config}: {key} {summary.get(key)!r} is not {expected!r}")
 
-    script = INSTALLED_SCRIPT.replace("@ROOT@", shlex.quote(expected_release)).replace(
-        "@CONFIG@", shlex.quote(expected_config)
+    script = (
+        INSTALLED_SCRIPT.replace("@ROOT@", shlex.quote(expected_release))
+        .replace("@CONFIG@", shlex.quote(expected_config))
+        .replace("@CA@", shlex.quote(f"{deployment.config_root}/ca-certificates.crt"))
     )
     result = transport.run(host, script)
     installed = _json_result(result.stdout, expected_release, "installed release")
@@ -1033,6 +1037,13 @@ def _verify_installed(
             errors.append(f"{expected_release}: installed workerd mode is {runtime.get('mode')!r}")
     if installed.get("release_wrangler_bytes") != 0:
         errors.append(f"{expected_release}: release wrangler.json is not the empty placeholder")
+    certificate = next(
+        (item for item in artifact.files if item.path == "ca-certificates.crt"), None
+    )
+    if certificate is None:
+        errors.append(f"{expected_release}: the artifact manifest has no CA bundle")
+    elif installed.get("ca_sha256") != certificate.sha256:
+        errors.append(f"{expected_release}: installed CA bundle digest does not match the artifact")
     return installed, tuple(errors)
 
 

@@ -92,6 +92,17 @@ committed root, container, port, image, user and worker name passes.
 
 ## Execution
 
+Run one deployment and its read-only verification with:
+
+```
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --check
+```
+
+`--artifact` accepts the artifact directory or its `artifact.json`. The target
+record is committed, so a deployment cannot select another host, container, port
+or root. `--state` changes the receipt directory.
+
 1. Read the target container with `docker inspect`. On update, the image and
    user must already match the record; a mismatch fails before any upload.
 2. Create a unique run directory under the staging root, stream the archive
@@ -109,15 +120,16 @@ After activation, and again from the read-only `verify` path:
 
 - The target container exists, is running, and has the record image and user.
 - Mounts are exactly `/app` (release, read-only), `/app/wrangler.json`
-  (config, read-only) and `/state` (read-write), plus `/tmp`; no CA or
+  (config, read-only), `/state` (read-write), the application CA bundle at
+  `/etc/ssl/certs/ca-certificates.crt` (read-only), plus `/tmp`; no
   `serve.capnp` mount appears.
 - The restart policy, loopback port binding and `discover.release` label match.
 - The release path and config path are the derived paths for the release.
-- Every `worker/` file matches its digest and size, with the read bits the
-  activator grants; `workerd` matches the recorded runtime digest, size and
-  mode `0755`; the release `wrangler.json` is the empty placeholder; the
-  installed config names the target worker, release, runtime, environment and
-  space.
+- Every `worker/` file matches its digest and size in path order, with the read
+  bits the activator grants; `workerd` matches the recorded runtime digest,
+  size and mode `0755`; the CA bundle matches the artifact; the release
+  `wrangler.json` is the empty placeholder; the installed config names the
+  target worker, release, runtime, environment and space.
 - `/healthz` returns `ok: true` and the artifact release; a `name` field, when
   present, must be the target worker name.
 
