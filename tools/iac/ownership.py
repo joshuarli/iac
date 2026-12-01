@@ -1142,12 +1142,12 @@ def _write(receipt: Receipt, state_dir: Path) -> Receipt:
 
 
 def _activation_failure(before: dict[str, Any], after: dict[str, Any] | None) -> str:
-    if after is None or not before.get("present") or not before.get("running"):
+    if after is None or before.get("present") is not True or before.get("running") is not True:
         return "failed"
     started_before = before.get("started_at")
     started_after = after.get("started_at")
     if (
-        after.get("running")
+        after.get("running") is True
         and after.get("release") == before.get("release")
         and isinstance(started_before, str)
         and started_before

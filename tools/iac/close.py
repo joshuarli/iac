@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -675,26 +676,48 @@ def audit_report(
     )
 
 
+def _implementation_files(base: Path) -> list[Path]:
+    try:
+        mode = base.lstat().st_mode
+    except FileNotFoundError:
+        return []
+    if stat.S_ISLNK(mode):
+        raise CloseError(f"{base}: implementation path is a symlink")
+    if stat.S_ISREG(mode):
+        return [base]
+    if not stat.S_ISDIR(mode):
+        raise CloseError(f"{base}: implementation path is not a file or directory")
+    files: list[Path] = []
+    for current, directories, names in os.walk(base, followlinks=False):
+        kept: list[str] = []
+        for name in sorted(directories):
+            path = Path(current) / name
+            if path.is_symlink():
+                raise CloseError(f"{path}: implementation tree contains a symlink")
+            if name != "__pycache__":
+                kept.append(name)
+        directories[:] = kept
+        for name in sorted(names):
+            path = Path(current) / name
+            if path.is_symlink():
+                raise CloseError(f"{path}: implementation tree contains a symlink")
+            if name in GENERATED:
+                continue
+            observed = path.lstat().st_mode
+            if stat.S_ISREG(observed):
+                files.append(path)
+    return files
+
+
 def implementation_digest(root: Path) -> str:
     digest = hashlib.sha256()
     for top in IMPLEMENTATION:
-        base = root / top
-        if base.is_file():
-            files = [base]
-        elif base.is_dir():
-            files = sorted(
-                path
-                for path in base.rglob("*")
-                if path.is_file()
-                and "__pycache__" not in path.parts
-                and path.name not in GENERATED
-            )
-        else:
-            continue
-        for path in files:
+        for path in sorted(_implementation_files(root / top)):
             digest.update(path.relative_to(root).as_posix().encode("utf-8"))
             digest.update(b"\0")
-            digest.update(path.read_bytes())
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(descriptor, "rb") as source:
+                digest.update(source.read())
             digest.update(b"\0")
     return digest.hexdigest()
 

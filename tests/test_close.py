@@ -8,6 +8,7 @@ from tools.iac.adapters import AdapterError, RenderedFile
 from tools.iac.close import (
     DELEGATION_LINE,
     REPORT,
+    CloseError,
     _sibling_overrides,
     audit,
     audit_cutover,
@@ -590,6 +591,16 @@ class PathTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].kind, "render")
         self.assertEqual(findings[0].subject, "beta")
+
+
+class ImplementationDigestTests(unittest.TestCase):
+    def test_symlink_in_the_implementation_tree_fails(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "tools").mkdir()
+        (root / "tools" / "real.py").write_text("x = 1\n", encoding="utf-8")
+        (root / "tools" / "link.py").symlink_to(root / "tools" / "real.py")
+        with self.assertRaises(CloseError):
+            implementation_digest(root)
 
 
 class ReportTests(unittest.TestCase):

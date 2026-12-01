@@ -260,6 +260,10 @@ def _write_gate(
     return view
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _field(table: Any, *names: str) -> Any:
     if not isinstance(table, dict):
         return None
@@ -995,7 +999,7 @@ def _validate_receipt(
         errors.append(f"receipt: result is {document.get('result')!r}")
     deployment = ownership.load_deployment(inventory.root, inventory, deployment_id)
     base = ownership.verify_artifact(ownership.load_artifact(Path(descriptor_path), deployment))
-    target = document.get("target") or {}
+    target = _mapping(document.get("target"))
     if target.get("id") != deployment_id:
         errors.append("receipt: the target does not match the selected deployment")
     if document.get("scope") != deployment.scope or document.get("host") != deployment.host:
@@ -1008,10 +1012,10 @@ def _validate_receipt(
         or Path(token["path"]).name != TOKEN_NAME
     ):
         errors.append("receipt: the token is not recorded as a bootstrap-token path")
-    bootstrap = document.get("bootstrap") or {}
+    bootstrap = _mapping(document.get("bootstrap"))
     if bootstrap.get("ok") is not True or bootstrap.get("http_status") != 200:
         errors.append("receipt: the bootstrap did not succeed")
-    artifact = document.get("artifact") or {}
+    artifact = _mapping(document.get("artifact"))
     for key, expected in (
         ("release", base.release),
         ("sha256", base.sha256),
@@ -1021,7 +1025,7 @@ def _validate_receipt(
         if artifact.get(key) != expected:
             errors.append(f"receipt: artifact {key} does not match the selected artifact")
 
-    candidate = document.get("candidate") or {}
+    candidate = _mapping(document.get("candidate"))
     for key in ("release", "source_revision", "sha256", "tree_sha256"):
         value = candidate.get(key)
         if not isinstance(value, str) or not value:
@@ -1033,7 +1037,7 @@ def _validate_receipt(
     if candidate.get("tree_sha256") == base.tree_sha256:
         errors.append("receipt: the candidate tree is the base tree")
 
-    rollback = document.get("rollback") or {}
+    rollback = _mapping(document.get("rollback"))
     if rollback.get("result") != "rolled-back":
         errors.append(f"receipt: rollback result is {rollback.get('result')!r}")
     if rollback.get("after_release") != base.release:
@@ -1051,7 +1055,7 @@ def _validate_receipt(
         else:
             if rollback_document.get("result") != "rolled-back":
                 errors.append("receipt: the deployment receipt is not rolled-back")
-            if (rollback_document.get("target") or {}).get("id") != deployment_id:
+            if _mapping(rollback_document.get("target")).get("id") != deployment_id:
                 errors.append("receipt: the deployment receipt names another target")
             if rollback_document.get("release") != candidate.get("release"):
                 errors.append("receipt: the deployment receipt names another candidate release")
@@ -1059,8 +1063,8 @@ def _validate_receipt(
                 errors.append("receipt: the deployment receipt names another candidate revision")
             if not rollback_document.get("errors"):
                 errors.append("receipt: the deployment receipt has no activation error")
-            before_state = rollback_document.get("before") or {}
-            after_state = rollback_document.get("after") or {}
+            before_state = _mapping(rollback_document.get("before"))
+            after_state = _mapping(rollback_document.get("after"))
             if after_state.get("release") != base.release:
                 errors.append("receipt: the deployment receipt did not roll back to the base release")
             if (
@@ -1070,18 +1074,18 @@ def _validate_receipt(
             ):
                 errors.append("receipt: the deployment receipt did not cycle the container")
 
-    recovery = document.get("recovery") or {}
+    recovery = _mapping(document.get("recovery"))
     try:
         report = parse_report(recovery)
     except RecoveryError as error:
         errors.append(f"receipt: {error}")
     else:
-        if report.job_id != ((recovery.get("export") or {}).get("job_id")):
+        if report.job_id != _mapping(recovery.get("export")).get("job_id"):
             errors.append("receipt: the export job id is inconsistent")
-        if report.gate_after != (recovery.get("gate") or {}).get("after"):
+        if report.gate_after != _mapping(recovery.get("gate")).get("after"):
             errors.append("receipt: the recovery gate is inconsistent")
 
-    gate = document.get("gate") or {}
+    gate = _mapping(document.get("gate"))
     before = gate.get("before")
     written = gate.get("written")
     after_write = gate.get("after_write")
@@ -1104,31 +1108,31 @@ def _validate_receipt(
     if gate.get("persisted") is not True:
         errors.append("receipt: the launch gate persistence is not recorded")
 
-    status = document.get("status") or {}
+    status = _mapping(document.get("status"))
     for key in ("before", "after_write", "after_command", "after_rollback", "after_restart"):
         view = status.get(key)
         if not isinstance(view, dict) or view.get("launch_gate") not in GATE_STATES:
             errors.append(f"receipt: status {key} is invalid")
 
-    restart = document.get("restart") or {}
+    restart = _mapping(document.get("restart"))
     if not isinstance(restart.get("command"), str) or "docker restart" not in restart["command"]:
         errors.append("receipt: restart command is missing")
-    before_start = (restart.get("before") or {}).get("started_at")
-    after_start = (restart.get("after") or {}).get("started_at")
+    before_start = _mapping(restart.get("before")).get("started_at")
+    after_start = _mapping(restart.get("after")).get("started_at")
     if not before_start or not after_start or before_start == after_start:
         errors.append("receipt: the restart did not change the container start time")
 
-    verification = document.get("verification") or {}
-    after_rollback = verification.get("after_rollback") or {}
+    verification = _mapping(document.get("verification"))
+    after_rollback = _mapping(verification.get("after_rollback"))
     if after_rollback.get("ok") is not True:
         errors.append("receipt: the post-rollback verification did not pass")
-    rollback_health = (after_rollback.get("facts") or {}).get("health") or {}
+    rollback_health = _mapping(_mapping(after_rollback.get("facts")).get("health"))
     if rollback_health.get("release") != base.release:
         errors.append("receipt: the post-rollback health does not report the base release")
-    final = verification.get("final") or {}
+    final = _mapping(verification.get("final"))
     if final.get("ok") is not True:
         errors.append("receipt: the final verification did not pass")
-    health = (final.get("facts") or {}).get("health") or {}
+    health = _mapping(_mapping(final.get("facts")).get("health"))
     if health.get("release") != base.release:
         errors.append("receipt: the final health does not report the base release")
     facts["receipt"] = {
