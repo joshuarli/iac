@@ -163,12 +163,115 @@ installed bytes and `/healthz` match the selected release. None of them proves
 recovery. A receipt advances deployment ownership only: it does not prove a
 backup, a restore, a rejected candidate or rollback of application state.
 
-## Remaining for OWN-7
+## Recovery proof
 
-- The exact artifact creates state through the application and a supported
-  backup or export is captured.
-- The real activator rejects an invalid candidate and performs its real
-  rollback.
-- Authenticated reads and writes and restart persistence are proven while the
-  restored service is unavailable.
-- The CLI wiring for `deploy` and `verify` is integrated separately.
+`iac deploy ... --recovery` proves recovery after the deployment has installed
+the selected release. The proof is effectful: it bootstraps an operator
+credential, changes the launch gate, runs the application's logical
+export/restore command through a tunnel, deploys a deliberately invalid
+candidate, and restarts the target. `--check --recovery` is the read-only
+counterpart; it checks the latest receipt and the installed release and never
+bootstraps, runs the application command, uploads a candidate or restarts.
+
+```
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery --check
+```
+
+`--token FILE` names the bootstrap token; without it, `bootstrap-token` beside
+`artifact.json` is read. The file must hold exactly 64 lowercase hex
+characters with no trailing newline. The value is passed to the remote scripts
+on stdin and to the application command in
+`DISCOVER_RESEARCH_OPERATOR_TOKEN`; it never enters a receipt, a command line,
+a log or an error. `--app-root DIR` and `--recovery-command COMMAND` select the
+application checkout and command; their defaults are `~/repos/discover` and
+`make iac-preview-recovery`.
+
+The proof follows this order:
+
+1. Verify the selected artifact against the deployment record and read the
+   token. No host contact happens before these checks pass.
+2. `POST /api/v1/operator/bootstrap` with the token as the bearer credential.
+   The response is the credential summary; the token remains the credential
+   for the later requests. No credential secret is recorded.
+3. `GET /api/v1/operator/status`, then write the launch gate to the opposite
+   of its current value with a unique idempotency key and the current
+   `dataEpoch`, and read the status back. This is iac's independent write/read
+   check; the application command performs its own gate work.
+4. Open an SSH local forward from `127.0.0.1:<port>` to `127.0.0.1:<port>` on
+   the target and run the application command with
+   `DISCOVER_RESEARCH_URL=http://127.0.0.1:<port>`,
+   `DISCOVER_RESEARCH_OPERATOR_TOKEN` and `WORK` set to a scratch directory.
+   The forward and scratch directory are removed afterwards, including on
+   failure.
+5. Read the status again and require the live gate to equal the final gate the
+   command reports. The receipt keeps the export job id, manifest hash, row
+   and chunk counts, gate before/after, restore target, restore verification
+   and omitted-step list; the command's other output stays out of the receipt.
+6. Build an invalid candidate from the verified base artifact: copy every
+   member, corrupt the file `wrangler.json` names as `main`, set a distinct
+   12-hex release and matching source revision, set `RELEASE` in
+   `wrangler.json`, and recompute the manifest, per-file digests, tree digest,
+   archive digest and size, descriptor digest and `environment.vars.RELEASE`.
+   The existing artifact verifier must accept the candidate locally.
+7. Run `ownership.deploy` on the candidate. The real activator must reject it
+   and roll back; the deployment receipt must say `rolled-back`, the active
+   release must be the base release, and a fresh verification must show the
+   base release healthy.
+8. Read the status and gate after rollback, run `docker restart` on the target,
+   wait for `/healthz` to report the base release, verify the installed bytes
+   again, and read the gate after the restart. The gate value the command
+   reported must survive the rollback and the restart.
+9. Write one atomic receipt under `<state>/recoveries/` with the result
+   `recovered` or `failed` and every error. A non-`recovered` result raises and
+   the CLI exits non-zero.
+
+The application command must print one JSON object, on its own line if it also
+prints logs. The canonical shape is:
+
+```json
+{
+  "export": {
+    "job_id": "export-20261130",
+    "manifest_hash": "<64 lowercase hex>",
+    "rows": 1170,
+    "chunks": 47
+  },
+  "launch_gate": {"before": "closed", "after": "open"},
+  "restore": {"space": "replacement-20261130", "verified": true},
+  "omitted": []
+}
+```
+
+The parser accepts the documented aliases for these fields (for example
+`jobId`, `manifestHash`, `row_count`, `chunk_count`, `gate_before`,
+`gate_after`, `target`, `restore_verified`) and ignores extra non-secret
+fields. A restore target must start with `replacement-`; a missing job id,
+manifest hash, row or chunk count, invalid gate, unverified restore, or any
+omitted/skipped step fails the proof. The PITR drill is not used: this runtime
+answers `503` for `POST /api/v1/operator/drill/pitr`, so recovery is the
+application's logical export and restore.
+
+`iac` does not reimplement the export, restore or activation. It starts the
+application command and validates its report; the application owns the logical
+snapshot format, the replacement space, the restore verification and the
+rollback.
+
+### Recovery receipt
+
+The receipt carries `schema`, `started_at`, `finished_at`, `scope`, `host` and
+the full `target`; the base `artifact` release/sha256/source revision/tree
+digest; the token path only; the bootstrap result; status and gate reads
+before, after the gate write, after the command, after rollback and after
+restart; the command's normalized export/restore/gate facts; the candidate
+release/source revision/archive digest/bytes/tree digest/descriptor digest and
+corrupted file; the rollback receipt path, result and release; the after
+rollback and final verification; the restart command and container start
+times; `result`; and `errors`.
+
+`verify_recovery` checks the receipt's schema and internal consistency, the
+rollback receipt, the selected artifact and the current installed release and
+health. It does not re-read the live gate: doing so needs the operator token
+and a bootstrap, which is effectful. The receipt's gate reads are the evidence
+that the gate persisted; the live deployment and health are re-checked on
+every read-only run.

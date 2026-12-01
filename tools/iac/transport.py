@@ -3,7 +3,9 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import socket
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -24,6 +26,69 @@ class TransportError(Exception):
 class CommandResult:
     stdout: str
     stderr: str
+
+
+class Tunnel:
+    def __init__(self, command: list[str], host: str, port: int) -> None:
+        self.command = list(command)
+        self.host = host
+        self.port = port
+        self._process: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        if self._process is not None:
+            raise TransportError(self.host, "tunnel is already started")
+        try:
+            self._process = subprocess.Popen(
+                self.command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError as error:
+            raise TransportError(self.host, f"missing command {error.filename!r}") from error
+
+    def wait(self, *, timeout: float = 30.0) -> None:
+        process = self._process
+        if process is None:
+            raise TransportError(self.host, "tunnel is not started")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise TransportError(self.host, f"tunnel exited {process.returncode}{self._stderr_tail()}")
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise TransportError(
+            self.host, f"tunnel did not accept a connection on 127.0.0.1:{self.port} within {timeout:g}s"
+        )
+
+    def stop(self) -> None:
+        process = self._process
+        self._process = None
+        if process is None or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def _stderr_tail(self) -> str:
+        process = self._process
+        if process is None or process.stderr is None:
+            return ""
+        try:
+            data = process.stderr.read()
+        except (OSError, ValueError):
+            return ""
+        text = data.decode("utf-8", "replace").strip()
+        if not text:
+            return ""
+        return f": {text.splitlines()[-1][:200]}"
 
 
 def _expand(path: str) -> str:
@@ -64,6 +129,24 @@ class Transport:
         return self._invoke(
             host.id, command + [self._elevated(host, script)], timeout, stdin
         )
+
+    def tunnel(self, host: Host, *, local_port: int, remote_port: int) -> Tunnel:
+        for port in (local_port, remote_port):
+            if not 1 <= port <= 65535:
+                raise TransportError(host.id, f"port {port} is not a TCP port")
+        forward = f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}"
+        options = ["-N", "-o", "ExitOnForwardFailure=yes", "-L", forward]
+        if host.transport == "ssh":
+            if host.ssh is None:
+                raise TransportError(host.id, "missing ssh target")
+            command = [*self._base(), *options, "--", host.ssh]
+        elif host.transport == "ssh_config":
+            if host.ssh_config is None or host.ssh_host is None:
+                raise TransportError(host.id, "missing ssh config facts")
+            command = [*self._base(), "-F", _expand(host.ssh_config), *options, "--", host.ssh_host]
+        else:
+            raise TransportError(host.id, f"transport {host.transport!r} cannot tunnel")
+        return Tunnel(command, host.id, local_port)
 
     def upload(
         self, host: Host, source: Path, destination: str, *, timeout: int = COMMAND_TIMEOUT

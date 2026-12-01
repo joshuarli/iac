@@ -56,7 +56,7 @@ def build_artifact(
             "ENVIRONMENT": "preview",
             "SPACE_NAME": "iac-preview",
             "HQ_HOST": deployment.health_host,
-            "RESEARCH_HOST": "research-iac-preview.17166969.xyz",
+            "RESEARCH_HOST": "127.0.0.1",
             "HQ_ADMIN_HOST": "hq-iac-preview-admin.17166969.xyz",
             "GATEWAY_SECRET": SECRET,
             "OPERATOR_BOOTSTRAP_SHA256": "2e" * 32,
@@ -302,6 +302,7 @@ class Ownership(unittest.TestCase):
         descriptor, artifact = build_artifact(self.root, self.deployment)
         verified = ownership.verify_artifact(artifact)
         self.assertEqual(verified.main, "worker/bundle/index.js")
+        self.assertEqual(verified.research_host, "127.0.0.1")
         self.assertTrue(descriptor.is_file())
         self.assertEqual(verified.release, RELEASE)
 
@@ -422,6 +423,17 @@ class Ownership(unittest.TestCase):
             lambda document: document["environment"]["vars"].update(GATEWAY_SECRET=SECRET),
         )
         with self.assertRaisesRegex(ownership.OwnershipError, "must not carry a secret value"):
+            ownership.load_artifact(descriptor, self.deployment)
+
+    def test_research_host_must_be_a_host_name(self) -> None:
+        descriptor, _ = build_artifact(self.root, self.deployment)
+        edit_descriptor(
+            descriptor,
+            lambda document: document["environment"]["vars"].update(
+                RESEARCH_HOST="http://127.0.0.1:18466"
+            ),
+        )
+        with self.assertRaisesRegex(ownership.OwnershipError, "expected a host name"):
             ownership.load_artifact(descriptor, self.deployment)
 
     def _record(self, mutate) -> None:

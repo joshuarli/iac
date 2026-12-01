@@ -36,6 +36,9 @@ VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 SECRET_NAME = re.compile(r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY)(?:_|$)")
 DISPOSABLE_ROOT = re.compile(r"^/home/[a-z][a-z0-9_-]*/\.work/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 STAGING_ROOT = re.compile(r"^/home/[a-z][a-z0-9_-]*/\.cache/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+HOSTNAME = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$"
+)
 
 DEPLOYMENT_KEYS = {
     "id",
@@ -234,6 +237,7 @@ class Artifact:
     activator_sha256: str
     descriptor_sha256: str
     runtime_sha256: str
+    research_host: str
     worker_name: str
     main: str
     built_at: str
@@ -532,6 +536,9 @@ def load_artifact(descriptor_path: Path, deployment: Deployment) -> Artifact:
     for name in ("RESEARCH_HOST", "HQ_ADMIN_HOST"):
         if name not in variables:
             _fail(path, f"environment.vars.{name}", "missing required field")
+    research_host = variables["RESEARCH_HOST"]
+    if not HOSTNAME.fullmatch(research_host):
+        _fail(path, "environment.vars.RESEARCH_HOST", "expected a host name")
 
     built_at = _text(document["built_at"], "built_at", path)
     try:
@@ -572,6 +579,7 @@ def load_artifact(descriptor_path: Path, deployment: Deployment) -> Artifact:
         activator_sha256=activator_sha256,
         descriptor_sha256=descriptor_sha256,
         runtime_sha256=runtime_sha256,
+        research_host=research_host,
         worker_name=deployment.worker_name,
         main="",
         built_at=built_at,

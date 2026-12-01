@@ -56,7 +56,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac apply --plan FILE`: apply an empty plan and write a no-change receipt.
 - `bin/iac render --scope SCOPE`: write a scope's rendered files under `.work/render/`.
 - `bin/iac accept --scope SCOPE`: refresh the scope's snapshots and verify its live bytes.
-- `bin/iac deploy --deployment ID --artifact PATH`: select and activate a disposable application artifact; add `--check` to verify only.
+- `bin/iac deploy --deployment ID --artifact PATH`: select and activate a disposable application artifact; add `--check` to verify only, and `--recovery` to prove recovery after installation (with `--check`, verify the latest receipt only). `--token FILE` names the bootstrap token; `--app-root` and `--recovery-command` select the application command.
 
 ## Rules
 

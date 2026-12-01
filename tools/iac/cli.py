@@ -19,7 +19,16 @@ from .ownership import (
     DeploymentFailed,
     OwnershipError,
     deploy as deploy_artifact,
+    load_deployment,
     verify as verify_deployment,
+)
+from .ownership_recovery import (
+    RecoveryError,
+    RecoveryFailed,
+    TOKEN_NAME,
+    latest_receipt,
+    recover as recover_deployment,
+    verify_recovery,
 )
 from .plan import PlanError, build as build_plan, load as load_plan, write as write_plan
 from .recover import (
@@ -75,6 +84,8 @@ EXAMPLES = (
     "iac recover --require-real --evidence .work/evidence.json",
     "iac deploy --deployment discover/iac-preview --artifact .work/artifact",
     "iac deploy --deployment discover/iac-preview --artifact .work/artifact --check",
+    "iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery",
+    "iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery --check",
 )
 
 
@@ -112,6 +123,26 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--plan", help="plan file for apply")
     parser.add_argument("--deployment", help="deployment record id for deploy")
     parser.add_argument("--artifact", help="artifact directory or artifact.json for deploy")
+    parser.add_argument(
+        "--recovery",
+        action="store_true",
+        help="deploy proves recovery after the deployment; with --check it verifies the latest recovery receipt only; Ctrl-C stops the proof and exits 130",
+    )
+    parser.add_argument(
+        "--token",
+        metavar="FILE",
+        help=f"bootstrap token for deploy --recovery (default: {TOKEN_NAME} beside artifact.json)",
+    )
+    parser.add_argument(
+        "--app-root",
+        metavar="DIR",
+        help="application checkout for the recovery command (default: ~/repos/discover)",
+    )
+    parser.add_argument(
+        "--recovery-command",
+        metavar="COMMAND",
+        help="application recovery command (default: make iac-preview-recovery)",
+    )
     parser.add_argument("--state", help="state directory for locks and receipts (default: ~/.local/state/iac)")
     parser.add_argument("--work", help="drill directory under .work/ (default: .work/drill)")
     parser.add_argument(
@@ -323,6 +354,14 @@ def _accept(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _interrupted(message: str) -> NoReturn:
+    number = interrupted_signal() or signal.SIGINT
+    print(message, file=sys.stderr)
+    signal.signal(number, signal.SIG_DFL)
+    os.kill(os.getpid(), number)
+    raise SystemExit(128 + number)
+
+
 def _recover(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     if args.scope and args.scope not in ADOPTED:
         print(f"iac: error: {args.scope!r} has no recovery drill", file=sys.stderr)
@@ -352,11 +391,7 @@ def _recover(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
             )
             written = write_evidence(evidence_path, evidence)
     except KeyboardInterrupt:
-        number = interrupted_signal() or signal.SIGINT
-        print("iac: interrupted; the drill session was cleaned up", file=sys.stderr)
-        signal.signal(number, signal.SIG_DFL)
-        os.kill(os.getpid(), number)
-        return 128 + number
+        _interrupted("iac: interrupted; the drill session was cleaned up")
     except (DrillError, OSError) as error:
         print(f"iac: {error}", file=sys.stderr)
         return 1
@@ -400,6 +435,27 @@ def _print_receipt(receipt, as_json: bool) -> None:
     print(f"{receipt.scope}: receipt {receipt.path}")
 
 
+def _print_recovery(receipt, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(receipt.to_json(), indent=2, sort_keys=True))
+        return
+    print(f"{receipt.scope}: recovery {receipt.result} on {receipt.host}")
+    if receipt.gate:
+        print(
+            f"{receipt.scope}: launch gate {receipt.gate.get('after_restart')} "
+            f"persisted {receipt.gate.get('persisted')}"
+        )
+    if receipt.recovery:
+        export = receipt.recovery.get("export") or {}
+        restore = receipt.recovery.get("restore") or {}
+        print(
+            f"{receipt.scope}: export job {export.get('job_id')} "
+            f"({export.get('rows')} rows, {export.get('chunks')} chunks), "
+            f"restore {restore.get('target')} verified {restore.get('verified')}"
+        )
+    print(f"{receipt.scope}: recovery receipt {receipt.path}")
+
+
 def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     if not args.deployment or not args.artifact:
         print("iac: error: deploy needs --deployment and --artifact\nRun 'iac -h' for usage.", file=sys.stderr)
@@ -409,23 +465,63 @@ def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
         descriptor = root / descriptor
     if descriptor.is_dir():
         descriptor = descriptor / "artifact.json"
+    token = None
+    if args.token:
+        token = Path(args.token)
+        if not token.is_absolute():
+            token = root / token
+    application = Path(args.app_root).expanduser() if args.app_root else None
     transport = Transport(inventory.hosts)
-    try:
-        if args.check:
-            verification = verify_deployment(inventory, args.deployment, descriptor, transport)
+    state = _state_dir(args.state)
+    if args.check:
+        verification = verify_deployment(inventory, args.deployment, descriptor, transport)
+        if not verification.ok:
             if args.json:
                 print(json.dumps(verification.to_json(), indent=2, sort_keys=True))
             else:
-                print(f"{args.deployment}: {'verified' if verification.ok else 'failed'}")
+                print(f"{args.deployment}: failed")
                 for error in verification.errors:
                     print(f"iac: {error}", file=sys.stderr)
-            return 0 if verification.ok else 1
+            return 1
+        if not args.recovery:
+            if args.json:
+                print(json.dumps(verification.to_json(), indent=2, sort_keys=True))
+            else:
+                print(f"{args.deployment}: verified")
+            return 0
+        try:
+            deployment = load_deployment(inventory.root, inventory, args.deployment)
+            recovery = verify_recovery(
+                inventory,
+                args.deployment,
+                descriptor,
+                transport,
+                latest_receipt(state, deployment.scope),
+            )
+        except (RecoveryError, OwnershipError, TransportError, OSError) as error:
+            print(f"iac: {error}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(
+                json.dumps(
+                    {"deployment": verification.to_json(), "recovery": recovery.to_json()},
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+        else:
+            print(f"{args.deployment}: verified")
+            print(f"{args.deployment}: recovery receipt {'verified' if recovery.ok else 'failed'}")
+            for error in recovery.errors:
+                print(f"iac: {error}", file=sys.stderr)
+        return 0 if recovery.ok else 1
+    try:
         receipt = deploy_artifact(
             inventory,
             args.deployment,
             descriptor,
             transport,
-            state_dir=_state_dir(args.state),
+            state_dir=state,
         )
     except DeploymentFailed as error:
         _print_receipt(error.receipt, args.json)
@@ -436,7 +532,31 @@ def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
         print(f"iac: {error}", file=sys.stderr)
         return 1
     _print_receipt(receipt, args.json)
-    return 0 if receipt.ok else 1
+    if not args.recovery:
+        return 0 if receipt.ok else 1
+    try:
+        recovery_receipt = recover_deployment(
+            inventory,
+            args.deployment,
+            descriptor,
+            transport,
+            token_path=token,
+            state_dir=state,
+            application_root=application,
+            command=args.recovery_command,
+        )
+    except RecoveryFailed as error:
+        _print_recovery(error.receipt, args.json)
+        for item in error.receipt.errors:
+            print(f"iac: {item}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        _interrupted("iac: interrupted; the recovery stopped without a receipt")
+    except (RecoveryError, OwnershipError, TransportError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    _print_recovery(recovery_receipt, args.json)
+    return 0 if recovery_receipt.ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -452,8 +572,22 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(arguments)
-    if args.command != "deploy" and (args.deployment or args.artifact):
-        parser.error("--deployment and --artifact are only valid with deploy")
+    if args.command != "deploy" and (
+        args.deployment
+        or args.artifact
+        or args.recovery
+        or args.token
+        or args.app_root
+        or args.recovery_command
+    ):
+        parser.error(
+            "--deployment, --artifact, --recovery, --token, --app-root and --recovery-command "
+            "are only valid with deploy"
+        )
+    if args.token and not args.recovery:
+        parser.error("--token requires --recovery")
+    if (args.app_root or args.recovery_command) and not args.recovery:
+        parser.error("--app-root and --recovery-command require --recovery")
 
     artifacts = {}
     try:
@@ -491,7 +625,10 @@ def main(argv: list[str] | None = None) -> int:
         return _apply(inventory, root, args)
     if args.command == "deploy":
         if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.work or args.evidence or args.offline or args.keep or args.require_real:
-            parser.error("only --deployment, --artifact, --check, --state and --json are valid with deploy")
+            parser.error(
+                "only --deployment, --artifact, --check, --recovery, --token, --app-root, "
+                "--recovery-command, --state and --json are valid with deploy"
+            )
         return _deploy(inventory, root, args)
     if args.command == "render":
         if args.host or args.check or args.verify or args.plan or args.state or args.obs or args.work or args.evidence or args.offline or args.keep or args.require_real:

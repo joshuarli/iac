@@ -77,6 +77,8 @@ bin/iac render --scope edge
 bin/iac accept --scope edge
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --check
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery
+bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery --check
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -119,6 +121,19 @@ found through `IAC_SIBLING_<SCOPE>` when set, otherwise under `IAC_SIBLINGS`
 (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file
 is recorded and does not fail, and an override that is not a directory is a finding.
 Set `IAC_SIBLINGS=` to skip the root search for scopes without an override.
+
+`bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact` selects
+the committed disposable target, verifies the immutable artifact, uploads it and
+runs the application activator. `--check` verifies the installed bytes and health
+without changing anything. `--recovery` then proves the same release recovers: it
+bootstraps an operator credential, checks the launch gate, runs the application's
+logical export/restore command through an SSH local forward, rejects a deliberately
+invalid candidate through the real activator, verifies the rollback, restarts the
+container and checks that the gate persisted. `--recovery --check` verifies the
+latest recovery receipt and the installed release read-only. The bootstrap token is
+read from `bootstrap-token` beside `artifact.json` or `--token FILE`; it is never
+printed or recorded. The effectful path and its receipt are documented in
+[docs/ownership.md](docs/ownership.md).
 
 ## Safety
 
