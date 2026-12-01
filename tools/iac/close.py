@@ -107,7 +107,7 @@ IMPLEMENTATION = (
     "units",
 )
 IMPLEMENTATION_DIGEST = re.compile(
-    r"implementation digest\s+`?([0-9a-f]{64})`?", re.IGNORECASE
+    r"implementation\s+digest\s+`?([0-9a-f]{64})`?", re.IGNORECASE
 )
 GENERATED = frozenset({"_version.py"})
 
