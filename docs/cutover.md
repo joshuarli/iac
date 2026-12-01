@@ -36,11 +36,13 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 The last two rows are ordinary production commands that still bypass `iac`.
 They are recorded legacy writers with the removal items
 `owner:deploy-through-iac-stats` and `owner:deploy-through-iac-discover`; they
-stay until one production deployment through `iac` exercises their scope. The
-close audit lists and checks the file for each row, so a new command cannot
-silently join the table and a deleted one fails the audit. `make accept-close`
-reports a bypass for every gated row and records the two legacy rows without
-pretending they consult `iac`.
+stay until one production deployment through `iac` exercises their scope. Every
+entry in the close audit's entry-point list must appear in this table, and each
+listed file must exist, so deleting a row or its command fails the audit. The
+table does not discover new commands; adding an ordinary deploy command requires
+adding it to `ENTRY_POINTS` as well. `make accept-close` reports a bypass for
+every gated row and records the two legacy rows without pretending they consult
+`iac`.
 
 `make check`, `make test`, `make agent-build`, `make worker-bundle`, `make cloud-build` and the usr `check` target do not consult `iac`.
 
@@ -297,7 +299,7 @@ point, and the deterministic usr projection.
 ## Close
 
 `make accept-close` is the static close audit after the cutover. It reads the
-committed inventory, renders every scope from committed files, and fails on an
+workspace inventory, renders every scope from workspace files, and fails on an
 active resource with no writer, an unmatched legacy writer and removal item, a
 writer identical to its legacy writer, or an empty ledger; on a managed path
 claimed by two scopes or carrying different bytes; on an ownership record that
@@ -307,10 +309,11 @@ section in `docs/report.md` or a Review section without the recorded no-P1/P2
 result; on a missing or bypassed deploy entry point from the table in this
 document; and on a present sibling `docs/delegation.md` that lacks the historical
 delegation marker. The sibling worktrees are found under `IAC_SIBLINGS` (default
-`~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent worktree or file is
-recorded without failing, while a present checkout that bypasses `iac` or omits
-its inventory check is a finding. Set `IAC_SIBLINGS=` to skip that comparison.
-The audit contacts no host and reads no credential.
+`~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an absent worktree under a
+non-empty root is a finding, as is an absent entry-point file, while a present
+checkout that bypasses `iac` or omits its inventory check is a finding. Set
+`IAC_SIBLINGS=` to skip the sibling sections explicitly. The audit contacts no
+host and reads no credential.
 
 `bin/iac project --scope usr` emits the canonical usr projection: schema 1, the
 host map, the usr scope record, the rendered policy and setup file

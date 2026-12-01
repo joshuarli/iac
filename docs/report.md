@@ -1,16 +1,15 @@
-# IAC-15 close report
+# Deployment ownership close report
 
-This is the final report for campaign **IAC**. It records the ownership boundary,
-what was migrated, the operator surface, the verification and recovery evidence,
-the remaining work, the changed procedures and the review state. The close audit
-behind it is `make accept-close`, which reads committed files only: it contacts
-no host, opens no credential and writes nothing outside a temporary directory.
+This is the close report for campaign **OWN** in `docs/roadmap.md`. It records
+what the campaign proved, what remains open, and how each claim is checked. The
+close audit is `make accept-close`; it reads the workspace, contacts no host,
+reads no credential and writes nothing outside a temporary directory.
 
-The IAC adoption campaign is closed. The deployment-ownership campaign in
-`docs/roadmap.md` keeps the migration open: the merged wrappers are host and
-scope preflights, the disposable Discover preview has been deployed and recovered
-through `iac`, and no production deployment authority has been exercised through
-`iac` yet. A no-change cutover receipt proves parity and continuity only.
+The campaign closure does not close the migration. `iac` has deployed and
+recovered one disposable Discover artifact through the application's own
+activator. No production deployment has been exercised through `iac`, so all
+production scopes remain at `delegated`, every legacy writer stays recorded, and
+the migration stays open until one production deployment per scope is exercised.
 
 ## Ownership boundary
 
@@ -24,8 +23,6 @@ reimplement install, swap, drain, rollback or handoff. A plan that would change 
 production resource is a discrepancy to record and fix in the renderer, not to
 apply.
 
-The boundary per repository is:
-
 | Repository | Keeps | `iac` takes |
 | --- | --- | --- |
 | stats | agent build and version, artifact path, install, swap, drain, rollback, receipt wait, SQLite durability, telemetry | host records and selection, unit and configuration bytes, placement |
@@ -36,23 +33,14 @@ The boundary per repository is:
 
 ## Repositories and resources migrated
 
-The inventory holds six scopes and 41 resources:
+The inventory holds six hosts, six scopes, 41 resources, eight selected artifacts
+and six ownership records. The four deployment scopes were adopted under
+zero-diff acceptance; `usr`'s rendered control surface was byte-verified; the
+inventory scope records the remaining live workloads without changing them.
 
-| Scope | Kind | Hosts | Resources | Adopted surface |
-| --- | --- | --- | --- | --- |
-| edge | deployment | lisa | 8 | Caddyfile, Corefile, four OpenRC units |
-| stats | deployment | lisa, threadripper, stuff-primary, stats-recovery-vm | 11 | agent, direct proxy, live tunnel, recovery VM, observer |
-| stuff | deployment | lisa, threadripper, stuff-primary | 12 | store, replica sync, reader tunnels, publisher and readers, primary VM |
-| discover | deployment | lisa | 3 | production, preview and wine workerd instances |
-| usr | control | none | 0 | tailnet policy and setup Worker configuration |
-| inventory | inventory | lisa, threadripper | 7 | nanoshop, agentctl, tansu and agent-mail-hub records |
-
-The edge, stats, stuff and discover deployment surfaces were adopted under
-zero-diff acceptance; usr's rendered control surface was byte-verified. The inventory scope records the remaining live workloads
-with owner, writer, state and evidence; it changes nothing.
-
-`inventory/ownership.toml` records the transition state for each scope and the
-disposable operation:
+`inventory/ownership.toml` separates inventoried, parity-verified,
+delegation-integrated and operation-exercised ownership. The highest state is
+reported only when every lower state holds.
 
 | Record | Inventoried | Parity | Delegation | Exercised | Highest |
 | --- | --- | --- | --- | --- | --- |
@@ -61,24 +49,28 @@ disposable operation:
 | inventory | yes | no | no | no | inventoried |
 | operations.discover-iac-preview | n/a | n/a | n/a | yes | exercised |
 
-The Discover preview is the only exercised operation. Its deployment and
-recovery receipts are recorded in `docs/ownership.md`; production Discover is
-still at delegation. A no-change receipt never sets `operation_exercised`.
+The no-change cutover receipts at `20261201T000000...` prove parity and
+continuity only. They never set `operation_exercised`. The disposable Discover
+preview is the one exercised operation; its deployment and recovery receipts are
+described below.
 
 The four delegation branches are merged and pushed to their default branches:
 
-| Repository | Default branch | Head | Documentation |
+| Repository | Default branch | Delegation merge | Documentation |
 | --- | --- | --- | --- |
 | stats | `master` | `62065ad0c3c4` | `docs/delegation.md` marks host selection historical |
 | stuff | `main` | `73511f5d5e3` | `docs/delegation.md`; `fleet/catalog.toml` gains the iac entry |
 | discover | `main` | `7ed4cb2b9d35` | `docs/delegation.md` marks host selection historical |
 | usr | `main` | `083fd14a29f5` | `docs/delegation.md` marks host selection historical |
 
+These are the delegation merge revisions pinned in
+`tests/fixtures/delegation/integration.toml`; the default branches may carry
+later commits.
+
 The merged wrapper is a preflight, not artifact selection. The 34 active
 production resources still record a `legacy_writer` because no production
-deployment through `iac` has been confirmed; the disposable Discover preview does
-not exercise a production scope. Each removal action names that remaining
-deployment and stays until `make accept-close` sees the scope exercised:
+deployment through `iac` has been confirmed. Each removal action names that
+remaining deployment and stays until the scope is exercised:
 
 | Removal action | Resources |
 | --- | --- |
@@ -86,129 +78,104 @@ deployment and stays until `make accept-close` sees the scope exercised:
 | `owner:deploy-through-iac-stats` | 11 |
 | `owner:deploy-through-iac-discover` | 3 |
 
-| Legacy writer | Resources | Removal action |
-| --- | --- | --- |
-| `stuff:deploy/native` | 10 | `owner:deploy-through-iac-stuff` |
-| `stuff:deploy/native/edge` | 8 | `owner:deploy-through-iac-stuff` |
-| `stats:deploy/native` | 7 | `owner:deploy-through-iac-stats` |
-| `discover:deploy/workerd/deploy.sh` | 3 | `owner:deploy-through-iac-discover` |
-| `stuff:deploy/native/guest-store.openrc` | 2 | `owner:deploy-through-iac-stuff` |
-| `stats:deploy/native/deploy.sh` | 1 | `owner:deploy-through-iac-stats` |
-| `stats:deploy/observer/install.sh` | 1 | `owner:deploy-through-iac-stats` |
-| `stats:deploy/native/stats-recovery-vm.openrc` | 1 | `owner:deploy-through-iac-stats` |
-| `stats:deploy/native/stats-recovery-vm-watchdog.openrc` | 1 | `owner:deploy-through-iac-stats` |
+Eight ordinary entry points are gated by the merged `iac` preflight. Two direct
+production commands are not: `make stats-deploy` runs
+`stats/deploy/native/deploy.sh`, and `sh deploy/workerd/deploy.sh lisa wine`
+builds and activates the Discover Wine environment. Both are recorded legacy
+writers with removal items and are listed in `docs/cutover.md`; the close audit
+checks that their files exist and never treats them as delegated.
 
-The seven inventory-scope resources have one writer and no legacy path. The
-close audit fails on any active resource with no writer, an unmatched
-`legacy_writer` and `removal_item`, a writer identical to its legacy writer, or
-an empty ledger.
+The `usr` projection is versioned and deterministic. `bin/iac project --scope
+usr --json` emits schema 1 with the four-host tailnet map, the `usr` scope,
+rendered file digests and ownership state; it refuses every other scope.
+`render/tailscale/policy.json` matches the pinned usr bytes.
 
 ## Operator commands
 
-Every `make` target has a working example:
+`make` targets used by the close:
 
 ```sh
 make check                                  # validate inventory and run the unit suite
-make inventory                              # list hosts, scopes and resources
-make observe                                # snapshot the four managed hosts
-make accept-observe                         # snapshot and validate the four snapshots
-make status                                 # list the resource ledger and legacy writers
+make status                                 # ledger, legacy writers and ownership states
 make accept-ledger                          # observe, then check the ledger against live state
-make artifacts                              # list selected artifacts and provenance
 make accept-artifacts                       # hash each selected artifact on its host
-make engine                                 # run the plan and lock tests
 make accept-engine                          # prove plan isolation, stale-plan rejection, locking and no-op
-make render SCOPE=edge                      # write the scope's rendered files under .work/render/
-make accept-scope SCOPE=edge               # refresh snapshots and verify the scope's live bytes
-make coverage                               # run the inventory-scope coverage tests
-make accept-inventory                       # check the inventory scope and its removal fixtures
-make drill                                  # run the recovery drill tests
-make accept-drill                           # run the local recovery drill
-make delegation                             # run the delegation contract tests
+make accept-scope SCOPE=discover            # refresh snapshots and verify the scope's live bytes
 make accept-delegation                      # prove the sibling delegation contract
-make cutover SCOPE=edge                     # apply an empty scope plan and verify identity
-make accept-cutover SCOPE=edge             # production cutover proof for one scope
-make close                                  # static close audit
-make accept-close                           # static close audit with the recorded revision
-make version                                # write tools/iac/_version.py
+make accept-drill                           # run the local recovery drill
+make accept-recovery                        # run the drill with the real-input gate
+make accept-close                           # static close audit
+make close                                  # the same audit without regenerating the revision
 ```
 
-Every `bin/iac` command has a working example:
+`bin/iac` commands used by the close:
 
 ```sh
 bin/iac -h                                  # complete help and examples
 bin/iac --version                           # version and source revision
-bin/iac inventory                           # show hosts, scopes and resources
-bin/iac inventory --json                    # the same as stable JSON
-bin/iac hosts                               # show the tailnet host map
-bin/iac hosts --json                        # the host map as stable JSON
-bin/iac validate                            # validate the inventory and artifacts
-bin/iac validate --json                     # validation as stable JSON
-bin/iac observe                             # write schema-checked snapshots under .work/obs/
-bin/iac observe --host lisa                 # snapshot one host
-bin/iac observe --check                     # validate existing snapshots without connecting
-bin/iac status                              # ledger, legacy writers and ownership states
-bin/iac status --json                       # the same as stable JSON
+bin/iac inventory [--json]                  # hosts, scopes and resources
+bin/iac hosts [--json]                      # tailnet host map
+bin/iac validate [--json]                   # validate inventory and artifacts
+bin/iac observe [--host HOST] [--out DIR]   # write schema-checked snapshots
+bin/iac observe --check                     # validate snapshots without connecting
+bin/iac status [--json]                     # ledger, legacy writers and ownership states
 bin/iac status --check                      # compare the ledger with snapshots
-bin/iac project --scope usr                 # emit the canonical usr projection
-bin/iac project --scope usr --json          # the same projection as stable JSON
-bin/iac project --scope usr --out FILE      # write the projection to a file
-bin/iac artifacts                           # list selected artifacts and provenance
-bin/iac artifacts --verify                  # hash each artifact on its host
-bin/iac plan --scope edge                   # write a scope plan from current snapshots
-bin/iac apply --plan .work/plans/edge.json  # apply an empty plan and write a no-change receipt
-bin/iac render --scope edge                 # write rendered files under .work/render/edge/
-bin/iac accept --scope edge                 # refresh snapshots and verify live bytes
-bin/iac recover                             # run every adopted scope's recovery drill
-bin/iac recover --scope discover            # run one scope's recovery drill
+bin/iac project --scope usr [--json]        # canonical usr projection
+bin/iac artifacts [--verify]                # list or hash selected artifacts
+bin/iac plan --scope SCOPE                  # write a scope plan
+bin/iac apply --plan FILE                   # apply an empty plan and write a no-change receipt
+bin/iac render --scope SCOPE                # write rendered files under .work/render/
+bin/iac accept --scope SCOPE                # refresh snapshots and verify live bytes
+bin/iac recover [--scope SCOPE]             # run the local recovery drill
+bin/iac deploy --deployment ID --artifact PATH [--check]
+bin/iac deploy --deployment ID --artifact PATH --recovery --token FILE
 ```
 
-`make accept-close` is the close entry point; there is no `bin/iac close`
-subcommand. The audit reads the committed inventory, renders every scope through
-`tools.iac.adapters.render_scope`, checks `docs/report.md`, and compares the
-sibling `docs/delegation.md` files when their worktrees are present.
+`bin/iac deploy` resolves the immutable artifact, refuses a non-disposable
+target, invokes the application activator, verifies installed bytes and health,
+and writes a receipt. `--check` verifies only. `--recovery` starts the
+application's logical export/restore, rejects an invalid candidate through the
+real activator, restarts the target and records a recovery receipt. The token is
+read from a path and passed to the application on stdin; the receipt records the
+path only.
 
 ## Verification evidence
 
-Static and fixture checks, run from the IAC-15 worktree:
-
 | Command | Result |
 | --- | --- |
-| `make check` | 223 tests pass (192 at IAC-14 plus 31 close tests), 41 resources, 8 artifacts; 11.8s |
-| `make accept-delegation` | 21 tests pass; 2.6s |
-| `make accept-drill` | 15 drill tests pass; local drill `ok in 119.3s` cold and 14.3s warm |
-| `make accept-cutover SCOPE=usr` | `production_apply is false; no production apply` |
-| `make accept-close` | clean: 36 managed paths across five rendered scopes, no duplicate path, no unrecorded writer, four sibling documents historical, review recorded at `dffa3a3` (2026-11-30) |
+| `make check` | 412 tests pass; 6 hosts, 6 scopes, 41 resources, 8 artifacts, 6 ownership records; `check-prereqs: Python 3.15.1, jaq 3.2.0` |
+| `make accept-engine` | empty-plan apply, stale-plan rejection, scope locking and no-op pass |
+| `make accept-close` | clean: 36 managed paths across five rendered scopes, no duplicate path, no unrecorded writer, four sibling documents historical, review bound to the implementation digest |
+| `make accept-delegation` | 27 tests pass against the four pinned sibling revisions |
+| `bin/iac status --json` | 41 resources, 34 legacy writers, four delegated production scopes, one exercised disposable operation |
+| `bin/iac project --scope usr --json` | two runs byte-identical; schema 1; only `usr` accepted |
 
-The IAC-14 acceptance loop recorded `make accept-observe` 2.0s (4 snapshots),
-`make accept-ledger` 2.2s, `make accept-inventory` 2.2s, `make accept-artifacts`
-4.3s, `make accept-engine` 0.8s, `make accept-scope SCOPE=edge` 1.9s,
-`SCOPE=stats` 5.9s, `SCOPE=stuff` 15.0s, `SCOPE=discover` 4.3s, `SCOPE=usr` 0.1s,
-and `make check` 192 tests in 11.4s. Every plan was empty.
+OWN-5 accepted the local clean-checkout gate with the declared Python and `jaq`
+floors; this close re-ran the same suite in the worktree. The hosted gate is red
+before `make check`: on run `46550164536`
+(the `0b8cc3b` push) both jobs failed at “Check out the pinned sibling
+revisions”, where `git fetch --depth 1 origin 7ed4cb2b9d351b80fe64b132303be3c7488ce936`
+exited 128. `joshuarli/discover` is private and the workflow has no credential
+for it; `git ls-remote` anonymously fails with “could not read Username”. Later
+runs reached this step, so the earlier billing annotation no longer describes
+the failure. No hosted verification is claimed; the remaining fix is a
+credential that can read the private sibling, or making that repository public.
 
-Production cutover receipts from the pushed revision
-`1997cc4f15f4371dc75e072ee420bf923ff2e97a` are recorded under
-`~/.local/state/iac/receipts/` for edge, stats, stuff and discover. Each says
-`outcome = no-change`, carries the scope's 8, 11, 12 or 3 resources, and was
-written at 00:00Z on 2026-12-01. Every process matched by committed unit facts,
-service state, container start time and boot identity were unchanged after the
-empty-plan apply. These receipts are the parity evidence in
-`inventory/ownership.toml`; they do not set `operation_exercised`.
-`make accept-cutover SCOPE=usr` reports that the control scope has no production
-apply, observes nothing and writes no receipt.
-
-The disposable Discover preview is the only exercised operation. Its four
-deployments and its recovery and rollback receipts are recorded in
-`docs/ownership.md` (`20261201T002352139219Z-discover.json`,
-`20261201T003951612914Z-discover.json` and
-`20261201T003959419386Z-discover.json`). Production Discover, edge, stats and
-stuff remain at delegated.
+The disposable target ran `3b90d9219924` at close. Its deployment receipts are
+under `~/.local/state/iac/deployments/`: install from absent at `e0e76039f467`,
+updates through `28f48a679877`, `ae1349e06ed4` and `3b90d9219924`
+(`20261201T002231728708Z`), a reinstall from absent at `3b90`
+(`20261201T002352139219Z`), two later redeploys of the same release, a failed
+first install and the rejected candidate. The deployment and recovery commands
+target only the disposable preview; production resources were not contacted by
+those runs.
 
 **STUF-147 is not adopted.** Nanoshop `stuf-147-ingress` `334ea66` is deployed
 live on lisa with dual header acceptance, and the Stuff source rename is
-committed on local `stuf-147`. The Stuff dual and final release deployments,
-the edge and identity switch, and old-state removal still wait for the window
-ending `2026-12-01T21:12:43Z`. This is a remaining blocker, not cutover evidence.
+committed on local `stuf-147`. The Stuff dual and final release deployments, the
+edge and identity switch, acceptance and old-state removal wait for the window
+ending `2026-12-01T21:12:43Z`. This is a remaining blocker, not cutover
+evidence.
 
 ## Recovery evidence
 
@@ -217,43 +184,102 @@ configuration is restored by selecting previous bytes or a previous artifact;
 persistent data is restored from a copied backup or by reverting a state pointer.
 Neither step silently restores the other, and no stale writer is restarted.
 
+The live recovery receipt is
+`~/.local/state/iac/recoveries/20261201T003951612914Z-discover.json`. It records:
+
+- bootstrap HTTP 200 and a launch gate written and read back;
+- export `backup-1796085595634`, manifest
+  `66f64ac7b098627f287aa9b290ded4666290b257bc681e63e66e984b02dafcf9`,
+  20 rows and 1 chunk;
+- restore into `replacement-iac-0a693f82` with 20 of 20 rows and
+  `epochMatches`;
+- an invalid candidate `0477621bc67c` rejected by the real activator after a
+  real container cycle (start time `00:24:55` to `00:41:18`), rolled back to
+  `3b90d9219924` with a `rolled-back` deployment receipt;
+- a post-rollback verification that reports the base release healthy;
+- a container restart with a changed start time, final byte and health
+  verification, and the gate still `open` after the rollback and restart.
+
+The recovery verifier rejects a receipt whose rollback did not cycle the
+container, whose candidate or target differs from the rollback receipt, whose
+post-rollback verification failed, whose bootstrap failed, or whose token is not
+recorded as a path. The runtime reports point-in-time recovery unavailable, so
+recovery uses the application's supported logical export and restore rather
+than a runtime PITR drill. The application owns the export, restore, replacement
+space and rollback; `iac` starts the command and validates its report.
+
 `make accept-drill` reconstructs a scratch Stuff store and the Discover
 production release in disposable local targets, runs the edge, stats, stuff,
 discover and usr application rollback paths and the stats, stuff and discover
 state rollback paths, and rejects any recovery path that calls the service it
 restores, names a production host or makes a non-loopback HTTP request. It uses
-synthetic store credentials and no production credential.
-
-The application's activation command owns install, swap, drain, rollback and
-reverse handoff. `iac` selects and invokes it, verifies the result and records
-the receipt. Live R2 and store restore remain owner runbooks because they need
-production credentials; the drill proves the local scratch path only.
+synthetic store credentials. Live R2 and store restore remain owner runbooks
+because they need production credentials; the drill proves the local scratch
+path only.
 
 ## Remaining blockers
 
-1. The four delegation branches are merged. One production deployment through
-   `iac` per scope remains; the disposable Discover preview is exercised, but no
-   production scope is. The 34 legacy-writer entries are removed only after that
-   confirmation, and `make accept-close` fails if one disappears first.
-2. The STUF-147 window closes at `2026-12-01T21:12:43Z`. The Stuff dual and final
-   release deployments, the edge and identity switch, acceptance and old-state
-   removal are still pending.
-3. The first artifact-changing production deployment through `iac` per scope is a
-   normal operation, not an adoption step, and is still ahead.
-4. The owner still runs the credential-bearing usr applies: `make -C tailscale
-   apply` with `TS_API_KEY` and `sh host/setup-deploy` with the Cloudflare login.
-5. The hosted check workflow is still blocked by GitHub Actions billing or the
-   spending limit. The same gate runs locally; the hosted result stays open.
+1. No production deployment has been exercised through `iac`. The disposable
+   Discover preview is the only exercised operation, and production Discover,
+   edge, stats and stuff remain at `delegated`. The 34 legacy writers and their
+   removal items stay until one production deployment per scope.
+2. Two ordinary production commands still bypass `iac`: `make stats-deploy`
+   and `sh deploy/workerd/deploy.sh lisa wine`. They are recorded legacy
+   writers, not delegated entry points, and their removal items are the same
+   production deployments.
+3. The hosted check workflow is red at the private `discover` sibling checkout,
+   so the reproducibility acceptance does not have hosted evidence. The local
+   gate passes; the hosted gate needs a credential that can read that repository
+   or a public repository.
+4. The STUF-147 window closes at `2026-12-01T21:12:43Z`. The Stuff dual and
+   final release deployments, the edge and identity switch, acceptance and
+   old-state removal are still pending.
+5. The owner still runs the credential-bearing usr applies: `make -C tailscale
+   apply` with `TS_API_KEY` and `sh host/setup-deploy` with the Cloudflare
+   login.
+6. The Discover `discover-preview` branch is local and unpushed, and
+   `3b90d9219924` is not on `origin/main`. The disposable receipts are real, but
+   the artifact is reproducible from that local branch, not from a published
+   revision.
+
+Known P3 follow-ups, none blocking the campaign close:
+
+- `iac validate` accepts an empty services directory; `make check` catches the
+  empty ledger, but the operator command does not.
+- The prescribed `iac validate --strict` does not exist; `make accept-close`
+  catches `writer == legacy_writer`.
+- The env-file name extractor can mistake a continuation line inside a quoted
+  value for a variable name. Occurrence is unproven; snapshots are local and
+  mode 0600.
+- Standalone `iac apply` compares observation content but has no observation-age
+  bound; the cutover helper adds one.
+- `make check` skips the sibling contract comparison unless `IAC_SIBLINGS` is
+  set; `make accept-delegation` runs it explicitly.
+- The recovery report still treats any `pitr-drill` omission as a method note
+  regardless of its stated reason, and the close audit does not resolve
+  `receipt:no-change:` references to files.
+- `--token FILE` is accepted at deployment time but the recovery verifier
+  requires the recorded basename to be `bootstrap-token`; another name produces
+  a receipt the verifier then refuses.
+- A rollback receipt that is valid JSON but not an object raises instead of
+  producing a failed verification, and the candidate archive and tree facts are
+  not cross-checked against the rollback receipt.
+- The implementation digest excludes any file named `_version.py` under the
+  reviewed roots, not only `tools/iac/_version.py`, and its `os.walk` traversal
+  does not report permission errors.
+- The legacy entry-point audit checks that the recorded script exists, not that
+  `make stats-deploy` still resolves to it.
 
 ## Changed procedures
 
-Former deploy and select commands now require `iac`:
+Eight former deploy or select commands now require `iac`:
 
-- `stats/deploy/deploy-host.sh`, `stuff`'s `make worker-deploy` and `make deploy`,
-  `discover`'s `make cloud-deploy`, `make cloud-preview` and `make deploy`, and
-  usr's `make -C tailscale apply` and `sh host/setup-deploy` resolve `iac`
-  through `IAC_ROOT` or `PATH`, run `iac inventory --json`, require `schema == 1`,
-  and require the named scope, and the named host when one is selected.
+- `stats/deploy/deploy-host.sh`, `stuff`'s `make worker-deploy` and
+  `make deploy`, `discover`'s `make cloud-deploy`, `make cloud-preview` and
+  `make deploy`, and usr's `make -C tailscale apply` and
+  `sh host/setup-deploy` resolve `iac` through `IAC_ROOT` or `PATH`, run
+  `iac inventory --json`, require `schema == 1`, and require the named scope,
+  and the named host when one is selected.
 - `IAC_ROOT` wins when set. A set-but-invalid `IAC_ROOT` fails; there is no
   fallback to `PATH`, a sibling checkout, a relative path or the network.
 - A failed resolution or inventory check exits 1. Command-line usage errors stay
@@ -264,27 +290,24 @@ Former deploy and select commands now require `iac`:
 - Build, test and packaging targets do not consult `iac` and still work without
   it.
 
+The two direct commands in “Remaining blockers” are unchanged: they keep their
+build and activation paths, are listed in `docs/cutover.md`, and are removed only
+after a production deployment through `iac` exercises their scope.
+
 ## Review
 
-Ultrareview covered `dffa3a3` on 2026-11-30. It found no P1 and two P2
-record/acceptance defects: the missing `make accept-close` command and the stale
-`IAC-14` removal items. This slice fixes both: `tools/iac/close.py` with
-`tests/test_close.py` adds the audit, and the 34 legacy-writer records now name
-the owner merge actions. No P1 or P2 remains.
-
-The baseline at the reviewed revision is `make check` with 192 tests, 41
-resources and 8 artifacts; the close slice raises the suite to 223 tests.
-
-Known P3 follow-ups, none blocking adoption:
-
-- `iac validate` accepts an empty services directory; `make check` catches the
-  empty ledger, but the operator command does not.
-- `writer == legacy_writer` is rejected by `make accept-close`, not by
-  `iac validate`; the prescribed `iac validate --strict` does not exist.
-- The env-file name extractor can mistake a continuation line inside a quoted
-  value for a variable name. Occurrence is unproven; snapshots are local and
-  mode 0600.
-- Standalone `iac apply` compares observation content but has no observation-age
-  bound; the cutover helper adds one.
-- `make check` skips the sibling contract comparison unless `IAC_SIBLINGS` is
-  set; `make accept-delegation` runs it explicitly.
+Ultrareview covered `cf75c40` on 2026-12-01 and found no P1 or P2. The first
+pass over `0b8cc3b` found four P2 findings: a `rolled-back` result inferred from
+an unchanged container, a hosted blocker attributed to billing instead of the
+private sibling checkout, an entry-point audit that omitted two direct commands
+and could skip every sibling, and a close review bound to an older revision. All
+four are addressed in the reviewed tree: rollback now requires a changed start
+time and the recovery verifier checks the rollback receipt and post-rollback
+health; the docs name the sibling checkout failure; the two direct commands are
+listed and their files are checked; and the review is bound to the implementation
+digest
+`800ec9f12061865888915e607b466e5f06bcab0c37996f575d73b87c56e9d2a6` over
+`.github`, `Makefile`, `inventory`, `render`, `tests`, `tools` and `units`.
+The re-review left only P3 follow-ups; the code ones are listed under Remaining
+blockers. The review did not rerun host effects; the receipts remain the live
+evidence.
