@@ -1142,9 +1142,19 @@ def _write(receipt: Receipt, state_dir: Path) -> Receipt:
 
 
 def _activation_failure(before: dict[str, Any], after: dict[str, Any] | None) -> str:
-    if after is None or not before.get("present"):
+    if after is None or not before.get("present") or not before.get("running"):
         return "failed"
-    if after.get("running") and after.get("release") == before.get("release"):
+    started_before = before.get("started_at")
+    started_after = after.get("started_at")
+    if (
+        after.get("running")
+        and after.get("release") == before.get("release")
+        and isinstance(started_before, str)
+        and started_before
+        and isinstance(started_after, str)
+        and started_after
+        and started_after != started_before
+    ):
         return "rolled-back"
     return "failed"
 

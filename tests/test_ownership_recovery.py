@@ -116,7 +116,9 @@ class RecoveryTransport:
                 self.artifact.release,
             )
             if release != self.artifact.release:
-                if not self.candidate_rolls_back:
+                if self.candidate_rolls_back:
+                    self.started_at = "2026-11-30T12:30:00Z"
+                else:
                     self.release = release
                 raise TransportError("lisa", "activation failed")
             self.release = release
@@ -642,6 +644,35 @@ class Recovery(unittest.TestCase):
         )
         self.assertFalse(result.ok)
         self.assertTrue(any("did not survive restart" in error for error in result.errors))
+
+    def test_verify_recovery_rejects_a_rollback_without_a_container_cycle(self) -> None:
+        transport = RecoveryTransport(self.deployment, self.artifact)
+        receipt = self.recover(self.report_script(report_document()), transport)
+        document = json.loads(receipt.path.read_text(encoding="utf-8"))
+        rollback_path = Path(document["rollback"]["receipt"])
+        rollback = json.loads(rollback_path.read_text(encoding="utf-8"))
+        rollback["after"]["started_at"] = rollback["before"]["started_at"]
+        rollback_path.write_text(json.dumps(rollback), encoding="utf-8")
+        result = ownership_recovery.verify_recovery(
+            self.inventory, RECORD, self.descriptor, transport, receipt.path
+        )
+        self.assertFalse(result.ok)
+        self.assertTrue(any("did not cycle" in error for error in result.errors))
+
+    def test_verify_recovery_rejects_a_token_value(self) -> None:
+        transport = RecoveryTransport(self.deployment, self.artifact)
+        receipt = self.recover(self.report_script(report_document()), transport)
+        document = json.loads(receipt.path.read_text(encoding="utf-8"))
+        document["token"] = {"path": str(self.token_path), "value": TOKEN}
+        tampered = self.root / "tampered-token.json"
+        tampered.write_text(json.dumps(document), encoding="utf-8")
+        result = ownership_recovery.verify_recovery(
+            self.inventory, RECORD, self.descriptor, transport, tampered
+        )
+        self.assertFalse(result.ok)
+        self.assertTrue(
+            any("bootstrap-token path" in error for error in result.errors)
+        )
 
     def test_interrupt_stops_the_tunnel_and_writes_no_receipt(self) -> None:
         transport = RecoveryTransport(self.deployment, self.artifact)

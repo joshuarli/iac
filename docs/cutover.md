@@ -10,7 +10,7 @@ prove deployment ownership and never sets `operation_exercised` in
 
 ## Delegation contract
 
-Every former deploy or select entry point resolves `iac` the same way:
+Every gated deploy entry point resolves `iac` the same way:
 
 1. `IAC_ROOT` set: use `$IAC_ROOT/bin/iac`. If it is not executable, fail; do not try `PATH`.
 2. Otherwise: use `command -v iac`. If it is absent, fail.
@@ -30,6 +30,17 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 | stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build, tests, bundle, release staging, native activation |
 | discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build, release generation, activation, identity contract |
 | usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes, setup payload staging, `cf deploy`, installers |
+| stats | `make stats-deploy` | none; recorded legacy writer | nothing | native build and activation until the owner removal |
+| discover | `sh deploy/workerd/deploy.sh lisa wine` | none; recorded legacy writer | nothing | wine build and activation until the owner removal |
+
+The last two rows are ordinary production commands that still bypass `iac`.
+They are recorded legacy writers with the removal items
+`owner:deploy-through-iac-stats` and `owner:deploy-through-iac-discover`; they
+stay until one production deployment through `iac` exercises their scope. The
+close audit lists and checks the file for each row, so a new command cannot
+silently join the table and a deleted one fails the audit. `make accept-close`
+reports a bypass for every gated row and records the two legacy rows without
+pretending they consult `iac`.
 
 `make check`, `make test`, `make agent-build`, `make worker-bundle`, `make cloud-build` and the usr `check` target do not consult `iac`.
 
@@ -38,6 +49,12 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 The "Taken from `iac`" column is deliberately narrow. Stats obtains transport, SSH configuration, init, elevation and placement; Stuff, Discover and usr obtain scope and host membership only. Changing the selected artifact in `iac` therefore does not yet change what the ordinary application command installs. The application checkout can pass the preflight and proceed with its own selection.
 
 The next contract is: `iac` resolves the selected immutable artifact, environment configuration, target and expected current state, passes those verified inputs to the application's existing activator, then verifies the installed result. The application keeps the activation implementation. OWN-6 demonstrates this on one disposable Discover preview path before the other scopes transfer.
+
+The two remaining direct commands are not covered by this limit: `make
+stats-deploy` and `sh deploy/workerd/deploy.sh lisa wine` build and activate
+without the `iac` preflight. They are recorded, not delegated. A production
+deployment through `iac` per scope is still required before their removal items
+retire.
 
 ## Ownership states
 

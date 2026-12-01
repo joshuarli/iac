@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -67,6 +68,7 @@ class EntryPoint:
     kind: str
     path: str
     target: str = ""
+    legacy_writer: str = ""
 
 
 ENTRY_POINTS = (
@@ -78,7 +80,35 @@ ENTRY_POINTS = (
     EntryPoint("discover", "make deploy", "make", "Makefile", "deploy"),
     EntryPoint("usr", "make -C tailscale apply", "make", "tailscale/Makefile", "apply"),
     EntryPoint("usr", "sh host/setup-deploy", "script", "host/setup-deploy"),
+    EntryPoint(
+        "stats",
+        "make stats-deploy",
+        "legacy",
+        "deploy/native/deploy.sh",
+        legacy_writer="stats:deploy/native/deploy.sh",
+    ),
+    EntryPoint(
+        "discover",
+        "sh deploy/workerd/deploy.sh lisa wine",
+        "legacy",
+        "deploy/workerd/deploy.sh",
+        legacy_writer="discover:deploy/workerd/deploy.sh",
+    ),
 )
+
+IMPLEMENTATION = (
+    ".github",
+    "Makefile",
+    "inventory",
+    "render",
+    "tests",
+    "tools",
+    "units",
+)
+IMPLEMENTATION_DIGEST = re.compile(
+    r"implementation digest\s+`?([0-9a-f]{64})`?", re.IGNORECASE
+)
+GENERATED = frozenset({"_version.py"})
 
 
 @dataclass(frozen=True)
@@ -99,14 +129,24 @@ class Review:
     state: str
     revision: str
     date: str
+    digest: str = ""
 
     def to_json(self) -> dict[str, str]:
-        return {"state": self.state, "revision": self.revision, "date": self.date}
+        return {
+            "state": self.state,
+            "revision": self.revision,
+            "date": self.date,
+            "digest": self.digest,
+        }
 
     def render_text(self) -> str:
         if self.state == "missing":
             return "review missing"
-        return f"review {self.state} at {self.revision or '-'} ({self.date or '-'})"
+        digest = f", digest {self.digest}" if self.digest else ""
+        return (
+            f"review {self.state} at {self.revision or '-'} "
+            f"({self.date or '-'}{digest})"
+        )
 
 
 @dataclass(frozen=True)
@@ -402,7 +442,18 @@ def audit_entry_points(
     roots: Sequence[Path], overrides: Mapping[str, str] | None = None
 ) -> tuple[Finding, ...]:
     findings: list[Finding] = []
-    for scope, worktree in sorted(_worktrees(roots, overrides).items()):
+    worktrees = _worktrees(roots, overrides)
+    if roots:
+        for scope in sorted({entry.scope for entry in ENTRY_POINTS}):
+            if scope not in worktrees:
+                findings.append(
+                    Finding(
+                        "entry-point",
+                        scope,
+                        "delegation worktree is absent; entry points were not audited",
+                    )
+                )
+    for scope, worktree in sorted(worktrees.items()):
         for entry in ENTRY_POINTS:
             if entry.scope != scope:
                 continue
@@ -426,6 +477,8 @@ def audit_entry_points(
                         f"{path}: {getattr(error, 'strerror', None) or error}",
                     )
                 )
+                continue
+            if entry.legacy_writer:
                 continue
             if entry.kind == "script":
                 ok = _script_uses_iac(text, scope)
@@ -553,7 +606,10 @@ def _section(sections: dict[str, str], phrase: str) -> str | None:
     return None
 
 
-def audit_report(text: str | None) -> tuple[tuple[Finding, ...], Review]:
+def audit_report(
+    text: str | None,
+    implementation: str | None = None,
+) -> tuple[tuple[Finding, ...], Review]:
     if text is None:
         return (
             (Finding("report", REPORT, "missing"),),
@@ -569,6 +625,20 @@ def audit_report(text: str | None) -> tuple[tuple[Finding, ...], Review]:
         return _unique(findings), Review("missing", "", "")
     revision = COMMIT.search(body)
     date = DATE.search(body)
+    digest = IMPLEMENTATION_DIGEST.search(body)
+    if implementation is not None:
+        if digest is None:
+            findings.append(
+                Finding("review", "review", "does not name the implementation digest")
+            )
+        elif digest.group(1) != implementation:
+            findings.append(
+                Finding(
+                    "review",
+                    "review",
+                    "the reviewed implementation digest does not match the current tree",
+                )
+            )
     if not ULTRAREVIEW.search(body):
         findings.append(
             Finding("review", "review", "does not name the ultrareview pass")
@@ -601,7 +671,32 @@ def audit_report(text: str | None) -> tuple[tuple[Finding, ...], Review]:
         state,
         revision.group(0) if revision else "",
         date.group(0) if date else "",
+        digest.group(1) if digest else "",
     )
+
+
+def implementation_digest(root: Path) -> str:
+    digest = hashlib.sha256()
+    for top in IMPLEMENTATION:
+        base = root / top
+        if base.is_file():
+            files = [base]
+        elif base.is_dir():
+            files = sorted(
+                path
+                for path in base.rglob("*")
+                if path.is_file()
+                and "__pycache__" not in path.parts
+                and path.name not in GENERATED
+            )
+        else:
+            continue
+        for path in files:
+            digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def _read_report(root: Path) -> str | None:
@@ -724,7 +819,9 @@ def audit(
         findings.append(Finding("report", REPORT, str(error)))
         review = Review("missing", "", "")
     else:
-        report_findings, review = audit_report(text)
+        report_findings, review = audit_report(
+            text, implementation=implementation_digest(root)
+        )
         findings.extend(report_findings)
     delegations, delegation_findings = audit_delegations(
         (Path.home() / "repos",) if siblings is None else siblings,

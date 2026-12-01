@@ -35,8 +35,10 @@ is `20261201T002352139219Z-discover.json`; the rejected-candidate rollback is
 `operation_exercised`.
 
 No production scope has a deployment through `iac`, so all 34 legacy writers stay
-recorded with their removal items. The hosted workflow billing blocker remains in
-`docs/report.md`.
+recorded with their removal items. The hosted check workflow is red before
+`make check`: its pinned sibling checkout fetches the private
+`joshuarli/discover` repository anonymously and exits 128. `docs/report.md`
+records that blocker; the local gate passes.
 
 ## Deployment contract
 
@@ -100,7 +102,10 @@ This module implements the iac side of that contract. The discover
 `discover-preview` branch emits `files`, `worker_prefix` and the tree digest
 formula above, and its `iac-preview` mode uses port `18466`; the real descriptor
 is accepted by `load_artifact` and `verify_artifact`. Its archive contains the
-pinned linux-amd64 runtime and the CA bundle the disposable container needs.
+pinned linux-amd64 runtime and the CA bundle the disposable container needs. The
+branch is local and unpushed, and `3b90d9219924` is not on `origin/main`, so the
+demonstration is reproducible from that local branch rather than a published
+revision.
 
 ## Resolution and refusal
 
@@ -249,8 +254,10 @@ The proof follows this order:
    The existing artifact verifier must accept the candidate locally.
 7. Run `ownership.deploy` on the candidate. The real activator must reject it
    and roll back; the deployment receipt must say `rolled-back`, the active
-   release must be the base release, and a fresh verification must show the
-   base release healthy.
+   release must be the base release, the container start time must differ from
+   before (proof the container was cycled), and a fresh verification must show
+   the base release healthy. An activation failure that leaves the container
+   untouched with the same start time is `failed`, never `rolled-back`.
 8. Read the status and gate after rollback, run `docker restart` on the target,
    wait for `/healthz` to report the base release, verify the installed bytes
    again, and read the gate after the restart. The gate value the command
@@ -296,12 +303,15 @@ rollback.
 
 ### Demonstrated path
 
-On 2026-12-01 the disposable Lisa target was installed from absent and updated
-through four releases with iac receipts: `e0e76039f467`,
-`28f48a679877`, `ae1349e06ed4` and the current `3b90d9219924`
-(`~/.local/state/iac/deployments/20261201T002352139219Z-discover.json`). The
-target root, container name and port stayed fixed; production Discover
-containers and their start times did not change.
+On 2026-12-01 the disposable Lisa target was installed from absent at
+`e0e76039f467` and updated through `28f48a679877`, `ae1349e06ed4` and the
+current `3b90d9219924`
+(`~/.local/state/iac/deployments/20261201T002231728708Z-discover.json`). It was
+then reinstalled from absent at `3b90`
+(`20261201T002352139219Z-discover.json`) and twice more; the receipts also keep a
+failed first install and the rejected candidate. The target root, container name
+and port stayed fixed; production Discover containers and their start times did
+not change.
 
 The recovery run at
 `~/.local/state/iac/recoveries/20261201T003951612914Z-discover.json` recorded:

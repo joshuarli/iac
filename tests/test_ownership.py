@@ -146,6 +146,7 @@ def container_document(
     label: str | None = None,
     mounts: list[dict[str, object]] | None = None,
     ports: dict[str, list[dict[str, str]]] | None = None,
+    started_at: str = "2026-11-30T12:00:00Z",
 ) -> dict[str, object]:
     if mounts is None:
         mounts = [
@@ -168,7 +169,7 @@ def container_document(
         "State": {
             "Running": running,
             "Status": "running" if running else "exited",
-            "StartedAt": "2026-11-30T12:00:00Z",
+            "StartedAt": started_at,
         },
         "Mounts": mounts,
     }
@@ -231,8 +232,6 @@ class FakeTransport:
             if self.before is None and self.inspect_calls == 1:
                 return CommandResult("null\n", "")
             document = self.before if self.inspect_calls == 1 else self.after
-            if self.activation_error is not None and self.before is not None:
-                document = self.before
             return CommandResult(json.dumps([document]), "")
         if "IAC_OWNERSHIP_CONFIG" in script:
             path = shlex.split(script.splitlines()[0])[2]
@@ -554,13 +553,19 @@ class Ownership(unittest.TestCase):
         for name in ("GATEWAY_SECRET", "OPERATOR_BOOTSTRAP_SHA256", SECRET, "environment"):
             self.assertNotIn(name, text)
 
-    def test_activator_failure_after_before_rolls_back(self) -> None:
+    def test_activator_failure_after_a_container_cycle_rolls_back(self) -> None:
         descriptor, artifact = build_artifact(self.root, self.deployment)
         before = container_document(self.deployment, "aaaaaaaaaaaa")
+        after = container_document(
+            self.deployment,
+            "aaaaaaaaaaaa",
+            started_at="2026-11-30T12:05:00Z",
+        )
         transport = FakeTransport(
             self.deployment,
             artifact,
             before=before,
+            after=after,
             activation_error=TransportError("lisa", "activation failed"),
         )
         with self.assertRaises(ownership.DeploymentFailed) as caught:
@@ -570,6 +575,20 @@ class Ownership(unittest.TestCase):
         self.assertFalse(receipt.ok)
         self.assertTrue(receipt.path.is_file())
         self.assertTrue(any("activation failed" in error for error in receipt.errors))
+
+    def test_activator_failure_without_a_container_cycle_fails(self) -> None:
+        descriptor, artifact = build_artifact(self.root, self.deployment)
+        before = container_document(self.deployment, "aaaaaaaaaaaa")
+        transport = FakeTransport(
+            self.deployment,
+            artifact,
+            before=before,
+            after=container_document(self.deployment, "aaaaaaaaaaaa"),
+            activation_error=TransportError("lisa", "activation failed"),
+        )
+        with self.assertRaises(ownership.DeploymentFailed) as caught:
+            ownership.deploy(self.inventory, RECORD, descriptor, transport, state_dir=self.state)
+        self.assertEqual(caught.exception.receipt.result, "failed")
 
     def test_activator_failure_without_a_before_container_fails(self) -> None:
         descriptor, artifact = build_artifact(self.root, self.deployment)

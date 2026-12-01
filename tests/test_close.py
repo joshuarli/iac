@@ -17,6 +17,7 @@ from tools.iac.close import (
     audit_paths,
     audit_report,
     audit_writers,
+    implementation_digest,
 )
 from tools.iac.inventory import Host, Inventory, Resource, Scope
 from tools.iac.status import Ownership, OwnershipScope
@@ -135,7 +136,14 @@ class Renderer:
         return value
 
 
-def report_text(review: str = RECORDED, *, drop: str | None = None) -> str:
+def report_text(
+    review: str = RECORDED,
+    *,
+    drop: str | None = None,
+    implementation: str | None = None,
+) -> str:
+    if implementation is not None:
+        review = f"{review} Implementation digest `{implementation}`."
     lines = ["# Close report", ""]
     for heading in SECTIONS:
         if heading == drop:
@@ -153,6 +161,8 @@ CUTOVER_ROWS = (
     "| stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build and activation |",
     "| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build and activation |",
     "| usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes and setup payload |",
+    "| stats | `make stats-deploy` | none; recorded legacy writer | nothing | native build and activation until the owner removal |",
+    "| discover | `sh deploy/workerd/deploy.sh lisa wine` | none; recorded legacy writer | nothing | wine build and activation until the owner removal |",
 )
 
 
@@ -413,8 +423,11 @@ class EntryPointAuditTests(unittest.TestCase):
 
     def test_script_bypass(self) -> None:
         path = self.checkout("stats")
-        (path / "deploy").mkdir()
+        (path / "deploy" / "native").mkdir(parents=True)
         (path / "deploy" / "deploy-host.sh").write_text(
+            "#!/bin/sh\nprintf 'deployed\\n'\n", encoding="utf-8"
+        )
+        (path / "deploy" / "native" / "deploy.sh").write_text(
             "#!/bin/sh\nprintf 'deployed\\n'\n", encoding="utf-8"
         )
         findings = audit_entry_points((), {"stats": str(path)})
@@ -424,9 +437,33 @@ class EntryPointAuditTests(unittest.TestCase):
 
     def test_missing_entry_file(self) -> None:
         path = self.checkout("stats")
+        (path / "deploy" / "native").mkdir(parents=True)
+        (path / "deploy" / "native" / "deploy.sh").write_text(
+            "#!/bin/sh\n", encoding="utf-8"
+        )
         findings = audit_entry_points((), {"stats": str(path)})
         self.assertEqual(len(findings), 1)
         self.assertIn("entry point file is missing", findings[0].detail)
+
+    def test_missing_legacy_entry_file(self) -> None:
+        path = self.checkout("stats")
+        (path / "deploy").mkdir()
+        (path / "deploy" / "deploy-host.sh").write_text(
+            "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
+            "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
+            encoding="utf-8",
+        )
+        findings = audit_entry_points((), {"stats": str(path)})
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].subject, "make stats-deploy")
+        self.assertIn("entry point file is missing", findings[0].detail)
+
+    def test_absent_worktree_fails_unless_skipped_explicitly(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        findings = audit_entry_points((root,))
+        self.assertEqual(len(findings), 4)
+        self.assertTrue(all("not audited" in item.detail for item in findings))
+        self.assertEqual(audit_entry_points(()), ())
 
 
 class PathTests(unittest.TestCase):
@@ -562,6 +599,27 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(review.state, "recorded")
         self.assertEqual(review.revision, "dffa3a3")
         self.assertEqual(review.date, "2026-11-30")
+
+    def test_review_digest_binds_the_implementation(self) -> None:
+        digest = "a" * 64
+        findings, review = audit_report(
+            report_text(RECORDED, implementation=digest), implementation=digest
+        )
+        self.assertEqual(findings, ())
+        self.assertEqual(review.digest, digest)
+
+    def test_stale_review_digest_fails(self) -> None:
+        text = report_text(RECORDED, implementation="a" * 64)
+        findings, _ = audit_report(text, implementation="b" * 64)
+        self.assertTrue(
+            any("does not match the current tree" in finding.detail for finding in findings)
+        )
+
+    def test_review_without_a_digest_fails(self) -> None:
+        findings, _ = audit_report(report_text(RECORDED), implementation="b" * 64)
+        self.assertTrue(
+            any("implementation digest" in finding.detail for finding in findings)
+        )
 
     def test_pending_review_fails(self) -> None:
         findings, review = audit_report(report_text(PENDING))
@@ -710,15 +768,16 @@ class AuditTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "docs").mkdir()
-        (self.root / "docs" / "report.md").write_text(
-            report_text(RECORDED), encoding="utf-8"
-        )
         (self.root / "docs" / "cutover.md").write_text(
             cutover_text(), encoding="utf-8"
         )
         (self.root / "inventory").mkdir()
         (self.root / "inventory" / "ownership.toml").write_text(
             ownership_text(), encoding="utf-8"
+        )
+        self.digest = implementation_digest(self.root)
+        (self.root / "docs" / "report.md").write_text(
+            report_text(RECORDED, implementation=self.digest), encoding="utf-8"
         )
 
     def test_success_path(self) -> None:
@@ -741,17 +800,21 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(report.ok, report.findings)
         self.assertEqual(report.paths, 1)
         self.assertEqual(report.review.state, "recorded")
+        self.assertEqual(report.review.digest, self.digest)
         self.assertEqual({item.state for item in report.delegations}, {"skipped"})
 
     def test_overrides_reach_the_report(self) -> None:
         checkout = self.root / "checkouts" / "stats"
         (checkout / "docs").mkdir(parents=True)
         (checkout / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
-        (checkout / "deploy").mkdir()
+        (checkout / "deploy" / "native").mkdir(parents=True)
         (checkout / "deploy" / "deploy-host.sh").write_text(
             "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
             "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
             encoding="utf-8",
+        )
+        (checkout / "deploy" / "native" / "deploy.sh").write_text(
+            "#!/bin/sh\n", encoding="utf-8"
         )
         items = inventory(
             [resource("alpha/one", legacy="app:deploy", removal="IAC-14")],
@@ -806,6 +869,7 @@ class AuditTests(unittest.TestCase):
                 "delegation",
                 "entry-point",
                 "ownership",
+                "review",
             },
         )
 
