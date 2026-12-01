@@ -49,8 +49,8 @@ schema 1 and rejects unknown keys. The descriptor must carry:
 - `artifact.path`, `artifact.sha256` and `artifact.bytes` for the archive.
 - `tree_sha256` and `files`, one entry per regular file with `path`, `mode`,
   `sha256` and `bytes`.
-- `worker_prefix` (`worker`), the `activator_sha256`, `descriptor_sha256` and
-  `runtime_sha256` digests.
+- `worker_prefix` (`worker`; a trailing `/` is accepted and normalized), the
+  `activator_sha256`, `descriptor_sha256` and `runtime_sha256` digests.
 - `environment.vars` and `environment.secrets`. Secret values never appear:
   a variable named in `secrets` cannot appear in `vars`, and a secret-shaped
   variable name outside `secrets` fails.
@@ -65,12 +65,10 @@ their files; `wrangler.json` must name the target worker and carry the
 artifact release, `workerd` runtime and `iac-preview` space.
 
 This module implements the iac side of that contract. The discover
-`discover-preview` branch currently emits `artifact.json` without `files` and
-`worker_prefix`, its `treeDigest` hashes `<mode> <sha256> <path>`, and its
-activator still names port `18464`, which Lisa already publishes for
-`nanoshop-native`. The descriptor and activator must use `18466` before a real
-artifact is accepted; until then a real descriptor fails closed rather than
-passing unverified.
+`discover-preview` branch emits `files`, `worker_prefix` and the tree digest
+formula above, and its `iac-preview` mode uses port `18466`; the real descriptor
+is accepted by `load_artifact` and `verify_artifact`. Its archive contains the
+pinned linux-amd64 runtime and the CA bundle the disposable container needs.
 
 ## Resolution and refusal
 
@@ -161,6 +159,4 @@ backup, a restore, a rejected candidate or rollback of application state.
   rollback.
 - Authenticated reads and writes and restart persistence are proven while the
   restored service is unavailable.
-- The application descriptor emits `files`, `worker_prefix` and the tree digest
-  formula above so a real artifact can be accepted.
 - The CLI wiring for `deploy` and `verify` is integrated separately.

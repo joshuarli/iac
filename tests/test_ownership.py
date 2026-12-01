@@ -302,6 +302,13 @@ class Ownership(unittest.TestCase):
         self.assertTrue(descriptor.is_file())
         self.assertEqual(verified.release, RELEASE)
 
+    def test_worker_prefix_trailing_slash_is_normalized(self) -> None:
+        descriptor, _ = build_artifact(self.root, self.deployment)
+        edit_descriptor(descriptor, lambda document: document.update(worker_prefix="worker/"))
+        artifact = ownership.load_artifact(descriptor, self.deployment)
+        self.assertEqual(artifact.worker_prefix, "worker")
+        ownership.verify_artifact(artifact)
+
     def test_archive_digest_mismatch(self) -> None:
         descriptor, _ = build_artifact(self.root, self.deployment)
         edit_descriptor(descriptor, lambda document: document["artifact"].update(sha256="0" * 64))

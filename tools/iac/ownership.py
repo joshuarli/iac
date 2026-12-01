@@ -482,7 +482,8 @@ def load_artifact(descriptor_path: Path, deployment: Deployment) -> Artifact:
     if not files:
         _fail(path, "files", "at least one file is required")
 
-    worker_prefix = _relative_path(document["worker_prefix"], "worker_prefix", path)
+    declared_prefix = _text(document["worker_prefix"], "worker_prefix", path)
+    worker_prefix = declared_prefix.rstrip("/")
     if worker_prefix != WORKER_PREFIX:
         _fail(path, "worker_prefix", f"expected {WORKER_PREFIX!r}")
     for required in REQUIRED_RELEASE_FILES:
