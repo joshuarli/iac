@@ -42,19 +42,28 @@ class Transport:
     def __init__(self, hosts: dict[str, Host]) -> None:
         self.hosts = hosts
 
-    def run(self, host: Host, script: str, *, timeout: int = COMMAND_TIMEOUT) -> CommandResult:
+    def run(
+        self,
+        host: Host,
+        script: str,
+        *,
+        timeout: int = COMMAND_TIMEOUT,
+        stdin: str | None = None,
+    ) -> CommandResult:
         if host.transport == "guest_ssh":
-            return self._invoke(host.id, self._guest_ssh(host, script), timeout)
+            return self._invoke(host.id, self._guest_ssh(host, script), timeout, stdin)
         if host.transport == "ssh":
             command = self._ssh(host)
         elif host.transport == "ssh_config":
             command = self._ssh_config(host)
         elif host.transport == "local":
             command = ["sh", "-c", script]
-            return self._invoke(host.id, command, timeout)
+            return self._invoke(host.id, command, timeout, stdin)
         else:
             raise TransportError(host.id, f"transport {host.transport!r} cannot run commands")
-        return self._invoke(host.id, command + [self._elevated(host, script)], timeout)
+        return self._invoke(
+            host.id, command + [self._elevated(host, script)], timeout, stdin
+        )
 
     def upload(
         self, host: Host, source: Path, destination: str, *, timeout: int = COMMAND_TIMEOUT
@@ -103,10 +112,13 @@ class Transport:
             raise TransportError(host.id, f"transport {host.transport!r} cannot upload")
         return command + [self._elevated(host, "umask 077; cat > " + shlex.quote(destination))]
 
-    def _invoke(self, host_id: str, command: list[str], timeout: int) -> CommandResult:
+    def _invoke(
+        self, host_id: str, command: list[str], timeout: int, stdin: str | None = None
+    ) -> CommandResult:
         try:
             completed = subprocess.run(
                 command,
+                input=stdin,
                 text=True,
                 capture_output=True,
                 timeout=timeout,

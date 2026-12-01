@@ -11,6 +11,29 @@ from tools.iac.transport import Transport, TransportError
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class Run(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.inventory = Inventory.load(ROOT)
+        cls.transport = Transport(cls.inventory.hosts)
+
+    def test_run_pipes_stdin_without_arguments(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_run(command, **kwargs):
+            captured["command"] = command
+            captured["input"] = kwargs["input"]
+            return types.SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            result = self.transport.run(
+                self.inventory.hosts["lisa"], "cat", stdin="synthetic-token"
+            )
+        self.assertEqual(captured["input"], "synthetic-token")
+        self.assertNotIn("synthetic-token", " ".join(captured["command"]))
+        self.assertEqual(result.stdout, "ok\n")
+
+
 class Upload(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
