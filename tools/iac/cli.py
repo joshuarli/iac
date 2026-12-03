@@ -619,7 +619,7 @@ def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0 if recovery_receipt.ok else 1
 
 
-def _stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
+def _run_stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
     try:
         host = stats_receiver.receiver(inventory)
         transport = Transport(inventory.hosts)
@@ -642,9 +642,21 @@ def _stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
             print(f"Stats receiver deployment receipt: {receipt}", file=sys.stderr)
     except (OSError, tarfile.TarError, TransportError, stats_receiver.StatsReceiverError) as error:
         print(f"iac: {error}", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(f"iac: {note}", file=sys.stderr)
         return 1
     print(json.dumps(result) if args.json else f"{result['host']} through {result['runner']}: {result['release']}")
     return 0
+
+
+def _stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
+    try:
+        with interrupts():
+            return _run_stats_deploy(inventory, args)
+    except KeyboardInterrupt as error:
+        for note in getattr(error, "__notes__", ()):
+            print(f"iac: {note}", file=sys.stderr)
+        _interrupted("iac: Stats receiver operation interrupted; inspect current health before retrying")
 
 
 def main(argv: list[str] | None = None) -> int:

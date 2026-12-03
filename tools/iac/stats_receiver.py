@@ -37,6 +37,10 @@ def check(host: Host, transport: Transport) -> str:
         "set -eu; . /etc/conf.d/stats-node.main; "
         "rc-service stats-node.main status >&2; wget -q -T 4 -O - \"http://$stats_listen/health\"",
     ).stdout
+    return _health_release(output)
+
+
+def _health_release(output: str) -> str:
     try:
         health = json.loads(output)
     except json.JSONDecodeError as error:
@@ -73,7 +77,7 @@ def deploy(host: Host, transport: Transport, archive: Path, activator: Path, rev
     temporary = shlex.quote(run_root)
     try:
         transport.upload(host, archive, run_root + "/release.tar")
-        transport.run(
+        activated = transport.run(
             host,
             f"""set -eu
 exec 9>/run/stats-node.main.deploy.lock
@@ -92,18 +96,23 @@ else
     mv candidate "$release"
 fi
 /usr/bin/node --input-type=module - '{release}' '{revision}' 9>&-
+. /etc/conf.d/stats-node.main
+wget -q -T 4 -O - "http://$stats_listen/health"
 """,
             stdin=application_code,
             timeout=360,
         )
-    except Exception as error:
+        if _health_release(activated.stdout.strip().rsplit("\n", 1)[-1]) != release:
+            raise StatsReceiverError("receiver health reports a different release after activation")
+    except (Exception, KeyboardInterrupt) as error:
         try:
-            transport.run(host, f"rm -rf -- {temporary}")
-        except Exception as cleanup_error:
-            error.add_note(f"receiver staging cleanup failed: {cleanup_error}")
+            transport.run(
+                host, f"exec 9>/run/stats-node.main.deploy.lock; flock -n 9 && rm -rf -- {temporary}",
+                timeout=15,
+            )
+        except (OSError, TransportError) as cleanup_error:
+            error.add_note(f"receiver staging cleanup failed for {run_root}: {cleanup_error}")
         raise
     else:
         transport.run(host, f"rm -rf -- {temporary}")
-    if check(host, transport) != release:
-        raise StatsReceiverError("receiver health reports a different release after activation")
     return digest
