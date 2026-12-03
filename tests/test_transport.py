@@ -1,3 +1,4 @@
+import shlex
 import tempfile
 import types
 import unittest
@@ -32,6 +33,20 @@ class Run(unittest.TestCase):
         self.assertEqual(captured["input"], "synthetic-token")
         self.assertNotIn("synthetic-token", " ".join(captured["command"]))
         self.assertEqual(result.stdout, "ok\n")
+
+    def test_guest_ssh_uses_placement_loopback_without_proxy(self) -> None:
+        guest = self.inventory.hosts["stats-recovery-vm"]
+        direct = replace(guest, runner=guest.placement, jump=None)
+        with mock.patch("tools.iac.transport.subprocess.run") as runner:
+            runner.return_value = types.SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+            self.transport.run(direct, "hostname")
+        command = runner.call_args.args[0]
+        self.assertEqual(command[command.index("--") + 1], "josh@threadripper")
+        inner = shlex.split(command[-1])
+        self.assertIn("ProxyCommand=none", inner)
+        self.assertIn("StrictHostKeyChecking=yes", inner)
+        self.assertIn("root@127.0.0.1", inner)
+        self.assertNotIn("-J", inner)
 
 
 class Upload(unittest.TestCase):

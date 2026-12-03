@@ -63,8 +63,8 @@ CASES = [
     (
         "missing-jump",
         "hosts.toml",
-        'jump = "alpha"\n',
-        "",
+        'runner = "alpha"\njump = "alpha"\n',
+        'runner = "beta"\n',
         "inventory/hosts.toml",
         "hosts.beta.jump",
     ),
@@ -186,6 +186,12 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(sorted(inventory.scopes), ["core"])
         self.assertEqual(inventory.hosts["beta"].placement, "alpha")
         self.assertEqual(inventory.hosts["beta"].runner, "alpha")
+
+    def test_guest_runner_on_placement_can_omit_jump(self) -> None:
+        root = self.mutate("hosts.toml", 'jump = "alpha"\n', "")
+        guest = Inventory.load(root).hosts["beta"]
+        self.assertIsNone(guest.jump)
+        self.assertEqual(guest.runner, guest.placement)
 
     def test_invalid_cases(self) -> None:
         for name, file, old, new, path_fragment, location in CASES:

@@ -66,7 +66,7 @@ TRANSPORT_FIELDS = {
 TRANSPORT_REQUIRED = {
     "ssh": {"ssh"},
     "ssh_config": {"ssh_config", "ssh_host"},
-    "guest_ssh": {"port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump"},
+    "guest_ssh": TRANSPORT_FIELDS["guest_ssh"] - {"jump"},
     "local": set(),
     "unknown": set(),
 }
@@ -112,6 +112,8 @@ class Host:
         if self.transport == "ssh_config":
             return f"ssh -F {self.ssh_config} {self.ssh_host}"
         if self.transport == "guest_ssh":
+            if self.jump is None:
+                return f"guest-ssh {self.runner} loopback:{self.port}"
             return f"guest-ssh {self.runner} -> {self.jump}:{self.port}"
         return self.transport
 
@@ -383,7 +385,8 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
             )
             host_key_alias = _string(raw["host_key_alias"], f"{location}.host_key_alias", path, root)
             runner = _string(raw["runner"], f"{location}.runner", path, root)
-            jump = _string(raw["jump"], f"{location}.jump", path, root)
+            if "jump" in raw:
+                jump = _string(raw["jump"], f"{location}.jump", path, root)
 
         tailnet = None
         if "tailnet" in raw:
@@ -400,6 +403,8 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
             placement = _string(raw["placement"], f"{location}.placement", path, root)
         if transport == "guest_ssh" and placement is None:
             _fail(path, root, f"{location}.placement", "guest_ssh needs a placement host")
+        if transport == "guest_ssh" and jump is None and runner != placement:
+            _fail(path, root, f"{location}.jump", "required when the runner differs from placement")
         if kind == "vm" and placement is None:
             _fail(path, root, f"{location}.placement", "virtual machines need a placement host")
 

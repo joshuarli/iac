@@ -42,6 +42,10 @@ records that blocker; the local gate passes.
 
 ## Deployment contract
 
+A `guest_ssh` host can omit `jump` when its SSH runner is its placement
+host. In that case the runner connects directly to its loopback forward
+using the inventory's pinned guest host key.
+
 A deployment record is committed under `inventory/deployments/`. Each file
 carries `schema = 1` and one or more `[[deployments]]` tables. Every field is
 required and unknown fields fail:

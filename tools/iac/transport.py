@@ -241,14 +241,20 @@ class Transport:
         return [*self._base(), "-F", _expand(host.ssh_config), "--", host.ssh_host]
 
     def _guest_ssh(self, host: Host, script: str) -> list[str]:
-        for field in ("runner", "jump", "port", "key_reference", "known_hosts_reference"):
+        for field in ("runner", "port", "key_reference", "known_hosts_reference"):
             if getattr(host, field) is None:
                 raise TransportError(host.id, f"missing {field}")
         runner = self.hosts.get(host.runner or "")
         if runner is None or runner.transport != "ssh" or runner.ssh is None:
             raise TransportError(host.id, f"guest runner {host.runner!r} is not a direct ssh host")
-        if host.jump not in self.hosts:
+        if host.jump is None:
+            if host.runner != host.placement:
+                raise TransportError(host.id, "missing jump for a runner outside placement")
+            jump_args = ["-o", "ProxyCommand=none"]
+        elif host.jump not in self.hosts:
             raise TransportError(host.id, f"unknown jump host {host.jump!r}")
+        else:
+            jump_args = ["-J", shlex.quote(host.jump)]
         inner = " ".join(
             [
                 "ssh",
@@ -256,8 +262,7 @@ class Transport:
                 "BatchMode=yes",
                 "-o",
                 f"ConnectTimeout={CONNECT_TIMEOUT}",
-                "-J",
-                shlex.quote(host.jump),
+                *jump_args,
                 "-i",
                 _remote_path(host.key_reference or ""),
                 "-o",
