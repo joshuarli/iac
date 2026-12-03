@@ -116,7 +116,7 @@ class Transport:
         stdin: str | None = None,
     ) -> CommandResult:
         if host.transport == "guest_ssh":
-            return self._invoke(host.id, self._guest_ssh(host, script), timeout, stdin)
+            return self._invoke(host.id, self.guest_command(host, script), timeout, stdin)
         if host.transport == "ssh":
             command = self._ssh(host)
         elif host.transport == "ssh_config":
@@ -187,13 +187,16 @@ class Transport:
     def upload_command(self, host: Host, destination: str) -> list[str]:
         if not destination.startswith("/"):
             raise TransportError(host.id, "upload destination must be absolute")
+        script = "umask 077; cat > " + shlex.quote(destination)
+        if host.transport == "guest_ssh":
+            return self.guest_command(host, script)
         if host.transport == "ssh":
             command = self._ssh(host)
         elif host.transport == "ssh_config":
             command = self._ssh_config(host)
         else:
             raise TransportError(host.id, f"transport {host.transport!r} cannot upload")
-        return command + [self._elevated(host, "umask 077; cat > " + shlex.quote(destination))]
+        return command + [self._elevated(host, script)]
 
     def _invoke(
         self, host_id: str, command: list[str], timeout: int, stdin: str | None = None
@@ -240,7 +243,9 @@ class Transport:
             raise TransportError(host.id, "missing ssh config facts")
         return [*self._base(), "-F", _expand(host.ssh_config), "--", host.ssh_host]
 
-    def _guest_ssh(self, host: Host, script: str) -> list[str]:
+    def guest_command(self, host: Host, script: str) -> list[str]:
+        if host.transport != "guest_ssh":
+            raise TransportError(host.id, "host does not use guest SSH")
         for field in ("runner", "port", "key_reference", "known_hosts_reference"):
             if getattr(host, field) is None:
                 raise TransportError(host.id, f"missing {field}")

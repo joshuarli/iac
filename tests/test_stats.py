@@ -1,4 +1,5 @@
 import hashlib
+import json
 import shlex
 import unittest
 from pathlib import Path
@@ -13,10 +14,12 @@ from tools.iac.transport import CommandResult, TransportError
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = {
     ("lisa", "/etc/init.d/stats"): "6fef4cdf4515b5613bfbead2090a674a43f7c254e19d0744da0ef64b1f2c008d",
-    ("lisa", "/etc/init.d/stats-direct-proxy"): "5f3d0143f3fbbbb64ec1e2822b9bbb7b17be9c1f56aa063754dc61224e034865",
-    ("lisa", "/etc/init.d/stats-live-tunnel"): "a21f0696c6fdb025e709206240560dfcc7be7023d253bb262b282159ef2aa406",
-    ("lisa", "/etc/stats-native/stats-direct.Caddyfile"): "8fb86fae548d8cd1e23df9686e25af91b61970d340ed326b5478769a1d9d38eb",
+    ("lisa", "/etc/local.d/stats-producer-egress.start"): "0ecca859cd29c51da96daae5f3ee5f7ad746b9c391719a11239c3a4124f27a3e",
     ("threadripper", "/etc/init.d/stats"): "6fef4cdf4515b5613bfbead2090a674a43f7c254e19d0744da0ef64b1f2c008d",
+    ("threadripper", "/etc/init.d/stats-edge"): "75bc559c2f8044e2c336a302accaeeb2916a11ad1e34198d0ff5bc4a57f9f24b",
+    ("threadripper", "/etc/init.d/stats-edge-identity"): "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
+    ("threadripper", "/etc/init.d/stats-local-tunnel"): "d3c793f9c38cae27fb9361b85ce8f58fbc8ea33e0d34ac94a06f4ee1c02c15ec",
+    ("threadripper", "/etc/stats-edge/Caddyfile"): "ac3b40b8352d8f746a5899bc1f20c2329024f759f7ffed430c62628b0e8a38b5",
     ("threadripper", "/etc/init.d/stats-observer"): "77fc26413e065e874404fac214995a8517466e9caa69e6179bfdcbc86f4febb5",
     ("threadripper", "/etc/init.d/stats-recovery-vm"): "11af96bb84ca34610d68e6f7b755ad9c066e77440f7dfc64d8eea0032aca129b",
     ("threadripper", "/etc/init.d/stats-recovery-vm-watchdog"): "bb6191c06d4fa1952e67b56c9ae311619845e42173226b171e663fa835598edc",
@@ -24,7 +27,7 @@ LIVE = {
     ("stuff-primary", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
     ("stats-recovery-vm", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
     ("stats-recovery-vm", "/etc/init.d/stats-node"): "5c05e793965cea28f463c801ec36bba6496106eca0d39e29e39bd40ad22f9d95",
-    ("stats-recovery-vm", "/etc/conf.d/stats-node.main"): "65ee42b1fd8e3082e34033a57bae72234f21f5b20aa7ba71dba9d2ea0c7703f1",
+    ("stats-recovery-vm", "/etc/conf.d/stats-node.main"): "fd8b70ba8170ff420a7ced184e7068cef053b23f9630df0314bebd3467387df2",
 }
 AGENTS = {
     "lisa": "6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3",
@@ -32,24 +35,31 @@ AGENTS = {
     "stuff-primary": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
     "stats-recovery-vm": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
 }
-GUEST = """release=6b59676ee407
+GUEST = """release=0e8ef0ad19b0
 data=/var/lib/stats-node/main
 listen=127.0.0.1:8080
 main=stats-node
 manifest=7337
 data_meta=700 stats-node stats-node
-{"status":"ok","service":"stats","release":"stats-node-6b59676ee407","checks":{}}
+{"status":"ok","service":"stats","release":"stats-node-0e8ef0ad19b0","checks":{}}
 """
 
 
 class FakeTransport:
-    def __init__(self, files, agents=None, guest=GUEST, observer=True):
+    def __init__(self, files, agents=None, guest=GUEST, observer=True, dns="100.98.145.91"):
         self.files = files
         self.agents = dict(AGENTS if agents is None else agents)
         self.guest = guest
         self.observer = observer
+        self.dns = dns
 
     def run(self, host, script, timeout=120):
+        if "api.cloudflare.com" in script:
+            assert host.id == "threadripper"
+            return CommandResult(stdout=json.dumps({"success": True, "result": [{
+                "name": "stats.17166969.xyz", "type": "A", "content": self.dns,
+                "proxied": False, "ttl": 60,
+            }]}), stderr="")
         if script.startswith("rc-service stats-observer status"):
             if not self.observer:
                 raise TransportError(host.id, "command exited 1: stopped")
@@ -126,7 +136,7 @@ class StatsTests(unittest.TestCase):
             if key[1].startswith("/etc/init.d/"):
                 files_by_key[key] = (0o644, owner, group, digest)
         errors = verify_files(files, inventory.hosts, FakeTransport(files_by_key))
-        self.assertEqual(len(errors), 10, errors)
+        self.assertEqual(len(errors), sum(item.path.startswith("/etc/init.d/") for item in files), errors)
         for error in errors:
             self.assertIn("mode 644, expected 755", error)
 
@@ -139,7 +149,7 @@ class StatsTests(unittest.TestCase):
 
     def test_guest_release_mismatch(self) -> None:
         inventory, files = self.render()
-        guest = GUEST.replace("6b59676ee407", "000000000000")
+        guest = GUEST.replace("0e8ef0ad19b0", "000000000000")
         errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), guest=guest))
         self.assertTrue(any("release 000000000000" in error for error in errors), errors)
 
@@ -168,3 +178,8 @@ class StatsTests(unittest.TestCase):
         transport = FakeTransport(file_map(files))
         self.assertEqual(verify_files(files, inventory.hosts, transport), ())
         self.assertEqual(stats_adapter.verify(inventory, transport), ())
+
+    def test_dns_regression_to_lisa_fails(self) -> None:
+        inventory, files = self.render()
+        transport = FakeTransport(file_map(files), dns="100.68.104.43")
+        self.assertIn("Stats has no matching DNS-only Cloudflare record", stats_adapter.verify(inventory, transport))

@@ -17,11 +17,14 @@ production = true
 inventoried = true
 parity_verified = true
 delegation_integrated = true
-operation_exercised = false
+operation_exercised = true
 evidence = [
   "inventory:services/stats.toml",
-  "receipt:no-change:stats@20261201T000003341213Z",
+  "render:stats",
   "sibling:stats/docs/delegation.md",
+  "deployment:stats/receiver@20261203T172744584958Z",
+  "deployment:stats/receiver@20261203T172830757349Z",
+  "deployment:stats/receiver@20261203T172837911502Z",
 ]
 
 [scopes.stuff]

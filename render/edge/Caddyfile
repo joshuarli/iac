@@ -9,45 +9,6 @@
 	}
 }
 
-# Stats (tailnet)
-stats.17166969.xyz {
-	bind 100.68.104.43
-	tls {
-		dns cloudflare {env.CF_API_TOKEN}
-	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
-	route {
-		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
-		respond @unverifiedPeer 403
-		request_header -Tailscale-*
-		request_header -Stats-Gateway-Secret
-		request_header -Stats-Tailnet-Identity
-		request_header -X-OO-Peer
-		request_header -X-OO-Ingress
-		request_header -X-Forwarded-*
-		request_header -Forwarded
-		request_header -X-Real-Ip
-		request_header X-OO-Ingress tailnet
-		forward_auth unix//run/identity/identity.sock {
-			uri /auth
-			header_up X-OO-Peer {http.request.remote}
-			copy_headers Stats-Tailnet-Identity
-		}
-		reverse_proxy 127.0.0.1:18489 {
-			header_up Stats-Gateway-Secret {$GW_SECRET_RECOVERY_STATS}
-		}
-	}
-}
-
 # Stuff registries (tailnet)
 stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blobs.17166969.xyz, npm.17166969.xyz, pypi.17166969.xyz, oci.17166969.xyz, oci-blobs.17166969.xyz, mirror.17166969.xyz {
 	bind 100.68.104.43

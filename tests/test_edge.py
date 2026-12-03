@@ -14,7 +14,7 @@ LIVE = {
     "/etc/init.d/stuff-dns": "737fa2bcaae7815ecbdf283d83b5c73e8447371175c5778b8b5d73f51e41fe29",
     "/etc/init.d/stuff-identity": "117fd7b0b01e723a4beffcb7bd2554a0f3fb48214e84fe8817d84ae37fe3ec21",
     "/etc/init.d/stuff-tunnel": "13e9682dcdc43b55af0675cb4843cb3a73a33ff9cca1e071a478086f23f8b9e2",
-    "/etc/stuff-native/edge/Caddyfile": "f70650ceffc94ca35e4b7cc0558d9d22e026f7099f61e454fe1574b03e2f31fd",
+    "/etc/stuff-native/edge/Caddyfile": "4fd128c05f14969fcd2d815891ce33562b4eb3d819eb723e0ef19171a5ffc193",
     "/etc/stuff-native/edge/Corefile": "8922ebbb95a573555de14eee8f0020823fe263ca92f855ccc05e2cc8c3137302",
 }
 

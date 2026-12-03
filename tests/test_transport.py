@@ -73,10 +73,13 @@ class Upload(unittest.TestCase):
         self.assertEqual(command[command.index("--") + 1], "stuff-primary")
         self.assertEqual(command[-1], "sh -c 'umask 077; cat > /tmp/release.tar'")
 
-    def test_guest_ssh_cannot_upload(self) -> None:
+    def test_guest_ssh_upload_keeps_the_pinned_guest_transport(self) -> None:
         host = self.inventory.hosts["stats-recovery-vm"]
-        with self.assertRaisesRegex(TransportError, "cannot upload"):
-            self.transport.upload_command(host, "/tmp/release.tar")
+        command = self.transport.upload_command(host, "/home/josh/.cache/release.tar")
+        inner = shlex.split(command[-1])
+        self.assertIn("StrictHostKeyChecking=yes", inner)
+        self.assertIn("root@127.0.0.1", inner)
+        self.assertEqual(shlex.split(inner[-1])[-1], "umask 077; cat > /home/josh/.cache/release.tar")
 
     def test_relative_destination_is_refused(self) -> None:
         with self.assertRaisesRegex(TransportError, "absolute"):

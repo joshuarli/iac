@@ -1,0 +1,72 @@
+{
+	admin unix//run/caddy/admin.sock
+	auto_https disable_redirects
+	grace_period 15s
+	skip_install_trust
+	log {
+		output stdout
+		format console
+	}
+}
+
+(stats_tls) {
+	bind 100.98.145.91
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
+(stats_gateway) {
+	@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
+	respond @unverifiedPeer 403
+	request_header -Tailscale-*
+	request_header -Stats-Gateway-Secret
+	request_header -Stats-Tailnet-Identity
+	request_header -X-OO-Peer
+	request_header -X-OO-Ingress
+	request_header -X-Forwarded-*
+	request_header -Forwarded
+	request_header -X-Real-Ip
+	request_header X-OO-Ingress tailnet
+	forward_auth unix//run/identity/identity.sock {
+		uri /auth
+		header_up X-OO-Peer {http.request.remote}
+		copy_headers Stats-Tailnet-Identity
+	}
+	reverse_proxy 127.0.0.1:18489 {
+		header_up Stats-Gateway-Secret {$STATS_GATEWAY_SECRET}
+	}
+}
+
+stats.17166969.xyz {
+	import stats_tls
+	route {
+		import stats_gateway
+	}
+}
+
+stats.17166969.xyz:18467 {
+	import stats_tls
+	route {
+		@producer {
+			method POST
+			path_regexp ^/ingest/(observe/v1/[a-z][a-z0-9-]{0,31}/batches|services/[a-z][a-z0-9-]{0,31}/deployments)$
+		}
+		handle @producer {
+			import stats_gateway
+		}
+		handle {
+			respond 404
+		}
+	}
+}

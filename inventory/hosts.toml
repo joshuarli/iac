@@ -55,11 +55,10 @@ managed = true
 transport = "guest_ssh"
 placement = "threadripper"
 port = 49177
-key_reference = "~/.local/share/stats-live-recovery/20261118/live-forward"
-known_hosts_reference = "~/.local/share/stats-live-recovery/20261118/known_hosts"
+key_reference = "/etc/stats-edge/ssh/deploy"
+known_hosts_reference = "/etc/stats-edge/ssh/known_hosts"
 host_key_alias = "stats-native-rehearsal"
-runner = "lisa"
-jump = "threadripper"
+runner = "threadripper"
 init = "openrc"
 elevate = "root"
 provisioner = { profile = "vm", revision = "unknown" }

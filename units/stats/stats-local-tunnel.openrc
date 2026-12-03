@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+
+description="Threadripper loopback forward to the Stats guest"
+supervisor=supervise-daemon
+command=/usr/bin/ssh
+command_user=josh
+command_args="-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stats-native-rehearsal -o UserKnownHostsFile=/etc/stats-edge/ssh/known_hosts -o StrictHostKeyChecking=yes -i /etc/stats-edge/ssh/forward -p 49177 -NT -L 127.0.0.1:18489:127.0.0.1:8080 root@127.0.0.1"
+output_log=/var/log/stats-edge/tunnel.log
+error_log=/var/log/stats-edge/tunnel.log
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+
+depend() {
+    need net stats-recovery-vm
+}
+
+start_pre() {
+    install -d -m 0755 /var/log/stats-edge || return 1
+    touch "$output_log" && chmod 0600 "$output_log" && chown "$command_user" "$output_log"
+}

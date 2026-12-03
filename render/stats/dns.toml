@@ -1,0 +1,7 @@
+schema = 1
+zone = "17166969.xyz"
+name = "stats.17166969.xyz"
+type = "A"
+content = "100.98.145.91"
+proxied = false
+ttl = 60

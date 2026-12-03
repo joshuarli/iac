@@ -8,7 +8,7 @@ production_apply = true
 
 [scopes.stats]
 kind = "deployment"
-description = "Stats agents, direct proxy, observer and recovery VM"
+description = "Stats ingress, producer egress, agents, observer and recovery VM"
 hosts = ["lisa", "threadripper", "stuff-primary", "stats-recovery-vm"]
 production_apply = true
 

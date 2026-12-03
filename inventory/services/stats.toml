@@ -15,45 +15,6 @@ apply = true
 evidence = "obs:lisa:service:stats"
 
 [[resources]]
-id = "stats/lisa-stats-direct-proxy"
-kind = "service"
-host = "lisa"
-name = "stats-direct-proxy"
-owner = "stats"
-writer = "iac"
-legacy_writer = "stats:deploy/native"
-removal_item = "owner:deploy-through-iac-stats"
-state = "active"
-apply = true
-evidence = "obs:lisa:service:stats-direct-proxy"
-
-[[resources]]
-id = "stats/lisa-stats-direct-proxy-container"
-kind = "container"
-host = "lisa"
-name = "stats-direct-proxy"
-owner = "stats"
-writer = "iac"
-legacy_writer = "stats:deploy/native"
-removal_item = "owner:deploy-through-iac-stats"
-state = "active"
-apply = true
-evidence = "obs:lisa:container:stats-direct-proxy"
-
-[[resources]]
-id = "stats/lisa-stats-live-tunnel"
-kind = "service"
-host = "lisa"
-name = "stats-live-tunnel"
-owner = "stats"
-writer = "iac"
-legacy_writer = "stats:deploy/native"
-removal_item = "owner:deploy-through-iac-stats"
-state = "active"
-apply = true
-evidence = "obs:lisa:service:stats-live-tunnel"
-
-[[resources]]
 id = "stats/stats-recovery-vm-stats"
 kind = "service"
 host = "stats-recovery-vm"
@@ -73,8 +34,6 @@ host = "stats-recovery-vm"
 name = "stats-node.main"
 owner = "stats"
 writer = "iac"
-legacy_writer = "stats:deploy/native/deploy.sh"
-removal_item = "owner:deploy-through-iac-stats"
 state = "active"
 apply = true
 evidence = "obs:stats-recovery-vm:service:stats-node.main"
@@ -143,3 +102,58 @@ removal_item = "owner:deploy-through-iac-stats"
 state = "active"
 apply = true
 evidence = "obs:threadripper:service:stats-recovery-vm-watchdog"
+
+[[resources]]
+id = "stats/threadripper-stats-local-tunnel"
+kind = "service"
+host = "threadripper"
+name = "stats-local-tunnel"
+owner = "stats"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stats-local-tunnel"
+
+[[resources]]
+id = "stats/threadripper-stats-edge"
+kind = "service"
+host = "threadripper"
+name = "stats-edge"
+owner = "stats"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stats-edge"
+
+[[resources]]
+id = "stats/threadripper-stats-edge-container"
+kind = "container"
+host = "threadripper"
+name = "stats-edge"
+owner = "stats"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:container:stats-edge"
+
+[[resources]]
+id = "stats/threadripper-stats-edge-identity"
+kind = "service"
+host = "threadripper"
+name = "stats-edge-identity"
+owner = "stats"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stats-edge-identity"
+
+[[resources]]
+id = "stats/threadripper-stats-edge-identity-container"
+kind = "container"
+host = "threadripper"
+name = "stats-edge-identity"
+owner = "stats"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:container:stats-edge-identity"

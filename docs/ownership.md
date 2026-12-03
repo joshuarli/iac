@@ -4,7 +4,8 @@
 disposable target, invokes the application's own activator, verifies the
 installed bytes and behavior, and records a receipt. The application keeps
 build, packaging, schema, protocol and atomic activation, swap, drain and
-rollback. No production deployment has been exercised through this path yet.
+rollback. The separate Stats receiver operation has exercised production
+deployment and rollback through Threadripper.
 
 ## Transition state
 
@@ -16,7 +17,7 @@ evidence references, never a secret value.
 | Scope | Inventoried | Parity | Delegation | Exercised | Highest |
 | --- | --- | --- | --- | --- | --- |
 | edge | yes | yes, no-change cutover receipt | yes | no | delegated |
-| stats | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stats | yes | yes | yes | yes | exercised |
 | stuff | yes | yes, no-change cutover receipt | yes | no | delegated |
 | discover | yes | yes, no-change cutover receipt | yes | no | delegated |
 | usr | yes | yes, rendered bytes | yes | no | delegated |
@@ -34,8 +35,20 @@ is `20261201T002352139219Z-discover.json`; the rejected-candidate rollback is
 `20261201T003959419386Z-discover.json`. A no-change receipt never sets
 `operation_exercised`.
 
-No production scope has a deployment through `iac`, so all 34 legacy writers stay
-recorded with their removal items. The hosted check workflow is red before
+`iac stats-deploy --check` reads the production receiver through the inventory
+runner. `make stats-deploy` in Stats builds the artifact and passes its archive,
+source revision, and activator to IaC. On December 3 IaC deployed
+`0e8ef0ad19b0`, restored `6b59676ee407`, then redeployed `0e8ef0ad19b0`.
+The three receipt IDs are recorded in `inventory/ownership.toml`.
+
+Threadripper owns the canonical DNS address and both Stats HTTPS listeners.
+The listener on port 18467 accepts application-event and deployment-marker
+POSTs. Lisa's Workerd bridge uses a scoped egress rule for that listener.
+The shared Lisa ingress has no Stats site, and Lisa's old Stats proxy and SSH
+tunnel are retired. Lisa continues to run its host telemetry agent.
+
+Legacy writers for remaining operations stay recorded with their removal items.
+The hosted check workflow is red before
 `make check`: its pinned sibling checkout fetches the private
 `joshuarli/discover` repository anonymously and exits 128. `docs/report.md`
 records that blocker; the local gate passes.

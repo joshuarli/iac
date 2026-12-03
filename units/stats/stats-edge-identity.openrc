@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+
+description="Stats tailnet identity"
+supervisor=supervise-daemon
+command=/usr/local/bin/docker
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+output_log=/var/log/stats-edge/identity.log
+error_log=/var/log/stats-edge/identity.log
+retry="TERM/15/KILL/5"
+
+depend() {
+    need ctrs tailscale
+}
+
+start_pre() {
+    install -d -m 0755 /var/log/stats-edge || return 1
+    install -d -o 10001 -g 10001 -m 0700 /run/stats-edge/identity || return 1
+    /usr/local/bin/docker rm -f stats-edge-identity >/dev/null 2>&1 || true
+    command_args="run --rm --log-driver none --security-opt no-new-privileges --cap-drop ALL --name stats-edge-identity --network none --read-only --user 10001:10001 -v /var/run/tailscale:/var/run/tailscale:ro -v /run/stats-edge/identity:/run/identity --memory 64m --pids-limit 32 stuff-native/identity:1"
+}
+
+stop_post() {
+    /usr/local/bin/docker rm -f stats-edge-identity >/dev/null 2>&1 || true
+}

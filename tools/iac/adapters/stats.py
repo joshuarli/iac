@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import tomllib
 from pathlib import Path
 
 from ..artifacts import ArtifactError, load as load_artifacts, verify as verify_artifacts
@@ -36,10 +37,12 @@ wget -q -O - "http://${stats_listen}/health"
 """
 UNITS = (
     ("lisa", "/etc/init.d/stats", "units/stats/stats-legacy.openrc", 0o755),
-    ("lisa", "/etc/init.d/stats-direct-proxy", "units/stats/stats-direct-proxy.openrc", 0o755),
-    ("lisa", "/etc/init.d/stats-live-tunnel", "units/stats/stats-live-tunnel.openrc", 0o755),
-    ("lisa", "/etc/stats-native/stats-direct.Caddyfile", "render/stats/stats-direct.Caddyfile", 0o644),
+    ("lisa", "/etc/local.d/stats-producer-egress.start", "render/edge/stats-producer-egress.start", 0o755),
     ("threadripper", "/etc/init.d/stats", "units/stats/stats-legacy.openrc", 0o755),
+    ("threadripper", "/etc/init.d/stats-edge", "units/stats/stats-edge.openrc", 0o755),
+    ("threadripper", "/etc/init.d/stats-edge-identity", "units/stats/stats-edge-identity.openrc", 0o755),
+    ("threadripper", "/etc/init.d/stats-local-tunnel", "units/stats/stats-local-tunnel.openrc", 0o755),
+    ("threadripper", "/etc/stats-edge/Caddyfile", "render/stats/stats-edge.Caddyfile", 0o644),
     ("threadripper", "/etc/init.d/stats-observer", "render/stats/stats-observer.openrc", 0o755),
     ("threadripper", "/etc/init.d/stats-recovery-vm", "units/stats/stats-recovery-vm.openrc", 0o755),
     ("threadripper", "/etc/init.d/stats-recovery-vm-watchdog", "units/stats/stats-recovery-vm-watchdog.openrc", 0o755),
@@ -191,9 +194,38 @@ def _observer(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     return tuple(errors)
 
 
+def _dns(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
+    try:
+        desired = tomllib.loads(_read(inventory.root, "render/stats/dns.toml").decode())
+        cloudflare = tomllib.loads(_read(inventory.root, "inventory/shared/cloudflare.toml").decode())
+        zone_id = cloudflare["zone"]["id"]
+        if desired["zone"] != cloudflare["zone"]["name"]:
+            return ("Stats DNS record belongs to a different Cloudflare zone",)
+        expected = {key: desired[key] for key in ("name", "type", "content", "proxied", "ttl")}
+        host = inventory.hosts[GUEST]
+        if host.placement is None or inventory.hosts[host.placement].tailnet != expected["content"]:
+            return ("Stats DNS does not select the receiver placement's tailnet address",)
+        url = f"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records?name={expected['name']}"
+        response = transport.run(
+            inventory.hosts[host.placement],
+            ". /etc/stats-edge/ingress.env\n"
+            "printf 'header = \"Authorization: Bearer %s\"\\n' \"$CF_API_TOKEN\" | "
+            f"curl -fsS --config - --max-time 10 {shlex.quote(url)}",
+        )
+        document = json.loads(response.stdout)
+        if document.get("success") is True and len(document["result"]) == 1:
+            actual = document["result"][0]
+            if all(actual.get(key) == value for key, value in expected.items()):
+                return ()
+        return ("Stats has no matching DNS-only Cloudflare record",)
+    except (AdapterError, TransportError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return (f"Stats DNS verification: {error}",)
+
+
 def verify(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     errors: list[str] = []
     errors.extend(_agent(inventory, transport))
     errors.extend(_guest(inventory, transport))
     errors.extend(_observer(inventory, transport))
+    errors.extend(_dns(inventory, transport))
     return tuple(errors)
