@@ -1,15 +1,19 @@
 import hashlib
 import json
 import shlex
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
+from tools.iac import stats_receiver
 from tools.iac.accept import verify_files
 from tools.iac.adapters import stats as stats_adapter
 from tools.iac.adapters import render_scope
 from tools.iac.adapters.stats import _observer_targets
 from tools.iac.inventory import Inventory
-from tools.iac.transport import CommandResult, TransportError
+from tools.iac.transport import CommandResult, Transport, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = {
@@ -183,3 +187,26 @@ class StatsTests(unittest.TestCase):
         inventory, files = self.render()
         transport = FakeTransport(file_map(files), dns="100.68.104.43")
         self.assertIn("Stats has no matching DNS-only Cloudflare record", stats_adapter.verify(inventory, transport))
+
+    def test_interrupted_upload_cleans_up_staging_under_receiver_lock(self) -> None:
+        inventory = Inventory.load(ROOT)
+        host = stats_receiver.receiver(inventory)
+        temporary = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = temporary / "release.tar"
+        payload = temporary / "payload"
+        payload.write_text("fixture", encoding="utf-8")
+        with tarfile.open(archive, "w") as tar:
+            tar.add(payload, arcname="payload")
+        activator = temporary / "activate.mjs"
+        activator.write_text("export {};", encoding="utf-8")
+        transport = Mock(spec=Transport)
+        staging = "/opt/stats-node/releases/.stage.ABC123"
+        transport.run.side_effect = [CommandResult(staging + "\n", ""), CommandResult("", "")]
+        transport.upload.side_effect = KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            stats_receiver.deploy(host, transport, archive, activator, "a" * 40)
+
+        cleanup = transport.run.call_args.args[1]
+        self.assertIn("flock -n 9 &&", cleanup)
+        self.assertIn(staging, cleanup)
