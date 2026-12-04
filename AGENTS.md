@@ -17,11 +17,12 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
+- `inventory/deployments/`: disposable deployment targets and their pinned facts.
 - `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
-- `docs/report.md`: the campaign close report.
+- `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), and the campaign close report [docs/report.md](docs/report.md).
 - `tools/iac/`: Python standard-library validator, observer and CLI.
 - `tools/iac/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point.
@@ -41,6 +42,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-recovery`: run the drill with the real-input gate; synthetic or invalid inputs fail.
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
 - `make discover-drill`: run the effectful Discover replacement drill on Lisa; creates and removes one container and directory.
+- `make accept-cutover SCOPE=SCOPE`: observe the scope's hosts read-only and write a no-change cutover receipt; it advances parity only ([cutover](docs/cutover.md#scope-cutover)).
 - `make accept-close`: static close audit of writers, managed paths, ownership records, deploy entry points, sibling docs and the report; never contacts a host.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
