@@ -64,3 +64,30 @@ jobs:
 
       - name: make accept-delegation
         run: make accept-delegation
+
+  test:
+    name: test (owned CPython)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out iac
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned owned CPython
+        uses: laputa-systems/buildlib/setup@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
+        with:
+          tools: cpython
+          lock: .github/tools.lock.json
+
+      - name: Install jaq ${{ env.JAQ_VERSION }}
+        run: python3 -m tools.iac.workflow jaq
+
+      - name: Report interpreter and tool versions
+        run: python3 -m tools.iac.workflow versions
+
+      - name: make test
+        run: make test

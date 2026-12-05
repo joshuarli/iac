@@ -30,7 +30,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 ## Commands
 
-- `make check`: validate the committed inventory and run the unit suite; never contacts a host.
+- `make test` (or `make check`): validate the committed inventory and run the unit suite; never contacts a host.
 - `make check-prereqs`: check the Python floor (3.12) and a supported `jaq` (3.0 or newer; pinned 3.2.0).
 - `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
