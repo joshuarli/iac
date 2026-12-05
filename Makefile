@@ -96,3 +96,17 @@ close:
 	IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m tools.iac.close
 
 accept-close: version close
+
+.PHONY: clean
+clean:
+	@for parent in ./tools ./tools/iac; do \
+	  if test -L "$$parent"; then \
+	    printf 'make clean: %s must be a local directory\n' "$$parent" >&2; exit 1; \
+	  fi; \
+	done
+	@for artifact in ./tools/iac/_version.py; do \
+	  if test -L "$$artifact" || { test -e "$$artifact" && ! test -f "$$artifact"; }; then \
+	    printf 'make clean: %s must be a local build output\n' "$$artifact" >&2; exit 1; \
+	  fi; \
+	done
+	rm -rf -- ./tools/iac/_version.py
