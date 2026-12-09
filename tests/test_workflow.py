@@ -122,6 +122,23 @@ class SiblingTests(unittest.TestCase):
                 checkout_siblings(FIXTURE, Path(temporary), runner=runner)
         self.assertIn("expected", str(raised.exception))
 
+    def test_public_only_checkout_still_verifies_every_public_revision(self) -> None:
+        heads = {scope: contract["revision"] for scope, contract in load_contract(FIXTURE).items()}
+        checked = []
+
+        def runner(command, **kwargs):
+            self.assertNotEqual(Path(command[2]).name, "discover")
+            if command[-2:] == ("rev-parse", "HEAD"):
+                scope = Path(command[2]).name
+                checked.append(scope)
+                return SimpleNamespace(stdout=f"{heads[scope]}\n")
+            return SimpleNamespace(stdout="")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            exported = checkout_siblings(FIXTURE, Path(temporary), runner=runner, public_only=True)
+        self.assertEqual(set(checked), {"stats", "stuff", "usr"})
+        self.assertEqual(set(exported), {"IAC_SIBLING_STATS", "IAC_SIBLING_STUFF", "IAC_SIBLING_USR"})
+
     def test_append_env(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "env"
