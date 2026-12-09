@@ -50,7 +50,7 @@ class StatusTests(unittest.TestCase):
     def test_committed_ledger(self) -> None:
         inventory = Inventory.load(ROOT)
         self.assertGreaterEqual(len(inventory.resources), 41)
-        self.assertGreaterEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 32)
+        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 30)
         report = ledger(inventory)
         self.assertGreaterEqual(len(report.resources), 41)
         self.assertTrue(report.ok)
@@ -60,13 +60,22 @@ class StatusTests(unittest.TestCase):
         ownership = load_ownership(ROOT, inventory)
         states = {item.id: item.state for item in ownership.scopes}
         self.assertEqual(states["edge"], "delegated")
-        self.assertEqual(states["stats"], "delegated")
+        self.assertEqual(states["stats"], "exercised")
         self.assertEqual(states["stuff"], "delegated")
         self.assertEqual(states["discover"], "delegated")
         self.assertEqual(states["usr"], "delegated")
         self.assertEqual(states["inventory"], "inventoried")
         for item in ownership.scopes:
-            self.assertFalse(item.operation_exercised)
+            self.assertEqual(item.operation_exercised, item.id == "stats")
+            if item.id == "stats":
+                self.assertEqual(
+                    [ref for ref in item.evidence if ref.startswith("deployment:")],
+                    [
+                        "deployment:stats/receiver@20261203T172744584958Z",
+                        "deployment:stats/receiver@20261203T172830757349Z",
+                        "deployment:stats/receiver@20261203T172837911502Z",
+                    ],
+                )
         operation = ownership.operation("discover-iac-preview")
         self.assertIsNotNone(operation)
         self.assertEqual(operation.scope, "discover")
@@ -307,9 +316,10 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertGreaterEqual(data["resources"], 41)
-        self.assertGreaterEqual(data["legacy_writers"], 32)
+        self.assertEqual(data["legacy_writers"], 30)
         states = {item["id"]: item["state"] for item in data["ownership"]["scopes"]}
         self.assertEqual(states["edge"], "delegated")
+        self.assertEqual(states["stats"], "exercised")
         self.assertEqual(states["discover"], "delegated")
         self.assertEqual(states["usr"], "delegated")
         self.assertEqual(states["inventory"], "inventoried")

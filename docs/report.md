@@ -7,9 +7,10 @@ reads no credential and writes nothing outside a temporary directory.
 
 The campaign closure does not close the migration. `iac` has deployed and
 recovered one disposable Discover artifact through the application's own
-activator. No production deployment has been exercised through `iac`, so all
-production scopes remain at `delegated`, every legacy writer stays recorded, and
-the migration stays open until one production deployment per scope is exercised.
+activator. IaC also exercised the Stats receiver production deployment,
+rollback and redeployment on Threadripper on December 3. Edge, Stuff and
+Discover production remain delegated; their migration stays open until each
+scope exercises a production deployment through IaC.
 
 ## Ownership boundary
 
@@ -44,15 +45,17 @@ reported only when every lower state holds.
 
 | Record | Inventoried | Parity | Delegation | Exercised | Highest |
 | --- | --- | --- | --- | --- | --- |
-| edge, stats, stuff, discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| edge, stuff, discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stats | yes | yes | yes | yes | exercised |
 | usr | yes | yes, rendered bytes | yes | no | delegated |
 | inventory | yes | no | no | no | inventoried |
 | operations.discover-iac-preview | n/a | n/a | n/a | yes | exercised |
 
 The no-change cutover receipts at `20261201T000000...` prove parity and
-continuity only. They never set `operation_exercised`. The disposable Discover
-preview is the one exercised operation; its deployment and recovery receipts are
-described below.
+continuity only. They never set `operation_exercised`. The Stats receiver's
+production deployment, rollback and redeployment receipts are recorded in
+`inventory/ownership.toml`. The disposable Discover preview's deployment and
+recovery receipts are described below.
 
 The four delegation branches are merged and pushed to their default branches:
 
@@ -147,19 +150,19 @@ path only.
 | `make accept-engine` | empty-plan apply, stale-plan rejection, scope locking and no-op pass |
 | `make accept-close` | clean: 36 managed paths across five rendered scopes, no duplicate path, no unrecorded writer, four sibling documents historical, review bound to the implementation digest |
 | `make accept-delegation` | 27 tests pass against the four pinned sibling revisions |
-| `bin/iac status --json` | 41 resources, 34 legacy writers, four delegated production scopes, one exercised disposable operation |
+| `bin/iac status --json` | 43 resources, 30 legacy writers, three delegated production scopes, one exercised production scope (Stats), one exercised disposable operation |
 | `bin/iac project --scope usr --json` | two runs byte-identical; schema 1; only `usr` accepted |
 
 OWN-5 accepted the local clean-checkout gate with the declared Python and `jaq`
-floors; this close re-ran the same suite in the worktree. The hosted gate is red
-before `make check`: on run `46550164536`
+floors; this close re-ran the same suite in the worktree. The original hosted gate
+failed before `make check`: on run `46550164536`
 (the `0b8cc3b` push) both jobs failed at “Check out the pinned sibling
 revisions”, where `git fetch --depth 1 origin 7ed4cb2b9d351b80fe64b132303be3c7488ce936`
 exited 128. `joshuarli/discover` is private and the workflow has no credential
 for it; `git ls-remote` anonymously fails with “could not read Username”. Later
 runs reached this step, so the earlier billing annotation no longer describes
-the failure. No hosted verification is claimed; the remaining fix is a
-credential that can read the private sibling, or making that repository public.
+the failure. The hosted gate now omits only Discover's source comparison;
+full delegation acceptance still needs a checkout of the pinned revision.
 
 The disposable target ran `3b90d9219924` at close. Its deployment receipts are
 under `~/.local/state/iac/deployments/`: install from absent at `e0e76039f467`,
@@ -219,18 +222,17 @@ path only.
 
 ## Remaining blockers
 
-1. No production deployment has been exercised through `iac`. The disposable
-   Discover preview is the only exercised operation, and production Discover,
-   edge, stats and stuff remain at `delegated`. The 34 legacy writers and their
-   removal items stay until one production deployment per scope.
-2. Two ordinary production commands still bypass `iac`: `make stats-deploy`
-   and `sh deploy/workerd/deploy.sh lisa wine`. They are recorded legacy
-   writers, not delegated entry points, and their removal items are the same
-   production deployments.
-3. The hosted check workflow is red at the private `discover` sibling checkout,
-   so the reproducibility acceptance does not have hosted evidence. The local
-   gate passes; the hosted gate needs a credential that can read that repository
-   or a public repository.
+1. The 30 remaining legacy writers and their removal items stay until their
+   operations are exercised through IaC. Discover, edge and Stuff production
+   remain delegated; the Stats receiver deployment does not exercise the
+   remaining Stats legacy operations.
+2. `sh deploy/workerd/deploy.sh lisa wine` still bypasses IaC. Stats receiver
+   deployment now uses IaC; the close audit uses the pinned Stats delegation
+   checkout, which predates that production exercise.
+3. The hosted gate checks the pinned public siblings but does not have access
+   to the private Discover checkout. Full delegation acceptance still requires
+   the pinned Discover revision. Full close acceptance also requires a review
+   bound to the current implementation; the December 1 review is historical.
 4. The STUF-147 window closes at `2026-12-01T21:12:43Z`. The Stuff dual and
    final release deployments, the edge and identity switch, acceptance and
    old-state removal are still pending.
