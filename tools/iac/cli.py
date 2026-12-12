@@ -661,6 +661,10 @@ def _resolve_artifact(root: Path, value: str) -> Path:
     return path
 
 
+def _observed_at(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class _UsageError(Exception):
     pass
 
@@ -722,7 +726,7 @@ def _canonical_deploy(inventory: Inventory, root: Path, args: argparse.Namespace
                 mounts=desired.mounts,
                 probe=desired.probe,
                 release_field=desired.release_field,
-                observed_at=moment.isoformat(),
+                observed_at=_observed_at(moment),
             )
             receipt = lifecycle.deploy_container(host, transport, container_plan, archive, state)
         else:
@@ -736,7 +740,7 @@ def _canonical_deploy(inventory: Inventory, root: Path, args: argparse.Namespace
                 probe=desired.probe,
                 mark_version=args.mark_version,
                 retain=desired.retain,
-                observed_at=moment.isoformat(),
+                observed_at=_observed_at(moment),
             )
             receipt = lifecycle.deploy(host, transport, plan, archive, state)
     except (lifecycle.LifecycleError, DeployError, TransportError, OSError) as error:
@@ -774,7 +778,7 @@ def _canonical_rollback(inventory: Inventory, root: Path, args: argparse.Namespa
             args.release,
             state,
             run=moment.strftime("%Y%m%dT%H%M%SZ"),
-            observed_at=moment.isoformat(),
+            observed_at=_observed_at(moment),
         )
     except (lifecycle.LifecycleError, DeployError, TransportError, OSError) as error:
         print(f"iac: {error}", file=sys.stderr)

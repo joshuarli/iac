@@ -1,5 +1,6 @@
 import types
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -93,6 +94,7 @@ class CanonicalDeployTest(unittest.TestCase):
         plan = run.call_args.args[2]
         self.assertEqual(plan.target.label, "tansu:disposable@lisa")
         self.assertEqual(plan.root, "/opt/tansu")
+        self.assertEqual(contract.observation_errors(plan.observed_at, datetime.now(timezone.utc), 300), ())
 
     def test_deploy_missing_workload_is_usage(self):
         with mock.patch.object(cli, "load_workload") as load:
