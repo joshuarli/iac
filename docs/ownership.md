@@ -493,3 +493,64 @@ as the portable launcher and unit bootstrap, and `docs/operations.md`
 delegates release selection to `bin/iac deploy` and `bin/iac rollback`. The
 branch is not pushed: the production transfer and the sibling push both need
 the owner's grant.
+
+## Container and workerd convergence (LIFE-6 design review)
+
+Recorded 2026-12-12. The next backend is the container/workerd class:
+Discover's three modes, `agentctl-workerd`, `nanoshop-native` and the edge and
+Stats containers. The schema-1 `tools/iac/ownership.py` already stages,
+digests, tree-verifies, invokes the application activator, checks the
+container and health, and writes a receipt for the disposable Discover
+preview. That is the primitive to generalize; it is not a second engine to
+keep.
+
+The split repeats the native one. iac owns target selection
+(workload/environment/host), canonical descriptor binding (digest-pinned
+image, user, archive, tree, source revision), staging and tree verification
+over the existing transport, the per-target lock, receipts and journals,
+retention bookkeeping, the readiness and functional probe, the marker outbox,
+and the rollback decision and evidence. The application keeps a narrow
+activator: Discover's `activate.mjs` keeps the container stop, rename, start,
+mount, Durable Object, R2, asset and namespace checks and its release health
+contract; Nanoshop's `activate_linux.sh` keeps its image and container
+identity checks. Both receive explicit typed inputs (mode, release, stage) and
+report normalized results. No activator selects hosts, artifacts,
+credentials, ingress or rollout policy, and iac never reimplements the
+activator.
+
+A container environment carries record data for the container name, published
+loopback port, health host, install root, staging root, activator path and the
+mount destinations and source prefixes it may accept. The canonical schema-2
+descriptor carries the immutable image digest and user; no Discover-specific
+required field enters it. After activation iac verifies the running
+container's name, image, user, mounts and probe against the record and
+descriptor; an app hook may add the storage, Durable Object, R2 and asset
+identities only it can inspect. State rollback stays with the activator or a
+declared successful restore; iac never silently replaces a container and
+calls it a rollback.
+
+The migration order is:
+
+1. Add the container environment fields and the canonical container
+   descriptor path, then one container backend in `lifecycle.py` that reuses
+   staging, verification, locking and receipts; the native path stays
+   unchanged.
+2. Migrate the disposable Discover preview first: same artifact, parity, an
+   exact no-op, failed-activation rollback and the exercised recovery path
+   through the shared engine, then delete the schema-1 `iac-preview`-only
+   path.
+3. Transfer Discover production and wine, then `agentctl-workerd` and
+   `nanoshop-native`, each with its own record, probe and authorized window.
+   Production transfers stay grant-gated; the preview proof is not evidence
+   for them.
+4. Remove the direct `sh deploy/workerd/deploy.sh lisa wine` bypass, the
+   census's second direct entry point, only after the wine transfer, and
+   retire the app deploy scripts that remain.
+
+Tests cover malformed and ambiguous container descriptors (image pinning,
+user, an executable field), target substitution (container, image, user,
+port, host, environment), tree and mount identity, a wrong image rejected
+before contact, activator failure with rollback evidence, a no-op without
+restart, probe failure, lock contention, interruption and retry, and one real
+disposable container cycle with the actual workerd artifact.
+
