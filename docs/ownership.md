@@ -460,3 +460,36 @@ state directory stay outside the release tree and outside managed config; the
 stable launcher wrapper keeps resolving `current` itself, so a release swap
 needs no unit change. Retention stays 3 to match current behavior. Deletion is
 measured against `deploy-host.sh` and its callers.
+
+Proven 2026-12-12 on a disposable local `node:26-alpine` OpenRC container
+through the `docker` transport, using the actual agentctl workspace closure
+packed from two revisions and synthetic loopback credentials: first deploy
+over a stale same-release tree, byte-identical no-op with an unchanged node
+pid and an untouched release directory, upgrade, failed-health rollback,
+explicit rollback, backup export, data-loss restore, marker outage and retry
+dedupe, and lock contention. The artifact pack excludes pnpm's
+`node_modules/.modules.yaml` and `node_modules/.pnpm-workspace-state-v1.json`,
+which carry build-machine paths and timestamps nothing reads at runtime.
+
+The proof found two engine defects before any production use. An existing
+release directory was trusted from the previous run's journal instead of
+verified, so a same-release tree rebuilt with different bytes failed
+deployment; the interim fix then re-extracted the release on every new run,
+which rewrote a live release under a running service while the receipt said
+`no-op`. The engine now verifies an existing release tree before reuse,
+reinstalls and restarts when the bytes differ, and reports that activation as
+`deployed`; a verified tree is the no-op path and is left untouched. Both
+behaviors are covered in `tests/test_lifecycle.py`. The proof's readiness
+command also waits for the restarted process's listener instead of accepting
+the previous READY line, which a first deploy raced.
+
+The app-side prep branch `life-5-iac-prep` (local, unpushed) deletes
+`apps/node/deploy/deploy-host.sh` (50 lines of target-side install, switch,
+restart, hub-generation probe, rollback and retention) and adds
+`packaging/tree/build.sh` plus its in-container step (39 lines) for the
+self-contained Alpine/musl tree. The net script change is a deletion of 11
+lines; the lifecycle moves to the shared engine. `install-service.sh` stays
+as the portable launcher and unit bootstrap, and `docs/operations.md`
+delegates release selection to `bin/iac deploy` and `bin/iac rollback`. The
+branch is not pushed: the production transfer and the sibling push both need
+the owner's grant.
