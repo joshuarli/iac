@@ -282,6 +282,12 @@ Known P3 follow-ups, none blocking the campaign close:
   does not report permission errors.
 - The legacy entry-point audit checks that the recorded script exists, not that
   `make stats-deploy` still resolves to it.
+- The Agent Mail Hub probe checks OpenRC status and a TCP connection; the hub
+  has no release identity endpoint, so the probe cannot distinguish a healthy
+  old process from the selected release.
+- The Discover parity artifacts combine the live release content with the
+  canonical activator from `3b90d921`; the descriptor's `source_revision`
+  names the release, not every file in the tree.
 
 ## Changed procedures
 
@@ -319,6 +325,18 @@ retire their host-side deploy scripts; the ledger records `iac` as the only
 writer for tansu and agentctl-node.
 
 ## Review
+
+Ultrareview covered `d645862` on 2026-12-12 and found no P1 or P2. This pass
+reviewed the container image-id resolution, the new Discover, agentctl-workerd,
+nanoshop and agent-mail-hub workload records and probes, the disposable-target
+exclusion, the ledger writer changes and the sibling merges. The implementation
+digest
+`fa92e4c798fcc63b144f38fce0cc22bba85e7f74979e4a5a904f4c816a577d0f` over
+`.github`, `Makefile`, `inventory`, `render`, `tests`, `tools` and `units`.
+The remaining findings are P3; the two new ones are the Agent Mail Hub probe
+(service status and TCP only, no release identity) and the Discover parity
+artifacts, whose canonical activator comes from `3b90d921` while their release
+content comes from the live source revision.
 
 Ultrareview covered `cf75c40` on 2026-12-01 and found no P1 or P2. The first
 pass over `0b8cc3b` found four P2 findings: a `rolled-back` result inferred from
