@@ -437,9 +437,20 @@ config restoration, export, data-loss import recovery, marker outage and
 retry dedupe, lock contention and explicit rollback. Snapshot commands run
 as the service user and the restore spec recreates the data directory with
 service ownership first; a root-run restore leaves root-owned files the
-daemon cannot write. Production deploy with rollback evidence stays parked
-for the owner's explicit grant; the Tansu-side script deletion rides a
-separate unpushed branch.
+daemon cannot write.
+
+Deployed 2026-12-12 through the canonical contract on the owner's grant. The
+live release's binary and redirect were copied into a schema-2 artifact
+(digests `59e43f70…` and `5c7c11a4…`); both units and `conf.d` files matched
+the committed bytes. The deploy installed `releases/589dbf20d3cb` with the
+same binary, restarted both services and passed the release-aware probe. A
+repeat was an exact no-op with an unchanged pid. The first run exposed a
+retention ordering defect that deleted the previous release; it is fixed in
+`b521c61` with a regression test, and the previous full-revision release was
+restored from the verified artifact. The Tansu-side deletion branch
+`life-4-iac-prep` is pushed and awaits the owner's merge; the ledger records
+`iac` as the writer with `tansu:deploy` as the legacy writer and the merge as
+its removal item.
 
 ## Second native consumer (LIFE-5 design review)
 
@@ -483,7 +494,7 @@ behaviors are covered in `tests/test_lifecycle.py`. The proof's readiness
 command also waits for the restarted process's listener instead of accepting
 the previous READY line, which a first deploy raced.
 
-The app-side prep branch `life-5-iac-prep` (local, unpushed) deletes
+The app-side prep branch `life-5-iac-prep` (pushed) deletes
 `apps/node/deploy/deploy-host.sh` (50 lines of target-side install, switch,
 restart, hub-generation probe, rollback and retention) and adds
 `packaging/tree/build.sh` plus its in-container step (39 lines) for the
@@ -491,8 +502,18 @@ self-contained Alpine/musl tree. The net script change is a deletion of 11
 lines; the lifecycle moves to the shared engine. `install-service.sh` stays
 as the portable launcher and unit bootstrap, and `docs/operations.md`
 delegates release selection to `bin/iac deploy` and `bin/iac rollback`. The
-branch is not pushed: the production transfer and the sibling push both need
-the owner's grant.
+branch awaits the owner's merge.
+
+Handed over in production on the owner's grant: the live `89216b431926` tree
+was copied into a schema-2 artifact and a canonical deploy was an exact no-op;
+the service, container and pid were untouched. An upgrade to the branch head
+(`a3d4cc6`) installed and restarted, then failed the hub uplink; the engine
+rolled back to the healthy `89216b4` release. Main contains a breaking
+protocol change (`c800226`), so a node upgrade needs a matching hub
+deployment; that upgrade is parked with that cause. The ledger records `iac`
+for `agentctl-node` with `agentctl:deploy` as the legacy writer and the merge
+as its removal item. The workerd container on lisa is unchanged and belongs
+to LIFE-6.
 
 ## Container and workerd convergence (LIFE-6 design review)
 
@@ -553,4 +574,21 @@ port, host, environment), tree and mount identity, a wrong image rejected
 before contact, activator failure with rollback evidence, a no-op without
 restart, probe failure, lock contention, interruption and retry, and one real
 disposable container cycle with the actual workerd artifact.
+
+Implemented 2026-12-12 in `tools/iac/deploy.py` and `lifecycle.py`:
+`ContainerDesired` and the workload fields, `ContainerPlan` and
+`deploy_container`, with the tests above in `tests/test_deploy.py` and
+`tests/test_container.py`. The live disposable preview migrated on its own
+record (`inventory/workloads/discover.toml`, environment `iac-preview`): the
+artifact was rebuilt from the deployed source revision `3b90d9219924` and its
+activator digest matched the installed one; two canonical deploys were exact
+no-ops with an unchanged container id and start time; the legacy read-only
+verify still passed; and a deliberately broken candidate (`deadbeefcafe`)
+failed the real activator and was rolled back to the same container and
+healthy release, with the candidate release and config removed. The first CLI
+deploy attempt exposed a timestamp-format defect that made every CLI deploy a
+stale observation; it is fixed in `c065975` with a CLI test. The
+production/wine, `agentctl-workerd`, `nanoshop-native`, recovery-convergence
+and wine-bypass items remain, each with its own record, probe and authorized
+window.
 

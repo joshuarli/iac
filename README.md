@@ -83,6 +83,9 @@ bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --check
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery --check
+bin/iac deploy --workload tansu --environment production --artifact .work/tansu/artifact.json --archive .work/tansu/release.tar.gz --allow-production
+bin/iac deploy --workload discover --environment iac-preview --artifact .work/discover/artifact.json --archive .work/discover/release.tar
+bin/iac rollback --workload tansu --environment production --release 0123456789ab --allow-production
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -152,6 +155,15 @@ latest recovery receipt and the installed release read-only. The bootstrap token
 read from `bootstrap-token` beside `artifact.json` or `--token FILE`; it is never
 printed or recorded. The effectful path and its receipt are documented in
 [docs/ownership.md](docs/ownership.md).
+
+`bin/iac deploy --workload WORKLOAD --environment ENVIRONMENT` uses the canonical
+workload contract: it binds the committed workload record to the schema-2 artifact,
+stages and tree-verifies the archive, holds a target lock and activates. Native
+environments render units and configuration, manage OpenRC services, probe, retain
+the newest releases and roll back a failed activation. Container environments invoke
+the application activator, then verify the selected image, user, mounts, loopback
+port and release-aware probe. A repeat that matches the installed state is a no-op
+that restarts and rewrites nothing; production targets require `--allow-production`.
 
 ## Safety
 
