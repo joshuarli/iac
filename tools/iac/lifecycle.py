@@ -255,31 +255,29 @@ def _stage(host: Host, transport: Transport, plan: Plan, archive: Path, state_di
     _verify_tree(host, transport, plan, f"{stage}/tree", state_dir)
 
 
-def _install_tree(
-    host: Host, transport: Transport, plan: Plan, state_dir: Path, journal: dict[str, Any]
-) -> None:
+def _install_tree(host: Host, transport: Transport, plan: Plan, state_dir: Path) -> bool:
     root = plan.root
     release = plan.descriptor.release
     stage = f"{root}/staging/{plan.run}"
+    target = f"{root}/releases/{release}"
     script = (
         "set -eu\n"
-        f"mkdir -p {root}/releases\n"
-        f"if [ -d {root}/releases/{release} ]; then printf present; else printf absent; fi\n"
+        f"if [ -d {target} ]; then printf present; else printf absent; fi\n"
     )
-    installed = journal.get("installed_digests", {})
-    if not isinstance(installed, dict):
-        installed = {}
-    digest = plan.descriptor.archive_sha256
-    if _run(host, transport, script).strip() != "present" or installed.get(release) != digest:
-        _run(
-            host,
-            transport,
-            f"set -eu\nrm -rf {root}/releases/{release}\nmkdir -p {root}/releases/{release}\n"
-            f"tar -xzf {stage}/archive.tar.gz -C {root}/releases/{release}\n",
-        )
-        installed[release] = digest
-        journal["installed_digests"] = installed
-    _verify_tree(host, transport, plan, f"{root}/releases/{release}", state_dir)
+    if _run(host, transport, script).strip() == "present":
+        try:
+            _verify_tree(host, transport, plan, target, state_dir)
+            return False
+        except LifecycleError:
+            pass
+    _run(
+        host,
+        transport,
+        f"set -eu\nrm -rf {target}\nmkdir -p {target}\n"
+        f"tar -xzf {stage}/archive.tar.gz -C {target}\n",
+    )
+    _verify_tree(host, transport, plan, target, state_dir)
+    return True
 
 
 def _read_config(host: Host, transport: Transport, path: str) -> tuple[str, str] | None:
@@ -694,7 +692,9 @@ def deploy(
             _stage(host, transport, plan, archive, state_dir)
         journal = _mark(journal_path, journal, "staged")
         if "installed" not in steps:
-            _install_tree(host, transport, plan, state_dir, journal)
+            reinstalled = _install_tree(host, transport, plan, state_dir)
+        else:
+            reinstalled = False
         _record_order(host, transport, plan)
         journal = _mark(journal_path, journal, "installed")
         if "configured" not in steps:
@@ -712,7 +712,7 @@ def deploy(
         else:
             relinked = journal.get("previous") != release or current != release
             previous = journal.get("previous")
-        if not relinked and not changed and current == release:
+        if not relinked and not changed and not reinstalled and current == release:
             try:
                 _check_probe(host, transport, plan.probe, plan.target.label)
             except LifecycleError:

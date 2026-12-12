@@ -106,6 +106,7 @@ class FakeTarget:
         self.file_text: dict[str, tuple[str, str]] = {}
         self.tree_links: dict[str, str] = {}
         self.release_links: dict[str, dict[str, str]] = {}
+        self.release_extractions: list[str] = []
         self.calls = []
 
     def file_map(self):
@@ -200,6 +201,7 @@ class FakeTransport(Transport):
                 release = script.split("/releases/")[1].split()[0]
                 target.releases[release] = list(target.file_map().values())
                 target.release_links[release] = dict(target.tree_links)
+                target.release_extractions.append(release)
             return ""
         if "if [ -d " in script and "releases" in script:
             release = script.split("releases/")[1].split("]")[0].strip()
@@ -400,6 +402,30 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(again.result, "no-op")
         self.assertEqual(again.restarted, ())
         self.assertEqual(len(emitted), 1)
+
+    def test_no_op_new_run_does_not_rewrite_the_release(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        self.assertEqual(first.result, "deployed")
+        self.assertEqual(target.release_extractions, [RELEASE])
+        again = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-2", descriptor), archive, self.state)
+        self.assertEqual(again.result, "no-op")
+        self.assertEqual(again.restarted, ())
+        self.assertEqual(target.release_extractions, [RELEASE])
+
+    def test_stale_release_bytes_are_reinstalled(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        self.assertEqual(first.result, "deployed")
+        target.releases[RELEASE] = [file_entry(digest="c" * 64)]
+        again = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-2", descriptor), archive, self.state)
+        self.assertEqual(again.result, "deployed")
+        self.assertEqual(again.restarted, ("synth",))
+        self.assertEqual(target.release_extractions, [RELEASE, RELEASE])
 
     def test_upgrade_rolls_back_on_failed_health(self):
         descriptor, archive = self.fixture()
