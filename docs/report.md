@@ -34,7 +34,7 @@ apply.
 
 ## Repositories and resources migrated
 
-The inventory holds six hosts, six scopes, 41 resources, eight selected artifacts
+The inventory holds six hosts, six scopes, 43 resources, eight selected artifacts
 and six ownership records. The four deployment scopes were adopted under
 zero-diff acceptance; `usr`'s rendered control surface was byte-verified; the
 inventory scope records the remaining live workloads without changing them.
@@ -70,23 +70,30 @@ These are the delegation merge revisions pinned in
 `tests/fixtures/delegation/integration.toml`; the default branches may carry
 later commits.
 
-The merged wrapper is a preflight, not artifact selection. The 34 active
-production resources still record a `legacy_writer` because no production
-deployment through `iac` has been confirmed. Each removal action names that
-remaining deployment and stays until the scope is exercised:
+The merged wrapper is a preflight, not artifact selection. After the
+2026-12-12 transfers, 31 resources still record a `legacy_writer`: the old
+writer path exists for the edge and Stuff scopes, seven Stats resources and
+the three Discover modes, and nanoshop's direct build script remains. The
+transferred tansu, agentctl-node, agent-mail-hub, agentctl-workerd and
+Discover/nanoshop activation paths record `iac` as the only writer. Each
+removal action names the remaining path and stays until it is retired:
 
 | Removal action | Resources |
 | --- | --- |
 | `owner:deploy-through-iac-stuff` | 20 (edge 8, stuff 12) |
-| `owner:deploy-through-iac-stats` | 11 |
+| `owner:deploy-through-iac-stats` | 7 |
 | `owner:deploy-through-iac-discover` | 3 |
+| `owner:retire-nanoshop-direct-deploy` | 1 |
 
-Eight ordinary entry points are gated by the merged `iac` preflight. Two direct
-production commands are not: `make stats-deploy` runs
-`stats/deploy/native/deploy.sh`, and `sh deploy/workerd/deploy.sh lisa wine`
-builds and activates the Discover Wine environment. Both are recorded legacy
-writers with removal items and are listed in `docs/cutover.md`; the close audit
-checks that their files exist and never treats them as delegated.
+Eight ordinary entry points are gated by the merged `iac` preflight. The
+pinned Discover and Stats revisions still carry two direct production paths:
+`make stats-deploy` runs `stats/deploy/native/deploy.sh`, and
+`deploy/workerd/deploy.sh` builds production and preview without the canonical
+workload selection. The pushed `discover-preview` branch (`e953e53e`) removes
+the direct wine mode after the wine transfer; the branch is not merged to
+`main`. The direct paths are recorded legacy writers with removal items and are
+listed in `docs/cutover.md`; the close audit checks that their files exist and
+never treats them as delegated.
 
 The `usr` projection is versioned and deterministic. `bin/iac project --scope
 usr --json` emits schema 1 with the four-host tailnet map, the `usr` scope,
@@ -146,11 +153,11 @@ path only.
 
 | Command | Result |
 | --- | --- |
-| `make check` | 412 tests pass; 6 hosts, 6 scopes, 41 resources, 8 artifacts, 6 ownership records; `check-prereqs: Python 3.15.1, jaq 3.2.0` |
+| `make check` | 533 tests pass; 6 hosts, 6 scopes, 43 resources, 8 artifacts, 6 ownership records |
 | `make accept-engine` | empty-plan apply, stale-plan rejection, scope locking and no-op pass |
-| `make accept-close` | clean: 36 managed paths across five rendered scopes, no duplicate path, no unrecorded writer, four sibling documents historical, review bound to the implementation digest |
+| `make accept-close` | clean: 38 managed paths across five rendered scopes, no duplicate path, no unrecorded writer, four sibling documents historical, review bound to the implementation digest |
 | `make accept-delegation` | 27 tests pass against the four pinned sibling revisions |
-| `bin/iac status --json` | 43 resources, 30 legacy writers, three delegated production scopes, one exercised production scope (Stats), one exercised disposable operation |
+| `bin/iac status --json` | 43 resources, 31 legacy writers, three delegated production scopes, one exercised production scope (Stats), one exercised disposable operation |
 | `bin/iac project --scope usr --json` | two runs byte-identical; schema 1; only `usr` accepted |
 
 OWN-5 accepted the local clean-checkout gate with the declared Python and `jaq`
@@ -222,27 +229,31 @@ path only.
 
 ## Remaining blockers
 
-1. The 30 remaining legacy writers and their removal items stay until their
+1. The 31 remaining legacy writers and their removal items stay until their
    operations are exercised through IaC. Discover, edge and Stuff production
    remain delegated; the Stats receiver deployment does not exercise the
-   remaining Stats legacy operations.
-2. `sh deploy/workerd/deploy.sh lisa wine` still bypasses IaC. Stats receiver
-   deployment now uses IaC; the close audit uses the pinned Stats delegation
-   checkout, which predates that production exercise.
+   remaining Stats legacy operations, and nanoshop's direct build script still
+   invokes its activator itself.
+2. The pinned Discover checkout still has a direct wine mode; the pushed
+   `discover-preview` branch removes it, but Discover `main` has not merged
+   that branch and still has direct production/preview activation. The
+   agentctl-node upgrade is parked on a matching hub deployment because main
+   carries a breaking uplink protocol change.
 3. The hosted gate checks the pinned public siblings but does not have access
    to the private Discover checkout. Full delegation acceptance still requires
-   the pinned Discover revision. Full close acceptance also requires a review
-   bound to the current implementation; the December 1 review is historical.
+   the pinned Discover revision. `make accept-ledger` remains red on other
+   agents' transient build containers; the disposable Discover target is an
+   explicit exclusion owned by its deployment record.
 4. The STUF-147 window closes at `2026-12-01T21:12:43Z`. The Stuff dual and
    final release deployments, the edge and identity switch, acceptance and
    old-state removal are still pending.
 5. The owner still runs the credential-bearing usr applies: `make -C tailscale
    apply` with `TS_API_KEY` and `sh host/setup-deploy` with the Cloudflare
    login.
-6. The Discover `discover-preview` branch is local and unpushed, and
-   `3b90d9219924` is not on `origin/main`. The disposable receipts are real, but
-   the artifact is reproducible from that local branch, not from a published
-   revision.
+6. The Discover `discover-preview` branch is pushed (`e953e53e`) but not
+   merged to `origin/main`; `3b90d9219924` is not on `main`. The disposable and
+   production artifacts are reproducible from that branch, and the production
+   records pin the live source revisions.
 
 Known P3 follow-ups, none blocking the campaign close:
 
@@ -292,9 +303,20 @@ Eight former deploy or select commands now require `iac`:
 - Build, test and packaging targets do not consult `iac` and still work without
   it.
 
-The two direct commands in “Remaining blockers” are unchanged: they keep their
-build and activation paths, are listed in `docs/cutover.md`, and are removed only
-after a production deployment through `iac` exercises their scope.
+The direct commands in “Remaining blockers” keep their build and activation
+paths, are listed in `docs/cutover.md`, and are removed only after their scope
+is exercised through `iac`. The Discover wine mode is already removed on the
+pushed `discover-preview` branch; production/preview remain until `main`
+merges that branch.
+
+The canonical workload path is now `bin/iac deploy --workload WORKLOAD
+--environment ENVIRONMENT --artifact DESCRIPTOR --archive ARCHIVE`, with
+`--allow-production` for a non-disposable target. It renders and installs
+native units or invokes a container activator, verifies the installed tree,
+image, user, mounts, loopback port and release-aware probe, and rolls back a
+failed activation. The sibling merges `tansu 448545c` and `agentctl f8b971d`
+retire their host-side deploy scripts; the ledger records `iac` as the only
+writer for tansu and agentctl-node.
 
 ## Review
 

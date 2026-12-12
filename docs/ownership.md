@@ -448,9 +448,8 @@ repeat was an exact no-op with an unchanged pid. The first run exposed a
 retention ordering defect that deleted the previous release; it is fixed in
 `b521c61` with a regression test, and the previous full-revision release was
 restored from the verified artifact. The Tansu-side deletion branch
-`life-4-iac-prep` is pushed and awaits the owner's merge; the ledger records
-`iac` as the writer with `tansu:deploy` as the legacy writer and the merge as
-its removal item.
+`life-4-iac-prep` is merged to `master` (`448545c`); with the app writer
+retired, the ledger records `iac` as the only writer for both units.
 
 ## Second native consumer (LIFE-5 design review)
 
@@ -502,7 +501,7 @@ self-contained Alpine/musl tree. The net script change is a deletion of 11
 lines; the lifecycle moves to the shared engine. `install-service.sh` stays
 as the portable launcher and unit bootstrap, and `docs/operations.md`
 delegates release selection to `bin/iac deploy` and `bin/iac rollback`. The
-branch awaits the owner's merge.
+branch is merged to `main` (`a3d4cc6`); `f8b971d` adds the workerd activator.
 
 Handed over in production on the owner's grant: the live `89216b431926` tree
 was copied into a schema-2 artifact and a canonical deploy was an exact no-op;
@@ -510,10 +509,18 @@ the service, container and pid were untouched. An upgrade to the branch head
 (`a3d4cc6`) installed and restarted, then failed the hub uplink; the engine
 rolled back to the healthy `89216b4` release. Main contains a breaking
 protocol change (`c800226`), so a node upgrade needs a matching hub
-deployment; that upgrade is parked with that cause. The ledger records `iac`
-for `agentctl-node` with `agentctl:deploy` as the legacy writer and the merge
-as its removal item. The workerd container on lisa is unchanged and belongs
-to LIFE-6.
+deployment; that upgrade is parked with that cause. With the merge in place,
+the ledger records `iac` as the only writer for `agentctl-node`.
+
+The workerd container transferred separately on 2026-12-12. Its live release
+`f1189d8a1dc7` was copied into a schema-2 artifact with the Debian bootstrap
+image and UID/GID 65532; `packaging/workerd/activate.sh` installs the release
+under `/opt/agentctl-workerd/releases`, keeps the private `serve.capnp`,
+control-plane state and loopback port 18465, waits for the release-aware
+health endpoint and restores the previous container on failure. The canonical
+deploy was an exact no-op with an unchanged container id and start time, and
+the activator's own no-op path was exercised first. The ledger records `iac`
+as the writer; the manual procedure is now recovery guidance, not a writer.
 
 ## Container and workerd convergence (LIFE-6 design review)
 
@@ -587,8 +594,40 @@ verify still passed; and a deliberately broken candidate (`deadbeefcafe`)
 failed the real activator and was rolled back to the same container and
 healthy release, with the candidate release and config removed. The first CLI
 deploy attempt exposed a timestamp-format defect that made every CLI deploy a
-stale observation; it is fixed in `c065975` with a CLI test. The
-production/wine, `agentctl-workerd`, `nanoshop-native`, recovery-convergence
-and wine-bypass items remain, each with its own record, probe and authorized
-window.
+stale observation; it is fixed in `c065975` with a CLI test.
+
+The remaining Discover modes then migrated on their own records with the
+canonical activator: `preview` (`2d5966d44f45`), `production`
+(`784137fa5640`) and `wine` (`5cdec3e4639a`). Each artifact was built from the
+live release tree at its full source revision plus the canonical activator,
+tree-verified on the target, and deployed with `--allow-production`; each was
+an exact no-op with the live container id and start time unchanged. The
+production and preview modes retain their `serve.capnp` and Stats binding;
+wine has no Stats mount. The direct `sh deploy/workerd/deploy.sh lisa wine`
+mode is removed on the `discover-preview` branch (`e953e53e`), so wine can no
+longer bypass the inventory check; the branch is pushed and is not merged to
+`main`.
+
+`agentctl-workerd` and `nanoshop-native` followed. The workerd parity is an
+exact no-op on `f1189d8a1dc7` with the private config, state and port
+unchanged. Nanoshop's activator now accepts the digest-pinned image reference
+rather than rebuilding a local tag from the release; its live image
+`nanoshop-native@sha256:b8f042…` was pinned in the descriptor and the parity
+deploy was an exact no-op with the container id and start time unchanged. The
+container engine now resolves `{image_id}` from the selected image on the
+target before activation, so a locally built image is passed as its real
+image id.
+
+Agent Mail Hub was the last source-unknown native service. Its source is
+`usr/tools/mail/mail.py` with the `dotfiles/base/.local/bin/agent-mail`
+wrapper; the installed file matched `usr` `685f50f5177e`. The canonical
+workload installs that wrapper and source as a release tree, rewrites the
+OpenRC unit to resolve `current`, and probes service status plus a TCP
+connection to the tailnet listener. The production deploy installed
+`685f50f5177e`, restarted the hub, and a repeat was an exact no-op with the
+same service pid and listener. The ledger records `iac` as the writer.
+
+The recovery-convergence and Stats/edge container transfers remain. Each
+needs its own activator record, probe and authorized window; the parity
+transfers above are not evidence for them.
 

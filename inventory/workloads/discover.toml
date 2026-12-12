@@ -25,3 +25,80 @@ release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
 timeout = 30
+
+[[environments]]
+name = "preview"
+host = "lisa"
+disposable = false
+kind = "container"
+mode = "preview"
+container = "discover-preview-workerd"
+port = 18461
+health_host = "hq-preview.17166969.xyz"
+install_root = "/opt/discover-workerd"
+staging_root = "/home/josh/.cache/discover-preview"
+activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+mounts = [
+  "/app",
+  "/app/wrangler.json",
+  "/app/serve.capnp",
+  "/state",
+  "/etc/ssl/certs/ca-certificates.crt",
+]
+release_field = "release"
+
+[environments.probe]
+command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+expect = '"ok":true'
+timeout = 30
+
+[[environments]]
+name = "production"
+host = "lisa"
+disposable = false
+kind = "container"
+mode = "production"
+container = "discover-production-workerd"
+port = 18462
+health_host = "hq.17166969.xyz"
+install_root = "/opt/discover-workerd"
+staging_root = "/home/josh/.cache/discover-production"
+activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+mounts = [
+  "/app",
+  "/app/wrangler.json",
+  "/app/serve.capnp",
+  "/state",
+  "/etc/ssl/certs/ca-certificates.crt",
+]
+release_field = "release"
+
+[environments.probe]
+command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+expect = '"ok":true'
+timeout = 30
+
+[[environments]]
+name = "wine"
+host = "lisa"
+disposable = false
+kind = "container"
+mode = "wine"
+container = "discover-wine-workerd"
+port = 18463
+health_host = "wine.17166969.xyz"
+install_root = "/opt/discover-workerd"
+staging_root = "/home/josh/.cache/discover-wine"
+activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+mounts = [
+  "/app",
+  "/app/wrangler.json",
+  "/state",
+  "/etc/ssl/certs/ca-certificates.crt",
+]
+release_field = "release"
+
+[environments.probe]
+command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+expect = '"ok":true'
+timeout = 30

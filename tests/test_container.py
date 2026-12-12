@@ -79,6 +79,7 @@ class FakeContainerTarget:
         self.activations = 0
         self.plan = None
         self.after = None
+        self.image_present = True
 
     def image_id(self):
         return "sha256:" + IMAGE.partition("@sha256:")[2]
@@ -131,7 +132,7 @@ class FakeContainerTransport(Transport):
             target.lock = run
             return "locked\n"
         if "docker image inspect" in script:
-            return target.image_id() + "\n"
+            return target.image_id() + "\n" if target.image_present else "absent\n"
         if "docker inspect" in script:
             if target.container is None:
                 return "absent\n"
@@ -319,6 +320,26 @@ class ContainerDeployTest(unittest.TestCase):
         receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
         self.assertEqual(receipt.result, "failed")
         self.assertTrue(any("does not match release" in error for error in receipt.errors))
+
+    def test_missing_image_fails_before_activation(self):
+        descriptor, archive = self.fixture()
+        plan = plan_for(descriptor)
+        target = self.target(plan)
+        target.image_present = False
+        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        self.assertEqual(receipt.result, "failed")
+        self.assertTrue(any("absent" in error for error in receipt.errors))
+        self.assertEqual(target.activations, 0)
+
+    def test_activator_receives_the_target_image_id(self):
+        descriptor, archive = self.fixture()
+        plan = plan_for(
+            descriptor,
+            activator=("sh", "{stage}/activate.sh", "{release}", "{image_id}"),
+        )
+        target = self.target(plan)
+        lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        self.assertTrue(any(script.startswith("sh ") and target.image_id() in script for script in target.calls))
 
     def test_corrupted_tree_fails_before_activation(self):
         descriptor, archive = self.fixture()

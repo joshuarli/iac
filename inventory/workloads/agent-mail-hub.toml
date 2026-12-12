@@ -1,0 +1,49 @@
+schema = 2
+workload = "agent-mail-hub"
+
+[[environments]]
+name = "production"
+host = "lisa"
+disposable = false
+kind = "native"
+root = "/home/josh/.local/share/agent-mail"
+services = ["agent-mail-hub"]
+retain = 3
+
+[[environments.config]]
+path = "/etc/init.d/agent-mail-hub"
+mode = "0755"
+content = """#!/sbin/openrc-run
+description="agent-mail hub"
+supervisor=supervise-daemon
+command=/usr/bin/env
+command_args="HOME=/home/josh PATH=/usr/local/bin:/usr/bin:/bin /home/josh/.local/share/agent-mail/current/dotfiles/base/.local/bin/agent-mail hub --listen 100.68.104.43:47832 --state /var/lib/agent-mail"
+command_user="josh:josh"
+directory=/home/josh
+output_log=/var/log/agent-mail-hub.log
+error_log=/var/log/agent-mail-hub.log
+respawn_delay=3
+respawn_max=0
+depend() {
+  need net
+  after tailscale
+}
+"""
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+while :; do
+  if /sbin/rc-service agent-mail-hub status >/dev/null 2>&1; then
+    if python3 -c 'import socket; s=socket.create_connection(("100.68.104.43",47832),2); s.close()' 2>/dev/null; then
+      printf 'listening\n'
+      exit 0
+    fi
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'hub did not listen\n'
+    exit 1
+  fi
+  sleep 1
+done'''
+expect = "listening"
+timeout = 75

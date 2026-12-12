@@ -1,0 +1,24 @@
+schema = 2
+workload = "nanoshop"
+
+[[environments]]
+name = "production"
+host = "lisa"
+disposable = false
+kind = "container"
+mode = "native"
+container = "nanoshop-native"
+port = 18464
+health_host = "shop.17166969.xyz"
+install_root = "/var/lib/iac/nanoshop-native"
+staging_root = "/home/josh/.cache/nanoshop-native"
+activator = ["sh", "{stage}/activate_linux.sh", "{release}", "{image}"]
+mounts = [
+  "/etc/nanoshop/config.json",
+  "/state",
+]
+
+[environments.probe]
+command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz && curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/ >/dev/null"
+expect = '"ok":true'
+timeout = 30

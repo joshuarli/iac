@@ -58,3 +58,28 @@ while :; do
 done'''
 expect = "connected true"
 timeout = 120
+
+[[environments]]
+name = "workerd"
+host = "lisa"
+disposable = false
+kind = "container"
+mode = "workerd"
+container = "agentctl-workerd"
+port = 18465
+health_host = "agentctl.17166969.xyz"
+install_root = "/opt/agentctl-workerd"
+staging_root = "/home/josh/.cache/agentctl-workerd"
+activator = ["sh", "{stage}/activate.sh", "{release}", "{image_id}", "{stage}"]
+mounts = [
+  "/app",
+  "/app/serve.capnp",
+  "/state",
+  "/etc/ssl/certs/ca-certificates.crt",
+]
+release_field = "release"
+
+[environments.probe]
+command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+expect = '"ok":true'
+timeout = 30

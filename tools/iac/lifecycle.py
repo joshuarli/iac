@@ -1018,15 +1018,14 @@ def _container_probe(plan: ContainerPlan, host: Host, transport: Transport) -> s
     return None
 
 
-def _container_argv(plan: ContainerPlan) -> list[str]:
+def _container_argv(plan: ContainerPlan, image_id: str) -> list[str]:
     stage = f"{plan.staging_root}/{plan.run}/stage"
-    digest = plan.descriptor.image.partition("@sha256:")[2]
     values = {
         "mode": plan.mode,
         "release": plan.descriptor.release,
         "stage": stage,
         "image": plan.descriptor.image,
-        "image_id": f"sha256:{digest}",
+        "image_id": image_id,
     }
     return [
         contract.PLACEHOLDER.sub(lambda match: values[match.group(1)], item)
@@ -1110,15 +1109,17 @@ def deploy_container(
         journal = _mark(journal_path, journal, "read")
         _stage_container(host, transport, plan, archive, state_dir)
         journal = _mark(journal_path, journal, "staged")
+        image_id = _container_image_id(host, transport, plan.descriptor.image)
+        if image_id is None:
+            _fail(_label(plan), f"selected image {plan.descriptor.image} is absent on the target")
         try:
-            transport.run(host, shlex.join(_container_argv(plan)), timeout=CONTAINER_TIMEOUT)
+            transport.run(host, shlex.join(_container_argv(plan, image_id)), timeout=CONTAINER_TIMEOUT)
         except TransportError as error:
             after = _container_facts(_container_inspect(host, transport, plan.container))
             result = _container_failed(before, after)
             journal = _mark(journal_path, journal, "activation-failed", errors=[str(error)])
             return _receipt(state_dir, plan, result, journal)
         after = _container_facts(_container_inspect(host, transport, plan.container))
-        image_id = _container_image_id(host, transport, plan.descriptor.image)
         problems = _container_problems(plan, after, image_id)
         probe_error = _container_probe(plan, host, transport)
         if probe_error is not None:

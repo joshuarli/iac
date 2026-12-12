@@ -482,6 +482,7 @@ def _evidence(resource: Resource) -> tuple[str, str, str]:
 
 EPHEMERAL_BUILD_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("threadripper", "buildx_buildkit_ctrs-build0"): "declared ctrs buildx builder",
+    ("lisa", "discover-iac-preview-workerd"): "disposable deployment target",
 }
 
 
