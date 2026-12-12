@@ -193,10 +193,13 @@ def _read_current(
 
 
 def _manifest(plan: Plan) -> str:
-    return "".join(
-        f"{item.mode} {item.bytes} {item.sha256} {item.path}\n"
-        for item in sorted(plan.descriptor.files, key=lambda item: item.path)
-    )
+    lines = []
+    for item in sorted(plan.descriptor.files, key=lambda item: item.path):
+        if item.link is not None:
+            lines.append(f"l {item.link} {item.path}\n")
+        else:
+            lines.append(f"{item.mode} {item.bytes} {item.sha256} {item.path}\n")
+    return "".join(lines)
 
 
 def _verify_tree(host: Host, transport: Transport, plan: Plan, tree: str, state_dir: Path) -> None:
@@ -204,7 +207,15 @@ def _verify_tree(host: Host, transport: Transport, plan: Plan, tree: str, state_
     script = (
         "set -eu\n"
         "fail=0\n"
-        f"while read -r mode bytes digest path; do\n"
+        f"while read -r kind a b c; do\n"
+        '  if [ "$kind" = l ]; then\n'
+        f"    target={tree}/\"$b\"\n"
+        '    if [ ! -L "$target" ]; then printf "absent %s\\n" "$b"; fail=1; continue; fi\n'
+        '    actual=$(readlink "$target")\n'
+        '    if [ "$actual" != "$a" ]; then printf "link %s\\n" "$b"; fail=1; continue; fi\n'
+        "    continue\n"
+        "  fi\n"
+        "  mode=$kind; bytes=$a; digest=$b; path=$c\n"
         f"  target={tree}/\"$path\"\n"
         '  if [ ! -f "$target" ]; then printf "absent %s\\n" "$path"; fail=1; continue; fi\n'
         '  actual=$(sha256sum < "$target" | cut -d" " -f1)\n'
@@ -244,7 +255,9 @@ def _stage(host: Host, transport: Transport, plan: Plan, archive: Path, state_di
     _verify_tree(host, transport, plan, f"{stage}/tree", state_dir)
 
 
-def _install_tree(host: Host, transport: Transport, plan: Plan, state_dir: Path) -> None:
+def _install_tree(
+    host: Host, transport: Transport, plan: Plan, state_dir: Path, journal: dict[str, Any]
+) -> None:
     root = plan.root
     release = plan.descriptor.release
     stage = f"{root}/staging/{plan.run}"
@@ -253,13 +266,19 @@ def _install_tree(host: Host, transport: Transport, plan: Plan, state_dir: Path)
         f"mkdir -p {root}/releases\n"
         f"if [ -d {root}/releases/{release} ]; then printf present; else printf absent; fi\n"
     )
-    if _run(host, transport, script).strip() != "present":
+    installed = journal.get("installed_digests", {})
+    if not isinstance(installed, dict):
+        installed = {}
+    digest = plan.descriptor.archive_sha256
+    if _run(host, transport, script).strip() != "present" or installed.get(release) != digest:
         _run(
             host,
             transport,
             f"set -eu\nrm -rf {root}/releases/{release}\nmkdir -p {root}/releases/{release}\n"
             f"tar -xzf {stage}/archive.tar.gz -C {root}/releases/{release}\n",
         )
+        installed[release] = digest
+        journal["installed_digests"] = installed
     _verify_tree(host, transport, plan, f"{root}/releases/{release}", state_dir)
 
 
@@ -675,7 +694,7 @@ def deploy(
             _stage(host, transport, plan, archive, state_dir)
         journal = _mark(journal_path, journal, "staged")
         if "installed" not in steps:
-            _install_tree(host, transport, plan, state_dir)
+            _install_tree(host, transport, plan, state_dir, journal)
         _record_order(host, transport, plan)
         journal = _mark(journal_path, journal, "installed")
         if "configured" not in steps:

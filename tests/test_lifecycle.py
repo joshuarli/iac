@@ -23,20 +23,51 @@ def file_entry(path="tansu", mode="0755", digest=DIGEST, nbytes=8):
     return {"path": path, "mode": mode, "sha256": digest, "bytes": nbytes}
 
 
+def link_entry(path, target):
+    return {"path": path, "link": target}
+
+
 def tree_digest(entries):
-    lines = sorted(f"{e['mode']} {e['bytes']} {e['sha256']} {e['path']}\n" for e in entries)
-    return hashlib.sha256("".join(lines).encode()).hexdigest()
+    from tools.iac.ownership import tree_sha256
+    files = []
+    for entry in entries:
+        if "link" in entry:
+            encoded = entry["link"].encode()
+            files.append(
+                deploy.DescriptorFile(
+                    path=entry["path"], mode="0777",
+                    sha256=hashlib.sha256(encoded).hexdigest(),
+                    bytes=len(encoded), link=entry["link"],
+                )
+            )
+        else:
+            files.append(
+                deploy.DescriptorFile(
+                    path=entry["path"], mode=entry["mode"],
+                    sha256=entry["sha256"], bytes=entry["bytes"],
+                )
+            )
+    return tree_sha256(tuple(files))
 
 
 def build_archive(directory, files):
     path = Path(directory) / "release.tar.gz"
-    data = {name: b"x" * 8 for name in files}
     with tarfile.open(path, "w:gz") as archive:
-        for name, content in data.items():
+        for item in files:
+            if isinstance(item, dict):
+                if "link" in item:
+                    info = tarfile.TarInfo(item["path"])
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = item["link"]
+                    archive.addfile(info)
+                    continue
+                name = item["path"]
+            else:
+                name = item
             info = tarfile.TarInfo(name)
-            info.size = len(content)
+            info.size = 8
             info.mode = 0o755
-            archive.addfile(info, io.BytesIO(content))
+            archive.addfile(info, io.BytesIO(b"x" * 8))
     raw = path.read_bytes()
     return path, hashlib.sha256(raw).hexdigest(), len(raw)
 
@@ -73,6 +104,8 @@ class FakeTarget:
         self.fail_restart = set()
         self.order: list[str] = []
         self.file_text: dict[str, tuple[str, str]] = {}
+        self.tree_links: dict[str, str] = {}
+        self.release_links: dict[str, dict[str, str]] = {}
         self.calls = []
 
     def file_map(self):
@@ -126,17 +159,24 @@ class FakeTransport(Transport):
                 digest = target.configs.get(chunk, "missing")
                 lines.append(f"{digest} {chunk}")
             return "\n".join(lines) + "\n"
-        if "while read -r mode bytes digest path" in script:
-            tree = script.split("target=")[1].split('/"$path"')[0]
+        if "while read -r kind a b c" in script:
+            tree = script.split("target=")[1].split('/"')[0]
             manifest = script.split("done < ")[1].split()[0]
             if tree.endswith("/tree"):
                 available = target.file_map()
+                links = target.tree_links
             else:
                 release = tree.split("/releases/")[1]
                 stored = target.releases.get(release, [])
                 available = {entry["path"]: entry for entry in stored}
+                links = target.release_links.get(release, {})
             problems = []
             for line in target.blobs[manifest].decode().splitlines():
+                if line.startswith("l "):
+                    _, want, path = line.split(" ", 2)
+                    if links.get(path) != want:
+                        problems.append(f"link {path}")
+                    continue
                 mode, nbytes, digest, path = line.split(" ", 3)
                 entry = available.get(path)
                 if entry is None:
@@ -159,6 +199,7 @@ class FakeTransport(Transport):
             if "/releases/" in script:
                 release = script.split("/releases/")[1].split()[0]
                 target.releases[release] = list(target.file_map().values())
+                target.release_links[release] = dict(target.tree_links)
             return ""
         if "if [ -d " in script and "releases" in script:
             release = script.split("releases/")[1].split("]")[0].strip()
@@ -268,15 +309,23 @@ class LifecycleTest(unittest.TestCase):
             host_key_alias=None, runner=None, jump=None,
         )
 
-    def fixture(self, release=RELEASE):
+    def fixture(self, release=RELEASE, files=None):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        files = [file_entry()]
-        archive, digest, size = build_archive(directory, ["tansu"])
+        if files is None:
+            files = [file_entry()]
+        archive, digest, size = build_archive(directory, files)
         document = descriptor_document(release, digest, size, files)
         path = Path(directory) / "descriptor.json"
         path.write_text(json.dumps(document))
         descriptor = deploy.load_descriptor(path)
         return descriptor, archive
+
+    def link_fixture(self, release=RELEASE, links=None):
+        files = [file_entry()]
+        if links is None:
+            links = {"current-bin": "tansu"}
+        files.extend(link_entry(path, target) for path, target in links.items())
+        return self.fixture(release, files)
 
     def test_stale_observation_fails_before_contact(self):
         descriptor, archive = self.fixture()
@@ -368,6 +417,24 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(receipt.previous, RELEASE)
         self.assertEqual(target.current, RELEASE)
         self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
+
+    def test_linked_files_deploy_and_verify(self):
+        descriptor, archive = self.link_fixture()
+        target = FakeTarget([file_entry()])
+        target.tree_links = {"current-bin": "tansu"}
+        transport = FakeTransport(target)
+        receipt = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        self.assertEqual(receipt.result, "deployed")
+        self.assertEqual(target.release_links[RELEASE], {"current-bin": "tansu"})
+
+    def test_substituted_link_fails_verification(self):
+        descriptor, archive = self.link_fixture()
+        target = FakeTarget([file_entry()])
+        target.tree_links = {"current-bin": "other"}
+        transport = FakeTransport(target)
+        receipt = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        self.assertEqual(receipt.result, "failed")
+        self.assertTrue(any("link current-bin" in error for error in receipt.errors))
 
     def test_drifted_service_is_recovered(self):
         descriptor, archive = self.fixture()

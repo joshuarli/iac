@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tomllib
@@ -51,6 +52,7 @@ DESCRIPTOR_KEYS = {
 }
 ARCHIVE_KEYS = {"path", "sha256", "bytes"}
 FILE_KEYS = {"path", "mode", "sha256", "bytes"}
+LINK_KEYS = {"path", "link"}
 ENTRY_KEYS = {"executable", "image", "user"}
 ENVIRONMENT_KEYS = {"vars", "secrets"}
 
@@ -119,6 +121,33 @@ def _relative_path(value: Any, location: str, source: str | Path) -> str:
     if "\\" in text or "\t" in text or "\n" in text:
         _fail(source, location, "path contains a control or separator character")
     return text
+
+
+def _relative_link(value: Any, location: str, source: str | Path) -> str:
+    text = _text(value, location, source)
+    if text.startswith("/"):
+        _fail(source, location, "expected a relative path")
+    parts = text.split("/")
+    if any(part in {"", "."} for part in parts):
+        _fail(source, location, "path contains an empty or current component")
+    if "\\" in text or "\t" in text or "\n" in text:
+        _fail(source, location, "path contains a control or separator character")
+    return text
+
+
+def _resolve(path: str, target: str) -> str:
+    base = path.rpartition("/")[0]
+    parts: list[str] = []
+    for part in (base + "/" + target).split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return "\0outside"
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
 
 
 @dataclass(frozen=True)
@@ -198,6 +227,7 @@ class DescriptorFile:
     mode: str
     sha256: str
     bytes: int
+    link: str | None = None
 
 
 @dataclass(frozen=True)
@@ -302,6 +332,26 @@ def load_descriptor(descriptor_path: str | Path) -> Descriptor:
     for index, raw in enumerate(_array(document["files"], "files", path)):
         location = f"files[{index}]"
         entry = _table(raw, location, path)
+        if "link" in entry:
+            _known(entry, LINK_KEYS, location, path)
+            for key in LINK_KEYS:
+                _required(entry, key, location, path)
+            file_path = _relative_path(entry["path"], f"{location}.path", path)
+            if file_path in seen:
+                _fail(path, f"{location}.path", f"duplicate file {file_path!r}")
+            seen.add(file_path)
+            target = _relative_link(entry["link"], f"{location}.link", path)
+            encoded = target.encode()
+            files.append(
+                DescriptorFile(
+                    path=file_path,
+                    mode="0777",
+                    sha256=hashlib.sha256(encoded).hexdigest(),
+                    bytes=len(encoded),
+                    link=target,
+                )
+            )
+            continue
         _known(entry, FILE_KEYS, location, path)
         for key in FILE_KEYS:
             _required(entry, key, location, path)
@@ -323,6 +373,15 @@ def load_descriptor(descriptor_path: str | Path) -> Descriptor:
                 bytes=_integer(entry["bytes"], f"{location}.bytes", path),
             )
         )
+    inside: set[str] = set(seen)
+    for entry_path in seen:
+        parent = entry_path.rpartition("/")[0]
+        while parent:
+            inside.add(parent)
+            parent = parent.rpartition("/")[0]
+    for item in files:
+        if item.link is not None and _resolve(item.path, item.link) not in inside:
+            _fail(path, "files", f"link {item.path!r} points outside the listed tree")
     if kind == NATIVE and not files:
         _fail(path, "files", "a native artifact carries at least one file")
     if tree_sha256(tuple(files)) != tree_digest:
@@ -339,8 +398,10 @@ def load_descriptor(descriptor_path: str | Path) -> Descriptor:
         executable = _relative_path(_required(entry, "executable", "entry", path), "entry.executable", path)
         if executable not in seen:
             _fail(path, "entry.executable", f"{executable!r} is not in files")
-        mode = next(item.mode for item in files if item.path == executable)
-        if int(mode, 8) & 0o100 == 0:
+        candidate = next(item for item in files if item.path == executable)
+        if candidate.link is not None:
+            _fail(path, "entry.executable", f"{executable!r} is a link, not a file")
+        if int(candidate.mode, 8) & 0o100 == 0:
             _fail(path, "entry.executable", f"{executable!r} is not executable")
     else:
         if "executable" in entry:

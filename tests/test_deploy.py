@@ -20,9 +20,31 @@ def file_entry(path="tansu", mode="0755", digest=DIGEST, nbytes=8):
     return {"path": path, "mode": mode, "sha256": digest, "bytes": nbytes}
 
 
+def link_entry(path, target):
+    return {"path": path, "link": target}
+
+
 def tree_digest(entries):
-    lines = sorted(f"{e['mode']} {e['bytes']} {e['sha256']} {e['path']}\n" for e in entries)
-    return hashlib.sha256("".join(lines).encode()).hexdigest()
+    from tools.iac.ownership import tree_sha256
+    files = []
+    for entry in entries:
+        if "link" in entry:
+            encoded = entry["link"].encode()
+            files.append(
+                deploy.DescriptorFile(
+                    path=entry["path"], mode="0777",
+                    sha256=hashlib.sha256(encoded).hexdigest(),
+                    bytes=len(encoded), link=entry["link"],
+                )
+            )
+        else:
+            files.append(
+                deploy.DescriptorFile(
+                    path=entry["path"], mode=entry["mode"],
+                    sha256=entry["sha256"], bytes=entry["bytes"],
+                )
+            )
+    return tree_sha256(tuple(files))
 
 
 def native_document(**overrides):
@@ -149,6 +171,34 @@ class DeployTest(unittest.TestCase):
         files = [file_entry(mode="0644")]
         document = native_document(files=files, tree_sha256=tree_digest(files))
         self.assertDeployError(document, "is not executable")
+
+    def test_link_entry_loads(self):
+        files = [file_entry(), link_entry("current-bin", "tansu")]
+        document = native_document(files=files, tree_sha256=tree_digest(files))
+        descriptor = load(document)
+        link = next(item for item in descriptor.files if item.path == "current-bin")
+        self.assertEqual(link.link, "tansu")
+
+    def test_absolute_link_is_refused(self):
+        files = [file_entry(), link_entry("current-bin", "/tansu")]
+        document = native_document(files=files, tree_sha256=tree_digest(files))
+        self.assertDeployError(document, "relative path")
+
+    def test_parent_link_is_refused(self):
+        files = [file_entry(), link_entry("current-bin", "../tansu")]
+        document = native_document(files=files, tree_sha256=tree_digest(files))
+        self.assertDeployError(document, "outside the listed tree")
+
+    def test_dangling_link_is_refused(self):
+        files = [file_entry(), link_entry("current-bin", "missing")]
+        document = native_document(files=files, tree_sha256=tree_digest(files))
+        self.assertDeployError(document, "outside the listed tree")
+
+    def test_link_executable_is_refused(self):
+        files = [file_entry(), link_entry("tansu-link", "tansu")]
+        document = native_document(files=files, tree_sha256=tree_digest(files))
+        document["entry"] = {"executable": "tansu-link"}
+        self.assertDeployError(document, "not a file")
 
     def test_native_with_image_is_refused(self):
         document = native_document()

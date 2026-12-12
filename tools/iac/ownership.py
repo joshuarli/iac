@@ -587,10 +587,13 @@ def load_artifact(descriptor_path: Path, deployment: Deployment) -> Artifact:
 
 
 def tree_sha256(files: tuple[ArtifactFile, ...]) -> str:
-    lines = [
-        f"{item.mode} {item.bytes} {item.sha256} {item.path}\n"
-        for item in sorted(files, key=lambda item: item.path)
-    ]
+    lines = []
+    for item in sorted(files, key=lambda item: item.path):
+        link = getattr(item, "link", None)
+        if link is not None:
+            lines.append(f"l {link} {item.path}\n")
+        else:
+            lines.append(f"{item.mode} {item.bytes} {item.sha256} {item.path}\n")
     return hashlib.sha256("".join(lines).encode()).hexdigest()
 
 
