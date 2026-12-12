@@ -52,7 +52,8 @@ from .status import (
     load_ownership,
 )
 from .transport import Transport, TransportError
-from . import stats_receiver
+from . import lifecycle, stats_receiver
+from .deploy import DeployError, Desired, load_descriptor, load_workload
 
 try:
     from ._version import REVISION
@@ -124,7 +125,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy", "stats-deploy", "stats-guest"),
+        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy", "rollback", "stats-deploy", "stats-guest"),
         help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy selects and activates a disposable application artifact; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
     )
     parser.add_argument("--root", help="repository root (default: this checkout)")
@@ -138,6 +139,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--plan", help="plan file for apply")
     parser.add_argument("--deployment", help="deployment record id for deploy")
     parser.add_argument("--artifact", help="artifact directory or artifact.json for deploy; release tar for stats-deploy")
+    parser.add_argument("--workload", help="canonical workload id for deploy or rollback")
+    parser.add_argument("--environment", help="workload environment for deploy or rollback")
+    parser.add_argument("--archive", help="release archive for a canonical deploy")
+    parser.add_argument("--mark-version", help="Stats marker version recorded by a canonical deploy")
+    parser.add_argument("--release", help="release for rollback")
+    parser.add_argument(
+        "--allow-production",
+        action="store_true",
+        help="confirm a canonical deploy or rollback to a non-disposable target",
+    )
     parser.add_argument("--activator", help="Stats application activation module for stats-deploy")
     parser.add_argument("--revision", help="full source Git hash for stats-deploy")
     parser.add_argument("--guest-command", help="command passed to the Stats guest shell by stats-guest")
@@ -517,6 +528,15 @@ def _print_recovery(receipt, as_json: bool) -> None:
 
 
 def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if args.workload or args.environment or args.archive or args.mark_version or args.allow_production:
+        if args.deployment or args.check or args.recovery or args.token or args.app_root or args.recovery_command:
+            print(
+                "iac: error: --workload deploys do not take --deployment, --check, --recovery, "
+                "--token, --app-root or --recovery-command",
+                file=sys.stderr,
+            )
+            return 2
+        return _canonical_deploy(inventory, root, args)
     if not args.deployment or not args.artifact:
         print("iac: error: deploy needs --deployment and --artifact\nRun 'iac -h' for usage.", file=sys.stderr)
         return 2
@@ -619,6 +639,123 @@ def _deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     return 0 if recovery_receipt.ok else 1
 
 
+def _print_lifecycle(receipt, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(receipt.to_json(), indent=2, sort_keys=True))
+        return
+    print(f"{receipt.target}: {receipt.result} release {receipt.release}")
+    if receipt.previous:
+        print(f"{receipt.target}: previous release {receipt.previous}")
+    if receipt.restarted:
+        print(f"{receipt.target}: restarted {', '.join(receipt.restarted)}")
+    if receipt.marker:
+        print(f"{receipt.target}: marker {receipt.marker}")
+
+
+def _resolve_artifact(root: Path, value: str) -> Path:
+    path = Path(value)
+    if not path.is_absolute():
+        path = root / path
+    if path.is_dir():
+        path = path / "artifact.json"
+    return path
+
+
+class _UsageError(Exception):
+    pass
+
+
+def _canonical_target(inventory: Inventory, root: Path, args: argparse.Namespace) -> Desired:
+    if not args.workload or not args.environment:
+        print("iac: error: deploy needs --workload and --environment\nRun 'iac -h' for usage.", file=sys.stderr)
+        raise _UsageError
+    try:
+        desired = load_workload(root, args.workload, args.environment, inventory)
+    except (DeployError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        raise _UsageError from error
+    if not desired.target.disposable and not args.allow_production:
+        print(
+            f"iac: error: {desired.target.label} is a production target; "
+            "pass --allow-production to confirm",
+            file=sys.stderr,
+        )
+        raise _UsageError
+    return desired
+
+
+def _canonical_deploy(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.artifact or not args.archive:
+        print("iac: error: deploy needs --artifact and --archive\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    try:
+        desired = _canonical_target(inventory, root, args)
+    except _UsageError:
+        return 2
+    archive = Path(args.archive)
+    if not archive.is_absolute():
+        archive = root / archive
+    try:
+        descriptor = load_descriptor(_resolve_artifact(root, args.artifact))
+    except (DeployError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    moment = datetime.now(UTC)
+    plan = lifecycle.Plan(
+        target=desired.target,
+        descriptor=descriptor,
+        root=desired.root,
+        run=moment.strftime("%Y%m%dT%H%M%SZ"),
+        services=desired.services,
+        config=desired.config,
+        probe=desired.probe,
+        mark_version=args.mark_version,
+        retain=desired.retain,
+        observed_at=moment.isoformat(),
+    )
+    transport = Transport(inventory.hosts)
+    state = _state_dir(args.state) / "lifecycle"
+    try:
+        receipt = lifecycle.deploy(inventory.hosts[desired.target.host], transport, plan, archive, state)
+    except (lifecycle.LifecycleError, DeployError, TransportError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    _print_lifecycle(receipt, args.json)
+    for error in receipt.errors:
+        print(f"iac: {error}", file=sys.stderr)
+    return 0 if receipt.result in ("deployed", "no-op", "recovered") else 1
+
+
+def _canonical_rollback(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    if not args.release:
+        print("iac: error: rollback needs --release\nRun 'iac -h' for usage.", file=sys.stderr)
+        return 2
+    try:
+        desired = _canonical_target(inventory, root, args)
+    except _UsageError:
+        return 2
+    moment = datetime.now(UTC)
+    transport = Transport(inventory.hosts)
+    state = _state_dir(args.state) / "lifecycle"
+    try:
+        receipt = lifecycle.rollback(
+            inventory.hosts[desired.target.host],
+            transport,
+            desired,
+            args.release,
+            state,
+            run=moment.strftime("%Y%m%dT%H%M%SZ"),
+            observed_at=moment.isoformat(),
+        )
+    except (lifecycle.LifecycleError, DeployError, TransportError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    _print_lifecycle(receipt, args.json)
+    for error in receipt.errors:
+        print(f"iac: {error}", file=sys.stderr)
+    return 0 if receipt.result == "rolled-back" else 1
+
+
 def _run_stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
     try:
         host = stats_receiver.receiver(inventory)
@@ -683,6 +820,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "--deployment, --artifact, --recovery, --token, --app-root and --recovery-command "
             "are only valid with deploy or stats-deploy"
+        )
+    if args.command not in {"deploy", "rollback"} and (
+        args.workload
+        or args.environment
+        or args.archive
+        or args.mark_version
+        or args.release
+        or args.allow_production
+    ):
+        parser.error(
+            "--workload, --environment, --archive, --mark-version, --release and --allow-production "
+            "are only valid with deploy or rollback"
         )
     if args.command != "stats-deploy" and (args.activator or args.revision):
         parser.error("--activator and --revision are only valid with stats-deploy")
@@ -767,12 +916,20 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("stats-deploy requires --artifact, --activator and --revision, or --check")
         return _stats_deploy(inventory, args)
     if args.command == "deploy":
-        if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.work or args.evidence or args.offline or args.keep or args.require_real:
+        if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.work or args.evidence or args.offline or args.keep or args.require_real or args.release:
             parser.error(
-                "only --deployment, --artifact, --check, --recovery, --token, --app-root, "
+                "only --deployment, --artifact, --workload, --environment, --archive, --mark-version, "
+                "--allow-production, --check, --recovery, --token, --app-root, "
                 "--recovery-command, --state and --json are valid with deploy"
             )
         return _deploy(inventory, root, args)
+    if args.command == "rollback":
+        if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.work or args.evidence or args.offline or args.keep or args.require_real or args.deployment or args.artifact or args.archive or args.check or args.recovery or args.token or args.app_root or args.recovery_command or args.mark_version:
+            parser.error(
+                "only --workload, --environment, --release, --allow-production, --state and --json "
+                "are valid with rollback"
+            )
+        return _canonical_rollback(inventory, root, args)
     if args.command == "render":
         if args.host or args.check or args.verify or args.plan or args.state or args.obs or args.work or args.evidence or args.offline or args.keep or args.require_real:
             parser.error("only --scope, --out and --json are valid with render")
@@ -810,7 +967,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan:
         parser.error("--plan is only valid with apply")
     if args.state:
-        parser.error("--state is only valid with apply or deploy")
+        parser.error("--state is only valid with apply, deploy or rollback")
+    if args.workload:
+        parser.error("--workload is only valid with deploy or rollback")
+    if args.environment:
+        parser.error("--environment is only valid with deploy or rollback")
+    if args.archive:
+        parser.error("--archive is only valid with deploy")
+    if args.mark_version:
+        parser.error("--mark-version is only valid with deploy")
+    if args.release:
+        parser.error("--release is only valid with rollback")
+    if args.allow_production:
+        parser.error("--allow-production is only valid with deploy or rollback")
     if args.work:
         parser.error("--work is only valid with recover")
     if args.evidence:

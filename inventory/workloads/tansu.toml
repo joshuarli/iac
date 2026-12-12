@@ -1,0 +1,112 @@
+schema = 2
+workload = "tansu"
+
+[[environments]]
+name = "production"
+host = "lisa"
+disposable = false
+root = "/opt/tansu"
+services = ["tansu", "tansu-http-redirect"]
+retain = 5
+
+[[environments.config]]
+path = "/etc/init.d/tansu"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="tansu"
+description="Tansu note server"
+
+if [ -r /etc/tansu/stats.env ]; then
+  . /etc/tansu/stats.env
+fi
+
+: "${TANSU_PORT:=3001}"
+: "${TANSU_HOME:=/var/lib/tansu}"
+if [ -z "${TANSU_RELEASE:-}" ]; then
+  TANSU_RELEASE=$(basename "$(readlink /opt/tansu/current 2>/dev/null || true)")
+fi
+export TANSU_RELEASE
+export TANSU_STATS_ENDPOINT TANSU_STATS_TOKEN TANSU_STATS_SERVICE TANSU_STATS_RELEASE TANSU_STATS_INSTANCE TANSU_STATS_HOST
+
+export HOME="$TANSU_HOME"
+export XDG_CONFIG_HOME="$TANSU_HOME/config"
+export XDG_DATA_HOME="$TANSU_HOME/data"
+
+command="/opt/tansu/current/tansu"
+command_args="--port $TANSU_PORT"
+command_user="tansu:tansu"
+directory="$TANSU_HOME"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/tansu/tansu.log"
+error_log="/var/log/tansu/tansu.err"
+
+depend() {
+  need net
+  after tailscaled
+}
+
+start_pre() {
+  checkpath --directory --owner root:tansu --mode 0750 "$TANSU_HOME"
+  checkpath --directory --owner tansu:tansu --mode 0750 "$TANSU_HOME/config" "$TANSU_HOME/data" "/var/log/tansu"
+  test -x /opt/tansu/current/tansu
+}
+"""
+
+[[environments.config]]
+path = "/etc/init.d/tansu-http-redirect"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="tansu-http-redirect"
+description="Tansu HTTP to HTTPS redirect"
+
+: "${TANSU_HOME:=/var/lib/tansu}"
+: "${TANSU_REDIRECT_ORIGIN:?TANSU_REDIRECT_ORIGIN must be set in /etc/conf.d/tansu-http-redirect}"
+
+export PYTHONDONTWRITEBYTECODE=1
+export TANSU_REDIRECT_ORIGIN
+
+command="/usr/bin/python3"
+command_args="/opt/tansu/current/http-redirect.py"
+command_user="tansu:tansu"
+directory="$TANSU_HOME"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/tansu/http-redirect.log"
+error_log="/var/log/tansu/http-redirect.err"
+
+depend() {
+  need net
+  after tailscaled
+}
+
+start_pre() {
+  checkpath --directory --owner root:tansu --mode 0750 "$TANSU_HOME"
+  checkpath --directory --owner tansu:tansu --mode 0750 "/var/log/tansu"
+  test -r /opt/tansu/current/http-redirect.py
+  test -x /usr/bin/python3
+}
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/tansu"
+mode = "0644"
+content = """TANSU_PORT=3001
+TANSU_HOME=/var/lib/tansu
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/tansu-http-redirect"
+mode = "0644"
+content = """TANSU_REDIRECT_ORIGIN=https://tansu.17166969.xyz
+TANSU_HOME=/var/lib/tansu
+"""
+
+[environments.probe]
+command = """rc-service tansu status && rc-service tansu-http-redirect status && wget -qO- --header="Host: tansu.17166969.xyz" http://127.0.0.1:3001/healthz"""
+expect = "\"status\":\"ok\""
+timeout = 30

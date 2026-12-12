@@ -72,6 +72,7 @@ class FakeTarget:
         self.probe_down = False
         self.fail_restart = set()
         self.order: list[str] = []
+        self.file_text: dict[str, tuple[str, str]] = {}
         self.calls = []
 
     def file_map(self):
@@ -166,7 +167,20 @@ class FakeTransport(Transport):
             moved = script.split("mv -f ")[1].split()
             staged, path = moved[0], moved[1]
             assert staged == f"{path}.new", script
+            mode = script.split("chmod ")[1].split()[0]
             target.configs[path] = hashlib.sha256(target.blobs[staged]).hexdigest()
+            target.file_text[path] = (mode, target.blobs[staged].decode())
+            return ""
+        if "stat -c %a" in script and "if [ -f " in script:
+            path = script.split("if [ -f ")[1].split(" ]")[0]
+            if path in target.file_text:
+                mode, text = target.file_text[path]
+                return f"{mode}\n{text}"
+            return "missing"
+        if script.startswith("set -eu\nrm -f ") and "releases/" not in script:
+            path = script.split("rm -f ")[1].split()[0]
+            target.configs.pop(path, None)
+            target.file_text.pop(path, None)
             return ""
         if "ln -s releases/" in script:
             release = script.split("ln -s releases/")[1].split()[0]
@@ -184,6 +198,18 @@ class FakeTransport(Transport):
             return ""
         if "rc-update add " in script:
             target.restarts.append("enable:" + script.split("rc-update add ")[1].split()[0])
+            return ""
+        if script == "export-auth":
+            target.blobs["/var/lib/synth/auth.db"] = b"export-bytes"
+            return "backup ok\n"
+        if script == "import-auth":
+            return "restore ok\n"
+        if "rc-service " in script and script.rstrip().endswith(" stop"):
+            target.restarts.append("stop:" + script.split("rc-service ")[1].split()[0])
+            return ""
+        if "rc-service " in script and script.rstrip().endswith(" start"):
+            target.restarts.append("start:" + script.split("rc-service ")[1].split()[0])
+            target.probe_down = False
             return ""
         if "rc-service " in script and "restart" in script:
             service = script.split("rc-service ")[1].split()[0]
@@ -211,11 +237,22 @@ def make_plan(release, run, descriptor, observed_at=None, retain=2, mark_version
         root="/opt/synth",
         run=run,
         services=("synth",),
-        config=(lifecycle.ConfigFile(path="/etc/synth.env", content="PORT=8080\n"),),
-        probe=lifecycle.Probe(command="probe-service", expect="ok"),
+        config=(deploy.ConfigFile(path="/etc/synth.env", content="PORT=8080\n"),),
+        probe=deploy.Probe(command="probe-service", expect="ok", timeout=5),
         mark_version=mark_version,
         retain=retain,
         observed_at=moment,
+    )
+
+
+def desired_of(plan):
+    return deploy.Desired(
+        target=plan.target,
+        root=plan.root,
+        services=plan.services,
+        config=plan.config,
+        probe=plan.probe,
+        retain=plan.retain,
     )
 
 
@@ -321,14 +358,16 @@ class LifecycleTest(unittest.TestCase):
         transport = FakeTransport(target)
         first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
         self.assertEqual(first.result, "deployed")
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
+        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
         descriptor2, archive2 = self.fixture(RELEASE2)
         target.healthy = RELEASE
-        receipt = lifecycle.deploy(
-            self.host, transport, make_plan(RELEASE2, "run-2", descriptor2), archive2, self.state
-        )
+        plan2 = replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,))
+        receipt = lifecycle.deploy(self.host, transport, plan2, archive2, self.state)
         self.assertEqual(receipt.result, "rolled-back")
         self.assertEqual(receipt.previous, RELEASE)
         self.assertEqual(target.current, RELEASE)
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
 
     def test_drifted_service_is_recovered(self):
         descriptor, archive = self.fixture()
@@ -343,6 +382,53 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(rerun.result, "recovered")
         self.assertEqual(rerun.restarted, ("synth",))
         self.assertEqual(target.current, RELEASE)
+
+    def test_export_records_a_digest(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        plan = make_plan(RELEASE, "run-1", descriptor)
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+        self.assertEqual(digest, hashlib.sha256(b"export-bytes").hexdigest())
+        self.assertIn("stop:synth", target.restarts)
+        self.assertIn("start:synth", target.restarts)
+
+    def test_import_rejects_a_substituted_snapshot(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        plan = make_plan(RELEASE, "run-1", descriptor)
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+        target.blobs["/var/lib/synth/auth.db"] = b"tampered"
+        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
+        self.assertIn("does not match", str(context.exception))
+
+    def test_import_restores_and_probes(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        plan = make_plan(RELEASE, "run-1", descriptor)
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
+        lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
+        calls = " ".join(target.calls)
+        self.assertIn("import-auth", calls)
+
+    def test_snapshot_rejects_stale_observation(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        old = (datetime.now(timezone.utc) - timedelta(seconds=3600)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        plan = make_plan(RELEASE, "run-1", descriptor, observed_at=old)
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.export_snapshot(self.host, FakeTransport(target), plan, spec, self.state)
+        self.assertIn("stale", str(context.exception))
+        self.assertEqual(target.calls, [])
 
     def test_first_install_failure_has_no_rollback(self):
         descriptor, archive = self.fixture()
@@ -360,8 +446,10 @@ class LifecycleTest(unittest.TestCase):
         transport = FakeTransport(target)
         first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
         self.assertEqual(first.result, "deployed")
+        plan = make_plan(RELEASE, "run-9", descriptor)
         receipt = lifecycle.rollback(
-            self.host, transport, replace(make_plan(RELEASE, "run-9", descriptor), run="run-9"), "f" * 12, self.state
+            self.host, transport, desired_of(plan), "f" * 12, self.state,
+            run="run-9", observed_at=plan.observed_at,
         )
         self.assertEqual(receipt.result, "rollback-failed")
 
@@ -375,8 +463,10 @@ class LifecycleTest(unittest.TestCase):
             self.host, transport, make_plan(RELEASE2, "run-2", descriptor2), archive2, self.state
         )
         self.assertEqual(second.result, "deployed")
+        plan = make_plan(RELEASE2, "run-3", descriptor2)
         receipt = lifecycle.rollback(
-            self.host, transport, make_plan(RELEASE2, "run-3", descriptor2), RELEASE, self.state
+            self.host, transport, desired_of(plan), RELEASE, self.state,
+            run="run-3", observed_at=plan.observed_at,
         )
         self.assertEqual(receipt.result, "rolled-back")
         self.assertEqual(target.current, RELEASE)
@@ -414,9 +504,9 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(receipt.result, "deployed")
         self.assertEqual(receipt.marker, "pending")
         emitted = []
-        status = lifecycle.sync_markers(self.state, plan, lambda i, v, m: emitted.append((i, v)))
+        status = lifecycle.sync_markers(self.state, plan.target.label, "v1", lambda i, v, m: emitted.append((i, v)))
         self.assertEqual(status, "recorded")
-        status = lifecycle.sync_markers(self.state, plan, lambda i, v, m: emitted.append((i, v)))
+        status = lifecycle.sync_markers(self.state, plan.target.label, "v1", lambda i, v, m: emitted.append((i, v)))
         self.assertEqual(status, "recorded")
         self.assertEqual(len(emitted), 1)
 
@@ -461,7 +551,7 @@ class LifecycleTest(unittest.TestCase):
     def test_config_inside_the_release_root_is_refused(self):
         descriptor, archive = self.fixture()
         plan = make_plan(RELEASE, "run-1", descriptor)
-        bad = replace(plan, config=(lifecycle.ConfigFile(path="/opt/synth/releases/x", content="y"),))
+        bad = replace(plan, config=(deploy.ConfigFile(path="/opt/synth/releases/x", content="y"),))
         transport = FakeTransport(FakeTarget([file_entry()]))
         receipt = lifecycle.deploy(self.host, transport, bad, archive, self.state)
         self.assertEqual(receipt.result, "failed")

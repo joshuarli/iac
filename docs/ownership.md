@@ -410,3 +410,33 @@ retention, so installs append to a target-side order file the prune reads.
 Unit coverage lives in `tests/test_lifecycle.py` (fake target) and
 `tests/test_transport.py` (docker command shape); existing Discover and Stats
 suites stay green.
+
+## Tansu end-to-end (LIFE-4)
+
+`inventory/workloads/tansu.toml` is the committed desired state for the
+production Tansu workload: both OpenRC units, both `conf.d` files, the
+release-aware probe and retain 5, byte-matched to the live units on lisa.
+`bin/iac` exposes the canonical `deploy` and `rollback` commands on that
+contract, covered in `tests/test_cli.py`. The engine adds snapshot
+export/import around the same lock, stop, digest-check, start and probe
+sequence, so a substituted backup is rejected before the service restarts.
+
+Rollback restores config as well as the release. The disposable proof caught
+the gap: a release whose config moved the service port rolled back to the
+prior release but left the changed config behind, so the post-rollback probe
+kept failing. Deploy now records the prior content of every changed config
+file in the run journal and the rollback path restores each one before
+restarting services; explicit rollback reuses the same backup when the run
+journal carries it.
+
+Proven 2026-12-12 on a disposable local Alpine 3.21/OpenRC container through
+the `docker` transport, using the actual Tansu binary built at three separate
+source revisions plus synthetic vault data: first deploy, byte-identical
+no-op with an unchanged daemon pid, upgrade, failed-health rollback with
+config restoration, export, data-loss import recovery, marker outage and
+retry dedupe, lock contention and explicit rollback. Snapshot commands run
+as the service user and the restore spec recreates the data directory with
+service ownership first; a root-run restore leaves root-owned files the
+daemon cannot write. Production deploy with rollback evidence stays parked
+for the owner's explicit grant; the Tansu-side script deletion rides a
+separate unpushed branch.

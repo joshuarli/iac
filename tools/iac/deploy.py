@@ -30,6 +30,11 @@ SECRET_NAME = re.compile(r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KE
 IMAGE = re.compile(r"^[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[0-9a-f]{64}$")
 
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
+WORKLOAD_KEYS = {"schema", "workload", "environments"}
+WORKLOAD_ENV_KEYS = {"name", "host", "disposable", "root", "services", "retain", "config", "probe"}
+WORKLOAD_CONFIG_KEYS = {"path", "mode", "content"}
+WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout"}
+SNAPSHOT_KEYS = {"command", "path", "expect", "timeout"}
 DESCRIPTOR_KEYS = {
     "schema",
     "workload",
@@ -410,6 +415,171 @@ def bind(descriptor: Descriptor, target: Target) -> None:
             "environment",
             f"{descriptor.environment!r} does not match the deployment target {target.environment!r}",
         )
+
+
+@dataclass(frozen=True)
+class Probe:
+    command: str
+    expect: str
+    timeout: int
+
+
+@dataclass(frozen=True)
+class ConfigFile:
+    path: str
+    content: str
+    mode: str = "0644"
+
+
+@dataclass(frozen=True)
+class SnapshotSpec:
+    command: str
+    path: str
+    expect: str
+    timeout: int
+
+
+@dataclass(frozen=True)
+class Desired:
+    target: Target
+    root: str
+    services: tuple[str, ...]
+    config: tuple[ConfigFile, ...]
+    probe: Probe | None
+    retain: int
+
+    @property
+    def label(self) -> str:
+        return self.target.label
+
+
+def check_desired(desired: Desired, source: str | Path = "workload") -> None:
+    root = desired.root
+    if not root.startswith("/") or "//" in root:
+        _fail(source, "root", "root must be an absolute path without empty components")
+    parts = [part for part in root.split("/") if part]
+    if any(part in {".", ".."} for part in parts):
+        _fail(source, "root", "root must not contain dot components")
+    if len(parts) < 2:
+        _fail(source, "root", "root must name a workload directory below a base")
+    for service in desired.services:
+        if not WORKLOAD.fullmatch(service):
+            _fail(source, "services", f"service {service!r} is not a valid service name")
+    for entry in desired.config:
+        if not entry.path.startswith("/"):
+            _fail(source, "config.path", f"config {entry.path!r} must be absolute")
+        if any(part in {".", ".."} for part in entry.path.split("/")):
+            _fail(source, "config.path", f"config {entry.path!r} contains an empty or parent component")
+        inside = entry.path == root or entry.path.startswith(root.rstrip("/") + "/")
+        if inside:
+            _fail(source, "config.path", f"config {entry.path!r} must live outside the release root")
+        if not MODE.fullmatch(entry.mode):
+            _fail(source, "config.mode", f"config {entry.path!r} needs a four-digit octal mode")
+    if desired.retain < 1:
+        _fail(source, "retain", "retain must keep at least the current release")
+
+
+def _workload_probe(raw: Any, location: str, source: str | Path) -> Probe:
+    table = _table(raw, location, source)
+    _known(table, WORKLOAD_PROBE_KEYS, location, source)
+    for key in WORKLOAD_PROBE_KEYS:
+        _required(table, key, location, source)
+    command = _text(table["command"], f"{location}.command", source)
+    expect = _text(table["expect"], f"{location}.expect", source)
+    timeout = _integer(table["timeout"], f"{location}.timeout", source, minimum=1)
+    return Probe(command=command, expect=expect, timeout=timeout)
+
+
+def _workload_config(raw: Any, location: str, source: str | Path) -> ConfigFile:
+    table = _table(raw, location, source)
+    _known(table, WORKLOAD_CONFIG_KEYS, location, source)
+    for key in WORKLOAD_CONFIG_KEYS:
+        _required(table, key, location, source)
+    path = _text(table["path"], f"{location}.path", source)
+    if not path.startswith("/"):
+        _fail(source, f"{location}.path", "config path must be absolute")
+    mode = _text(table["mode"], f"{location}.mode", source)
+    if not MODE.fullmatch(mode):
+        _fail(source, f"{location}.mode", "expected a four-digit octal mode")
+    content = table["content"]
+    if not isinstance(content, str):
+        _fail(source, f"{location}.content", "expected a string")
+    return ConfigFile(path=path, content=content, mode=mode)
+
+
+def load_snapshot(raw: Any, source: str | Path = "snapshot") -> SnapshotSpec:
+    table = _table(raw, "snapshot", source)
+    _known(table, SNAPSHOT_KEYS, "snapshot", source)
+    for key in SNAPSHOT_KEYS:
+        _required(table, key, "snapshot", source)
+    command = _text(table["command"], "snapshot.command", source)
+    path = _text(table["path"], "snapshot.path", source)
+    if not path.startswith("/"):
+        _fail(source, "snapshot.path", "snapshot path must be absolute")
+    expect = _text(table["expect"], "snapshot.expect", source)
+    timeout = _integer(table["timeout"], "snapshot.timeout", source, minimum=1)
+    return SnapshotSpec(command=command, path=path, expect=expect, timeout=timeout)
+
+
+def load_workload(root: Path, name: str, environment: str, inventory: Inventory) -> Desired:
+    path = root / "inventory" / "workloads" / f"{name}.toml"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        _fail(path, "file", "missing")
+    except UnicodeDecodeError:
+        _fail(path, "file", "not UTF-8")
+    except OSError as error:
+        _fail(path, "file", error.strerror or str(error))
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        _fail(path, "document", f"invalid TOML: {error}")
+    document = _table(data, "document", path)
+    _known(document, WORKLOAD_KEYS, "document", path)
+    for key in WORKLOAD_KEYS:
+        _required(document, key, "document", path)
+    if document["schema"] != SCHEMA:
+        _fail(path, "schema", f"unsupported schema {document['schema']!r}")
+    workload = _text(document["workload"], "workload", path)
+    if workload != name:
+        _fail(path, "workload", f"workload {workload!r} does not match file {name!r}")
+    environments = _array(document["environments"], "environments", path)
+    matches = [raw for raw in environments if isinstance(raw, dict) and raw.get("name") == environment]
+    if len(matches) != 1:
+        _fail(path, "environments", f"expected exactly one {environment!r} environment")
+    record = matches[0]
+    location = "environments"
+    _known(record, WORKLOAD_ENV_KEYS, location, path)
+    for key in WORKLOAD_ENV_KEYS:
+        _required(record, key, location, path)
+    target = resolve_target(
+        workload,
+        _text(record["name"], f"{location}.name", path),
+        _text(record["host"], f"{location}.host", path),
+        _boolean(record["disposable"], f"{location}.disposable", path),
+        inventory,
+        path,
+    )
+    services = tuple(
+        _text(item, f"{location}.services[{index}]", path)
+        for index, item in enumerate(_array(record["services"], f"{location}.services", path))
+    )
+    config = tuple(
+        _workload_config(item, f"{location}.config[{index}]", path)
+        for index, item in enumerate(_array(record["config"], f"{location}.config", path))
+    )
+    probe = _workload_probe(record["probe"], f"{location}.probe", path)
+    desired = Desired(
+        target=target,
+        root=_text(record["root"], f"{location}.root", path),
+        services=services,
+        config=config,
+        probe=probe,
+        retain=_integer(record["retain"], f"{location}.retain", path, minimum=1),
+    )
+    check_desired(desired, path)
+    return desired
 
 
 def verify_archive(descriptor: Descriptor, digest: str, nbytes: int) -> None:

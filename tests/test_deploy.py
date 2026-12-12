@@ -290,5 +290,117 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(target.label, "tansu:disposable@lisa")
 
 
+def workload_document(**overrides):
+    document = {
+        "schema": 2,
+        "workload": "tansu",
+        "environments": [
+            {
+                "name": "disposable",
+                "host": "lisa",
+                "disposable": True,
+                "root": "/opt/tansu",
+                "services": ["tansu"],
+                "retain": 2,
+                "config": [
+                    {"path": "/etc/tansu.env", "mode": "0644", "content": "PORT=8080\n"},
+                ],
+                "probe": {"command": "probe-tansu", "expect": "ok", "timeout": 5},
+            }
+        ],
+    }
+    document.update(overrides)
+    return document
+
+
+def write_workload_toml(root, name, text):
+    directory = Path(root) / "inventory" / "workloads"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.toml"
+    path.write_text(text)
+    return path
+
+
+def workload_toml_text(document):
+    lines = [f'schema = {document["schema"]}', f'workload = "{document["workload"]}"', ""]
+    for env in document["environments"]:
+        lines.append("[[environments]]")
+        lines.append(f'name = "{env["name"]}"')
+        lines.append(f'host = "{env["host"]}"')
+        lines.append(f'disposable = {"true" if env["disposable"] else "false"}')
+        lines.append(f'root = "{env["root"]}"')
+        lines.append(f'services = {env["services"]!r}'.replace("'", '"'))
+        lines.append(f'retain = {env["retain"]}')
+        for entry in env["config"]:
+            lines.append("[[environments.config]]")
+            lines.append(f'path = "{entry["path"]}"')
+            lines.append(f'mode = "{entry["mode"]}"')
+            lines.append(f'content = """{entry["content"]}"""')
+        lines.append("[environments.probe]")
+        lines.append(f'command = "{env["probe"]["command"]}"')
+        lines.append(f'expect = "{env["probe"]["expect"]}"')
+        lines.append(f'timeout = {env["probe"]["timeout"]}')
+        lines.append("")
+    return "\n".join(lines)
+
+
+class WorkloadTest(unittest.TestCase):
+    def load(self, document, name="tansu", environment="disposable"):
+        inventory = Inventory.load(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            write_workload_toml(directory, name, workload_toml_text(document))
+            return deploy.load_workload(Path(directory), name, environment, inventory)
+
+    def load_error(self, document, fragment, name="tansu", environment="disposable"):
+        inventory = Inventory.load(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            write_workload_toml(directory, name, workload_toml_text(document))
+            with self.assertRaises(DeployError) as context:
+                deploy.load_workload(Path(directory), name, environment, inventory)
+        self.assertIn(fragment, str(context.exception))
+
+    def test_valid_workload(self):
+        desired = self.load(workload_document())
+        self.assertEqual(desired.label, "tansu:disposable@lisa")
+        self.assertEqual(desired.root, "/opt/tansu")
+        self.assertEqual(desired.services, ("tansu",))
+        self.assertEqual(desired.probe.expect, "ok")
+        self.assertEqual(desired.retain, 2)
+
+    def test_missing_file_is_refused(self):
+        inventory = Inventory.load(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(DeployError) as context:
+                deploy.load_workload(Path(directory), "tansu", "disposable", inventory)
+        self.assertIn("missing", str(context.exception))
+
+    def test_name_mismatch_is_refused(self):
+        document = workload_document(workload="stats")
+        self.load_error(document, "does not match file", name="tansu")
+
+    def test_missing_environment_is_refused(self):
+        self.load_error(workload_document(), "exactly one", environment="production")
+
+    def test_unserved_host_is_refused(self):
+        document = workload_document()
+        document["environments"][0]["host"] = "threadripper"
+        self.load_error(document, "serves no")
+
+    def test_production_disposable_is_refused(self):
+        document = workload_document()
+        document["environments"][0]["name"] = "production"
+        self.load_error(document, "must not be disposable", environment="production")
+
+    def test_shallow_root_is_refused(self):
+        document = workload_document()
+        document["environments"][0]["root"] = "/opt"
+        self.load_error(document, "below a base")
+
+    def test_config_inside_root_is_refused(self):
+        document = workload_document()
+        document["environments"][0]["config"][0]["path"] = "/opt/tansu/env"
+        self.load_error(document, "outside the release root")
+
+
 if __name__ == "__main__":
     unittest.main()
