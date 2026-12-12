@@ -440,3 +440,23 @@ service ownership first; a root-run restore leaves root-owned files the
 daemon cannot write. Production deploy with rollback evidence stays parked
 for the owner's explicit grant; the Tansu-side script deletion rides a
 separate unpushed branch.
+
+## Second native consumer (LIFE-5 design review)
+
+The second consumer is agentctl-node on threadripper. Its writer
+(`apps/node/deploy/deploy-host.sh`) already keeps a release tree with a
+`current` symlink, retain-and-rollback semantics, and a hub-observed probe, so
+the migration is a change of invoker, not of shape. Agent Mail Hub is
+deferred: it has no source checkout and its writer is unknown, and migrating
+it blind risks a live service; the owner locates its source first.
+
+No engine change. The artifact is a prebuilt self-contained tree (workspace
+sources plus production dependencies packed for the target) so the existing
+stage/verify/install path is reused byte-for-byte; target-side package
+installation is not added to the engine. The probe stays a target-side
+command: service status plus a listener check parsed from the node's READY
+line, with the release embedded per plan. The 0600 credential files and the
+state directory stay outside the release tree and outside managed config; the
+stable launcher wrapper keeps resolving `current` itself, so a release swap
+needs no unit change. Retention stays 3 to match current behavior. Deletion is
+measured against `deploy-host.sh` and its callers.

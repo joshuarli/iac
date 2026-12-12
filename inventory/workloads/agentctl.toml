@@ -1,0 +1,39 @@
+schema = 2
+workload = "agentctl"
+
+[[environments]]
+name = "production"
+host = "threadripper"
+disposable = false
+root = "/home/josh/.local/share/agentctl"
+services = ["agentctl-node"]
+retain = 3
+
+[[environments.config]]
+path = "/etc/init.d/agentctl-node"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="agentctl-node"
+description="agentctl node service for josh"
+supervisor="supervise-daemon"
+command="/home/josh/.local/share/agentctl/bin/agentctl-node"
+command_user="josh:josh"
+directory="/home/josh"
+output_log="/home/josh/.local/state/agentctl/node.log"
+error_log="/home/josh/.local/state/agentctl/node.log"
+respawn_delay=5
+respawn_max=0
+retry="TERM/30/KILL/5"
+export HOME="/home/josh" USER="josh" LOGNAME="josh"
+
+depend() {
+  need net
+  after firewall tailscale
+}
+"""
+
+[environments.probe]
+command = "curl -fsS --max-time 10 https://agentctl.17166969.xyz/api/hosts | jaq -r '.hosts[] | select(.hostId == \"threadripper\") | \"\\(.generation) \\(.lastState) \\(.ahpReady)\"'"
+expect = "connected true"
+timeout = 30
