@@ -1,0 +1,294 @@
+import copy
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tools.iac import deploy
+from tools.iac.deploy import DeployError
+from tools.iac.inventory import Host, Inventory, Resource, Scope
+
+ROOT = Path(__file__).resolve().parents[1]
+REVISION = "a" * 40
+RELEASE = "a" * 12
+DIGEST = "b" * 64
+
+
+def file_entry(path="tansu", mode="0755", digest=DIGEST, nbytes=8):
+    return {"path": path, "mode": mode, "sha256": digest, "bytes": nbytes}
+
+
+def tree_digest(entries):
+    lines = sorted(f"{e['mode']} {e['bytes']} {e['sha256']} {e['path']}\n" for e in entries)
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+
+def native_document(**overrides):
+    files = [file_entry()]
+    document = {
+        "schema": 2,
+        "workload": "tansu",
+        "environment": "disposable",
+        "kind": "native",
+        "source_revision": REVISION,
+        "release": RELEASE,
+        "archive": {"path": "tansu.tar.gz", "sha256": DIGEST, "bytes": 128},
+        "tree_sha256": tree_digest(files),
+        "files": files,
+        "entry": {"executable": "tansu"},
+        "values": {"vars": {"PORT": "8080"}, "secrets": ["DEPLOY_TOKEN"]},
+        "built_at": "2026-12-12T00:00:00Z",
+    }
+    document.update(overrides)
+    return document
+
+
+def container_document(**overrides):
+    document = native_document(**overrides)
+    document["kind"] = "container"
+    document["entry"] = {"image": "registry.example.com/app@sha256:" + DIGEST, "user": "65532:65532"}
+    return document
+
+
+def write_document(directory, document):
+    path = Path(directory) / "descriptor.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
+def load(document):
+    with tempfile.TemporaryDirectory() as directory:
+        return deploy.load_descriptor(write_document(directory, document))
+
+
+class DeployTest(unittest.TestCase):
+    def assertDeployError(self, document, fragment):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(DeployError) as context:
+                deploy.load_descriptor(write_document(directory, document))
+        self.assertIn(fragment, str(context.exception))
+
+    def test_native_descriptor_loads_without_discover_fields(self):
+        descriptor = load(native_document())
+        self.assertEqual(descriptor.kind, "native")
+        self.assertEqual(descriptor.executable, "tansu")
+        self.assertIsNone(descriptor.image)
+        self.assertEqual(descriptor.label, "tansu:disposable#" + RELEASE)
+
+    def test_container_descriptor_loads(self):
+        descriptor = load(container_document())
+        self.assertEqual(descriptor.kind, "container")
+        self.assertIsNone(descriptor.executable)
+        self.assertTrue(descriptor.image.endswith(DIGEST))
+
+    def test_legacy_schema_is_refused(self):
+        document = native_document(schema=1)
+        self.assertDeployError(document, "legacy workerd contract")
+
+    def test_unknown_schema_is_refused(self):
+        self.assertDeployError(native_document(schema=3), "unsupported schema")
+
+    def test_unknown_key_is_refused(self):
+        document = native_document()
+        document["worker_prefix"] = "worker"
+        self.assertDeployError(document, "unknown key")
+
+    def test_missing_field_is_refused(self):
+        document = native_document()
+        del document["release"]
+        self.assertDeployError(document, "missing required field")
+
+    def test_bad_workload_id_is_refused(self):
+        self.assertDeployError(native_document(workload="Tansu"), "workload id")
+
+    def test_bad_kind_is_refused(self):
+        self.assertDeployError(native_document(kind="workerd"), "expected 'native' or 'container'")
+
+    def test_bad_revision_is_refused(self):
+        self.assertDeployError(native_document(source_revision="xyz"), "40-hex")
+
+    def test_release_must_match_revision_prefix(self):
+        self.assertDeployError(native_document(release="c" * 12), "revision prefix")
+
+    def test_absolute_archive_path_is_refused(self):
+        document = native_document()
+        document["archive"] = {"path": "/tmp/x.tar.gz", "sha256": DIGEST, "bytes": 1}
+        self.assertDeployError(document, "relative path")
+
+    def test_parent_archive_path_is_refused(self):
+        document = native_document()
+        document["archive"] = {"path": "../x.tar.gz", "sha256": DIGEST, "bytes": 1}
+        self.assertDeployError(document, "parent component")
+
+    def test_bad_archive_digest_is_refused(self):
+        document = native_document()
+        document["archive"] = {"path": "x.tar.gz", "sha256": "zz", "bytes": 1}
+        self.assertDeployError(document, "64-hex digest")
+
+    def test_duplicate_file_is_refused(self):
+        document = native_document()
+        document["files"] = [file_entry(), file_entry()]
+        self.assertDeployError(document, "duplicate file")
+
+    def test_tree_mismatch_is_refused(self):
+        self.assertDeployError(native_document(tree_sha256=DIGEST), "tree digest")
+
+    def test_native_without_files_is_refused(self):
+        document = native_document(files=[])
+        document["tree_sha256"] = tree_digest([])
+        self.assertDeployError(document, "at least one file")
+
+    def test_native_missing_executable_is_refused(self):
+        document = native_document()
+        document["entry"] = {"executable": "missing"}
+        self.assertDeployError(document, "is not in files")
+
+    def test_native_non_executable_is_refused(self):
+        files = [file_entry(mode="0644")]
+        document = native_document(files=files, tree_sha256=tree_digest(files))
+        self.assertDeployError(document, "is not executable")
+
+    def test_native_with_image_is_refused(self):
+        document = native_document()
+        document["entry"] = {"executable": "tansu", "image": "x@sha256:" + DIGEST}
+        self.assertDeployError(document, "not an image")
+
+    def test_container_unpinned_image_is_refused(self):
+        document = container_document()
+        document["entry"] = {"image": "registry.example.com/app:latest", "user": "u"}
+        self.assertDeployError(document, "digest-pinned image")
+
+    def test_container_with_executable_is_refused(self):
+        document = container_document()
+        document["entry"] = {"executable": "tansu", "image": "x@sha256:" + DIGEST, "user": "u"}
+        self.assertDeployError(document, "not an executable")
+
+    def test_secret_value_in_vars_is_refused(self):
+        document = native_document()
+        document["values"] = {"vars": {"DEPLOY_TOKEN": "abc"}, "secrets": []}
+        self.assertDeployError(document, "must not carry a secret value")
+
+    def test_secret_in_vars_and_secrets_is_refused(self):
+        document = native_document()
+        document["values"] = {"vars": {"DEPLOY_TOKEN": "x"}, "secrets": ["DEPLOY_TOKEN"]}
+        self.assertDeployError(document, "must not carry a secret value")
+
+    def test_bad_timestamp_is_refused(self):
+        self.assertDeployError(native_document(built_at="yesterday"), "ISO timestamp")
+
+    def test_bind_rejects_workload_substitution(self):
+        inventory = Inventory.load(ROOT)
+        descriptor = load(native_document())
+        target = deploy.resolve_target("tansu", "disposable", "lisa", True, inventory)
+        other = copy.deepcopy(native_document())
+        other["workload"] = "stats"
+        with tempfile.TemporaryDirectory() as directory:
+            swapped = deploy.load_descriptor(write_document(directory, other))
+        with self.assertRaises(DeployError) as context:
+            deploy.bind(swapped, target)
+        self.assertIn("does not match the deployment target", str(context.exception))
+
+    def test_bind_rejects_environment_substitution(self):
+        inventory = Inventory.load(ROOT)
+        descriptor = load(native_document())
+        target = deploy.resolve_target("tansu", "production", "lisa", False, inventory)
+        with self.assertRaises(DeployError) as context:
+            deploy.bind(descriptor, target)
+        self.assertIn("does not match the deployment target", str(context.exception))
+
+    def test_verify_archive_rejects_digest_substitution(self):
+        descriptor = load(native_document())
+        with self.assertRaises(DeployError) as context:
+            deploy.verify_archive(descriptor, "c" * 64, 128)
+        self.assertIn("does not match the descriptor", str(context.exception))
+
+    def test_verify_archive_rejects_size_substitution(self):
+        descriptor = load(native_document())
+        with self.assertRaises(DeployError) as context:
+            deploy.verify_archive(descriptor, DIGEST, 129)
+        self.assertIn("does not match the descriptor", str(context.exception))
+
+    def test_verify_archive_accepts_declared_bytes(self):
+        descriptor = load(native_document())
+        deploy.verify_archive(descriptor, DIGEST, 128)
+        deploy.bind(descriptor, deploy.Target("tansu", "disposable", "lisa", True))
+
+    def test_resolve_real_target(self):
+        inventory = Inventory.load(ROOT)
+        target = deploy.resolve_target("tansu", "disposable", "lisa", True, inventory)
+        self.assertEqual(target.label, "tansu:disposable@lisa")
+
+    def test_resolve_rejects_production_disposable(self):
+        inventory = Inventory.load(ROOT)
+        with self.assertRaises(DeployError) as context:
+            deploy.resolve_target("tansu", "production", "lisa", True, inventory)
+        self.assertIn("must not be disposable", str(context.exception))
+
+    def test_resolve_rejects_unknown_workload(self):
+        inventory = Inventory.load(ROOT)
+        with self.assertRaises(DeployError) as context:
+            deploy.resolve_target("nope", "disposable", "lisa", True, inventory)
+        self.assertIn("unknown workload", str(context.exception))
+
+    def test_resolve_rejects_unmanaged_host(self):
+        inventory = Inventory.load(ROOT)
+        with self.assertRaises(DeployError) as context:
+            deploy.resolve_target("tansu", "disposable", "work", True, inventory)
+        self.assertIn("not managed", str(context.exception))
+
+    def test_resolve_rejects_unserved_host(self):
+        inventory = Inventory.load(ROOT)
+        with self.assertRaises(DeployError) as context:
+            deploy.resolve_target("tansu", "disposable", "threadripper", True, inventory)
+        self.assertIn("serves no", str(context.exception))
+
+    def test_resolve_rejects_ambiguous_workload(self):
+        host = Host(
+            id="h", kind="host", managed=True, transport="ssh", init="openrc",
+            elevate="doas", tailnet=None, placement=None, provisioner_profile="server",
+            provisioner_revision="x", ssh="u@h", ssh_config=None, ssh_host=None,
+            port=None, key_reference=None, known_hosts_reference=None,
+            host_key_alias=None, runner=None, jump=None,
+        )
+        scopes = {
+            "w": Scope(id="w", kind="deployment", description="w", hosts=("h",), production_apply=True),
+            "s": Scope(id="s", kind="deployment", description="s", hosts=("h",), production_apply=True),
+        }
+        resources = {
+            "a": Resource(id="a", scope="w", kind="service", host="h", name="a", owner="other",
+                          writer="x", legacy_writer=None, removal_item=None, state="active",
+                          apply=False, evidence="e", protocol=None),
+            "b": Resource(id="b", scope="s", kind="service", host="h", name="b", owner="w",
+                          writer="x", legacy_writer=None, removal_item=None, state="active",
+                          apply=False, evidence="e", protocol=None),
+        }
+        inventory = Inventory(root=ROOT, hosts={"h": host}, scopes=scopes, resources=resources)
+        with self.assertRaises(DeployError) as context:
+            deploy.resolve_target("w", "disposable", "h", True, inventory)
+        self.assertIn("both a scope and an owner", str(context.exception))
+
+    def test_observation_freshness(self):
+        now = datetime.now(timezone.utc)
+        fresh = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(deploy.observation_errors(fresh, now, 300), ())
+        stale = (now - timedelta(seconds=301)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertTrue(deploy.observation_errors(stale, now, 300))
+        future = (now + timedelta(seconds=3600)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertTrue(deploy.observation_errors(future, now, 300))
+
+    def test_read_toml_target(self):
+        inventory = Inventory.load(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "target.toml"
+            path.write_text(
+                'workload = "tansu"\nenvironment = "disposable"\n'
+                'host = "lisa"\ndisposable = true\n'
+            )
+            target = deploy.read_toml_target(path, inventory)
+        self.assertEqual(target.label, "tansu:disposable@lisa")
+
+
+if __name__ == "__main__":
+    unittest.main()

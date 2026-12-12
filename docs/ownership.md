@@ -360,3 +360,25 @@ health. It does not re-read the live gate: doing so needs the operator token
 and a bootstrap, which is effectful. The receipt's gate reads are the evidence
 that the gate persisted; the live deployment and health are re-checked on
 every read-only run.
+
+## Canonical deploy contract (LIFE-2)
+
+`tools/iac/deploy.py` is the canonical deploy and artifact contract. Schema 2
+descriptors carry `workload`, `environment`, `kind` (`native` or `container`),
+`source_revision`, `release`, a relative-path `archive` with digest and bytes,
+a `tree_sha256` over the file list, a kind-specific `entry` (an executable in
+the file list for native, a digest-pinned image and user for container),
+`values` with `vars` and secret-name-only `secrets`, and `built_at`. No
+workerd, release-file, runtime-name or secret-name set is required. Targets
+are typed `workload:environment@host` triples with an explicit disposable
+flag, resolved against the inventory: the workload must name one authority,
+the host must be managed and serve the workload, and production must not be
+disposable. Binding checks descriptor-to-target equality, archive digest and
+bytes, and observation freshness before any contact; all of them are pure.
+
+Schema 1 stays the explicitly versioned legacy workerd contract served by
+`tools/iac/ownership.py` for the exercised disposable Discover preview path.
+Each loader refuses the other schema by name. The `discover-preview`
+deployment record is unchanged. Migration of that record and its descriptors
+to the canonical contract rides with the container convergence lane (LIFE-6);
+the shared lifecycle engine (LIFE-3) consumes the canonical contract.
