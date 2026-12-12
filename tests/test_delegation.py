@@ -638,7 +638,11 @@ class SiblingDelegation(unittest.TestCase):
             Path(item).expanduser() for item in roots.split(":") if item
         )
         cls.require = os.environ.get(REQUIRE_ENV, "") == "1"
+        cls.public_only = os.environ.get("IAC_HOSTED_PUBLIC_ONLY") == "1"
         cls.contracts = load_contracts()
+
+    def requires_checkout(self, app: str) -> bool:
+        return self.require and not (self.public_only and app == "discover")
 
     def find_checkout(self, app: str) -> Path | None:
         contract = self.contracts[app]
@@ -661,7 +665,7 @@ class SiblingDelegation(unittest.TestCase):
                 f"{SIBLING_OVERRIDE.format(app.upper())} to one, or {SIBLINGS_ENV} "
                 f"to a root holding {contract.repository}/.work/wt/{contract.worktree}"
             )
-            if self.require:
+            if self.requires_checkout(app):
                 self.fail(f"{REQUIRE_ENV} is set and {message}")
             self.skipTest(f"not compared: {message}")
         return path
@@ -792,7 +796,7 @@ class SiblingDelegation(unittest.TestCase):
                 f"{', '.join(missing)} have no pinned delegation checkout; set "
                 "IAC_SIBLING_<SCOPE> or IAC_SIBLINGS"
             )
-            if self.require:
+            if any(self.requires_checkout(app) for app in missing):
                 self.fail(f"{REQUIRE_ENV} is set and {message}")
             print(f"delegation: not compared: {message}", file=sys.stderr)
         if not present:

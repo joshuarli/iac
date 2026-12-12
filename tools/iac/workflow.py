@@ -172,10 +172,14 @@ def checkout_siblings(
     fixture: Path,
     destination: Path,
     runner: Callable[..., Any] = subprocess.run,
+    *,
+    public_only: bool = False,
 ) -> dict[str, str]:
     contracts = load_contract(fixture)
     exported: dict[str, str] = {}
     for scope, contract in contracts.items():
+        if public_only and scope == "discover":
+            continue
         checkout = destination / contract["repository"]
         checkout.parent.mkdir(parents=True, exist_ok=True)
         for command in sibling_commands(
@@ -226,7 +230,12 @@ def main(argv: list[str] | None = None) -> int:
         elif command == "siblings":
             runner_temp = Path(_require("RUNNER_TEMP"))
             fixture = Path("tests/fixtures/delegation/integration.toml")
-            exported = checkout_siblings(fixture, runner_temp / "siblings")
+            public_only = os.environ.get("IAC_HOSTED_PUBLIC_ONLY") == "1"
+            exported = checkout_siblings(
+                fixture, runner_temp / "siblings", public_only=public_only
+            )
+            if public_only:
+                print("::notice::Private Discover checkout not available to the hosted gate")
             append_env(Path(_require("GITHUB_ENV")), exported.items())
             for name, path in exported.items():
                 print(f"{name}: {path}")

@@ -247,9 +247,18 @@ class InventoryTests(unittest.TestCase):
             with self.subTest(example):
                 out = io.StringIO()
                 err = io.StringIO()
+                args = shlex.split(example)[1:]
+                strict_recovery = args[0] == "recover" and "--require-real" in args
+                if args[0] == "recover":
+                    work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                    args.extend(("--offline", "--work", str(work), "--evidence", str(work / "evidence.json")))
                 with redirect_stdout(out), redirect_stderr(err):
-                    code = main(shlex.split(example)[1:])
-                self.assertEqual(code, 0, err.getvalue())
+                    code = main(args)
+                if strict_recovery:
+                    self.assertEqual(code, 1, out.getvalue())
+                    self.assertIn("real recovery requires", out.getvalue())
+                else:
+                    self.assertEqual(code, 0, err.getvalue())
 
     def test_version(self) -> None:
         result = self.run_cli("--version")
