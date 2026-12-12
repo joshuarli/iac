@@ -13,7 +13,7 @@ RESOURCE_ID = re.compile(r"^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 
 HOST_KINDS = {"host", "vm", "workstation", "external"}
-TRANSPORTS = {"ssh", "ssh_config", "guest_ssh", "local", "unknown"}
+TRANSPORTS = {"ssh", "ssh_config", "guest_ssh", "local", "docker", "unknown"}
 INITS = {"openrc", "systemd", "launchd", "none", "unknown"}
 ELEVATIONS = {"doas", "sudo", "root", "none", "unknown"}
 SCOPE_KINDS = {"deployment", "control", "inventory"}
@@ -38,6 +38,7 @@ HOST_KEYS = {
     "host_key_alias",
     "runner",
     "jump",
+    "container",
 }
 PROVISIONER_KEYS = {"profile", "revision"}
 SCOPE_KEYS = {"kind", "description", "hosts", "production_apply"}
@@ -61,6 +62,7 @@ TRANSPORT_FIELDS = {
     "ssh_config": {"ssh_config", "ssh_host"},
     "guest_ssh": {"port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump"},
     "local": set(),
+    "docker": {"container"},
     "unknown": set(),
 }
 TRANSPORT_REQUIRED = {
@@ -68,6 +70,7 @@ TRANSPORT_REQUIRED = {
     "ssh_config": {"ssh_config", "ssh_host"},
     "guest_ssh": TRANSPORT_FIELDS["guest_ssh"] - {"jump"},
     "local": set(),
+    "docker": {"container"},
     "unknown": set(),
 }
 ALL_TRANSPORT_FIELDS = set().union(*TRANSPORT_FIELDS.values())
@@ -102,9 +105,13 @@ class Host:
     host_key_alias: str | None
     runner: str | None
     jump: str | None
+    container: str | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {"id": self.id, **asdict(self)}
+        data = {"id": self.id, **asdict(self)}
+        if data["container"] is None:
+            del data["container"]
+        return data
 
     def transport_detail(self) -> str:
         if self.transport == "ssh":
@@ -115,6 +122,8 @@ class Host:
             if self.jump is None:
                 return f"guest-ssh {self.runner} loopback:{self.port}"
             return f"guest-ssh {self.runner} -> {self.jump}:{self.port}"
+        if self.transport == "docker":
+            return f"docker {self.container}"
         return self.transport
 
 
@@ -369,6 +378,7 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
         host_key_alias = None
         runner = None
         jump = None
+        container = None
         if transport == "ssh":
             ssh = _string(raw["ssh"], f"{location}.ssh", path, root)
         elif transport == "ssh_config":
@@ -387,6 +397,8 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
             runner = _string(raw["runner"], f"{location}.runner", path, root)
             if "jump" in raw:
                 jump = _string(raw["jump"], f"{location}.jump", path, root)
+        elif transport == "docker":
+            container = _string(raw["container"], f"{location}.container", path, root)
 
         tailnet = None
         if "tailnet" in raw:
@@ -428,6 +440,7 @@ def _validate_hosts(data: dict[str, Any], path: Path, root: Path) -> dict[str, H
             host_key_alias=host_key_alias,
             runner=runner,
             jump=jump,
+            container=container,
         )
 
     for name, host in sorted(hosts.items()):

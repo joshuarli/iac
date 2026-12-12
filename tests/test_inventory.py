@@ -193,6 +193,51 @@ class InventoryTests(unittest.TestCase):
         self.assertIsNone(guest.jump)
         self.assertEqual(guest.runner, guest.placement)
 
+    def test_docker_host_loads_a_container(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "inventory"
+        directory.mkdir()
+        (directory / "hosts.toml").write_text(
+            "schema = 1\n"
+            '\n[hosts.work]\nkind = "external"\nmanaged = true\ntransport = "docker"\n'
+            'container = "alpha-work"\ninit = "openrc"\nelevate = "none"\n'
+            'provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }\n'
+        )
+        (directory / "scopes.toml").write_text(
+            "schema = 1\n"
+            '\n[scopes.core]\nkind = "deployment"\ndescription = "Fixture scope"\n'
+            'hosts = ["work"]\nproduction_apply = true\n'
+        )
+        host = Inventory.load(root).hosts["work"]
+        self.assertEqual(host.transport, "docker")
+        self.assertEqual(host.container, "alpha-work")
+        self.assertEqual(host.transport_detail(), "docker alpha-work")
+
+    def test_docker_host_requires_a_container(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "inventory"
+        directory.mkdir()
+        (directory / "hosts.toml").write_text(
+            "schema = 1\n"
+            '\n[hosts.work]\nkind = "external"\nmanaged = true\ntransport = "docker"\n'
+            'init = "openrc"\nelevate = "none"\n'
+            'provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }\n'
+        )
+        (directory / "scopes.toml").write_text(
+            "schema = 1\n"
+            '\n[scopes.core]\nkind = "deployment"\ndescription = "Fixture scope"\n'
+            'hosts = ["work"]\nproduction_apply = true\n'
+        )
+        with self.assertRaises(InventoryError) as caught:
+            Inventory.load(root)
+        self.assertIn("hosts.work.container", str(caught.exception))
+
+    def test_container_key_is_refused_on_ssh(self) -> None:
+        root = self.mutate("hosts.toml", 'ssh = "josh@alpha"\n', 'ssh = "josh@alpha"\ncontainer = "alpha-work"\n')
+        with self.assertRaises(InventoryError) as caught:
+            Inventory.load(root)
+        self.assertIn("not valid for transport", str(caught.exception))
+
     def test_invalid_cases(self) -> None:
         for name, file, old, new, path_fragment, location in CASES:
             with self.subTest(name):

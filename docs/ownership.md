@@ -382,3 +382,31 @@ Each loader refuses the other schema by name. The `discover-preview`
 deployment record is unchanged. Migration of that record and its descriptors
 to the canonical contract rides with the container convergence lane (LIFE-6);
 the shared lifecycle engine (LIFE-3) consumes the canonical contract.
+
+## Shared lifecycle engine (LIFE-3)
+
+`tools/iac/lifecycle.py` is the one lifecycle implementation on the canonical
+contract. It resolves a typed target, binds the descriptor, checks observation
+freshness and archive identity before any contact, then holds a target-side
+lock, stages and tree-verifies the archive, installs the release tree, writes
+unit and config files atomically, enables and restarts OpenRC services,
+probes readiness, prunes to the retained releases, and emits deduped markers
+from a local outbox. A failed activation rolls back to the previous retained
+release and re-probes; a failed rollback is reported as `rollback-failed`, not
+hidden. A no-op never restarts; a drifted service with an unchanged release
+is restarted and reported `recovered`. Markers stay pending across a telemetry
+outage without touching the healthy deployment. `tools/iac/deploy.py` stays
+the pure contract; the engine imports it and adds no second validator.
+
+Proven 2026-12-12 on a disposable local Alpine 3.21/OpenRC container through
+the new `docker` transport, with a synthetic native workload: first deploy,
+byte-identical no-op with an unchanged service pid, upgrade, failed-health
+rollback, explicit rollback, retention, lock contention, marker outage and
+retry dedupe, contact loss and same-run resume. The proof found and fixed two
+real portability defects before any production use: busybox `mv` follows a
+symlinked `current` directory instead of replacing it, so the engine swaps the
+link with `rm` plus `ln -s`; and `ls -1t` ordering is unreliable for
+retention, so installs append to a target-side order file the prune reads.
+Unit coverage lives in `tests/test_lifecycle.py` (fake target) and
+`tests/test_transport.py` (docker command shape); existing Discover and Stats
+suites stay green.

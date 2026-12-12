@@ -124,3 +124,65 @@ class Upload(unittest.TestCase):
         with mock.patch("tools.iac.transport.subprocess.run", fake_run):
             with self.assertRaisesRegex(TransportError, "no space left"):
                 self.transport.upload(host, source, "/home/josh/.cache/release.tar")
+
+
+class Docker(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.inventory = Inventory.load(ROOT)
+        cls.transport = Transport(cls.inventory.hosts)
+
+    def docker_host(self):
+        return replace(
+            self.inventory.hosts["lisa"],
+            transport="docker",
+            ssh=None,
+            elevate="none",
+            container="proof",
+        )
+
+    def test_run_executes_inside_the_container(self) -> None:
+        host = self.docker_host()
+        captured: dict[str, object] = {}
+
+        def fake_run(command, **kwargs):
+            captured["command"] = command
+            captured["input"] = kwargs["input"]
+            return types.SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            result = self.transport.run(host, "hostname")
+        self.assertEqual(captured["command"], ["docker", "exec", "-i", "proof", "sh", "-s"])
+        self.assertEqual(captured["input"], "hostname")
+        self.assertEqual(result.stdout, "ok\n")
+
+    def test_run_without_a_container_is_refused(self) -> None:
+        host = replace(self.docker_host(), container=None)
+        with self.assertRaisesRegex(TransportError, "missing container"):
+            self.transport.run(host, "hostname")
+
+    def test_upload_copies_into_the_container(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / "release.tar"
+        source.write_bytes(b"artifact")
+        host = self.docker_host()
+        captured: dict[str, object] = {}
+
+        def fake_run(command, **kwargs):
+            captured["command"] = command
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            self.transport.upload(host, source, "/opt/synth/staging/run/archive.tar.gz")
+        self.assertEqual(
+            captured["command"],
+            ["docker", "cp", str(source), "proof:/opt/synth/staging/run/archive.tar.gz"],
+        )
+
+    def test_upload_without_a_container_is_refused(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / "release.tar"
+        source.write_bytes(b"artifact")
+        host = replace(self.docker_host(), container=None)
+        with self.assertRaisesRegex(TransportError, "missing container"):
+            self.transport.upload(host, source, "/opt/synth/archive.tar.gz")

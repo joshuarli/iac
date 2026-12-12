@@ -124,6 +124,12 @@ class Transport:
         elif host.transport == "local":
             command = ["sh", "-c", script]
             return self._invoke(host.id, command, timeout, stdin)
+        elif host.transport == "docker":
+            if host.container is None:
+                raise TransportError(host.id, "missing container name")
+            return self._invoke(
+                host.id, ["docker", "exec", "-i", host.container, "sh", "-s"], timeout, script
+            )
         else:
             raise TransportError(host.id, f"transport {host.transport!r} cannot run commands")
         return self._invoke(
@@ -159,6 +165,26 @@ class Transport:
             except OSError as error:
                 raise TransportError(host.id, f"upload failed: {error.strerror or error}") from error
             return CommandResult(stdout="", stderr="")
+        if host.transport == "docker":
+            if host.container is None:
+                raise TransportError(host.id, "missing container name")
+            try:
+                completed = subprocess.run(
+                    ["docker", "cp", str(source), f"{host.container}:{destination}"],
+                    text=True,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=False,
+                )
+            except FileNotFoundError as error:
+                raise TransportError(host.id, f"missing command {error.filename!r}") from error
+            except subprocess.TimeoutExpired as error:
+                raise TransportError(host.id, f"timed out after {timeout}s") from error
+            if completed.returncode != 0:
+                detail = completed.stderr.strip().splitlines()
+                suffix = f": {detail[-1][:200]}" if detail else ""
+                raise TransportError(host.id, f"command exited {completed.returncode}{suffix}")
+            return CommandResult(stdout=completed.stdout, stderr=completed.stderr)
         command = self.upload_command(host, destination)
         try:
             stream: BinaryIO = source.open("rb")
