@@ -584,6 +584,22 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(receipt.result, "deployed")
         self.assertEqual(sorted(target.releases), ["b" * 12, "c" * 12])
 
+    def test_retention_keeps_the_newest_releases(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        releases = ["b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12]
+        for index, release in enumerate(releases, start=1):
+            descriptor, archive = self.fixture(release)
+            receipt = lifecycle.deploy(
+                self.host,
+                transport,
+                make_plan(release, f"run-{index}", descriptor, retain=3),
+                archive,
+                self.state,
+            )
+            self.assertEqual(receipt.result, "deployed")
+        self.assertEqual(sorted(target.releases), ["d" * 12, "e" * 12, "f" * 12])
+
     def test_marker_outage_then_retry(self):
         descriptor, archive = self.fixture()
         target = FakeTarget([file_entry()])

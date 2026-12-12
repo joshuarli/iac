@@ -540,10 +540,13 @@ def _prune(host: Host, transport: Transport, plan: Plan, current: str) -> None:
     recorded = _run(host, transport, f"set -eu\ncat {root}/releases/order 2>/dev/null || true\n")
     ordered = [line.strip() for line in recorded.splitlines() if line.strip()]
     disk = _run(host, transport, f"set -eu\nls -1td {root}/releases/*/ 2>/dev/null || true\n")
-    for line in disk.splitlines():
-        name = line.strip().removesuffix("/").rsplit("/", 1)[-1]
-        if name and name != "*" and name not in ordered:
-            ordered.append(name)
+    on_disk = [
+        line.strip().removesuffix("/").rsplit("/", 1)[-1]
+        for line in disk.splitlines()
+        if line.strip().removesuffix("/").rsplit("/", 1)[-1] not in {"", "*"}
+    ]
+    legacy = [name for name in reversed(on_disk) if name not in ordered]
+    ordered = legacy + ordered
     keep = {current}
     for release in reversed(ordered):
         if len(keep) >= plan.retain or release in keep:
