@@ -5,6 +5,7 @@ workload = "tansu"
 name = "production"
 host = "lisa"
 disposable = false
+kind = "native"
 root = "/opt/tansu"
 services = ["tansu", "tansu-http-redirect"]
 retain = 5

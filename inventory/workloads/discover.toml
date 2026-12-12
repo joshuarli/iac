@@ -1,0 +1,27 @@
+schema = 2
+workload = "discover"
+
+[[environments]]
+name = "iac-preview"
+host = "lisa"
+disposable = true
+kind = "container"
+mode = "iac-preview"
+container = "discover-iac-preview-workerd"
+port = 18466
+health_host = "hq-iac-preview.17166969.xyz"
+install_root = "/home/josh/.work/discover-iac-preview"
+staging_root = "/home/josh/.cache/discover-iac-preview"
+activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+mounts = [
+  "/app",
+  "/app/wrangler.json",
+  "/state",
+  "/etc/ssl/certs/ca-certificates.crt",
+]
+release_field = "release"
+
+[environments.probe]
+command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+expect = '"ok":true'
+timeout = 30

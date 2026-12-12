@@ -53,7 +53,7 @@ from .status import (
 )
 from .transport import Transport, TransportError
 from . import lifecycle, stats_receiver
-from .deploy import DeployError, Desired, load_descriptor, load_workload
+from .deploy import ContainerDesired, DeployError, Desired, load_descriptor, load_workload
 
 try:
     from ._version import REVISION
@@ -665,7 +665,9 @@ class _UsageError(Exception):
     pass
 
 
-def _canonical_target(inventory: Inventory, root: Path, args: argparse.Namespace) -> Desired:
+def _canonical_target(
+    inventory: Inventory, root: Path, args: argparse.Namespace
+) -> Desired | ContainerDesired:
     if not args.workload or not args.environment:
         print("iac: error: deploy needs --workload and --environment\nRun 'iac -h' for usage.", file=sys.stderr)
         raise _UsageError
@@ -701,22 +703,42 @@ def _canonical_deploy(inventory: Inventory, root: Path, args: argparse.Namespace
         print(f"iac: {error}", file=sys.stderr)
         return 1
     moment = datetime.now(UTC)
-    plan = lifecycle.Plan(
-        target=desired.target,
-        descriptor=descriptor,
-        root=desired.root,
-        run=moment.strftime("%Y%m%dT%H%M%SZ"),
-        services=desired.services,
-        config=desired.config,
-        probe=desired.probe,
-        mark_version=args.mark_version,
-        retain=desired.retain,
-        observed_at=moment.isoformat(),
-    )
     transport = Transport(inventory.hosts)
     state = _state_dir(args.state) / "lifecycle"
+    host = inventory.hosts[desired.target.host]
     try:
-        receipt = lifecycle.deploy(inventory.hosts[desired.target.host], transport, plan, archive, state)
+        if isinstance(desired, ContainerDesired):
+            container_plan = lifecycle.ContainerPlan(
+                target=desired.target,
+                descriptor=descriptor,
+                run=moment.strftime("%Y%m%dT%H%M%SZ"),
+                mode=desired.mode,
+                container=desired.container,
+                port=desired.port,
+                health_host=desired.health_host,
+                install_root=desired.install_root,
+                staging_root=desired.staging_root,
+                activator=desired.activator,
+                mounts=desired.mounts,
+                probe=desired.probe,
+                release_field=desired.release_field,
+                observed_at=moment.isoformat(),
+            )
+            receipt = lifecycle.deploy_container(host, transport, container_plan, archive, state)
+        else:
+            plan = lifecycle.Plan(
+                target=desired.target,
+                descriptor=descriptor,
+                root=desired.root,
+                run=moment.strftime("%Y%m%dT%H%M%SZ"),
+                services=desired.services,
+                config=desired.config,
+                probe=desired.probe,
+                mark_version=args.mark_version,
+                retain=desired.retain,
+                observed_at=moment.isoformat(),
+            )
+            receipt = lifecycle.deploy(host, transport, plan, archive, state)
     except (lifecycle.LifecycleError, DeployError, TransportError, OSError) as error:
         print(f"iac: {error}", file=sys.stderr)
         return 1
@@ -733,6 +755,13 @@ def _canonical_rollback(inventory: Inventory, root: Path, args: argparse.Namespa
     try:
         desired = _canonical_target(inventory, root, args)
     except _UsageError:
+        return 2
+    if isinstance(desired, ContainerDesired):
+        print(
+            f"iac: error: {desired.target.label} rolls back through its application activator; "
+            "deploy the retained release instead",
+            file=sys.stderr,
+        )
         return 2
     moment = datetime.now(UTC)
     transport = Transport(inventory.hosts)

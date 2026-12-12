@@ -29,10 +29,28 @@ MODE = re.compile(r"^[0-7]{4}$")
 VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 SECRET_NAME = re.compile(r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY)(?:_|$)")
 IMAGE = re.compile(r"^[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[0-9a-f]{64}$")
+CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
-WORKLOAD_ENV_KEYS = {"name", "host", "disposable", "root", "services", "retain", "config", "probe"}
+WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe"}
+WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config"}
+WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
+    "mode",
+    "container",
+    "port",
+    "health_host",
+    "install_root",
+    "staging_root",
+    "activator",
+    "mounts",
+    "release_field",
+}
+CONTAINER_REQUIRED_KEYS = WORKLOAD_ENV_CONTAINER_KEYS - {"release_field"}
+ACTIVATOR_VALUES = {"mode", "release", "stage", "image", "image_id"}
+PROBE_VALUES = {"port", "health_host"}
+PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+JSON_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 WORKLOAD_CONFIG_KEYS = {"path", "mode", "content"}
 WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout"}
 SNAPSHOT_KEYS = {"command", "path", "expect", "timeout"}
@@ -510,8 +528,96 @@ class Desired:
     retain: int
 
     @property
+    def kind(self) -> str:
+        return NATIVE
+
+    @property
     def label(self) -> str:
         return self.target.label
+
+
+@dataclass(frozen=True)
+class ContainerDesired:
+    target: Target
+    mode: str
+    container: str
+    port: int
+    health_host: str
+    install_root: str
+    staging_root: str
+    activator: tuple[str, ...]
+    mounts: tuple[str, ...]
+    probe: Probe
+    release_field: str | None
+
+    @property
+    def kind(self) -> str:
+        return CONTAINER
+
+    @property
+    def label(self) -> str:
+        return self.target.label
+
+
+def _absolute(value: Any, location: str, source: str | Path, *, below: bool = False) -> str:
+    text = _text(value, location, source)
+    if not text.startswith("/") or "//" in text:
+        _fail(source, location, "expected an absolute path without empty components")
+    parts = [part for part in text.split("/") if part]
+    if any(part in {".", ".."} for part in parts):
+        _fail(source, location, "path must not contain dot components")
+    if below and len(parts) < 2:
+        _fail(source, location, "path must name a directory below a base")
+    return text
+
+
+def _placeholders(text: str, allowed: set[str], location: str, source: str | Path) -> str:
+    for name in PLACEHOLDER.findall(text):
+        if name not in allowed:
+            _fail(source, location, f"unknown placeholder {{{name}}}")
+    if "{" in PLACEHOLDER.sub("", text) or "}" in PLACEHOLDER.sub("", text):
+        _fail(source, location, "unbalanced placeholder braces")
+    return text
+
+
+def _activator(raw: Any, location: str, source: str | Path) -> tuple[str, ...]:
+    items = _array(raw, location, source)
+    if not items:
+        _fail(source, location, "activator must name at least one argument")
+    return tuple(
+        _placeholders(_text(item, f"{location}[{index}]", source), ACTIVATOR_VALUES, f"{location}[{index}]", source)
+        for index, item in enumerate(items)
+    )
+
+
+def _mounts(raw: Any, location: str, source: str | Path) -> tuple[str, ...]:
+    items = _array(raw, location, source)
+    if not items:
+        _fail(source, location, "mounts must name at least one destination")
+    mounts: list[str] = []
+    for index, item in enumerate(items):
+        path = _absolute(item, f"{location}[{index}]", source)
+        if path in mounts:
+            _fail(source, f"{location}[{index}]", f"duplicate mount {path!r}")
+        mounts.append(path)
+    return tuple(mounts)
+
+
+def check_container(desired: ContainerDesired, source: str | Path = "workload") -> None:
+    if not WORKLOAD.fullmatch(desired.mode):
+        _fail(source, "mode", f"mode {desired.mode!r} is not a valid lower-case id")
+    if not CONTAINER_NAME.fullmatch(desired.container):
+        _fail(source, "container", f"container {desired.container!r} is not a valid container name")
+    if not 1 <= desired.port <= 65535:
+        _fail(source, "port", "port must be a TCP port")
+    if desired.install_root == desired.staging_root:
+        _fail(source, "staging_root", "staging root must differ from the install root")
+    _absolute(desired.install_root, "install_root", source, below=True)
+    _absolute(desired.staging_root, "staging_root", source, below=True)
+    for mount in desired.mounts:
+        _absolute(mount, "mounts", source)
+    if desired.release_field is not None and not JSON_KEY.fullmatch(desired.release_field):
+        _fail(source, "release_field", "release field must be a JSON key")
 
 
 def check_desired(desired: Desired, source: str | Path = "workload") -> None:
@@ -540,12 +646,16 @@ def check_desired(desired: Desired, source: str | Path = "workload") -> None:
         _fail(source, "retain", "retain must keep at least the current release")
 
 
-def _workload_probe(raw: Any, location: str, source: str | Path) -> Probe:
+def _workload_probe(
+    raw: Any, location: str, source: str | Path, *, placeholders: set[str] | None = None
+) -> Probe:
     table = _table(raw, location, source)
     _known(table, WORKLOAD_PROBE_KEYS, location, source)
     for key in WORKLOAD_PROBE_KEYS:
         _required(table, key, location, source)
     command = _text(table["command"], f"{location}.command", source)
+    if placeholders is not None:
+        command = _placeholders(command, placeholders, f"{location}.command", source)
     expect = _text(table["expect"], f"{location}.expect", source)
     timeout = _integer(table["timeout"], f"{location}.timeout", source, minimum=1)
     return Probe(command=command, expect=expect, timeout=timeout)
@@ -582,7 +692,7 @@ def load_snapshot(raw: Any, source: str | Path = "snapshot") -> SnapshotSpec:
     return SnapshotSpec(command=command, path=path, expect=expect, timeout=timeout)
 
 
-def load_workload(root: Path, name: str, environment: str, inventory: Inventory) -> Desired:
+def load_workload(root: Path, name: str, environment: str, inventory: Inventory) -> Desired | ContainerDesired:
     path = root / "inventory" / "workloads" / f"{name}.toml"
     try:
         text = path.read_text(encoding="utf-8")
@@ -611,8 +721,17 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         _fail(path, "environments", f"expected exactly one {environment!r} environment")
     record = matches[0]
     location = "environments"
-    _known(record, WORKLOAD_ENV_KEYS, location, path)
-    for key in WORKLOAD_ENV_KEYS:
+    kind = _text(_required(record, "kind", location, path), f"{location}.kind", path)
+    if kind == NATIVE:
+        allowed = WORKLOAD_ENV_NATIVE_KEYS
+        required = WORKLOAD_ENV_NATIVE_KEYS
+    elif kind == CONTAINER:
+        allowed = WORKLOAD_ENV_CONTAINER_KEYS
+        required = CONTAINER_REQUIRED_KEYS
+    else:
+        _fail(path, f"{location}.kind", f"expected {NATIVE!r} or {CONTAINER!r}")
+    _known(record, allowed, location, path)
+    for key in required:
         _required(record, key, location, path)
     target = resolve_target(
         workload,
@@ -622,24 +741,53 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         inventory,
         path,
     )
-    services = tuple(
-        _text(item, f"{location}.services[{index}]", path)
-        for index, item in enumerate(_array(record["services"], f"{location}.services", path))
+    if kind == NATIVE:
+        probe = _workload_probe(record["probe"], f"{location}.probe", path)
+        services = tuple(
+            _text(item, f"{location}.services[{index}]", path)
+            for index, item in enumerate(_array(record["services"], f"{location}.services", path))
+        )
+        config = tuple(
+            _workload_config(item, f"{location}.config[{index}]", path)
+            for index, item in enumerate(_array(record["config"], f"{location}.config", path))
+        )
+        desired = Desired(
+            target=target,
+            root=_text(record["root"], f"{location}.root", path),
+            services=services,
+            config=config,
+            probe=probe,
+            retain=_integer(record["retain"], f"{location}.retain", path, minimum=1),
+        )
+        check_desired(desired, path)
+        return desired
+    port = _integer(record["port"], f"{location}.port", path, minimum=1)
+    health_host = _text(record["health_host"], f"{location}.health_host", path)
+    probe = _workload_probe(
+        record["probe"], f"{location}.probe", path, placeholders=PROBE_VALUES
     )
-    config = tuple(
-        _workload_config(item, f"{location}.config[{index}]", path)
-        for index, item in enumerate(_array(record["config"], f"{location}.config", path))
+    probe = Probe(
+        command=probe.command.replace("{port}", str(port)).replace("{health_host}", health_host),
+        expect=probe.expect,
+        timeout=probe.timeout,
     )
-    probe = _workload_probe(record["probe"], f"{location}.probe", path)
-    desired = Desired(
+    release_field = record.get("release_field")
+    desired = ContainerDesired(
         target=target,
-        root=_text(record["root"], f"{location}.root", path),
-        services=services,
-        config=config,
+        mode=_text(record["mode"], f"{location}.mode", path),
+        container=_text(record["container"], f"{location}.container", path),
+        port=port,
+        health_host=health_host,
+        install_root=_absolute(record["install_root"], f"{location}.install_root", path, below=True),
+        staging_root=_absolute(record["staging_root"], f"{location}.staging_root", path, below=True),
+        activator=_activator(record["activator"], f"{location}.activator", path),
+        mounts=_mounts(record["mounts"], f"{location}.mounts", path),
         probe=probe,
-        retain=_integer(record["retain"], f"{location}.retain", path, minimum=1),
+        release_field=None
+        if release_field is None
+        else _text(release_field, f"{location}.release_field", path),
     )
-    check_desired(desired, path)
+    check_container(desired, path)
     return desired
 
 

@@ -46,6 +46,23 @@ def desired(disposable=True):
     )
 
 
+def container_workload(disposable=True):
+    target = contract.Target("discover", "iac-preview", "lisa", disposable)
+    return contract.ContainerDesired(
+        target=target,
+        mode="iac-preview",
+        container="discover-iac-preview-workerd",
+        port=18466,
+        health_host="hq-iac-preview.17166969.xyz",
+        install_root="/home/josh/.work/discover-iac-preview",
+        staging_root="/home/josh/.cache/discover-iac-preview",
+        activator=("node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"),
+        mounts=("/app", "/state"),
+        probe=contract.Probe(command="probe", expect="ok", timeout=5),
+        release_field="release",
+    )
+
+
 def receipt(result, errors=()):
     return lifecycle.Receipt(
         target="tansu:disposable@lisa",
@@ -125,6 +142,25 @@ class CanonicalDeployTest(unittest.TestCase):
         )
         self.assertEqual(code, 2)
 
+    def test_container_deploy_uses_the_container_backend(self):
+        with (
+            mock.patch.object(cli, "load_workload", return_value=container_workload()),
+            mock.patch.object(cli, "load_descriptor", return_value=object()),
+            mock.patch.object(cli.lifecycle, "deploy") as native,
+            mock.patch.object(
+                cli.lifecycle, "deploy_container", return_value=receipt("no-op")
+            ) as container,
+        ):
+            code = cli._deploy(
+                INVENTORY, ROOT, namespace(workload="discover", environment="iac-preview")
+            )
+        self.assertEqual(code, 0)
+        native.assert_not_called()
+        plan = container.call_args.args[2]
+        self.assertEqual(plan.target.label, "discover:iac-preview@lisa")
+        self.assertEqual(plan.container, "discover-iac-preview-workerd")
+        self.assertEqual(plan.release_field, "release")
+
 
 class CanonicalRollbackTest(unittest.TestCase):
     def test_rollback_success(self):
@@ -154,6 +190,17 @@ class CanonicalRollbackTest(unittest.TestCase):
                 INVENTORY, ROOT, namespace(release="d" * 12)
             )
         self.assertEqual(code, 1)
+
+    def test_container_rollback_is_refused(self):
+        with (
+            mock.patch.object(cli, "load_workload", return_value=container_workload()),
+            mock.patch.object(cli.lifecycle, "rollback") as run,
+        ):
+            code = cli._canonical_rollback(
+                INVENTORY, ROOT, namespace(release="d" * 12, workload="discover", environment="iac-preview")
+            )
+        self.assertEqual(code, 2)
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

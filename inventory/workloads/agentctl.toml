@@ -5,6 +5,7 @@ workload = "agentctl"
 name = "production"
 host = "threadripper"
 disposable = false
+kind = "native"
 root = "/home/josh/.local/share/agentctl"
 services = ["agentctl-node"]
 retain = 3

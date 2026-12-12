@@ -349,6 +349,7 @@ def workload_document(**overrides):
                 "name": "disposable",
                 "host": "lisa",
                 "disposable": True,
+                "kind": "native",
                 "root": "/opt/tansu",
                 "services": ["tansu"],
                 "retain": 2,
@@ -378,17 +379,47 @@ def workload_toml_text(document):
         lines.append(f'name = "{env["name"]}"')
         lines.append(f'host = "{env["host"]}"')
         lines.append(f'disposable = {"true" if env["disposable"] else "false"}')
-        lines.append(f'root = "{env["root"]}"')
-        lines.append(f'services = {env["services"]!r}'.replace("'", '"'))
-        lines.append(f'retain = {env["retain"]}')
-        for entry in env["config"]:
-            lines.append("[[environments.config]]")
-            lines.append(f'path = "{entry["path"]}"')
-            lines.append(f'mode = "{entry["mode"]}"')
-            lines.append(f'content = """{entry["content"]}"""')
+        kind = env.get("kind", "native")
+        lines.append(f'kind = "{kind}"')
+        if kind == "native":
+            lines.append(f'root = "{env["root"]}"')
+            lines.append(f'services = {env["services"]!r}'.replace("'", '"'))
+            lines.append(f'retain = {env["retain"]}')
+            for entry in env["config"]:
+                lines.append("[[environments.config]]")
+                lines.append(f'path = "{entry["path"]}"')
+                lines.append(f'mode = "{entry["mode"]}"')
+                lines.append(f'content = """{entry["content"]}"""')
+        else:
+            for key in (
+                "mode",
+                "container",
+                "health_host",
+                "install_root",
+                "staging_root",
+                "port",
+                "activator",
+                "mounts",
+                "release_field",
+            ):
+                if key not in env:
+                    continue
+                value = env[key]
+                if isinstance(value, (str, list)):
+                    lines.append(f"{key} = {json.dumps(value)}")
+                else:
+                    lines.append(f"{key} = {value}")
+            for key, value in env.items():
+                if key in {
+                    "name", "host", "disposable", "kind", "mode", "container", "health_host",
+                    "install_root", "staging_root", "port", "activator", "mounts", "release_field",
+                    "probe",
+                }:
+                    continue
+                lines.append(f"{key} = {json.dumps(value)}")
         lines.append("[environments.probe]")
-        lines.append(f'command = "{env["probe"]["command"]}"')
-        lines.append(f'expect = "{env["probe"]["expect"]}"')
+        lines.append(f'command = {json.dumps(env["probe"]["command"])}')
+        lines.append(f'expect = {json.dumps(env["probe"]["expect"])}')
         lines.append(f'timeout = {env["probe"]["timeout"]}')
         lines.append("")
     return "\n".join(lines)
@@ -450,6 +481,105 @@ class WorkloadTest(unittest.TestCase):
         document = workload_document()
         document["environments"][0]["config"][0]["path"] = "/opt/tansu/env"
         self.load_error(document, "outside the release root")
+
+
+def container_workload_document(**overrides):
+    document = {
+        "schema": 2,
+        "workload": "discover",
+        "environments": [
+            {
+                "name": "iac-preview",
+                "host": "lisa",
+                "disposable": True,
+                "kind": "container",
+                "mode": "iac-preview",
+                "container": "discover-iac-preview-workerd",
+                "port": 18466,
+                "health_host": "hq-iac-preview.17166969.xyz",
+                "install_root": "/home/josh/.work/discover-iac-preview",
+                "staging_root": "/home/josh/.cache/discover-iac-preview",
+                "activator": ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"],
+                "mounts": [
+                    "/app",
+                    "/app/wrangler.json",
+                    "/state",
+                    "/etc/ssl/certs/ca-certificates.crt",
+                ],
+                "release_field": "release",
+                "probe": {
+                    "command": "curl -fsS -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz",
+                    "expect": '"ok":true',
+                    "timeout": 10,
+                },
+            }
+        ],
+    }
+    document.update(overrides)
+    return document
+
+
+class ContainerWorkloadTest(unittest.TestCase):
+    def load(self, document):
+        inventory = Inventory.load(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            write_workload_toml(directory, "discover", workload_toml_text(document))
+            return deploy.load_workload(Path(directory), "discover", "iac-preview", inventory)
+
+    def load_error(self, document, fragment):
+        inventory = Inventory.load(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            write_workload_toml(directory, "discover", workload_toml_text(document))
+            with self.assertRaises(DeployError) as context:
+                deploy.load_workload(Path(directory), "discover", "iac-preview", inventory)
+        self.assertIn(fragment, str(context.exception))
+
+    def test_valid_container_workload(self):
+        desired = self.load(container_workload_document())
+        self.assertIsInstance(desired, deploy.ContainerDesired)
+        self.assertEqual(desired.target.label, "discover:iac-preview@lisa")
+        self.assertEqual(desired.mode, "iac-preview")
+        self.assertEqual(desired.container, "discover-iac-preview-workerd")
+        self.assertEqual(desired.port, 18466)
+        self.assertEqual(desired.mounts[0], "/app")
+        self.assertEqual(desired.release_field, "release")
+        self.assertIn("http://127.0.0.1:18466/healthz", desired.probe.command)
+        self.assertIn("hq-iac-preview.17166969.xyz", desired.probe.command)
+
+    def test_native_field_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["root"] = "/opt/tansu"
+        self.load_error(document, "unknown key")
+
+    def test_missing_activator_is_refused(self):
+        document = container_workload_document()
+        del document["environments"][0]["activator"]
+        self.load_error(document, "missing required field")
+
+    def test_unknown_activator_placeholder_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["activator"][1] = "{stage}/activate-{nope}.mjs"
+        self.load_error(document, "unknown placeholder")
+
+    def test_relative_mount_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["mounts"][0] = "app"
+        self.load_error(document, "absolute path")
+
+    def test_duplicate_mount_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["mounts"][1] = "/app"
+        self.load_error(document, "duplicate mount")
+
+    def test_bad_port_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["port"] = 70000
+        self.load_error(document, "TCP port")
+
+    def test_bad_release_field_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["release_field"] = "not a key"
+        self.load_error(document, "JSON key")
 
 
 if __name__ == "__main__":
