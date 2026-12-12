@@ -24,10 +24,10 @@ LIVE = {
     ("threadripper", "/etc/init.d/stats-edge-identity"): "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
     ("threadripper", "/etc/init.d/stats-local-tunnel"): "d3c793f9c38cae27fb9361b85ce8f58fbc8ea33e0d34ac94a06f4ee1c02c15ec",
     ("threadripper", "/etc/stats-edge/Caddyfile"): "ac3b40b8352d8f746a5899bc1f20c2329024f759f7ffed430c62628b0e8a38b5",
-    ("threadripper", "/etc/init.d/stats-observer"): "77fc26413e065e874404fac214995a8517466e9caa69e6179bfdcbc86f4febb5",
+    ("threadripper", "/etc/init.d/stats-observer"): "be358d58de4ed701dcc4a232f9e838e72fae5ac8d9f71dee7102307cc30c4c3c",
     ("threadripper", "/etc/init.d/stats-recovery-vm"): "11af96bb84ca34610d68e6f7b755ad9c066e77440f7dfc64d8eea0032aca129b",
     ("threadripper", "/etc/init.d/stats-recovery-vm-watchdog"): "bb6191c06d4fa1952e67b56c9ae311619845e42173226b171e663fa835598edc",
-    ("threadripper", "/etc/conf.d/stats-recovery-vm"): "4ee57ec117ee0314c2a2b84cce7c4541e8f2c4096727414cae3c3f503fe19d1e",
+    ("threadripper", "/etc/conf.d/stats-recovery-vm"): "c299f401efc701bc21025e426d030ac0e9be45ff274a18cc86dd1c4ad3674036",
     ("stuff-primary", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
     ("stats-recovery-vm", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
     ("stats-recovery-vm", "/etc/init.d/stats-node"): "5c05e793965cea28f463c801ec36bba6496106eca0d39e29e39bd40ad22f9d95",
@@ -106,6 +106,16 @@ class StatsTests(unittest.TestCase):
             "lisa", "threadripper", "stuff-primary", "stats-recovery-vm",
         })
         self.assertTrue(all(inventory.hosts[host].managed for host in {item.host for item in files}))
+
+    def test_observer_candidate_matches_vm_recovery_directory(self) -> None:
+        _, files = self.render()
+        threadripper = {item.path: item.content.decode() for item in files if item.host == "threadripper"}
+        vm_config = threadripper["/etc/conf.d/stats-recovery-vm"]
+        recovery_dir, = [line.split("=", 1)[1] for line in vm_config.splitlines() if line.startswith("recovery_dir=")]
+        observer = threadripper["/etc/init.d/stats-observer"]
+        args_line, = [line for line in observer.splitlines() if line.startswith("command_args=")]
+        args = shlex.split(shlex.split(args_line)[0].removeprefix("command_args="))
+        self.assertEqual(args[args.index("--candidate-dir") + 1], recovery_dir)
 
     def test_byte_identical(self) -> None:
         inventory, files = self.render()
