@@ -8,6 +8,7 @@ Paused 2026-12-12 for winddown. IAC/OWN are accepted history; LIFE-1..4 accepted
 Parked, each with cause and retry: LIFE-5 agentctl-node disposable proof is red at deploy-v1 tree verification (pnpm state files excluded, engine reinstall-on-changed-bytes fix in tree but unproven) — retry by rebuilding the node closure per [ownership](ownership.md#second-native-consumer-life-5-design-review) and rerunning the disposable openrc/node container cycle. Tansu-side deletion branch `life-4-iac-prep` (`114ee37`) is committed but deliberately unpushed — needs your explicit push grant. Production tansu deploy needs your grant plus an authorized window. Agent Mail Hub waits on locating its source. Mail-hub, LIFE-6..11, and the Stats/STUF-147 authorities are untouched.
 Pre-existing: 3 `test_inventory` recover-example failures on macOS (TMPDIR policy), identical on the clean tree. Never push a sibling repo without your explicit grant for that push.
 Resume: say "resume the roadmap"; the next slice is the LIFE-5 proof retry, then LIFE-6. Scratch under `.work/` is disposable and not required to resume.
+
 ## Charter
 
 Every campaign's executor runs by these rules; a campaign's Decisions state only its departures.
