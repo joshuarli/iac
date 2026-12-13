@@ -180,8 +180,12 @@ After the fixes, no P1 or P2 remains open. Two limits are known and accepted:
 - A container redeploy of the same release id still replaces the retained
   stage.
 
-The implementation digest
-`73e84f5c453c9976cdb51364714cf1f8f132fd066833159935e4eb7d39cc34c2` covers `.github`, `Makefile`, `inventory`, `render`,
+The standards gate's scout review of the whole campaign diff then added
+`f2f5b95`: entry-point kinds became an enum, the import cleanup no longer
+races, and `deploy-units` reports an interrupt. It deferred one finding,
+converting the engine's result strings to an enum, because those strings are
+the receipt format. The implementation digest
+`bf066e041624fbba85b90f4a4f594801a020adedab2f5d99e5d8ee6ad3f031ed` covers `.github`, `Makefile`, `inventory`, `render`,
 `tests`, `tools` and `units`. The review reran no host effects: the
 receipts are the live evidence, and `make accept-life` reran on the fixed
 engine.
