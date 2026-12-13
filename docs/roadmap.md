@@ -43,8 +43,7 @@ Open, in order:
    - Nanoshop `/healthz` reports the content revision, not the code release.
    - agentctl-node lacks the hub-generation readiness check and the launcher refresh.
    - Tansu `stats.env`, user and `/etc/tansu` preparation and settings validation are unmanaged.
-   - Agent Mail Hub's probe is TCP-only.
-   - The workerd/Discover activators refuse to reactivate a retained stage (`test ! -e`).
+   - Container rollback: the Discover and agentctl workerd activators refused to reactivate a retained release, so `iac rollback` failed for every container. Fixed on local, unpushed branches `fix/workerd-retained-release`: Discover `96069c9e` and agentctl `f6e7ae7`, each in `<repo>/.work/wt/retained-release`. Each reuses a retained release only when it matches the stage byte for byte. Discover also removes the stopped previous container, so A to B to A no longer collides. The agentctl branch also fixes a reset of `previous=` that broke every real switch: the only iac run so far was a no-op. Both need a push grant, then one `iac rollback` in a window as proof.
 4. Transfers. Merge Discover `discover-preview` and remove Nanoshop's `deploy/native/deploy.sh` (app-side, grant-gated). The agentctl-node upgrade waits on a matching hub deployment (`c800226`). Then Stuff, edge, host/VM and provider ownership, each as workload records.
 5. Close. Every managed writer transferred, obsolete paths removed, real lifecycle evidence, a fresh close review and a measured fleet LOC reduction including the siblings.
 
@@ -52,11 +51,11 @@ Local branch `life-recover-delete` is held by `381d7e9` (squash-integrated). Rem
 
 Needs owner:
 - Stats: a push grant and a production window (item 1).
-- App pushes for Discover, Nanoshop, agentctl and workerd (items 3-4).
+- App pushes for Discover, Nanoshop, agentctl and workerd (items 3-4), including both `fix/workerd-retained-release` branches.
 - Windows to prove backups (item 2).
 Never push a sibling repo without an explicit grant for that push.
 
-Resume: say "resume the roadmap". The next unblocked iac-side work is item 3's probe fixes that need no app change, and item 1's preparation. Scratch under `.work/` is disposable.
+Resume: say "resume the roadmap". The iac side has no unblocked work left. Every remaining item needs a grant or window listed above. Scratch under `.work/` is disposable.
 
 ## Charter
 
