@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import secrets
 import shlex
@@ -574,12 +575,14 @@ def _services(host: Host, transport: Transport, services: tuple[str, ...], actio
     return done
 
 
-def probe_error(host: Host, transport: Transport, probe: Probe | None, release: str | None) -> str | None:
+def probe_error(
+    host: Host, transport: Transport, probe: Probe | None, release: str | None, *, timeout: int | None = None
+) -> str | None:
     if probe is None:
         return None
     command = probe.command.replace("{release}", release or "")
     try:
-        out = transport.run(host, command, timeout=probe.timeout).stdout
+        out = transport.run(host, command, timeout=timeout or probe.timeout).stdout
     except TransportError as error:
         return f"readiness probe failed: {error}"
     if probe.expect not in out:
@@ -607,8 +610,12 @@ def _await_probe(host: Host, transport: Transport, probe: Probe | None, release:
     if probe is None:
         return
     deadline = time.monotonic() + probe.timeout
-    while (problem := probe_error(host, transport, probe, release)) is not None:
-        if time.monotonic() >= deadline:
+    while True:
+        remaining = math.ceil(deadline - time.monotonic())
+        problem = probe_error(host, transport, probe, release, timeout=max(1, remaining))
+        if problem is None:
+            return
+        if time.monotonic() + PROBE_RETRY_SECONDS >= deadline:
             _fail(label, problem)
         time.sleep(PROBE_RETRY_SECONDS)
 
@@ -1003,6 +1010,11 @@ def _with_services_stopped(
             raise failures[0]
 
 
+def _private(spec: contract.Backup) -> str:
+    """The export command, run so the export file is readable by root only, whatever existed at its path."""
+    return f"umask 077\n{spec.export}\nchmod 600 {shlex.quote(spec.path)}\n"
+
+
 def _command(host: Host, transport: Transport, command: str, timeout: int, label: str, what: str) -> None:
     try:
         transport.run(host, command, timeout=timeout)
@@ -1031,7 +1043,7 @@ def backup(
     try:
         release = _held_release(host, transport, desired, observed, label)
         _with_services_stopped(
-            host, transport, desired, lambda: _command(host, transport, spec.export, spec.timeout, label, "export")
+            host, transport, desired, lambda: _command(host, transport, _private(spec), spec.timeout, label, "export")
         )
         digest = _target_digest(host, transport, spec.path)
         directory = _backup_dir(store)

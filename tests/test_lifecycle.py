@@ -107,6 +107,7 @@ class FakeTarget:
         self.probe_output = "ok release\n"
         self.probe_down = False
         self.slow_probes = 0
+        self.private: set[str] = set()
         self.fail_restart = set()
         self.order: list[str] = []
         self.file_text: dict[str, tuple[str, str]] = {}
@@ -278,11 +279,13 @@ class FakeTransport(Transport):
         if script.startswith("rm -f ") and ".iac-" in script:
             target.blobs.pop(shlex.split(script)[2], None)
             return ""
-        if script == "export-auth":
+        if script.startswith("umask 077\n"):
+            _, command, chmod = script.rstrip("\n").split("\n")
+            if command == "export-fails":
+                raise TransportError(host.id, "command exited 1: disk full")
             target.blobs["/var/lib/synth/auth.db"] = b"export-bytes"
+            target.private.add(shlex.split(chmod)[2])
             return "backup ok\n"
-        if script == "export-fails":
-            raise TransportError(host.id, "command exited 1: disk full")
         if script == "import-auth":
             target.restored = target.blobs["/var/lib/synth/auth.db"]
             return "restore ok\n"
@@ -887,6 +890,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(record.release, RELEASE)
         self.assertEqual(record.path.read_bytes(), b"export-bytes")
         self.assertEqual(target.restarts[-2:], ["stop:synth", "start:synth"])
+        self.assertEqual(target.private, {"/var/lib/synth/auth.db"})
         self.assertEqual(lifecycle.backups(self.state, record.target), [{"run": "run-b", "digest": record.digest, "release": RELEASE}])
         self.assertIsNone(target.lock)
 
@@ -899,6 +903,24 @@ class LifecycleTest(unittest.TestCase):
         with mock.patch.object(lifecycle, "PROBE_RETRY_SECONDS", 0):
             record = lifecycle.backup(self.host, transport, desired, self.state, run="run-b", observed=observed(target, desired.config))
         self.assertEqual((record.release, target.slow_probes), (RELEASE, 0))
+
+    def test_probe_retries_stay_within_the_probe_timeout(self):
+        clock = [0.0]
+        asked: list[int] = []
+
+        class Slow:
+            def run(self, host, command, *, timeout):
+                asked.append(timeout)
+                clock[0] += min(timeout, 7)
+                raise TransportError(host.id, "timed out")
+
+        probe = deploy.Probe(command="probe", expect="ok", timeout=10)
+        with mock.patch.object(lifecycle.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(lifecycle.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+            with self.assertRaises(lifecycle.LifecycleError):
+                lifecycle._await_probe(self.host, Slow(), probe, RELEASE, "synth")
+        self.assertEqual(asked, [10, 1])
+        self.assertLessEqual(clock[0], 10)
 
     def test_corrupt_download_keeps_nothing(self):
         target = FakeTarget([file_entry()])

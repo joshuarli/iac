@@ -172,12 +172,13 @@ activations with three distinct ids.
 
 `backup` takes the target lock, confirms the observed state, runs the
 record's `export` command (native services are stopped around it, so the
-export is consistent; a container's command must be safe while it runs),
-reads the file's digest on the target, downloads it byte for byte into
+export is consistent; a container's command must be safe while it runs)
+under `umask 077` and then sets the file to `0600`, reads the file's digest on the target, downloads it byte for byte into
 `~/.local/state/iac/lifecycle/backups/<target>/<digest>` and checks the copy
 against that digest, then probes the live release. `restore DIGEST`
 re-verifies the local copy before any contact, uploads it, refuses a target
 copy whose digest differs, runs `restore` with services stopped and probes.
+After a restart, both re-probe every 2 s within the probe's timeout.
 Both release the lock on failure; a hard kill can leave services stopped and
 the lock held, which the next run reports instead of overriding.
 
