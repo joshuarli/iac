@@ -119,16 +119,6 @@ class OperateSurfaceTest(unittest.TestCase):
             self.assertEqual(code, 2, argv)
             self.assertIn(message, err, argv)
 
-    def test_legacy_disposable_path_is_not_routed_to_operate(self):
-        with (
-            mock.patch.object(cli.operate, "deploy") as deploy,
-            mock.patch.object(cli, "_deploy", return_value=0) as legacy,
-        ):
-            code, _, _ = run("deploy", "--deployment", "discover-preview", "--artifact", "x", "--check")
-        self.assertEqual(code, 0)
-        legacy.assert_called_once()
-        deploy.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()

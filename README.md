@@ -30,7 +30,7 @@ prints why it skipped one when it is absent.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
-- `inventory/deployments/`: disposable deployment targets and their pinned facts.
+- `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
 - `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with its evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`, `render/`: committed units and rendered configuration by scope.
@@ -79,10 +79,6 @@ bin/iac plan --scope edge
 bin/iac apply --plan .work/plans/edge.json
 bin/iac render --scope edge
 bin/iac accept --scope edge
-bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact
-bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --check
-bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery
-bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery --check
 bin/iac status tansu
 bin/iac deploy tansu --yes
 bin/iac deploy tansu --artifact ../tansu/.work/release --yes
@@ -145,19 +141,6 @@ under `IAC_SIBLINGS` (default `~/repos`) at `<repo>/.work/wt/iac-13-<scope>`; an
 absent worktree or file is recorded and does not fail, and an override that is
 not a directory is a finding. Set `IAC_SIBLINGS=` to skip the root search for
 scopes without an override.
-
-`bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact` selects
-the committed disposable target, verifies the immutable artifact, uploads it and
-runs the application activator. `--check` verifies the installed bytes and health
-without changing anything. `--recovery` then proves the same release recovers: it
-bootstraps an operator credential, checks the launch gate, runs the application's
-logical export/restore command through an SSH local forward, rejects a deliberately
-invalid candidate through the real activator, verifies the rollback, restarts the
-container and checks that the gate persisted. `--recovery --check` verifies the
-latest recovery receipt and the installed release read-only. The bootstrap token is
-read from `bootstrap-token` beside `artifact.json` or `--token FILE`; it is never
-printed or recorded. The effectful path and its receipt are documented in
-[docs/ownership.md](docs/ownership.md).
 
 `bin/iac deploy WORKLOAD[:ENV]`, `bin/iac status WORKLOAD[:ENV]` and
 `bin/iac rollback WORKLOAD[:ENV] [RELEASE]` operate a workload from its committed

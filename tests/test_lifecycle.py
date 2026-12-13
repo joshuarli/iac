@@ -28,7 +28,6 @@ def link_entry(path, target):
 
 
 def tree_digest(entries):
-    from tools.iac.ownership import tree_sha256
     files = []
     for entry in entries:
         if "link" in entry:
@@ -47,7 +46,7 @@ def tree_digest(entries):
                     sha256=entry["sha256"], bytes=entry["bytes"],
                 )
             )
-    return tree_sha256(tuple(files))
+    return deploy.tree_sha256(tuple(files))
 
 
 def build_archive(directory, files):

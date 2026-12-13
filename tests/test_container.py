@@ -23,15 +23,13 @@ def file_entry(path="activate.mjs", mode="0755", digest="b" * 64, nbytes=8):
 
 
 def tree_digest(entries):
-    from tools.iac.ownership import tree_sha256
-
     files = [
         deploy.DescriptorFile(
             path=entry["path"], mode=entry["mode"], sha256=entry["sha256"], bytes=entry["bytes"]
         )
         for entry in entries
     ]
-    return tree_sha256(tuple(files))
+    return deploy.tree_sha256(tuple(files))
 
 
 def build_archive(directory, files):

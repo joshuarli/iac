@@ -17,7 +17,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
-- `inventory/deployments/`: disposable deployment targets and their pinned facts.
+- `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
 - `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `units/`: committed service units grouped by scope.
@@ -64,7 +64,6 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac status WORKLOAD[:ENV]`: live release and health, retained releases, the rollback target, recent activations and pending Stats markers.
 - `bin/iac deploy WORKLOAD[:ENV] [--artifact DIR] [--yes]`: deploy the selected artifact from the local store, or import and deploy `DIR`; production needs `--yes`.
 - `bin/iac rollback WORKLOAD[:ENV] [RELEASE] [--yes]`: reactivate the verified previous release, or the named one.
-- `bin/iac deploy --deployment ID --artifact PATH`: legacy disposable path, to be folded into the workload engine; select and activate a disposable application artifact; add `--check` to verify only, and `--recovery` to prove recovery after installation (with `--check`, verify the latest receipt only). `--token FILE` names the bootstrap token; `--app-root` and `--recovery-command` select the application command.
 - `bin/iac stats-deploy --check`: verify the production Stats receiver over the inventory-selected guest transport. Stats uses `stats-deploy` to submit a release archive and its activator.
 - `bin/iac stats-guest --guest-command COMMAND`: pass stdin and a shell command to the inventory-selected Stats guest.
 

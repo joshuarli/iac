@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from .inventory import Inventory
-from .ownership import tree_sha256
 
 SCHEMA = 2
 LEGACY_SCHEMA = 1
@@ -246,6 +245,17 @@ class DescriptorFile:
     sha256: str
     bytes: int
     link: str | None = None
+
+
+def tree_sha256(files: tuple[DescriptorFile, ...]) -> str:
+    """Digest of a release tree: one line per entry, sorted by path."""
+    lines = []
+    for item in sorted(files, key=lambda item: item.path):
+        if item.link is not None:
+            lines.append(f"l {item.link} {item.path}\n")
+        else:
+            lines.append(f"{item.mode} {item.bytes} {item.sha256} {item.path}\n")
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
 
 
 @dataclass(frozen=True)

@@ -20,9 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tools.iac import deploy, lifecycle
-from tools.iac.deploy import Target
+from tools.iac.deploy import DescriptorFile, Target, tree_sha256
 from tools.iac.inventory import Host
-from tools.iac.ownership import ArtifactFile, tree_sha256
 from tools.iac.transport import Transport
 
 CONTAINER = "iac-life-drill"
@@ -108,7 +107,7 @@ def build(work: Path, release: str, reports: str | None = None):
             info.mode = mode
             tar.addfile(info, io.BytesIO(content))
             entries.append(
-                ArtifactFile(path=name, mode=f"{mode:04o}", sha256=hashlib.sha256(content).hexdigest(), bytes=len(content))
+                DescriptorFile(path=name, mode=f"{mode:04o}", sha256=hashlib.sha256(content).hexdigest(), bytes=len(content))
             )
     raw = archive.read_bytes()
     document = {

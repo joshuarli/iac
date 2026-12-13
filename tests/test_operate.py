@@ -26,9 +26,7 @@ def artifact(directory: Path, release=RELEASE, workload="tansu", environment="pr
         tar.addfile(info, io.BytesIO(content))
     raw = archive.read_bytes()
     files = [{"path": "tansu", "mode": "0755", "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}]
-    from tools.iac.ownership import tree_sha256
-
-    tree = tree_sha256((deploy.DescriptorFile(path="tansu", mode="0755", sha256=files[0]["sha256"], bytes=len(content)),))
+    tree = deploy.tree_sha256((deploy.DescriptorFile(path="tansu", mode="0755", sha256=files[0]["sha256"], bytes=len(content)),))
     document = {
         "schema": 2, "workload": workload, "environment": environment, "kind": kind,
         "source_revision": release + "a" * 28, "release": release,
