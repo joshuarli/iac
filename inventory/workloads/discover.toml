@@ -30,6 +30,7 @@ timeout = 120
 name = "preview"
 host = "lisa"
 disposable = false
+artifact = { release = "49e06adfb352", sha256 = "71b8151fbf6d528d8331d750ccde2b8bbf7117a4ddcc4b479956a54d2b239718" }
 kind = "container"
 mode = "preview"
 container = "discover-preview-workerd"
@@ -118,6 +119,7 @@ timeout = 300
 name = "wine"
 host = "lisa"
 disposable = false
+artifact = { release = "49e06adfb352", sha256 = "282110cfaf4576cced96ca4d1b48ccdede4e05effd7c3619bfa25760a50ff5d8" }
 kind = "container"
 mode = "wine"
 container = "discover-wine-workerd"
