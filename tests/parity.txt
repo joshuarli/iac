@@ -25,3 +25,30 @@ stats-guest
 stats-guest --guest-command hostname --json
 stats-guest --guest-command hostname --verify
 inventory --guest-command hostname
+observe --check --obs x
+observe --check --verify
+observe --check --scope edge
+observe --check --plan x
+observe --check --state x
+observe --check --host nosuch
+observe --check --host work
+observe --check --root $work/fixture --out $work/fixture/.work/obs
+observe --check --json --root $work/fixture --out $work/fixture/.work/obs
+observe --check --root $work/fixture --out $work/fixture/.work/obs --host beta
+observe --check --root $work/fixture
+observe --check --root $work/fixture --out $work/fixture/.work/missing
+observe --check --root $work/fixture --out $work
+observe --check --root $work/fixture --out /nonexistent
+status
+status --json
+status --host lisa
+status --out snapshots
+status --obs .work/obs
+status --verify
+status --root tests/fixtures/valid
+status --json --root tests/fixtures/valid
+status --check --root $work/fixture
+status --check --json --root $work/fixture --obs $work/fixture/.work/obs
+status --check --root $work/fixture --obs $work/fixture/.work/missing
+status --check --root $work/fixture --obs $work
+status --check --root tests/fixtures/valid

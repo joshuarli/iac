@@ -4,7 +4,8 @@ use check
 
 ## The inventory schema version.
 export const SCHEMA = 1
-const HOST_ID = rx"^[a-z][a-z0-9-]*$"
+## A host or scope id.
+export const HOST_ID = rx"^[a-z][a-z0-9-]*$"
 const RESOURCE_ID = rx"^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
 ## A full 40-hex Git revision.
 export const REVISION = rx"^[0-9a-f]{40}$"

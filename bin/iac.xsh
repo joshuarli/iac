@@ -3,8 +3,11 @@
 use options
 use artifacts
 use inventory
+use observe
 use ownership
+use report
 use stats
+use status
 use transport
 
 const VERSION = "0.1.0"
@@ -180,6 +183,24 @@ proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, 
       return usage("stats-guest requires --guest-command and accepts --root")
     }
     return stats_guest(loaded, parsed.guest_command ?? "")
+  }
+  if parsed.command == "observe" {
+    let refusal = observe.misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(observe.command(loaded, root, parsed))
+  }
+  if parsed.command == "status" {
+    if parsed.target != null {
+      eprint f"iac: {parsed.command} is not available in this implementation"
+      return 1
+    }
+    let refusal = status.misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(status.command(loaded, root, parsed, owned))
   }
   let late = options.late(parsed)
   if late != null {

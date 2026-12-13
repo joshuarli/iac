@@ -6,6 +6,15 @@ root=$(CDPATH='' cd -P -- "$(dirname -- "$0")/.." && pwd)
 work=$root/.work/tmp/parity
 rm -rf "$work"
 mkdir -p "$work"
+# A copy of the valid fixture checkout with snapshots that cover its ledger: under .work/obs as committed, and under .work/fresh dated now.
+fixture=$work/fixture
+mkdir -p "$fixture/.work/obs" "$fixture/.work/fresh"
+cp -R "$root/tests/fixtures/valid/inventory" "$fixture/inventory"
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+for host in alpha beta; do
+    cp "$root/tests/fixtures/obs/$host.json" "$fixture/.work/obs/$host.json"
+    sed "s/2026-11-30T00:00:00Z/$now/" "$root/tests/fixtures/obs/$host.json" >"$fixture/.work/fresh/$host.json"
+done
 failed=0
 count=0
 while IFS= read -r line || [ -n "$line" ]; do
