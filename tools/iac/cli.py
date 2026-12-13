@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import tarfile
@@ -494,7 +495,11 @@ def _operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
             return _run_operate(inventory, root, args)
     except KeyboardInterrupt:
         _interrupted(
-            f"iac: {args.command} interrupted; its journal is kept and the next deploy or rollback settles the interrupted run"
+            f"iac: {args.command} interrupted; the next deploy or rollback settles an interrupted deploy or rollback"
+            if args.command in {"deploy", "rollback"}
+            else f"iac: {args.command} interrupted; native services were restarted and the target lock released, so it is safe to run again"
+            if args.command in {"backup", "restore"}
+            else f"iac: {args.command} interrupted"
         )
 
 
@@ -512,7 +517,7 @@ def _run_operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> 
             return 0
         if args.command == "restore":
             release = operate.restore(root, inventory, args.target, state, digest=args.release, yes=args.yes, transport=transport)
-            print(json.dumps({"target": args.target, "restored": args.release, "release": release}) if args.json else f"{args.target}: restored backup {args.release} under release {release}")
+            print(json.dumps({"target": args.target, "restored": args.release, "release": release}, indent=2, sort_keys=True) if args.json else f"{args.target}: restored backup {args.release} under release {release}")
             return 0
         if args.command == "deploy":
             artifact = None if args.artifact is None else _resolve_path(root, args.artifact)
@@ -598,6 +603,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--yes is only valid with deploy, rollback, backup or restore")
     if args.command == "restore" and args.target and not args.release:
         parser.error("restore needs WORKLOAD[:ENV] BACKUP")
+    if args.command == "restore" and args.release and not re.fullmatch(r"[0-9a-f]{64}", args.release):
+        parser.error("BACKUP is the 64-hex digest that backup printed")
     if args.command != "stats-deploy" and (args.activator or args.revision):
         parser.error("--activator and --revision are only valid with stats-deploy")
     if args.command != "stats-guest" and args.guest_command:

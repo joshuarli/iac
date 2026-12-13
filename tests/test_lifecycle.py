@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shlex
 import tarfile
 import tempfile
 import unittest
@@ -267,9 +268,19 @@ class FakeTransport(Transport):
         if "rc-update add " in script:
             target.restarts.append("enable:" + script.split("rc-update add ")[1].split()[0])
             return ""
+        if script.startswith("set -eu\nmv -f "):
+            source, destination = shlex.split(script.split("mv -f ", 1)[1])
+            target.blobs[destination] = target.blobs.pop(source)
+            target.restarts.append("moved")
+            return ""
+        if script.startswith("rm -f ") and ".iac-" in script:
+            target.blobs.pop(shlex.split(script)[2], None)
+            return ""
         if script == "export-auth":
             target.blobs["/var/lib/synth/auth.db"] = b"export-bytes"
             return "backup ok\n"
+        if script == "export-fails":
+            raise TransportError(host.id, "command exited 1: disk full")
         if script == "import-auth":
             target.restored = target.blobs["/var/lib/synth/auth.db"]
             return "restore ok\n"
@@ -898,7 +909,8 @@ class LifecycleTest(unittest.TestCase):
         )
         self.assertEqual(release, RELEASE)
         self.assertEqual(target.restored, b"export-bytes")
-        self.assertEqual(target.restarts[-2:], ["stop:synth", "start:synth"])
+        self.assertEqual(target.restarts[-3:], ["stop:synth", "moved", "start:synth"])
+        self.assertEqual([path for path in target.blobs if ".iac-" in path], [])
 
     def test_restore_refuses_a_tampered_local_copy_before_contact(self):
         target = FakeTarget([file_entry()])
@@ -925,7 +937,20 @@ class LifecycleTest(unittest.TestCase):
             )
         self.assertIn("does not match its digest", str(context.exception))
         self.assertEqual(target.restarts.count("stop:synth"), stops)
+        self.assertEqual(target.blobs["/var/lib/synth/auth.db"], b"export-bytes")
+        self.assertEqual([path for path in target.blobs if ".iac-" in path], [])
         self.assertFalse(hasattr(target, "restored"))
+        self.assertIsNone(target.lock)
+
+    def test_a_failed_export_restarts_services_and_reports_the_export(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        desired = self.desired(backup=replace(BACKUP, export="export-fails"))
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.backup(self.host, transport, desired, self.state, run="run-b", observed=observed(target, desired.config))
+        self.assertIn("export failed", str(context.exception))
+        self.assertEqual(target.restarts[-2:], ["stop:synth", "start:synth"])
         self.assertIsNone(target.lock)
 
     def test_no_declared_backup_is_refused(self):

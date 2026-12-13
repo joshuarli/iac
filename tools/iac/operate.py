@@ -17,7 +17,7 @@ from typing import Any
 from . import deploy as contract
 from . import lifecycle
 from .deploy import ContainerDesired, DeployError, Descriptor, Desired
-from .inventory import Inventory
+from .inventory import Host, Inventory
 from .plan import atomic_bytes
 from .transport import Transport
 
@@ -276,7 +276,7 @@ def rollback(
     return Outcome(receipt, (), ROLLED_BACK)
 
 
-def _observe(host: Any, transport: Transport, desired: Desired | ContainerDesired) -> lifecycle.Observed | lifecycle.ContainerObserved:
+def _observe(host: Host, transport: Transport, desired: Desired | ContainerDesired) -> lifecycle.Observed | lifecycle.ContainerObserved:
     if isinstance(desired, ContainerDesired):
         return lifecycle.observe_container(host, transport, desired.container)
     return lifecycle.observe(host, transport, desired.root, desired.config)
@@ -296,6 +296,8 @@ def backup(root: Path, inventory: Inventory, spec: str, state: Path, *, yes: boo
 def restore(
     root: Path, inventory: Inventory, spec: str, state: Path, *, digest: str, yes: bool, transport: Transport
 ) -> str:
+    if not contract.SHA256.fullmatch(digest):
+        raise OperateError(f"{digest!r} is not a 64-hex backup digest", usage=True)
     desired = resolve(root, inventory, spec)
     _confirm(desired, yes)
     if desired.backup is None:

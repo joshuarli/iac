@@ -126,6 +126,43 @@ class Upload(unittest.TestCase):
                 self.transport.upload(host, source, "/home/josh/.cache/release.tar")
 
 
+class Download(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.inventory = Inventory.load(ROOT)
+        cls.transport = Transport(cls.inventory.hosts)
+
+    def test_ssh_download_streams_an_elevated_cat_to_the_file(self) -> None:
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory())) / "backup"
+        captured: dict[str, object] = {}
+
+        def fake_run(command, **kwargs):
+            captured["command"] = command
+            kwargs["stdout"].write(b"\x00binary\xff")
+            return types.SimpleNamespace(returncode=0, stderr=b"")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            self.transport.download(self.inventory.hosts["lisa"], "/var/lib/app/backup.tar", destination)
+        self.assertEqual(destination.read_bytes(), b"\x00binary\xff")
+        self.assertIn("cat -- /var/lib/app/backup.tar", captured["command"][-1])
+
+    def test_a_failed_download_leaves_no_file(self) -> None:
+        destination = Path(self.enterContext(tempfile.TemporaryDirectory())) / "backup"
+
+        def fake_run(command, **kwargs):
+            kwargs["stdout"].write(b"partial")
+            return types.SimpleNamespace(returncode=1, stderr=b"cat: no such file\n")
+
+        with mock.patch("tools.iac.transport.subprocess.run", fake_run):
+            with self.assertRaisesRegex(TransportError, "no such file"):
+                self.transport.download(self.inventory.hosts["lisa"], "/var/lib/app/backup.tar", destination)
+        self.assertFalse(destination.exists())
+
+    def test_relative_source_is_refused(self) -> None:
+        with self.assertRaisesRegex(TransportError, "absolute"):
+            self.transport.download(self.inventory.hosts["lisa"], "backup.tar", Path("unused"))
+
+
 class Docker(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

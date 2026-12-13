@@ -100,10 +100,13 @@ class OperateSurfaceTest(unittest.TestCase):
         self.assertEqual(restore.call_args.kwargs["digest"], "e" * 64)
         self.assertIn("restored backup", out)
 
-    def test_restore_needs_a_backup(self):
-        code, _, err = run("restore", "tansu", "--yes")
-        self.assertEqual(code, 2)
-        self.assertIn("BACKUP", err)
+    def test_restore_needs_a_backup_digest(self):
+        for argv in (("restore", "tansu", "--yes"), ("restore", "tansu", "abc123", "--yes")):
+            with mock.patch.object(cli.operate, "restore") as restore:
+                code, _, err = run(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("BACKUP", err)
+            restore.assert_not_called()
 
     def test_rollback_passes_the_named_release(self):
         with mock.patch.object(cli.operate, "rollback", return_value=operate.Outcome(receipt("rolled-back"), (), operate.ROLLED_BACK)) as rollback:

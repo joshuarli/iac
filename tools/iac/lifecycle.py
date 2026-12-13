@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import shlex
+import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -915,7 +916,7 @@ def rollback(
 
 
 def _target_digest(host: Host, transport: Transport, path: str) -> str:
-    out = _run(host, transport, f"set -eu\nsha256sum < '{path}' | cut -d' ' -f1\n").strip()
+    out = _run(host, transport, f"set -eu\nsha256sum < {shlex.quote(path)} | cut -d' ' -f1\n").strip()
     if not contract.SHA256.fullmatch(out):
         _fail(host.id, f"{path!r} has no readable digest")
     return out
@@ -964,21 +965,37 @@ def _held_release(
             _fail(label, "a native target needs a native observation")
         release = _check_observed(host, transport, desired.root, desired.config, observed, label).current
     if release is None:
-        _fail(label, "no live release to back up or restore")
+        raise LifecycleError(label, "no live release to back up or restore")
     return release
 
 
 def _with_services_stopped(
-    host: Host, transport: Transport, desired: contract.Desired | contract.ContainerDesired, command: str, timeout: int, label: str, what: str
+    host: Host, transport: Transport, desired: contract.Desired | contract.ContainerDesired, action: Callable[[], None]
 ) -> None:
+    """Run `action` with the native services stopped; every stopped service is started again, and the first error wins."""
     services = () if isinstance(desired, contract.ContainerDesired) else desired.services
-    _services(host, transport, services, "stop")
+    stopped: list[str] = []
+    try:
+        for service in services:
+            _run(host, transport, f"set -eu\nrc-service {service} stop\n")
+            stopped.append(service)
+        action()
+    finally:
+        failures: list[LifecycleError] = []
+        for service in stopped:
+            try:
+                _run(host, transport, f"set -eu\nrc-service {service} start\n")
+            except LifecycleError as error:
+                failures.append(error)
+        if failures and sys.exc_info()[1] is None:
+            raise failures[0]
+
+
+def _command(host: Host, transport: Transport, command: str, timeout: int, label: str, what: str) -> None:
     try:
         transport.run(host, command, timeout=timeout)
     except TransportError as error:
         raise LifecycleError(label, f"{what} failed: {error}") from error
-    finally:
-        _services(host, transport, services, "start")
 
 
 def backup(
@@ -1001,7 +1018,9 @@ def backup(
     _acquire(host, transport, root, run)
     try:
         release = _held_release(host, transport, desired, observed, label)
-        _with_services_stopped(host, transport, desired, spec.export, spec.timeout, label, "export")
+        _with_services_stopped(
+            host, transport, desired, lambda: _command(host, transport, spec.export, spec.timeout, label, "export")
+        )
         digest = _target_digest(host, transport, spec.path)
         directory = _backup_dir(store)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1057,13 +1076,21 @@ def restore(
     _acquire(host, transport, root, run)
     try:
         release = _held_release(host, transport, desired, observed, label)
+        staged = f"{spec.path}.iac-{run}"
         try:
-            transport.upload(host, local, spec.path, timeout=spec.timeout)
+            transport.upload(host, local, staged, timeout=spec.timeout)
         except TransportError as error:
+            _run(host, transport, f"rm -f {shlex.quote(staged)}\n")
             raise LifecycleError(label, f"backup upload failed: {error}") from error
-        if _target_digest(host, transport, spec.path) != digest:
+        if _target_digest(host, transport, staged) != digest:
+            _run(host, transport, f"rm -f {shlex.quote(staged)}\n")
             _fail(label, "the uploaded backup does not match its digest")
-        _with_services_stopped(host, transport, desired, spec.restore, spec.timeout, label, "restore")
+
+        def put_back() -> None:
+            _run(host, transport, f"set -eu\nmv -f {shlex.quote(staged)} {shlex.quote(spec.path)}\n")
+            _command(host, transport, spec.restore, spec.timeout, label, "restore")
+
+        _with_services_stopped(host, transport, desired, put_back)
         _check_probe(host, transport, desired.probe, release, label)
         return release
     finally:

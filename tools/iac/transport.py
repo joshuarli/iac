@@ -218,8 +218,12 @@ class Transport:
             raise TransportError(host.id, "download source must be absolute")
         if host.transport == "local":
             try:
-                shutil.copyfile(Path(source), destination)
+                with Path(source).open("rb") as reader, destination.open("wb") as writer:
+                    shutil.copyfileobj(reader, writer)
+                    writer.flush()
+                    os.fsync(writer.fileno())
             except OSError as error:
+                destination.unlink(missing_ok=True)
                 raise TransportError(host.id, f"download failed: {error.strerror or error}") from error
             return
         if host.transport == "docker":
@@ -237,17 +241,25 @@ class Transport:
             else:
                 raise TransportError(host.id, f"transport {host.transport!r} cannot download")
         try:
-            with destination.open("wb") as stream:
+            stream = destination.open("wb")
+        except OSError as error:
+            raise TransportError(host.id, f"cannot write {destination}: {error.strerror or error}") from error
+        try:
+            with stream:
                 completed = subprocess.run(command, stdout=stream, stderr=subprocess.PIPE, timeout=timeout, check=False)
                 stream.flush()
                 os.fsync(stream.fileno())
         except FileNotFoundError as error:
+            destination.unlink(missing_ok=True)
             raise TransportError(host.id, f"missing command {error.filename!r}") from error
         except subprocess.TimeoutExpired as error:
+            destination.unlink(missing_ok=True)
             raise TransportError(host.id, f"timed out after {timeout}s") from error
         except OSError as error:
+            destination.unlink(missing_ok=True)
             raise TransportError(host.id, f"cannot write {destination}: {error.strerror or error}") from error
         if completed.returncode != 0:
+            destination.unlink(missing_ok=True)
             detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
             suffix = f": {detail[-1][:200]}" if detail else ""
             raise TransportError(host.id, f"command exited {completed.returncode}{suffix}")
