@@ -180,7 +180,9 @@ reinvoke the activator with the earlier stage and image.
 
 A failure after mutation reverts: the previous config bytes are restored, the
 previous release is reactivated and probed, and the result is `rolled-back`
-(exit 1 for a deploy). A failed revert is `rollback-failed` and is never
+(exit 1 for a deploy). A `rollback` whose target fails its probe is reverted
+the same way but reported `failed` with the probe reason (exit 1); the release
+that was running stays live. A failed revert is `rollback-failed` and is never
 hidden. A first install with no previous release reports `failed`: when a config
 file existed before the deploy (an adopted hand-installed service whose old
 config was just restored) the services are restarted, through the declared

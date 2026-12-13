@@ -735,6 +735,11 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
     return "rolled-back"
 
 
+def _reverted(kind: Any, result: str) -> str:
+    """A revert to the prior live release completes a failed deploy, but it fails the rollback that asked for another release."""
+    return "failed" if kind == "rollback" and result == "rolled-back" else result
+
+
 def _settle_interrupted(ctx: _Native) -> None:
     """Finish a run this controller left unsettled before a new run starts."""
     store = ctx.store
@@ -758,6 +763,7 @@ def _settle_interrupted(ctx: _Native) -> None:
                 and (result != "failed" or journal.get("previous") is not None)
             ):
                 _activate_log(store, journal, journal.get("previous") or "", journal["kind"], result, marked=False)
+            result = _reverted(journal.get("kind"), result)
         else:
             result = "abandoned"
         _error(store, journal, f"interrupted run settled as {result}")
@@ -819,7 +825,7 @@ def _apply(
         result = _revert(ctx, journal)
         if result != "failed" or journal.get("previous") is not None:
             _activate_log(store, journal, journal.get("previous") or "", kind, result, marked=False)
-        return result
+        return _reverted(kind, result)
     journal = _mark(store, journal, "healthy")
     _activate_log(store, journal, release, kind, "deployed" if kind == "deploy" else "rolled-back", marked=True)
     return "deployed" if kind == "deploy" else "rolled-back"
@@ -1421,6 +1427,7 @@ def _container_settle(ctx: _Container) -> None:
             before = journal.get("before") or {}
             facts = {"id": before.get("id"), "running": True} if before.get("id") else None
             result = _container_revert(ctx, journal, facts)
+            result = _reverted(journal.get("kind"), result)
         else:
             result = "abandoned"
         _error(store, journal, f"interrupted run settled as {result}")
@@ -1586,7 +1593,7 @@ def rollback_container(
             _error(store, journal, problem)
             result = _container_revert(ctx, journal, before)
             _activate_log(store, journal, journal.get("previous") or "", "rollback", result, marked=False)
-            return _finish(store, journal, result, emit)
+            return _finish(store, journal, _reverted("rollback", result), emit)
         journal = _mark(store, journal, "healthy", restarted=[desired.container])
         _activate_log(store, journal, release, "rollback", "rolled-back", marked=True)
         return _finish(store, journal, "rolled-back", emit)

@@ -459,6 +459,27 @@ class ContainerDeployTest(unittest.TestCase):
         self.assertEqual(target.release, RELEASE)
         self.assertEqual([ident.rsplit(":", 1)[1] for ident, _ in emitted], ["run-1", "run-2", "run-3"])
 
+    def test_a_reverted_explicit_rollback_is_failed(self):
+        descriptor_a, archive_a = self.fixture(RELEASE)
+        target = self.target(plan_for(descriptor_a))
+        transport = FakeContainerTransport(target)
+        self.deploy(transport, plan_for(descriptor_a), archive_a)
+        descriptor_b, archive_b = self.fixture(RELEASE2)
+        self.assertEqual(self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b).result, "deployed")
+        plan = self.bind(transport, plan_for(descriptor_b, run="run-3"))
+        desired = deploy.ContainerDesired(
+            target=plan.target, mode=plan.mode, container=plan.container, port=plan.port,
+            health_host=plan.health_host, install_root=plan.install_root, staging_root=plan.staging_root,
+            activator=plan.activator, mounts=plan.mounts, probe=plan.probe,
+        )
+        target.fail_activation_for.add(RELEASE)
+        receipt = lifecycle.rollback_container(
+            self.host, transport, desired, self.state, run="run-3", observed=plan.observed
+        )
+        self.assertEqual(receipt.result, "failed", receipt.errors)
+        self.assertTrue(any("activation failed" in error for error in receipt.errors))
+        self.assertEqual(target.release, RELEASE2)
+
     def test_changed_observation_fails_before_staging(self):
         descriptor, archive = self.fixture()
         target = self.target(plan_for(descriptor))

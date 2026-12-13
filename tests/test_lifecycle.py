@@ -986,6 +986,24 @@ class LifecycleTest(unittest.TestCase):
         journal = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
         self.assertEqual(journal["result"], "rolled-back")
 
+    def test_an_interrupted_explicit_rollback_settles_as_failed(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, _ = self.deployed(transport, RELEASE2, "run-2")
+        plan2 = make_plan(RELEASE2, "run-x", descriptor2)
+        target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.rollback(transport, plan2, run="run-3")
+        self.assertEqual(target.current, RELEASE)
+        target.dead = False
+        target.crash_on = None
+        target.lock = "run-3"
+        descriptor3, archive3 = self.fixture("c" * 12)
+        self.assertEqual(self.deploy(transport, make_plan("c" * 12, "run-4", descriptor3), archive3).result, "deployed")
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-3.receipt").read_text())
+        self.assertEqual(settled["result"], "failed")
+
     def test_interrupted_after_health_is_kept(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
@@ -1077,9 +1095,11 @@ class LifecycleTest(unittest.TestCase):
         descriptor2, _ = self.deployed(transport, RELEASE2, "run-2")
         target.healthy = RELEASE2
         receipt = self.rollback(transport, make_plan(RELEASE2, "run-x", descriptor2), release=RELEASE)
-        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(receipt.result, "failed")
         self.assertEqual(target.current, RELEASE2)
-        self.assertTrue(receipt.errors)
+        self.assertTrue(any("readiness probe" in error for error in receipt.errors))
+        journal = lifecycle.Store(self.state, receipt.target).journal()
+        self.assertEqual(journal["result"], "failed")
 
     def test_a_b_a_records_three_distinct_activations(self):
         target = FakeTarget([file_entry()])

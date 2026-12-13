@@ -65,6 +65,40 @@ class OperateSurfaceTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("probe failed", err)
 
+    def test_a_reverted_deploy_exits_nonzero_through_the_operator_path(self):
+        descriptor = mock.Mock(release="d" * 12, archive_sha256="a" * 64)
+        with (
+            mock.patch.object(operate, "stored_artifact", return_value=descriptor),
+            mock.patch.object(operate, "_archive_of", return_value=ROOT / "archive"),
+            mock.patch.object(operate, "emitter", return_value=None),
+            mock.patch.object(operate.lifecycle, "settle"),
+            mock.patch.object(operate.lifecycle, "observe", return_value=lifecycle.Observed(current=None, configs=())),
+            mock.patch.object(operate.lifecycle, "deploy", return_value=receipt("rolled-back", ["probe failed"])),
+        ):
+            code, out, err = run("deploy", "tansu", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("rolled-back", out)
+        self.assertIn("probe failed", err)
+
+    def test_a_reverted_rollback_exits_nonzero_through_the_operator_path(self):
+        with (
+            mock.patch.object(operate, "emitter", return_value=None),
+            mock.patch.object(operate.lifecycle, "settle"),
+            mock.patch.object(operate.lifecycle, "observe", return_value=lifecycle.Observed(current=None, configs=())),
+            mock.patch.object(operate.lifecycle, "rollback", return_value=receipt("failed", ["readiness probe failed"])),
+        ):
+            code, out, err = run("rollback", "tansu", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("readiness probe failed", err)
+        with (
+            mock.patch.object(operate, "emitter", return_value=None),
+            mock.patch.object(operate.lifecycle, "settle"),
+            mock.patch.object(operate.lifecycle, "observe", return_value=lifecycle.Observed(current=None, configs=())),
+            mock.patch.object(operate.lifecycle, "rollback", return_value=receipt("rolled-back")),
+        ):
+            code, _, _ = run("rollback", "tansu", "--yes")
+        self.assertEqual(code, 0)
+
     def test_usage_errors_exit_two(self):
         error = operate.OperateError("tansu:production@lisa is a production target; pass --yes to confirm", usage=True)
         with mock.patch.object(cli.operate, "deploy", side_effect=error):
