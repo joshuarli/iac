@@ -49,7 +49,7 @@ class StatusTests(unittest.TestCase):
     def test_committed_ledger(self) -> None:
         inventory = Inventory.load(ROOT)
         self.assertGreaterEqual(len(inventory.resources), 41)
-        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 27)
+        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 26)
         report = ledger(inventory)
         self.assertGreaterEqual(len(report.resources), 41)
         self.assertTrue(report.ok)
@@ -374,7 +374,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertGreaterEqual(data["resources"], 41)
-        self.assertEqual(data["legacy_writers"], 27)
+        self.assertEqual(data["legacy_writers"], 26)
         states = {item["id"]: item["state"] for item in data["ownership"]["scopes"]}
         self.assertEqual(states["edge"], "delegated")
         self.assertEqual(states["stats"], "exercised")

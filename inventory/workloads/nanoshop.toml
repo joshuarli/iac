@@ -8,17 +8,20 @@ disposable = false
 kind = "container"
 mode = "native"
 container = "nanoshop-native"
+artifact = { release = "59e87fb2b4e3", sha256 = "1cca7584fd5cf470424763f90aa57c6b08d8baf341d48fb9d4dbbecc9ad4fefe" }
 port = 18464
 health_host = "shop.17166969.xyz"
 install_root = "/var/lib/iac/nanoshop-native"
 staging_root = "/home/josh/.cache/nanoshop-native"
-activator = ["sh", "{stage}/activate_linux.sh", "{release}", "{image}"]
+activator = ["sh", "{stage}/activate_linux.sh", "{release}", "{stage}", "{image}", "{image_id}"]
 mounts = [
+  "/opt/nanoshop/release",
   "/etc/nanoshop/config.json",
   "/state",
 ]
 
 [environments.probe]
+release_field = "code"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz && curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/ >/dev/null"
 expect = '"ok":true'
 timeout = 120

@@ -42,7 +42,7 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 | agentctl | workerd | container | lisa | `f1189d8a1dc7` |
 | agent-mail-hub | production | native | lisa | `685f50f5177e` |
 | discover | production, preview, wine, iac-preview | container | lisa | per mode |
-| nanoshop | production | container | lisa | pinned image digest |
+| nanoshop | production | container | lisa | `59e87fb2b4e3` |
 | stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
 
 Each transfer started with an exact no-op deploy of the live release, with
@@ -242,11 +242,5 @@ backup and restore, and distinct markers. It never contacts a managed host.
 
 ## Limits
 
-- No workload record declares a `backup` yet; each needs the application's
-  export and restore commands and a window to prove them on the live target.
-- Nanoshop's `/healthz` reports its content revision, not the code release,
-  so its probe cannot be release-aware until the application reports the code
-  release.
-- Agent Mail Hub's probe checks service status and a TCP connection only.
 - The atomic switch uses `mv -T`, which BusyBox and GNU coreutils support;
   native targets are Linux OpenRC hosts.

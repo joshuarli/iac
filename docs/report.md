@@ -71,10 +71,9 @@ These are the delegation merge revisions pinned in
 later commits.
 
 The merged wrapper is a preflight, not artifact selection. After the
-2026-12-13 transfers, 27 resources still record a `legacy_writer`: the old
+2026-12-13 transfers, 26 resources still record a `legacy_writer`: the old
 writer path exists for the edge and Stuff scopes and six Stats resources
-(agents, observer and the recovery VM), and nanoshop's direct build script
-remains. Discover's three modes and the Stats receiver deploy only through
+(agents, observer and the recovery VM). Discover's three modes and the Stats receiver deploy only through
 `iac package` and `iac deploy`. The
 transferred tansu, agentctl-node, agent-mail-hub, agentctl-workerd and
 Discover/nanoshop activation paths record `iac` as the only writer. Each
@@ -84,7 +83,6 @@ removal action names the remaining path and stays until it is retired:
 | --- | --- |
 | `owner:deploy-through-iac-stuff` | 20 (edge 8, stuff 12) |
 | `owner:deploy-through-iac-stats` | 6 |
-| `owner:retire-nanoshop-direct-deploy` | 1 |
 
 Eight ordinary entry points are gated by the merged `iac` preflight. The
 pinned Discover and Stats revisions still carry two direct production paths:
@@ -230,7 +228,7 @@ path only.
 
 ## Remaining blockers
 
-1. The 27 remaining legacy writers and their removal items stay until their
+1. The 26 remaining legacy writers and their removal items stay until their
    operations are exercised through IaC. Discover, edge and Stuff production
    remain delegated; the Stats receiver deployment does not exercise the
    remaining Stats legacy operations, and nanoshop's direct build script still
