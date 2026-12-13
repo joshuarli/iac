@@ -11,8 +11,7 @@ version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
 
 check-prereqs:
-	@command -v "$(PYTHON)" >/dev/null 2>&1 || { printf 'check-prereqs: %s is not on PATH; Python 3.12 or newer is required\n' "$(PYTHON)" >&2; exit 1; }
-	@$(PY) -m tools.iac.prereqs
+	@PYTHON="$(PYTHON)" sh bootstrap/pinned xsh tools/prereqs.xsh --
 
 check: version check-prereqs xsh-check
 	mkdir -p "$(TMPDIR)"
@@ -21,10 +20,11 @@ check: version check-prereqs xsh-check
 
 parity:
 	sh tests/parity.sh
+	sh tests/workflow-parity.sh
 
 xsh-check:
 	mkdir -p "$(TMPDIR)"
-	$(XSHT) check bin/iac.xsh lib tests/xsh
+	$(XSHT) check bin/iac.xsh lib tests/xsh tools/*.xsh
 	mkdir -p .work/tmp
 	TMPDIR="$(CURDIR)/.work/tmp" $(XSHT) test
 
