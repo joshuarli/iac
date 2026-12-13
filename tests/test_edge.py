@@ -5,17 +5,15 @@ from pathlib import Path
 
 from tools.iac.accept import AcceptError, verify, verify_files, write
 from tools.iac.adapters import RenderedFile, render_scope
+from tools.iac.deploy import load_workload, workload_environments
 from tools.iac.inventory import Inventory
 from tools.iac.transport import CommandResult, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = {
     "/etc/init.d/stuff-caddy": "a25f480937444cac25fcd488e892a35dc94b2665bc1a857b54af9370653d2b3d",
-    "/etc/init.d/stuff-dns": "737fa2bcaae7815ecbdf283d83b5c73e8447371175c5778b8b5d73f51e41fe29",
     "/etc/init.d/stuff-identity": "117fd7b0b01e723a4beffcb7bd2554a0f3fb48214e84fe8817d84ae37fe3ec21",
-    "/etc/init.d/stuff-tunnel": "13e9682dcdc43b55af0675cb4843cb3a73a33ff9cca1e071a478086f23f8b9e2",
     "/etc/stuff-native/edge/Caddyfile": "4fd128c05f14969fcd2d815891ce33562b4eb3d819eb723e0ef19171a5ffc193",
-    "/etc/stuff-native/edge/Corefile": "8922ebbb95a573555de14eee8f0020823fe263ca92f855ccc05e2cc8c3137302",
 }
 
 
@@ -46,6 +44,18 @@ class EdgeTests(unittest.TestCase):
             self.assertTrue(item.content, item.path)
             self.assertIn(item.source, {"units/edge/" + item.source.rsplit("/", 1)[-1], item.source})
         self.assertTrue(inventory.hosts["lisa"].managed)
+
+    def test_workload_record_owns_its_paths(self) -> None:
+        inventory, files = self.render()
+        owned = {
+            (desired.target.host, item.path)
+            for environment in workload_environments(ROOT, "edge")
+            for desired in (load_workload(ROOT, "edge", environment, inventory),)
+            for item in desired.config
+        }
+        self.assertIn(("lisa", "/etc/stuff-native/edge/Corefile"), owned)
+        self.assertIn(("lisa", "/etc/init.d/stuff-tunnel"), owned)
+        self.assertEqual(owned & {(item.host, item.path) for item in files}, set())
 
     def test_byte_identical(self) -> None:
         _, files = self.render()
@@ -105,7 +115,7 @@ class EdgeTests(unittest.TestCase):
             {item.path: item.sha256 for item in files},
         )
         errors = verify_files(files, inventory.hosts, transport)
-        self.assertEqual(len(errors), 4, errors)
+        self.assertEqual(len(errors), 2, errors)
         for error in errors:
             self.assertIn("mode 644, expected 755", error)
 

@@ -7,23 +7,17 @@ from pathlib import Path
 
 from tools.iac.accept import verify_files
 from tools.iac.adapters import RenderedFile, stuff
+from tools.iac.deploy import load_workload, workload_environments
 from tools.iac.inventory import Inventory
 from tools.iac.transport import CommandResult, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = {
-    "/etc/init.d/stuff-reader-tunnel": "d34b3ad88ba4918fe2796e45c35c466e38ce97495ce4fc6ed68c695dd9de7417",
-    "/etc/init.d/stuff-replica-sync": "6ad55a3ad100fef2e78e8b6a2057803e13b72183173986c7c0ca007e37254734",
     "/etc/init.d/stuff-store": "cdda68a6b6b5cd5a09676e3eefe8cfdc97656603b220e4879030bb87fa8924ac",
-    "/etc/init.d/stuff-store-tunnel": "f1ee5d56255d9d3315c5a0c40ed12072e3333783e645095b572bca9ef3d4a83b",
     "/etc/init.d/stuff-native": "205e8768a5e5d275f98d9ff116614152bf68172e046932e0225e3a55054b67df",
-    "/etc/init.d/stuff-store@stuff-primary": "f78b4f4597a8a476d4c16097a5d9b9eca47b6496b2eb9d19cbf0440427c1c91d",
     "/etc/conf.d/stuff-native.publisher": "015c50d4d86fa70f6912774cd5a28a35aa88e3bfc5708ccdb240532a864d7f25",
     "/etc/conf.d/stuff-native.reader-a": "b1b1883e3771874f30af3e0651919589b7e41b05acb444c1de66e5e7754b453a",
     "/etc/conf.d/stuff-native.reader-b": "f4aba15534d44b9f834a01e422d7717237ac66781f6548e4fc9c33341d3ddef5",
-    "/etc/init.d/stuff-primary-vm": "98791408178ea382a02f853b9f291e801d3ed56dc6af84014c1e5c06f1ef0852",
-    "/etc/init.d/stuff-primary-vm-watchdog": "b3bda05f942c43cf370f90926862a9ac8fc70ed410f5d692babf7b822817c5a8",
-    "/etc/conf.d/stuff-primary-vm": "d52d7674f76cd1a208b00ddc84697f24f589f7bd5a3b68f599826d9ec8adc6c2",
 }
 UNIFIED = "stuff.17166969.xyz"
 PUBLICATION = "stuff-publish.17166969.xyz"
@@ -279,18 +273,26 @@ class RenderTests(unittest.TestCase):
         inventory = Inventory.load(ROOT)
         return inventory, stuff.render(ROOT, inventory)
 
-    def digest_key(self, item: RenderedFile) -> str:
-        host = "@stuff-primary" if item.host == "stuff-primary" and item.path == "/etc/init.d/stuff-store" else ""
-        return item.path + host
-
     def test_rendered_hashes(self) -> None:
         _, files = self.render()
-        self.assertEqual({item.host for item in files}, {"lisa", "stuff-primary", "threadripper"})
-        self.assertEqual({self.digest_key(item) for item in files}, set(LIVE))
+        self.assertEqual({item.host for item in files}, {"lisa", "stuff-primary"})
+        self.assertEqual({item.path for item in files}, set(LIVE))
         for item in files:
-            self.assertEqual(item.sha256, LIVE[self.digest_key(item)], item.path)
+            self.assertEqual(item.sha256, LIVE[item.path], item.path)
             self.assertEqual((item.owner, item.group), ("root", "root"))
             self.assertTrue(item.content, item.path)
+
+    def test_workload_record_owns_its_paths(self) -> None:
+        inventory, files = self.render()
+        owned = {
+            (desired.target.host, item.path)
+            for environment in workload_environments(ROOT, "stuff")
+            for desired in (load_workload(ROOT, "stuff", environment, inventory),)
+            for item in desired.config
+        }
+        self.assertIn(("threadripper", "/etc/init.d/stuff-primary-vm"), owned)
+        self.assertIn(("stuff-primary", "/etc/init.d/stuff-store"), owned)
+        self.assertEqual(owned & {(item.host, item.path) for item in files}, set())
 
     def test_byte_identical(self) -> None:
         inventory, files = self.render()
@@ -335,7 +337,7 @@ class RenderTests(unittest.TestCase):
             {(item.host, item.path): item.sha256 for item in files},
         )
         errors = verify_files(files, inventory.hosts, transport)
-        self.assertEqual(len(errors), 8, errors)
+        self.assertEqual(len(errors), 2, errors)
         for error in errors:
             self.assertIn("mode 644, expected 755", error)
 

@@ -9,6 +9,7 @@ kind = "native"
 root = "/opt/edge-dns"
 services = ["stuff-dns"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
 restart_on_release = false
 
 [[environments.config]]
@@ -114,6 +115,7 @@ kind = "native"
 root = "/opt/edge-tunnel"
 services = ["stuff-tunnel"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
 restart_on_release = false
 
 [[environments.config]]

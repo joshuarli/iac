@@ -5,11 +5,13 @@ production = true
 inventoried = true
 parity_verified = true
 delegation_integrated = true
-operation_exercised = false
+operation_exercised = true
 evidence = [
   "inventory:services/edge.toml",
-  "receipt:no-change:edge@20261201T000001342379Z",
+  "inventory:workloads/edge.toml",
   "sibling:stuff/docs/delegation.md",
+  "deployment:edge/tunnel@20261213T050924886902Z-679b2399",
+  "deployment:edge/dns@20261213T050936131676Z-54689a63",
 ]
 
 [scopes.stats]
@@ -39,11 +41,16 @@ production = true
 inventoried = true
 parity_verified = true
 delegation_integrated = true
-operation_exercised = false
+operation_exercised = true
 evidence = [
   "inventory:services/stuff.toml",
-  "receipt:no-change:stuff@20261201T000011138602Z",
+  "inventory:workloads/stuff.toml",
   "sibling:stuff/docs/delegation.md",
+  "deployment:stuff/vm-watchdog@20261213T050850124697Z-f53be7e9",
+  "deployment:stuff/replica-sync@20261213T050901777453Z-fa56e486",
+  "deployment:stuff/tunnels@20261213T050913103978Z-6bd6c138",
+  "deployment:stuff/store@20261213T050951592960Z-2623eb1a",
+  "deployment:stuff/vm@20261213T051011025668Z-3110e20c",
 ]
 
 [scopes.discover]

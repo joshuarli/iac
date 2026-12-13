@@ -57,7 +57,11 @@ The next contract is: `iac` resolves the selected immutable artifact, environmen
 
 Stats and Discover have moved past this limit: their deploy commands run
 `iac package` and `iac deploy`, so the selected artifact, target and
-lifecycle come from `iac`. Stuff and usr remain at the preflight contract.
+lifecycle come from `iac`. Stuff's worker and usr remain at the preflight
+contract. The hand-installed Stuff and edge host units (tunnels, replica sync,
+the guest store, the Stuff VM and its watchdog, edge DNS and tunnel) have no
+application writer: `iac` owns their bytes in `inventory/workloads/` and
+deploys them with `make deploy-units TARGET=WORKLOAD:ENV`.
 
 ## Ownership states
 
@@ -66,8 +70,7 @@ highest state is reported only when the lower booleans hold.
 
 | Scope | Inventoried | Parity | Delegation | Exercised | Highest |
 | --- | --- | --- | --- | --- | --- |
-| stats, discover | yes | yes, rendered bytes or engine deployments | yes | yes | exercised |
-| edge, stuff | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stats, discover, edge, stuff | yes | yes, rendered bytes or engine deployments | yes | yes | exercised |
 | usr | yes | yes, rendered bytes | yes | no | delegated |
 | inventory | yes | no | no | no | inventoried |
 
@@ -77,7 +80,10 @@ receipts plus `docs/ownership.md` as evidence. Stats and Discover are exercised
 by engine deployments and rollbacks (`deployment:` and `recovery:` references
 to their activation runs), which also establish parity; Discover's three
 containers and the Stats receiver no longer record a legacy writer. Edge and
-Stuff have no deployment through `iac`, and 27 legacy writers remain. A legacy
+Stuff are exercised by the config-only deployments of their host units (the
+`stuff` and `edge` workloads); the Stuff native instances, Lisa's
+`stuff-store` and the edge Caddy and identity containers keep their legacy
+writers, nine in all. A legacy
 writer is removed only after its scope is exercised; `make accept-close` fails
 when one disappears before then, when a production scope claims an exercise
 without deployment evidence, or when a no-change receipt is used as an exercise.

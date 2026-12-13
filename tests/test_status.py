@@ -49,7 +49,7 @@ class StatusTests(unittest.TestCase):
     def test_committed_ledger(self) -> None:
         inventory = Inventory.load(ROOT)
         self.assertGreaterEqual(len(inventory.resources), 41)
-        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 20)
+        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 9)
         report = ledger(inventory)
         self.assertGreaterEqual(len(report.resources), 41)
         self.assertTrue(report.ok)
@@ -58,14 +58,14 @@ class StatusTests(unittest.TestCase):
         inventory = Inventory.load(ROOT)
         ownership = load_ownership(ROOT, inventory)
         states = {item.id: item.state for item in ownership.scopes}
-        self.assertEqual(states["edge"], "delegated")
+        self.assertEqual(states["edge"], "exercised")
         self.assertEqual(states["stats"], "exercised")
-        self.assertEqual(states["stuff"], "delegated")
+        self.assertEqual(states["stuff"], "exercised")
         self.assertEqual(states["discover"], "exercised")
         self.assertEqual(states["usr"], "delegated")
         self.assertEqual(states["inventory"], "inventoried")
         for item in ownership.scopes:
-            self.assertEqual(item.operation_exercised, item.id in {"stats", "discover"})
+            self.assertEqual(item.operation_exercised, item.id in {"stats", "discover", "stuff", "edge"})
             if item.id == "stats":
                 self.assertEqual(
                     [ref for ref in item.evidence if ref.startswith("deployment:")],
@@ -380,9 +380,9 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertGreaterEqual(data["resources"], 41)
-        self.assertEqual(data["legacy_writers"], 20)
+        self.assertEqual(data["legacy_writers"], 9)
         states = {item["id"]: item["state"] for item in data["ownership"]["scopes"]}
-        self.assertEqual(states["edge"], "delegated")
+        self.assertEqual(states["edge"], "exercised")
         self.assertEqual(states["stats"], "exercised")
         self.assertEqual(states["discover"], "exercised")
         self.assertEqual(states["usr"], "delegated")

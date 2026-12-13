@@ -9,6 +9,7 @@ kind = "native"
 root = "/opt/stuff-tunnels"
 services = ["stuff-store-tunnel", "stuff-reader-tunnel"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
 restart_on_release = false
 
 [[environments.config]]
@@ -94,6 +95,7 @@ kind = "native"
 root = "/opt/stuff-replica-sync"
 services = ["stuff-replica-sync"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
 restart_on_release = false
 
 [[environments.config]]
@@ -160,6 +162,7 @@ kind = "native"
 root = "/opt/stuff-store"
 services = ["stuff-store"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
 restart_on_release = false
 
 [[environments.config]]
@@ -262,6 +265,7 @@ kind = "native"
 root = "/opt/stuff-vm"
 services = ["stuff-primary-vm"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
 restart_on_release = false
 
 [[environments.config]]
@@ -393,6 +397,7 @@ kind = "native"
 root = "/opt/stuff-vm-watchdog"
 services = ["stuff-primary-vm-watchdog"]
 retain = 3
+artifact = { release = "11d416e253f5", sha256 = "4bdf7e19560483f0521bf2e5c1596ede2bf04b8e41df946aeba2f30cb5f11d14" }
 restart_on_release = false
 
 [[environments.config]]

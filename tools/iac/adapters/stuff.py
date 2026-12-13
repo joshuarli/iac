@@ -42,12 +42,8 @@ OCI_ACCEPT = (
 )
 
 FILES = (
-    ("lisa", "/etc/init.d/stuff-reader-tunnel", "units/stuff/lisa/reader-tunnel.openrc", 0o755),
-    ("lisa", "/etc/init.d/stuff-replica-sync", "units/stuff/lisa/replica-sync.openrc", 0o755),
     ("lisa", "/etc/init.d/stuff-store", "units/stuff/lisa/store.openrc", 0o755),
-    ("lisa", "/etc/init.d/stuff-store-tunnel", "units/stuff/lisa/store-tunnel.openrc", 0o755),
     ("stuff-primary", "/etc/init.d/stuff-native", "units/stuff/stuff-primary/native.openrc", 0o755),
-    ("stuff-primary", "/etc/init.d/stuff-store", "units/stuff/stuff-primary/store.openrc", 0o755),
     (
         "stuff-primary",
         "/etc/conf.d/stuff-native.publisher",
@@ -66,14 +62,6 @@ FILES = (
         "render/stuff/stuff-primary/stuff-native.reader-b",
         0o640,
     ),
-    ("threadripper", "/etc/init.d/stuff-primary-vm", "units/stuff/threadripper/primary-vm.openrc", 0o755),
-    (
-        "threadripper",
-        "/etc/init.d/stuff-primary-vm-watchdog",
-        "units/stuff/threadripper/primary-vm-watchdog.openrc",
-        0o755,
-    ),
-    ("threadripper", "/etc/conf.d/stuff-primary-vm", "render/stuff/threadripper/stuff-primary-vm", 0o644),
 )
 
 HOST_KEYS = ("unified", "cargo", "cargo_blobs", "npm", "pypi", "oci", "oci_blobs", "mirror")

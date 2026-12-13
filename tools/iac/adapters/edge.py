@@ -6,8 +6,8 @@ from ..inventory import Inventory
 from . import AdapterError, RenderedFile
 
 HOST = "lisa"
-UNITS = ("caddy", "dns", "identity", "tunnel")
-CONFIGS = ("Caddyfile", "Corefile")
+UNITS = ("caddy", "identity")
+CONFIGS = ("Caddyfile",)
 
 
 def _read(root: Path, relative: str) -> bytes:
