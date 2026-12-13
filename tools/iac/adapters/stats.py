@@ -5,38 +5,18 @@ import shlex
 import tomllib
 from pathlib import Path
 
-from ..artifacts import ArtifactError, load as load_artifacts, verify as verify_artifacts
 from ..inventory import Inventory
 from ..transport import Transport, TransportError
 from . import AdapterError, RenderedFile
 
-AGENT_PATH = "/usr/local/bin/stats"
-AGENT_HOSTS = ("lisa", "threadripper", "stuff-primary", "stats-recovery-vm")
 GUEST = "stats-recovery-vm"
-OBSERVER_HOST = "threadripper"
-OBSERVER_SOURCE = "render/stats/stats-observer.openrc"
-OBSERVER_HTTP = (
-    "niceforge=https://niceforge.17166969.xyz/api/forge/v1/health",
-    "crates=https://crates.17166969.xyz/current/registry/config.json",
-    "npm=https://npm.17166969.xyz/current/",
-    "pypi=https://pypi.17166969.xyz/current/simple/",
-    "mirror=https://mirror.17166969.xyz/current/SHA256SUMS",
-)
-OBSERVER_TCP = ("niceforge-ssh=100.98.145.91:12222",)
 UNITS = (
-    ("lisa", "/etc/init.d/stats", "units/stats/stats-legacy.openrc", 0o755),
     ("lisa", "/etc/local.d/stats-producer-egress.start", "render/edge/stats-producer-egress.start", 0o755),
-    ("threadripper", "/etc/init.d/stats", "units/stats/stats-legacy.openrc", 0o755),
     ("threadripper", "/etc/init.d/stats-edge", "units/stats/stats-edge.openrc", 0o755),
     ("threadripper", "/etc/init.d/stats-edge-identity", "units/stats/stats-edge-identity.openrc", 0o755),
     ("threadripper", "/etc/init.d/stats-local-tunnel", "units/stats/stats-local-tunnel.openrc", 0o755),
     ("threadripper", "/etc/stats-edge/Caddyfile", "render/stats/stats-edge.Caddyfile", 0o644),
-    ("threadripper", "/etc/init.d/stats-observer", "render/stats/stats-observer.openrc", 0o755),
-    ("threadripper", "/etc/init.d/stats-recovery-vm", "units/stats/stats-recovery-vm.openrc", 0o755),
-    ("threadripper", "/etc/init.d/stats-recovery-vm-watchdog", "units/stats/stats-recovery-vm-watchdog.openrc", 0o755),
     ("threadripper", "/etc/conf.d/stats-recovery-vm", "render/stats/stats-recovery-vm.conf", 0o600),
-    ("stuff-primary", "/etc/init.d/stats", "units/stats/stats.openrc", 0o755),
-    ("stats-recovery-vm", "/etc/init.d/stats", "units/stats/stats.openrc", 0o755),
 )
 
 
@@ -48,27 +28,6 @@ def _read(root: Path, relative: str) -> bytes:
         return path.read_bytes()
     except OSError as error:
         raise AdapterError(f"{relative}: {error.strerror or error}") from error
-
-
-def _observer_targets(content: bytes) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    line = next(
-        (line for line in content.decode("utf-8").splitlines() if line.startswith("command_args=")),
-        None,
-    )
-    if line is None:
-        raise ValueError("missing command_args")
-    outer = shlex.split(line.split("=", 1)[1])
-    if len(outer) != 1:
-        raise ValueError("command_args is not a single shell word")
-    tokens = shlex.split(outer[0])
-    http: list[str] = []
-    tcp: list[str] = []
-    for index, token in enumerate(tokens[:-1]):
-        if token == "--http":
-            http.extend(tokens[index + 1].split(","))
-        elif token == "--tcp":
-            tcp.extend(tokens[index + 1].split(","))
-    return tuple(http), tuple(tcp)
 
 
 def render(root: Path, inventory: Inventory) -> tuple[RenderedFile, ...]:
@@ -89,44 +48,6 @@ def render(root: Path, inventory: Inventory) -> tuple[RenderedFile, ...]:
         )
         for host, path, source, mode in UNITS
     )
-
-
-def _agent(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
-    try:
-        artifacts = load_artifacts(inventory.root, inventory.hosts)
-    except ArtifactError as error:
-        return (f"stats agent: {error}",)
-    selected = {
-        name: artifact
-        for name, artifact in artifacts.items()
-        if artifact.owner == "stats" and artifact.path == AGENT_PATH and artifact.host in AGENT_HOSTS
-    }
-    covered = {artifact.host for artifact in selected.values()}
-    missing = tuple(host for host in AGENT_HOSTS if host not in covered)
-    if missing:
-        return (f"stats agent: no artifact for {', '.join(missing)}",)
-    return verify_artifacts(selected, inventory.hosts, transport).errors
-
-
-def _observer(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
-    host = inventory.hosts.get(OBSERVER_HOST)
-    if host is None:
-        return (f"{OBSERVER_HOST}: host is not in the inventory",)
-    errors: list[str] = []
-    try:
-        http, tcp = _observer_targets(_read(inventory.root, OBSERVER_SOURCE))
-    except (AdapterError, ValueError) as error:
-        errors.append(f"{OBSERVER_SOURCE}: {error}")
-    else:
-        if http != OBSERVER_HTTP:
-            errors.append(f"{OBSERVER_SOURCE}: http targets are {http}, expected {OBSERVER_HTTP}")
-        if tcp != OBSERVER_TCP:
-            errors.append(f"{OBSERVER_SOURCE}: tcp targets are {tcp}, expected {OBSERVER_TCP}")
-    try:
-        transport.run(host, "rc-service stats-observer status")
-    except TransportError as error:
-        errors.append(f"stats-observer: {error}")
-    return tuple(errors)
 
 
 def _dns(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
@@ -159,7 +80,5 @@ def _dns(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
 
 def verify(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     errors: list[str] = []
-    errors.extend(_agent(inventory, transport))
-    errors.extend(_observer(inventory, transport))
     errors.extend(_dns(inventory, transport))
     return tuple(errors)

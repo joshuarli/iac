@@ -7,37 +7,22 @@ from pathlib import Path
 from tools.iac.accept import verify_files
 from tools.iac.adapters import stats as stats_adapter
 from tools.iac.adapters import render_scope
-from tools.iac.adapters.stats import _observer_targets
+from tools.iac.deploy import load_workload, workload_environments
 from tools.iac.inventory import Inventory
 from tools.iac.transport import CommandResult, Transport, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = {
-    ("lisa", "/etc/init.d/stats"): "6fef4cdf4515b5613bfbead2090a674a43f7c254e19d0744da0ef64b1f2c008d",
     ("lisa", "/etc/local.d/stats-producer-egress.start"): "0ecca859cd29c51da96daae5f3ee5f7ad746b9c391719a11239c3a4124f27a3e",
-    ("threadripper", "/etc/init.d/stats"): "6fef4cdf4515b5613bfbead2090a674a43f7c254e19d0744da0ef64b1f2c008d",
     ("threadripper", "/etc/init.d/stats-edge"): "75bc559c2f8044e2c336a302accaeeb2916a11ad1e34198d0ff5bc4a57f9f24b",
     ("threadripper", "/etc/init.d/stats-edge-identity"): "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
     ("threadripper", "/etc/init.d/stats-local-tunnel"): "d3c793f9c38cae27fb9361b85ce8f58fbc8ea33e0d34ac94a06f4ee1c02c15ec",
     ("threadripper", "/etc/stats-edge/Caddyfile"): "ac3b40b8352d8f746a5899bc1f20c2329024f759f7ffed430c62628b0e8a38b5",
-    ("threadripper", "/etc/init.d/stats-observer"): "be358d58de4ed701dcc4a232f9e838e72fae5ac8d9f71dee7102307cc30c4c3c",
-    ("threadripper", "/etc/init.d/stats-recovery-vm"): "11af96bb84ca34610d68e6f7b755ad9c066e77440f7dfc64d8eea0032aca129b",
-    ("threadripper", "/etc/init.d/stats-recovery-vm-watchdog"): "bb6191c06d4fa1952e67b56c9ae311619845e42173226b171e663fa835598edc",
     ("threadripper", "/etc/conf.d/stats-recovery-vm"): "c299f401efc701bc21025e426d030ac0e9be45ff274a18cc86dd1c4ad3674036",
-    ("stuff-primary", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
-    ("stats-recovery-vm", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
-}
-AGENTS = {
-    "lisa": "6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3",
-    "threadripper": "6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3",
-    "stuff-primary": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
-    "stats-recovery-vm": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
 }
 class FakeTransport:
-    def __init__(self, files, agents=None, observer=True, dns="100.98.145.91"):
+    def __init__(self, files, dns="100.98.145.91"):
         self.files = files
-        self.agents = dict(AGENTS if agents is None else agents)
-        self.observer = observer
         self.dns = dns
 
     def run(self, host, script, timeout=120):
@@ -47,12 +32,6 @@ class FakeTransport:
                 "name": "stats.17166969.xyz", "type": "A", "content": self.dns,
                 "proxied": False, "ttl": 60,
             }]}), stderr="")
-        if script.startswith("rc-service stats-observer status"):
-            if not self.observer:
-                raise TransportError(host.id, "command exited 1: stopped")
-            return CommandResult(stdout=" * status: started\n", stderr="")
-        if script.startswith("sha256sum /usr/local/bin/stats"):
-            return CommandResult(stdout=f"{self.agents[host.id]}  /usr/local/bin/stats\n", stderr="")
         if script.startswith("stat -c"):
             path = shlex.split(script)[-1]
             info = self.files.get((host.id, path))
@@ -74,24 +53,37 @@ class StatsTests(unittest.TestCase):
 
     def test_rendered_hashes(self) -> None:
         inventory, files = self.render()
-        self.assertEqual({item.host for item in files}, {"lisa", "threadripper", "stuff-primary", "stats-recovery-vm"})
+        self.assertEqual({item.host for item in files}, {"lisa", "threadripper"})
         self.assertEqual(len(files), len(LIVE))
         for item in files:
             self.assertEqual(item.sha256, LIVE[(item.host, item.path)], f"{item.host}:{item.path}")
             self.assertTrue(item.content, item.path)
             self.assertEqual(item.owner, "root")
             self.assertEqual(item.group, "root")
-        self.assertEqual({item.host for item in files if item.path == "/etc/init.d/stats"}, {
-            "lisa", "threadripper", "stuff-primary", "stats-recovery-vm",
-        })
         self.assertTrue(all(inventory.hosts[host].managed for host in {item.host for item in files}))
+
+    def test_workload_record_owns_its_paths(self) -> None:
+        inventory, files = self.render()
+        owned = {
+            (desired.target.host, item.path)
+            for environment in workload_environments(ROOT, "stats")
+            for desired in (load_workload(ROOT, "stats", environment, inventory),)
+            for item in desired.config
+        }
+        self.assertIn(("threadripper", "/etc/init.d/stats-observer"), owned)
+        self.assertIn(("lisa", "/etc/init.d/stats"), owned)
+        self.assertEqual(owned & {(item.host, item.path) for item in files}, set())
+        self.assertEqual(owned & set(LIVE), set())
 
     def test_observer_candidate_matches_vm_recovery_directory(self) -> None:
         _, files = self.render()
+        inventory = Inventory.load(ROOT)
         threadripper = {item.path: item.content.decode() for item in files if item.host == "threadripper"}
         vm_config = threadripper["/etc/conf.d/stats-recovery-vm"]
         recovery_dir, = [line.split("=", 1)[1] for line in vm_config.splitlines() if line.startswith("recovery_dir=")]
-        observer = threadripper["/etc/init.d/stats-observer"]
+        observer = {
+            item.path: item.content for item in load_workload(ROOT, "stats", "observer", inventory).config
+        }["/etc/init.d/stats-observer"]
         args_line, = [line for line in observer.splitlines() if line.startswith("command_args=")]
         args = shlex.split(shlex.split(args_line)[0].removeprefix("command_args="))
         self.assertEqual(args[args.index("--candidate-dir") + 1], recovery_dir)
@@ -132,26 +124,6 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(len(errors), sum(item.path.startswith("/etc/init.d/") for item in files), errors)
         for error in errors:
             self.assertIn("mode 644, expected 755", error)
-
-    def test_agent_digest_mismatch(self) -> None:
-        inventory, files = self.render()
-        agents = dict(AGENTS)
-        agents["stuff-primary"] = "0" * 64
-        errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), agents=agents))
-        self.assertTrue(any("stats/agent-stuff-primary" in error for error in errors), errors)
-
-    def test_observer_service_stopped(self) -> None:
-        inventory, files = self.render()
-        errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), observer=False))
-        self.assertTrue(any("stats-observer" in error for error in errors), errors)
-
-    def test_observer_targets(self) -> None:
-        content = (ROOT / "render" / "stats" / "stats-observer.openrc").read_bytes()
-        http, tcp = _observer_targets(content)
-        self.assertEqual(len(http), 5)
-        self.assertIn("niceforge=https://niceforge.17166969.xyz/api/forge/v1/health", http)
-        self.assertIn("mirror=https://mirror.17166969.xyz/current/SHA256SUMS", http)
-        self.assertEqual(tcp, ("niceforge-ssh=100.98.145.91:12222",))
 
     def test_verify_clean(self) -> None:
         inventory, files = self.render()

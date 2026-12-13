@@ -359,7 +359,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(data["hosts"], 6)
         self.assertEqual(data["scopes"], 6)
         self.assertGreaterEqual(data["resources"], 41)
-        self.assertGreaterEqual(data["artifacts"], 8)
+        self.assertGreaterEqual(data["artifacts"], 4)
 
     def test_cli_validate_invalid(self) -> None:
         root = self.mutate("hosts.toml", 'transport = "ssh"', 'transport = "carrier-pigeon"')

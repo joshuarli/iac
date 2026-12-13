@@ -33,9 +33,9 @@ class ArtifactTests(unittest.TestCase):
     def test_committed_artifacts(self) -> None:
         inventory = Inventory.load(ROOT)
         artifacts = load(ROOT, inventory.hosts)
-        self.assertEqual(len(artifacts), 8)
+        self.assertEqual(len(artifacts), 4)
         self.assertEqual(artifacts["stuff/native-release"].state, "active")
-        self.assertEqual(artifacts["stats/agent-lisa"].state, "unverified")
+        self.assertFalse([name for name in artifacts if name.startswith("stats/")])
         self.assertEqual(artifacts["discover/wine"].kind, "tree")
 
     def test_fixture(self) -> None:
