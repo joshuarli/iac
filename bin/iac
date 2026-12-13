@@ -10,11 +10,19 @@ while [ -L "$self" ]; do
     esac
 done
 root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
+ported=no
 case "${1:-}" in
-    inventory|hosts)
-        exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"
+    inventory|hosts|validate) ported=yes ;;
+    artifacts)
+        ported=yes
+        for argument in "$@"; do
+            [ "$argument" != --verify ] || ported=no
+        done
         ;;
 esac
+if [ "$ported" = yes ]; then
+    exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"
+fi
 PYTHONPATH=$root${PYTHONPATH:+:$PYTHONPATH}
 PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH PYTHONDONTWRITEBYTECODE

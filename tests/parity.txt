@@ -13,3 +13,11 @@ hosts extra arguments here
 inventory --root tests/fixtures/valid
 hosts --root tests/fixtures/valid --json
 inventory --root /nonexistent
+validate
+validate --json
+validate --root tests/fixtures/valid
+validate --host lisa
+artifacts
+artifacts --json
+artifacts --check
+artifacts --json --scope edge

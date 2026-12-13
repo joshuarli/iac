@@ -1,7 +1,9 @@
 ##! iac: deployed infrastructure inventory and operations.
 
 use options
+use artifacts
 use inventory
+use ownership
 
 const VERSION = "0.1.0"
 
@@ -126,6 +128,22 @@ proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> I
     eprint (error.message)
     return 1
   }
+  var selected: List[artifacts.Artifact] = []
+  var owned: ownership.Ownership? = null
+  if parsed.command in ["validate", "artifacts"] {
+    guard let found = artifacts.load(root, loaded.hosts) else { |error|
+      eprint (error.message)
+      return 1
+    }
+    selected = found
+  }
+  if parsed.command in ["validate", "status", "project"] {
+    guard let found = ownership.load(root, loaded) else { |error|
+      eprint (error.message)
+      return 1
+    }
+    owned = found
+  }
   if parsed.command == "hosts" {
     if !parsed.host.is_empty() or parsed.out != null or parsed.obs != null or parsed.check or parsed.verify or parsed.scope != null or parsed.plan != null or parsed.state != null {
       return usage("only --json is valid with hosts")
@@ -140,6 +158,21 @@ proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> I
     }
     return 0
   }
+  if parsed.command == "artifacts" {
+    if !parsed.host.is_empty() or parsed.out != null or parsed.obs != null or parsed.check or parsed.scope != null or parsed.plan != null or parsed.state != null {
+      return usage("only --json and --verify are valid with artifacts")
+    }
+    let report = artifacts.Report(artifacts: selected, errors: [])
+    if parsed.json {
+      print (json.encode(artifacts.report_json(report), pretty: true)?)
+    } else {
+      print (artifacts.render_text(report))
+      for error in report.errors {
+        eprint f"iac: {error}"
+      }
+    }
+    return if report.errors.is_empty() { 0 } else { 1 }
+  }
   let late = options.late(parsed)
   if late != null {
     return usage(late)
@@ -149,6 +182,16 @@ proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> I
       print (json.encode(inventory_json(loaded), pretty: true)?)
     } else {
       print (inventory_text(loaded))
+    }
+    return 0
+  }
+  if parsed.command == "validate" {
+    let scopes = if owned != null { owned.scopes.len() } else { 0 }
+    let operations = if owned != null { owned.operations.len() } else { 0 }
+    if parsed.json {
+      print f"{{\"ok\": true, \"hosts\": {loaded.hosts.len()}, \"scopes\": {loaded.scopes.len()}, \"resources\": {loaded.resources.len()}, \"artifacts\": {selected.len()}, \"ownership_scopes\": {scopes}, \"ownership_operations\": {operations}}}"
+    } else {
+      print f"ok: {loaded.hosts.len()} hosts, {loaded.scopes.len()} scopes, {loaded.resources.len()} resources, {selected.len()} artifacts, {scopes} ownership records"
     }
     return 0
   }
