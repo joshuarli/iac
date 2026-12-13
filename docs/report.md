@@ -20,7 +20,7 @@ call `iac package` to turn a built tree into an artifact.
 ## Repositories and resources migrated
 
 The inventory holds
-6 hosts, 6 scopes, 43 resources and 8 workloads with 24 environments:
+6 hosts, 6 scopes, 44 resources and 9 workloads with 25 environments:
 
 | Workload | Environments | Kind | Deployed by |
 | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ The inventory holds
 | agent-mail-hub | production | native | `iac deploy` |
 | stuff | tunnels, replica-sync, store, vm, vm-watchdog | native, config only | `make deploy-units` |
 | edge | dns, tunnel | native, config only | `make deploy-units` |
+| smolrunners | pilot | native | `iac deploy`, once the owner provisions the GitHub App |
 
 Four production scopes (stats, discover, stuff, edge) are `exercised`: each
 has engine deployments recorded as `deployment:` evidence in
@@ -92,11 +93,9 @@ Also outside the engine:
 - The replica-sync scripts in `/opt/stuff-native/replica-sync` stay
   hand-installed until Stuff `main` matches live.
 - Provider (Cloudflare) ownership is still open.
-- The smolrunners pilot on Threadripper is blocked on two things:
-  - Its host setup needs `apt-get` and builds a Debian rootfs, but Threadripper
-    runs Alpine.
-  - It needs a GitHub App, its key at `/etc/smolrunners/app.pem`, and a test
-    repository. Only the owner can provide these.
+- The smolrunners pilot has a record (`smolrunners:pilot`), a stored artifact
+  and a prepared Threadripper (runtime and Debian image). Its coordinator cannot
+  start until the owner provisions the GitHub App configuration and key.
 
 ## Changed procedures
 
@@ -187,8 +186,8 @@ converting the engine's result strings to an enum, because those strings are
 the receipt format. The agentctl node record change after it (the launcher runs from the
 release, and the probe binds to the new process and hub generation) is a
 record-only change, verified by running the new probe against the live node and
-by a deploy through the engine. The implementation digest
-`d64de96e0d16287be7e5532ba608f4e8a3f1fc8a2ea4bda2106b84a1b2885696` covers `.github`, `Makefile`, `inventory`, `render`,
+by a deploy through the engine. The smolrunners record that followed adds no engine code. The implementation digest
+`30334ca1da48421922c820138c0ba4a81053850cee9bf1b91b71a11e0b7ad0ad` covers `.github`, `Makefile`, `inventory`, `render`,
 `tests`, `tools` and `units`. The review reran no host effects: the
 receipts are the live evidence, and `make accept-life` reran on the fixed
 engine.
