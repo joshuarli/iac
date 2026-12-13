@@ -9,6 +9,7 @@ kind = "native"
 root = "/home/josh/.local/share/agentctl"
 services = ["agentctl-node"]
 retain = 3
+artifact = { release = "85411881b8ed", sha256 = "05bf9b3a860109cc4060b2353c8f87dad5cfcbd1b4e15422c195e8cc7d0ed0c9" }
 
 [[environments.config]]
 path = "/etc/init.d/agentctl-node"
@@ -65,6 +66,7 @@ host = "lisa"
 disposable = false
 kind = "container"
 mode = "workerd"
+artifact = { release = "85411881b8ed", sha256 = "be0e35c9876a3d78239f5c30720ed0efd5d2517cd51060e7089397dcbaa91fbf" }
 container = "agentctl-workerd"
 port = 18465
 health_host = "agentctl.17166969.xyz"
