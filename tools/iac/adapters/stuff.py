@@ -42,7 +42,6 @@ OCI_ACCEPT = (
 )
 
 FILES = (
-    ("lisa", "/etc/init.d/stuff-store", "units/stuff/lisa/store.openrc", 0o755),
     ("stuff-primary", "/etc/init.d/stuff-native", "units/stuff/stuff-primary/native.openrc", 0o755),
     (
         "stuff-primary",

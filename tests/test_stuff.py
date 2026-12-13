@@ -13,7 +13,6 @@ from tools.iac.transport import CommandResult, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = {
-    "/etc/init.d/stuff-store": "cdda68a6b6b5cd5a09676e3eefe8cfdc97656603b220e4879030bb87fa8924ac",
     "/etc/init.d/stuff-native": "205e8768a5e5d275f98d9ff116614152bf68172e046932e0225e3a55054b67df",
     "/etc/conf.d/stuff-native.publisher": "015c50d4d86fa70f6912774cd5a28a35aa88e3bfc5708ccdb240532a864d7f25",
     "/etc/conf.d/stuff-native.reader-a": "b1b1883e3771874f30af3e0651919589b7e41b05acb444c1de66e5e7754b453a",
@@ -275,7 +274,7 @@ class RenderTests(unittest.TestCase):
 
     def test_rendered_hashes(self) -> None:
         _, files = self.render()
-        self.assertEqual({item.host for item in files}, {"lisa", "stuff-primary"})
+        self.assertEqual({item.host for item in files}, {"stuff-primary"})
         self.assertEqual({item.path for item in files}, set(LIVE))
         for item in files:
             self.assertEqual(item.sha256, LIVE[item.path], item.path)
@@ -337,7 +336,7 @@ class RenderTests(unittest.TestCase):
             {(item.host, item.path): item.sha256 for item in files},
         )
         errors = verify_files(files, inventory.hosts, transport)
-        self.assertEqual(len(errors), 2, errors)
+        self.assertEqual(len(errors), 1, errors)
         for error in errors:
             self.assertIn("mode 644, expected 755", error)
 

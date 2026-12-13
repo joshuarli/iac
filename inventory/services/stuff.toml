@@ -24,32 +24,6 @@ apply = true
 evidence = "obs:lisa:service:stuff-replica-sync"
 
 [[resources]]
-id = "stuff/lisa-stuff-store"
-kind = "service"
-host = "lisa"
-name = "stuff-store"
-owner = "stuff"
-writer = "iac"
-legacy_writer = "stuff:deploy/native"
-removal_item = "owner:deploy-through-iac-stuff"
-state = "active"
-apply = true
-evidence = "obs:lisa:service:stuff-store"
-
-[[resources]]
-id = "stuff/lisa-stuff-store-container"
-kind = "container"
-host = "lisa"
-name = "stuff-store"
-owner = "stuff"
-writer = "iac"
-legacy_writer = "stuff:deploy/native"
-removal_item = "owner:deploy-through-iac-stuff"
-state = "active"
-apply = true
-evidence = "obs:lisa:container:stuff-store"
-
-[[resources]]
 id = "stuff/lisa-stuff-store-tunnel"
 kind = "service"
 host = "lisa"
