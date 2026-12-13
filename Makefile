@@ -24,7 +24,7 @@ parity:
 
 xsh-check:
 	mkdir -p "$(TMPDIR)"
-	$(XSHT) check bin/iac.xsh lib tests/xsh tools/*.xsh
+	$(XSHT) check bin/iac.xsh lib tests/xsh tests/delegation tools/*.xsh
 	mkdir -p .work/tmp
 	TMPDIR="$(CURDIR)/.work/tmp" $(XSHT) test
 
@@ -81,7 +81,7 @@ accept-inventory: version accept-ledger coverage
 
 delegation:
 	mkdir -p "$(TMPDIR)"
-	IAC_REQUIRE_SIBLINGS=1 IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m unittest tests.test_delegation -v
+	cd tests/delegation && IAC_REQUIRE_SIBLINGS=1 IAC_SIBLINGS="$(IAC_SIBLINGS)" TMPDIR="$(TMPDIR)" sh "$(CURDIR)/bootstrap/pinned" xsht test
 
 accept-delegation: version check-prereqs delegation
 
