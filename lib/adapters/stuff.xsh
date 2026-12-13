@@ -71,9 +71,9 @@ export type Live = {hosts: Map[inventory.Host], http: Fetch, ssh: Shell}
 
 ## Fetch one URL over HTTPS as the worker's clients do.
 export proc fetch(url: Str, accept: Str?) [net, error] -> Result[Response, adapters.AdapterError] {
-  var headers: Map[Str] = {}
+  var headers: List[Any] = []
   if accept != null {
-    headers["Accept"] = accept ?? ""
+    headers += [{name: "Accept", value: accept ?? ""}]
   }
   match net.request({method: "GET", url: url, headers: headers, timeout: 180s, max_body_bytes: BODY_LIMIT, redirects: 10}) {
     Ok(result) => {

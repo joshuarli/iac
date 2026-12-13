@@ -521,3 +521,14 @@ test percent_encoding_and_joining {
   assert stuff.urljoin("https://h/a/b", "https://x/y") == "https://x/y"
   assert stuff.urljoin("https://h/a/b/", "./c/../d") == "https://h/a/b/d"
 }
+
+test fetch_builds_a_request_and_reports_a_refused_connection {
+  match stuff.fetch("http://127.0.0.1:1/", "application/json") {
+    Ok(_) => assert false, "a closed port answered"
+    Err(failure) => assert failure.message.starts_with("http://127.0.0.1:1/: "), failure.message
+  }
+  match stuff.fetch("http://127.0.0.1:1/", null) {
+    Ok(_) => assert false, "a closed port answered"
+    Err(failure) => assert failure.message.starts_with("http://127.0.0.1:1/: "), failure.message
+  }
+}
