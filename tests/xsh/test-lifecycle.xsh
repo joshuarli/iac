@@ -794,7 +794,7 @@ test settle_refuses_a_run_another_process_still_holds { |ctx|
     let held = fp"{work.dir}/holder.held"
     let stop = fp"{work.dir}/holder.stop"
     let script = fp"{work.dir}/holder.xsh"
-    script.write("proc main(...argv: List[Str]) [fs, time, error] {\n  let claimed = fs.lock(Path(argv[0]))?\n  Path(argv[1]).write(\"\")?\n  while !(Path(argv[2]).exists() ?? false) {\n    time.sleep(time.millis(20))\n  }\n  fs.unlock(claimed)?\n}\n")?
+    script.write("proc main(...argv: List[Str]) [fs, time, error] {\n  let claimed = fs.lock(Path(argv[0]))?\n  Path(argv[1]).write(\"\")?\n  var waited = 0\n  while !(Path(argv[2]).exists() ?? false) and waited < 1500 {\n    time.sleep(time.millis(20))\n    waited += 1\n  }\n  fs.unlock(claimed)?\n}\n")?
     let runtime = fp"{fs.cwd()?}/tests/support/xsh"
     let holder = spawn run sh $runtime $script -- $claim $held $stop ?
     var waited = 0
