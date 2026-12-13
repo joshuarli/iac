@@ -76,7 +76,7 @@ tailnet policy, setup Worker, Cloudflare routes/tunnels/buckets.
 
 - iac runtime: `tools/iac` 13,628 lines including adapters (discover 697,
   stuff 702, stats 231, usr 112, edge 55); `ownership.py` 1,407,
-  `recover.py` 2,463, `close.py` 935, `cutover.py` 984.
+  the recovery drill 2,463 (since removed), `close.py` 935, the cutover tool 984 (since removed).
 - App deploy/runtime lifecycle code: tansu deploy+Makefile 1,625; stats
   deploy tree 4,741 shell/mjs/mts lines excluding node_modules and tests;
   stuff native deploy scripts 794; discover `deploy.sh` 37 plus

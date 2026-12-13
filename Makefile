@@ -4,7 +4,7 @@ TMPDIR := $(CURDIR)/.work/tmp
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: check-prereqs check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory drill accept-drill recovery accept-recovery delegation accept-delegation cutover accept-cutover close accept-close version
+.PHONY: check-prereqs check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -69,33 +69,11 @@ coverage:
 
 accept-inventory: version accept-ledger coverage
 
-drill:
-	mkdir -p "$(TMPDIR)"
-	$(PY) -m unittest discover -s tests/drills -t . -v
-
-accept-drill: version drill
-	mkdir -p "$(CURDIR)/.work/drill"
-	$(PY) -m tools.iac recover --work "$(CURDIR)/.work/drill"
-
-recovery:
-	mkdir -p "$(TMPDIR)"
-	$(PY) -m unittest discover -s tests/drills -t . -v
-	mkdir -p "$(CURDIR)/.work/drill"
-	$(PY) -m tools.iac recover --work "$(CURDIR)/.work/drill" --require-real
-
-accept-recovery: version recovery
-
 delegation:
 	mkdir -p "$(TMPDIR)"
 	IAC_REQUIRE_SIBLINGS=1 IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m unittest tests.test_delegation -v
 
 accept-delegation: version check-prereqs delegation
-
-cutover:
-	mkdir -p "$(TMPDIR)"
-	$(PY) -m tools.iac.cutover --scope $(SCOPE)
-
-accept-cutover: version cutover
 
 close:
 	mkdir -p "$(TMPDIR)"

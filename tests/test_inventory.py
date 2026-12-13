@@ -300,10 +300,6 @@ class InventoryTests(unittest.TestCase):
                 out = io.StringIO()
                 err = io.StringIO()
                 args = shlex.split(example)[1:]
-                strict_recovery = args[0] == "recover" and "--require-real" in args
-                if args[0] == "recover":
-                    work = Path(self.enterContext(tempfile.TemporaryDirectory()))
-                    args.extend(("--offline", "--work", str(work), "--evidence", str(work / "evidence.json")))
                 with ExitStack() as stack:
                     stack.enter_context(redirect_stdout(out))
                     stack.enter_context(redirect_stderr(err))
@@ -316,11 +312,7 @@ class InventoryTests(unittest.TestCase):
                         stack.enter_context(mock.patch.object(operate, "backup", return_value=BACKED_UP))
                         stack.enter_context(mock.patch.object(operate, "restore", return_value="d" * 12))
                     code = main(args)
-                if strict_recovery:
-                    self.assertEqual(code, 1, out.getvalue())
-                    self.assertIn("real recovery requires", out.getvalue())
-                else:
-                    self.assertEqual(code, 0, err.getvalue())
+                self.assertEqual(code, 0, err.getvalue())
 
     def test_version(self) -> None:
         result = self.run_cli("--version")
