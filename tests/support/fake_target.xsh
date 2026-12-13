@@ -54,10 +54,12 @@ export pure blank(files: List[Map[Any]]) -> Map[Any] {
     blackout: false,
     restored: null,
     emitted: [],
+    emitted_at: [],
     emit_mode: "ok",
     now_ms: 0,
     pauses: [],
     inject: [],
+    state_refusals: [],
   }
 }
 
@@ -319,6 +321,11 @@ export proc run_script(hosts: Map[inventory.Host], host: inventory.Host, script:
     return ok(text(state, "prepare_out") ?? "")
   }
   if "/deploy/state" in script {
+    for rule in lifecycle.tables(lifecycle.field(state, "state_refusals")) {
+      if (lifecycle.field_text(rule, "needle") ?? "") in script and (lifecycle.field_text(rule, "stdin") ?? "") in (stdin ?? "") {
+        return refuse(host, lifecycle.field_text(rule, "detail") ?? "")
+      }
+    }
     state = state_script(state, script, stdin)
     if !script.starts_with("set -eu\nrm -rf ") {
       save_for(host, state)?
@@ -397,18 +404,27 @@ pure handle(state: Map[Any], host: inventory.Host, script: Str) -> Handled {
   }
   var rules: List[Any] = []
   var injected: Str? = null
+  var matched = false
   for rule in lifecycle.tables(lifecycle.field(target, "inject")) {
     let needle = lifecycle.field_text(rule, "needle") ?? ""
     let during = lifecycle.field_text(rule, "current")
-    let fires = injected == null and needle in script and (during == null or during == text(target, "current"))
-    if fires {
-      injected = lifecycle.field_text(rule, "detail") ?? "injected failure"
-    } else {
-      rules += [rule]
+    var kept = rule
+    if !matched and needle in script and (during == null or during == text(target, "current")) {
+      matched = true
+      let skip = lifecycle.int_of(lifecycle.field(rule, "skip"))
+      if skip > 0 {
+        kept["skip"] = skip - 1
+      } else {
+        injected = lifecycle.field_text(rule, "detail") ?? "injected failure"
+        kept["times"] = lifecycle.int_of(lifecycle.field(rule, "times")) - 1
+      }
+    }
+    if lifecycle.int_of(lifecycle.field(kept, "times")) != 0 {
+      rules += [kept]
     }
   }
+  target["inject"] = rules
   if injected != null {
-    target["inject"] = rules
     return failure(target, injected ?? "")
   }
   let lock = text(target, "lock")
@@ -689,19 +705,19 @@ export proc pause(ms: Int) [env, fs, process, time, error] -> Result[Unit, Error
   Ok()
 }
 
-## Record an emitted marker; the state's emit_mode makes it deliver, reject or stay pending.
+## Record an emitted marker as [id, version, message] and its time in emitted_at; the state's emit_mode makes it deliver (ok), reject (reject, or reject:SUFFIX for markers whose id ends in SUFFIX) or stay pending (down).
 export proc emit(service: Str, origin: Str, marker: lifecycle.Marker) [env, fs, net, process, time, error] -> Result[Unit, lifecycle.MarkerError] {
   guard let state = load() else { |error|
     return Err(lifecycle.MarkerError.Undelivered(message: error.message))
   }
   let mode = text(state, "emit_mode") ?? "ok"
-  if mode == "reject" {
+  if mode == "reject" or (mode.starts_with("reject:") and marker.id.ends_with(mode.byte_slice(7, length: mode.byte_len() - 7))) {
     return Err(lifecycle.MarkerError.Rejected(message: "Stats refused the marker with 409"))
   }
   if mode == "down" {
     return Err(lifecycle.MarkerError.Undelivered(message: "Stats is unreachable"))
   }
-  if let Err(error) = save(appended(state, "emitted", [marker.id, marker.version])) {
+  if let Err(error) = save(appended(appended(state, "emitted", [marker.id, marker.version, marker.message]), "emitted_at", marker.at_ms)) {
     return Err(lifecycle.MarkerError.Undelivered(message: error.message))
   }
   Ok()
@@ -743,9 +759,9 @@ export pure host() -> inventory.Host {
   )
 }
 
-## A failure the fake target answers once, to the first script containing needle while current is the given release (any release when null).
-export pure inject(state: Map[Any], needle: Str, detail: Str, current: Str? = null) -> Map[Any] {
-  let rule: Map[Any] = {needle: needle, detail: detail, current: current}
+## A failure the fake target answers to scripts containing needle while current is the given release (any release when null): after skip matches, times times (forever when negative).
+export pure inject(state: Map[Any], needle: Str, detail: Str, current: Str? = null, skip = 0, times = 1) -> Map[Any] {
+  let rule: Map[Any] = {needle: needle, detail: detail, current: current, skip: skip, times: times}
   appended(state, "inject", rule)
 }
 
@@ -890,12 +906,19 @@ export proc deploy(plan: lifecycle.Plan, bundle: Path, state_dir: Path, markers:
   Ok(lifecycle.deploy(link(), host(), bound, bundle, state_dir, markers)?)
 }
 
-## A nested controller: deploy the fixture under FIXTURE as RUN to the fake target with STATE as its state directory, until the target crashes it.
+## A nested controller: deploy the fixture under FIXTURE as RUN (with the site restart when RESTART is site, CONTENT as its configuration when given, and as an explicit rollback to the previous release when MODE is rollback) to the fake target with STATE as its state directory, until the target crashes it.
 export proc crash_deploy(argv: List[Str]) [env, fs, net, process, time, error] -> Result[Unit, Error] {
   let state_dir = fp"{argv[0]}"
   let found = fixture_at(fp"{argv[1]}")?
   let restart = if argv.len() > 3 and argv[3] == "site" { SITE_RESTART } else { null }
-  let plan = make_plan(found.descriptor.release, argv[2], found.descriptor, restart:)?
+  var plan = make_plan(found.descriptor.release, argv[2], found.descriptor, restart:)?
+  if argv.len() > 4 and argv[4] != "" {
+    plan = {...plan, config: [config(content: argv[4])]}
+  }
+  if argv.len() > 5 and argv[5] == "rollback" {
+    let _ = lifecycle.rollback(link(), host(), desired_of(plan), state_dir, argv[2], observed(plan.config)?, null, no_markers_of())?
+    return Ok()
+  }
   let _ = deploy(plan, found.bundle, state_dir, no_markers_of())?
   Ok()
 }
@@ -910,4 +933,52 @@ export proc fixture_at(directory: Path) [fs, time, error] -> Result[Fixture, Err
     Ok(descriptor) => Ok(Fixture(descriptor:, bundle: fp"{directory}/release.tar.gz"))
     Err(error) => Err(error.failure(error.message))
   }
+}
+
+## Make the fake target answer a failure; see inject.
+export proc fail_on(needle: Str, detail: Str, current: Str? = null, skip = 0, times = 1) [env, fs, error] -> Result[Unit, Error] {
+  save(inject(load()?, needle, detail, current:, skip:, times:))
+}
+
+## Give the target a configuration file the lifecycle did not write.
+export proc adopt(content = "PORT=7070\n") [env, fs, error] -> Result[Unit, Error] {
+  var state = load()?
+  state = put(state, "configs", "/etc/synth.env", lifecycle.sha256_hex(bytes.from_text(content)))
+  state = put(state, "file_text", "/etc/synth.env", ["0644", content])
+  save(state)
+}
+
+## The mode and text of a configuration file the target holds.
+export proc file_text(where: Str) [env, fs, error] -> Result[List[Str], Error] {
+  Ok(lifecycle.strings(lifecycle.field(table(load()?, "file_text"), where)))
+}
+
+## Make the target refuse to record state: every state script containing needle whose input contains stdin fails with detail.
+export proc refuse_state(needle: Str, stdin: Str, detail: Str) [env, fs, error] -> Result[Unit, Error] {
+  let rule: Map[Any] = {needle: needle, stdin: stdin, detail: detail}
+  save(appended(load()?, "state_refusals", rule))
+}
+
+## A state file the target keeps, as text.
+export proc state_text(where: Str) [env, fs, error] -> Result[Str?, Error] {
+  let kept = lifecycle.field(table(load()?, "state_files"), where)
+  if kept == null {
+    return Ok(null)
+  }
+  Ok(decoded(kept).utf8() ?? "")
+}
+
+## Replace a state file the target keeps.
+export proc put_state_text(where: Str, content: Str) [env, fs, error] -> Result[Unit, Error] {
+  save(put(load()?, "state_files", where, encoded(bytes.from_text(content))))
+}
+
+## Set an entry of a table field of the state.
+export proc put_entry(key: Str, name: Str, value: Any) [env, fs, error] -> Result[Unit, Error] {
+  save(put(load()?, key, name, value))
+}
+
+## The state with a blob the target keeps set to text.
+export pure with_blob(state: Map[Any], where: Str, content: Str) -> Map[Any] {
+  put(state, "blobs", where, encoded(bytes.from_text(content)))
 }
