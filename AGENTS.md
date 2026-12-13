@@ -20,6 +20,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
 - `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
+- `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
 - `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), and the campaign close report [docs/report.md](docs/report.md).

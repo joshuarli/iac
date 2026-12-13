@@ -33,6 +33,7 @@ prints why it skipped one when it is absent.
 - `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
 - `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with its evidence references, plus the disposable operation record.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
+- `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
 - `units/`, `render/`: committed units and rendered configuration by scope.
 - `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
 - `tools/iac/adapters/`: per-scope renderers and live byte checks.
@@ -100,7 +101,10 @@ again without a connection. The host helper is Linux-only and uses the host's
 
 `make accept-ledger` observes first, then fails when a live workload has no ledger
 entry, when a legacy writer has no removal item, or when an entry's evidence no
-longer matches the snapshot.
+longer matches the snapshot. A container named by a workload record counts as
+recorded. An unrecorded container that matches a class in
+`inventory/transient.toml` and publishes no port is printed as an exclusion
+with its class, owner and reason instead of failing.
 
 `bin/iac status` also prints the four ownership states per scope from
 `inventory/ownership.toml`: inventoried, parity, delegation and exercised. A
