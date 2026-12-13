@@ -466,6 +466,8 @@ def _operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
             if args.command in {"deploy", "rollback"}
             else f"iac: {args.command} interrupted; native services were restarted and the target lock released, so it is safe to run again"
             if args.command in {"backup", "restore"}
+            else f"iac: {args.command} interrupted; the journal is kept, so running settle again resumes"
+            if args.command == "settle"
             else f"iac: {args.command} interrupted"
         )
 

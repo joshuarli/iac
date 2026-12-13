@@ -137,7 +137,7 @@ class FakeContainerTransport(Transport):
                     lines.append(f"{name} {text.rstrip()}")
             return "\n".join(lines) + ("\n" if lines else "")
         if "cp " in script and "mkdir -p" in script:
-            source, destination = shlex.split(script.split("cp ")[1].split("\n")[0])
+            source, destination = shlex.split(script.split("cp ")[1].split(" ||")[0])
             files[destination.removesuffix(".new")] = self.target.blobs.get(source, b"")
             return ""
         if script.startswith("set -eu\nrm -rf "):
@@ -163,7 +163,7 @@ class FakeContainerTransport(Transport):
             run = script.split("printf '%s' '")[1].split("'")[0]
             owner = shlex.split(script.split("lock/run\n  printf '%s' ")[1].split(" > ")[0])[0]
             if target.lock is not None and target.lock != run:
-                raise TransportError(host.id, "command exited 3: held by other")
+                return "held\n"
             if target.lock == run:
                 return "resumed\n" + (target.owner or "")
             target.lock, target.owner = run, owner

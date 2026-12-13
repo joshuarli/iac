@@ -188,7 +188,7 @@ class Store:
         if self.remote is None:
             return
         path = f"{self.remote.directory}/{relative}"
-        script = f"set -eu\numask 077\nmkdir -p {path.rsplit('/', 1)[0]}\ncat > {path}.new\nmv -f {path}.new {path}\n"
+        script = f"set -eu\numask 077\nmkdir -p {path.rsplit('/', 1)[0]}\ncat > {path}.new || {{ rm -f {path}.new; exit 1; }}\nmv -f {path}.new {path}\n"
         try:
             self.remote.transport.run(self.remote.host, script, stdin=_compact(document))
         except TransportError as error:
@@ -243,6 +243,7 @@ class Store:
         try:
             self.mirror("activations.json", document)
         except LifecycleError:
+            # Best effort: attach() pushes the controller's activations to the target at its next operation.
             pass
 
     def receipt(self, receipt: Receipt) -> None:
@@ -414,8 +415,8 @@ def _read_remote(host: Host, transport: Transport, directory: str) -> dict[str, 
         name, _, text = line.partition(" ")
         try:
             document = json.loads(text)
-        except json.JSONDecodeError:
-            continue
+        except json.JSONDecodeError as error:
+            raise LifecycleError(host.id, f"{directory}/{name} on the target is not JSON: {error}") from error
         if isinstance(document, dict):
             files[name] = document
     return files
@@ -561,18 +562,18 @@ def _acquire(
         "else\n"
         f"  holder=$(cat {root}/deploy/lock/run 2>/dev/null || printf unknown)\n"
         f"  if [ \"$holder\" = '{run}' ]; then printf 'resumed\\n'; cat {root}/deploy/lock/owner 2>/dev/null || true; "
-        "else printf \"held by %s\" \"$holder\"; exit 3; fi\n"
+        "else printf 'held\\n'; fi\n"
         "fi\n"
     )
     try:
         try:
             out = transport.run(host, script).stdout
         except TransportError as error:
-            if "exited 3" in str(error):
-                _fail(root, "target lock is held by another run")
             raise LifecycleError(root, str(error)) from error
         state, _, prior = out.partition("\n")
-        if state.strip() == "resumed":
+        if state == "held":
+            _fail(root, "target lock is held by another run")
+        if state == "resumed":
             _prove_stopped(prior, state_dir, run, root, takeover)
             _run(host, transport, f"set -eu\nprintf '%s' {owner} > {root}/deploy/lock/owner\n")
     except BaseException:
@@ -911,12 +912,12 @@ def _retain_artifact(
     _run(
         host,
         transport,
-        f"set -eu\numask 077\nmkdir -p $(dirname {archive})\ncp {staged_archive} {archive}.new\nmv -f {archive}.new {archive}\n",
+        f"set -eu\numask 077\nmkdir -p $(dirname {archive})\ncp {staged_archive} {archive}.new || {{ rm -f {archive}.new; exit 1; }}\nmv -f {archive}.new {archive}\n",
     )
     try:
         transport.run(
             host,
-            f"set -eu\numask 077\ncat > {directory}/artifact.json.new\nmv -f {directory}/artifact.json.new {directory}/artifact.json\n",
+            f"set -eu\numask 077\ncat > {directory}/artifact.json.new || {{ rm -f {directory}/artifact.json.new; exit 1; }}\nmv -f {directory}/artifact.json.new {directory}/artifact.json\n",
             stdin=descriptor.descriptor_path.read_bytes().decode(),
         )
     except TransportError as error:
@@ -940,12 +941,16 @@ def keep_artifact(host: Host, transport: Transport, root: str, descriptor: Descr
     try:
         transport.upload(host, archive, f"{target}.new")
     except TransportError as error:
+        try:
+            transport.run(host, f"rm -f {shlex.quote(target + '.new')}\n")
+        except TransportError:
+            pass
         raise LifecycleError(host.id, f"cannot copy the artifact of {descriptor.release} to the target: {error}") from error
     _run(host, transport, f"set -eu\nmv -f {shlex.quote(target + '.new')} {shlex.quote(target)}\n")
     try:
         transport.run(
             host,
-            f"set -eu\numask 077\ncat > {directory}/artifact.json.new\nmv -f {directory}/artifact.json.new {directory}/artifact.json\n",
+            f"set -eu\numask 077\ncat > {directory}/artifact.json.new || {{ rm -f {directory}/artifact.json.new; exit 1; }}\nmv -f {directory}/artifact.json.new {directory}/artifact.json\n",
             stdin=descriptor.descriptor_path.read_bytes().decode(),
         )
     except TransportError as error:

@@ -205,7 +205,7 @@ class FakeTransport(Transport):
             files[destination] = files.pop(source)
             return ""
         if "cp " in script and "mkdir -p" in script:
-            source, destination = shlex.split(script.split("cp ")[1].split("\n")[0])
+            source, destination = shlex.split(script.split("cp ")[1].split(" ||")[0])
             files[destination.removesuffix(".new")] = self.target.blobs.get(source, b"")
             return ""
         if script.startswith("set -eu\nrm -rf "):
@@ -246,7 +246,7 @@ class FakeTransport(Transport):
             run = script.split("printf '%s' '")[1].split("'")[0]
             owner = shlex.split(script.split("lock/run\n  printf '%s' ")[1].split(" > ")[0])[0]
             if target.lock is not None and target.lock != run:
-                raise TransportError(host.id, "command exited 3: held by other")
+                return "held\n"
             if target.lock == run:
                 return "resumed\n" + (target.owner or "")
             target.lock, target.owner = run, owner
@@ -1165,6 +1165,15 @@ class LifecycleTest(unittest.TestCase):
         self.assertIsNone(target.lock)
         on_target = json.loads(target.state_files["/opt/synth/deploy/state/journal.json"])
         self.assertEqual((on_target["run"], on_target["result"]), ("run-2", "rolled-back"))
+
+    def test_a_corrupt_target_journal_is_refused_not_replaced(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired = self.interrupted_upgrade(transport)
+        target.state_files["/opt/synth/deploy/state/journal.json"] = '{"run": "run-2"'
+        with self.assertRaisesRegex(lifecycle.LifecycleError, "journal.json on the target is not JSON"):
+            lifecycle.settle(self.host, transport, desired, self.fresh())
+        self.assertEqual(target.state_files["/opt/synth/deploy/state/journal.json"], '{"run": "run-2"')
 
     def test_a_fresh_controller_delivers_markers_another_controller_left_pending(self):
         target = FakeTarget([file_entry()])
