@@ -161,6 +161,11 @@ def stale(
 
 
 def atomic_json(directory: Path, name: str, document: dict[str, Any]) -> Path:
+    return atomic_bytes(directory, name, (json.dumps(document, indent=2, sort_keys=True) + "\n").encode())
+
+
+def atomic_bytes(directory: Path, name: str, data: bytes) -> Path:
+    """Write `data` to `directory/name` through a fsynced temporary file and an atomic rename."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = f".{name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -172,8 +177,8 @@ def atomic_json(directory: Path, name: str, document: dict[str, Any]) -> Path:
             dir_fd=descriptor,
         )
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                stream.write(json.dumps(document, indent=2, sort_keys=True) + "\n")
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, name, src_dir_fd=descriptor, dst_dir_fd=descriptor)

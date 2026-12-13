@@ -8,14 +8,20 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
+from tools.iac import lifecycle, operate
 from tools.iac.cli import EXAMPLES, FOOTER, main
 from tools.iac.inventory import Inventory, InventoryError, toml_error
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
+OPERATED = lifecycle.Receipt(
+    target="tansu:production@lisa", run="run-1", release="d" * 12, result="deployed",
+    previous=None, restarted=(), marker=None, errors=(),
+)
 
 CASES = [
     ("bad-schema", "hosts.toml", "schema = 1", "schema = 2", "inventory/hosts.toml", "schema"),
@@ -287,7 +293,7 @@ class InventoryTests(unittest.TestCase):
     def test_examples(self) -> None:
         self.assertTrue(any(example.startswith("iac observe") for example in EXAMPLES))
         for example in EXAMPLES:
-            if example.startswith(("iac observe", "iac deploy", "iac rollback", "iac status tansu", "iac stats-deploy", "iac stats-guest")) or example in {"iac status --check", "iac artifacts --verify", "iac plan --scope edge", "iac apply --plan plan.json", "iac render --scope edge", "iac accept --scope edge"}:
+            if example.startswith(("iac observe", "iac deploy --deployment", "iac stats-deploy", "iac stats-guest")) or example in {"iac status --check", "iac artifacts --verify", "iac plan --scope edge", "iac apply --plan plan.json", "iac render --scope edge", "iac accept --scope edge"}:
                 continue
             with self.subTest(example):
                 out = io.StringIO()
@@ -297,7 +303,15 @@ class InventoryTests(unittest.TestCase):
                 if args[0] == "recover":
                     work = Path(self.enterContext(tempfile.TemporaryDirectory()))
                     args.extend(("--offline", "--work", str(work), "--evidence", str(work / "evidence.json")))
-                with redirect_stdout(out), redirect_stderr(err):
+                with ExitStack() as stack:
+                    stack.enter_context(redirect_stdout(out))
+                    stack.enter_context(redirect_stderr(err))
+                    if args[0] in {"deploy", "rollback"} or (args[0] == "status" and len(args) > 1 and not args[1].startswith("-")):
+                        outcome = operate.Outcome(OPERATED, (), frozenset({OPERATED.result}))
+                        for name in ("deploy", "rollback"):
+                            stack.enter_context(mock.patch.object(operate, name, return_value=outcome))
+                        stack.enter_context(mock.patch.object(operate, "status", return_value={"target": "tansu"}))
+                        stack.enter_context(mock.patch.object(operate, "render_status", return_value="tansu"))
                     code = main(args)
                 if strict_recovery:
                     self.assertEqual(code, 1, out.getvalue())

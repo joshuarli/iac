@@ -113,6 +113,22 @@ class StoreTest(unittest.TestCase):
         again = operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]))
         self.assertEqual(again.archive_sha256, document["archive"]["sha256"])
 
+    def test_reimport_replaces_a_corrupt_store_entry(self):
+        document = artifact(self.source)
+        stored = operate.import_artifact(self.state, self.source)
+        (stored.descriptor_path.parent / "release.tar.gz").write_bytes(b"truncated")
+        again = operate.import_artifact(self.state, self.source)
+        self.assertEqual(again.archive_sha256, document["archive"]["sha256"])
+        self.assertEqual(sorted(path.name for path in (self.state / "artifacts").iterdir()), [document["archive"]["sha256"]])
+
+    def test_interrupted_import_leaves_no_staging(self):
+        artifact(self.source)
+        with mock.patch.object(operate, "atomic_bytes", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                operate.import_artifact(self.state, self.source)
+        store = self.state / "artifacts"
+        self.assertEqual(list(store.iterdir()) if store.exists() else [], [])
+
     def test_tampered_archive_is_refused(self):
         artifact(self.source)
         (self.source / "release.tar.gz").write_bytes(b"tampered")
@@ -175,15 +191,27 @@ class EmitterTest(unittest.TestCase):
         body = json.loads(request.data)
         self.assertEqual(body, {"markerId": "production:lisa:run-1", "version": RELEASE, "message": "iac deploy", "hostIds": ["h1"], "atMs": 1700000000000})
 
-    def test_conflict_keeps_the_marker_pending(self):
+    def test_conflict_is_a_permanent_rejection(self):
         (self.home / "tansu-deploy.json").write_text(json.dumps({"deployToken": "t0k", "hostIds": ["h1"]}))
         emit = operate.emitter(ROOT, self.desired)
         error = operate.urllib.error.HTTPError("u", 409, "conflict", {}, None)
         with mock.patch.object(operate.urllib.request, "urlopen", side_effect=error):
-            with self.assertRaises(RuntimeError) as context:
+            with self.assertRaises(lifecycle.MarkerRejected) as context:
                 emit(self.marker)
         self.assertIn("409", str(context.exception))
         self.assertNotIn("t0k", str(context.exception))
+
+    def test_outages_and_throttling_stay_pending(self):
+        (self.home / "tansu-deploy.json").write_text(json.dumps({"deployToken": "t0k", "hostIds": ["h1"]}))
+        emit = operate.emitter(ROOT, self.desired)
+        for failure in (
+            operate.urllib.error.HTTPError("u", 503, "unavailable", {}, None),
+            operate.urllib.error.HTTPError("u", 429, "slow down", {}, None),
+            operate.urllib.error.URLError("refused"),
+        ):
+            with mock.patch.object(operate.urllib.request, "urlopen", side_effect=failure):
+                with self.assertRaises(RuntimeError):
+                    emit(self.marker)
 
 
 class StatusTest(unittest.TestCase):

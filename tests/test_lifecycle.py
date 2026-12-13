@@ -779,9 +779,34 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(second.marker, "pending")
         store = lifecycle.Store(self.state, "tansu:disposable@lisa")
         counts = lifecycle.sync_markers(store, lambda m: emitted.append(m.id))
-        self.assertEqual(counts, {"recorded": 2, "pending": 0})
+        self.assertEqual(counts, {"recorded": 2, "pending": 0, "rejected": 0})
         self.assertEqual([ident.rsplit(":", 1)[1] for ident in emitted], ["run-1", "run-2"])
-        self.assertEqual(lifecycle.sync_markers(store, lambda m: emitted.append(m.id)), {"recorded": 0, "pending": 0})
+        self.assertEqual(lifecycle.sync_markers(store, lambda m: emitted.append(m.id)), {"recorded": 0, "pending": 0, "rejected": 0})
+
+    def test_a_rejected_marker_does_not_hold_later_markers(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+
+        def outage(marker):
+            raise RuntimeError("telemetry down")
+
+        for run, release in (("run-1", RELEASE), ("run-2", RELEASE2)):
+            descriptor, archive = self.fixture(release)
+            self.deploy(transport, make_plan(release, run, descriptor), archive, emit=outage)
+        emitted = []
+
+        def refuse_first(marker):
+            if marker.id.endswith(":run-1"):
+                raise lifecycle.MarkerRejected("Stats refused the marker with 409")
+            emitted.append(marker)
+
+        store = lifecycle.Store(self.state, "tansu:disposable@lisa")
+        self.assertEqual(lifecycle.sync_markers(store, refuse_first), {"recorded": 1, "pending": 0, "rejected": 1})
+        self.assertEqual([(m.id.rsplit(":", 1)[1], m.version) for m in emitted], [("run-2", RELEASE2)])
+        self.assertGreater(emitted[0].at_ms, 1_600_000_000_000)
+        markers = {item["id"]: item["marker"] for item in store.activations()}
+        self.assertEqual(markers, {"run-1": "rejected", "run-2": "recorded"})
+        self.assertEqual(lifecycle.sync_markers(store, refuse_first), {"recorded": 0, "pending": 0, "rejected": 0})
 
     def test_retention_keeps_the_newest_releases(self):
         target = FakeTarget([file_entry()])

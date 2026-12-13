@@ -15,7 +15,7 @@ from . import deploy as contract
 from .deploy import ConfigFile, DeployError, Descriptor, Probe, Target
 from .deploy import check_desired
 from .inventory import Host
-from .plan import atomic_json
+from .plan import atomic_bytes, atomic_json
 from .transport import Transport, TransportError
 
 SCHEMA = 2
@@ -35,6 +35,10 @@ class Marker:
 
 
 Emit = Callable[[Marker], None]
+
+
+class MarkerRejected(Exception):
+    """Stats permanently refused a marker; retrying the same marker cannot succeed."""
 
 
 class LifecycleError(Exception):
@@ -271,7 +275,7 @@ def marker_id(label: str, run: str) -> str:
 
 def sync_markers(store: Store, emit: Emit) -> dict[str, int]:
     items = store.activations()
-    counts = {"recorded": 0, "pending": 0}
+    counts = {"recorded": 0, "pending": 0, "rejected": 0}
     blocked = False
     for item in items:
         if item.get("marker") != "pending":
@@ -280,13 +284,18 @@ def sync_markers(store: Store, emit: Emit) -> dict[str, int]:
             counts["pending"] += 1
             continue
         marker = Marker(
-            id=marker_id(store.label, str(item["id"])),
-            version=str(item.get("release", "")),
-            message=f"iac {item.get('kind', 'deploy')} {item.get('release', '')}",
-            at_ms=int(item.get("at_ms", 0)),
+            id=marker_id(store.label, item["id"]),
+            version=item["release"],
+            message=f"iac {item['kind']} {item['release']}",
+            at_ms=item["at_ms"],
         )
         try:
             emit(marker)
+        except MarkerRejected as error:
+            item["marker"] = "rejected"
+            item["marker_error"] = str(error)[:200]
+            counts["rejected"] += 1
+            continue
         except Exception as error:
             item["marker_error"] = str(error)[:200]
             counts["pending"] += 1
@@ -318,12 +327,10 @@ def _run(host: Host, transport: Transport, script: str) -> str:
 
 def _feed(host: Host, transport: Transport, state_dir: Path, dest: str, data: bytes) -> None:
     uploads = state_dir / "uploads"
-    uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = uploads / hashlib.sha256(data).hexdigest()
-    if not tmp.exists():
-        partial = uploads / f".{tmp.name}.{secrets.token_hex(4)}"
-        partial.write_bytes(data)
-        partial.replace(tmp)
+    digest = hashlib.sha256(data).hexdigest()
+    tmp = uploads / digest
+    if not tmp.is_file() or hashlib.sha256(tmp.read_bytes()).hexdigest() != digest:
+        atomic_bytes(uploads, digest, data)
     try:
         transport.upload(host, tmp, dest)
     except TransportError as error:

@@ -132,7 +132,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "command",
         choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy", "rollback", "stats-deploy", "stats-guest"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy selects and activates a canonical workload or a disposable application artifact; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; an interrupted deploy or rollback keeps its journal and is settled by the next one; deploy --deployment runs the legacy disposable path; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
     )
     parser.add_argument(
         "target",
@@ -657,6 +657,16 @@ def _print_outcome(outcome: operate.Outcome, as_json: bool) -> int:
 
 
 def _operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    try:
+        with interrupts():
+            return _run_operate(inventory, root, args)
+    except KeyboardInterrupt:
+        _interrupted(
+            f"iac: {args.command} interrupted; its journal is kept and the next deploy or rollback settles the interrupted run"
+        )
+
+
+def _run_operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
     transport = Transport(inventory.hosts)
     state = _state_dir(args.state)
     try:

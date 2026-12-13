@@ -18,6 +18,7 @@ from . import deploy as contract
 from . import lifecycle
 from .deploy import ContainerDesired, DeployError, Descriptor, Desired
 from .inventory import Inventory
+from .plan import atomic_bytes
 from .transport import Transport
 
 TARGET = re.compile(r"^([a-z][a-z0-9-]*)(?::([a-z][a-z0-9-]*))?$")
@@ -94,19 +95,26 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
     except (DeployError, OSError) as error:
         raise OperateError(str(error)) from error
     _verify(source, _archive_of(source))
+    selected = contract.Selected(release=source.release, sha256=source.archive_sha256)
     destination = _store(state) / source.archive_sha256
-    if not destination.is_dir():
-        staging = _store(state) / f".{source.archive_sha256}.{secrets.token_hex(4)}"
-        staging.mkdir(mode=0o700, parents=True)
+    if destination.is_dir():
         try:
-            shutil.copyfile(descriptor_path, staging / "artifact.json")
-            shutil.copyfile(_archive_of(source), staging / source.archive_path)
+            return stored_artifact(state, selected)
+        except OperateError:
+            shutil.rmtree(destination)
+    staging = _store(state) / f".{source.archive_sha256}.{secrets.token_hex(4)}"
+    try:
+        atomic_bytes(staging, "artifact.json", descriptor_path.read_bytes())
+        archive = staging / source.archive_path
+        atomic_bytes(archive.parent, archive.name, _archive_of(source).read_bytes())
+        try:
             staging.rename(destination)
         except OSError:
-            shutil.rmtree(staging, ignore_errors=True)
             if not destination.is_dir():
                 raise
-    return stored_artifact(state, contract.Selected(release=source.release, sha256=source.archive_sha256))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return stored_artifact(state, selected)
 
 
 def stored_artifact(state: Path, selected: contract.Selected) -> Descriptor:
@@ -173,6 +181,8 @@ def emitter(root: Path, desired: Desired | ContainerDesired) -> lifecycle.Emit |
                 if response.status not in {200, 201}:
                     raise RuntimeError(f"Stats answered {response.status}")
         except urllib.error.HTTPError as error:
+            if 400 <= error.code < 500 and error.code not in {408, 429}:
+                raise lifecycle.MarkerRejected(f"Stats refused the marker with {error.code}") from error
             raise RuntimeError(f"Stats answered {error.code}") from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise RuntimeError(f"Stats is unreachable: {error}") from error

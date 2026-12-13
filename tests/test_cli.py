@@ -78,6 +78,15 @@ class OperateSurfaceTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("held by another run", err)
 
+    def test_interrupt_reports_how_to_settle(self):
+        with (
+            mock.patch.object(cli.operate, "deploy", side_effect=KeyboardInterrupt),
+            mock.patch.object(cli, "_interrupted", side_effect=SystemExit(130)) as interrupted,
+        ):
+            code, _, _ = run("deploy", "tansu", "--yes")
+        self.assertEqual(code, 130)
+        self.assertIn("next deploy or rollback settles", interrupted.call_args.args[0])
+
     def test_rollback_passes_the_named_release(self):
         with mock.patch.object(cli.operate, "rollback", return_value=operate.Outcome(receipt("rolled-back"), (), operate.ROLLED_BACK)) as rollback:
             code, _, _ = run("rollback", "tansu", "589dbf20d3cb", "--yes")

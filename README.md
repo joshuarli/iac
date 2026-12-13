@@ -179,7 +179,11 @@ Each healthy activation queues a Stats deployment marker with its own id; an
 environment with `[environments.marker] service = NAME` posts it with the
 credential in `~/.config/iac/stats/NAME-deploy.json`. A marker that cannot be
 posted stays pending and is retried, in order, by the next deploy or rollback;
-`status` reports pending markers. Marker delivery never blocks a deployment.
+a marker Stats refuses outright (a 4xx other than 408 or 429) is recorded as
+rejected and does not hold later ones. `status` reports pending markers.
+Marker delivery never blocks a deployment. The Stats origin in
+`inventory/shared/stats.toml` is a tailnet address; WireGuard encrypts the
+transport, so the deploy token is not sent in clear over an untrusted network.
 
 ## Safety
 
