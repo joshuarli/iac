@@ -271,8 +271,9 @@ class FakeTransport(Transport):
         if "rc-update add " in script:
             target.restarts.append("enable:" + script.split("rc-update add ")[1].split()[0])
             return ""
-        if script.startswith("set -eu\nmv -f "):
+        if script.startswith("set -eu\nchmod 600 ") and "\nmv -f " in script:
             source, destination = shlex.split(script.split("mv -f ", 1)[1])
+            target.private.add(destination)
             target.blobs[destination] = target.blobs.pop(source)
             target.restarts.append("moved")
             return ""
@@ -286,6 +287,9 @@ class FakeTransport(Transport):
             target.blobs["/var/lib/synth/auth.db"] = b"export-bytes"
             target.private.add(shlex.split(chmod)[2])
             return "backup ok\n"
+        if script == "settle-auth":
+            target.restarts.append("settled")
+            return ""
         if script == "import-auth":
             target.restored = target.blobs["/var/lib/synth/auth.db"]
             return "restore ok\n"
@@ -320,7 +324,7 @@ class FakeTransport(Transport):
         raise TransportError(host.id, f"unexpected script: {script[:80]!r}")
 
 
-BACKUP = deploy.Backup(path="/var/lib/synth/auth.db", export="export-auth", restore="import-auth", timeout=5)
+BACKUP = deploy.Backup(path="/var/lib/synth/auth.db", export="export-auth", restore="import-auth", timeout=5, settle="settle-auth")
 
 
 def make_plan(release, run, descriptor, retain=2, probe=None):
@@ -955,8 +959,25 @@ class LifecycleTest(unittest.TestCase):
         )
         self.assertEqual(release, RELEASE)
         self.assertEqual(target.restored, b"export-bytes")
-        self.assertEqual(target.restarts[-3:], ["stop:synth", "moved", "start:synth"])
+        self.assertEqual(target.restarts[-4:], ["stop:synth", "moved", "start:synth", "settled"])
+        self.assertIn("/var/lib/synth/auth.db", target.private)
         self.assertEqual([path for path in target.blobs if ".iac-" in path], [])
+
+    def test_restore_keeps_the_replaced_state_when_the_probe_fails(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired, record = self.backed_up(transport)
+        target.healthy = RELEASE2
+        clock = iter(range(0, 10_000, 100))
+        with mock.patch.object(lifecycle.time, "monotonic", lambda: next(clock)), \
+                mock.patch.object(lifecycle, "PROBE_RETRY_SECONDS", 0):
+            with self.assertRaises(lifecycle.LifecycleError):
+                lifecycle.restore(
+                    self.host, transport, desired, self.state, run="run-r", observed=observed(target, desired.config), digest=record.digest
+                )
+        self.assertEqual(target.restored, b"export-bytes")
+        self.assertNotIn("settled", target.restarts)
+        self.assertIsNone(target.lock)
 
     def test_restore_refuses_a_tampered_local_copy_before_contact(self):
         target = FakeTarget([file_entry()])

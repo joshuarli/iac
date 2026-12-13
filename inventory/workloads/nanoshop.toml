@@ -30,13 +30,15 @@ docker stop --time 15 nanoshop-native >/dev/null
 trap 'docker start nanoshop-native >/dev/null' EXIT
 tar -C /var/lib/nanoshop-native -cf /var/lib/nanoshop-native/storied-backup.tar storied"""
 restore = """set -eu
+if [ -e /var/lib/nanoshop-native/storied.iac-previous ]; then echo "/var/lib/nanoshop-native/storied.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
 docker stop --time 15 nanoshop-native >/dev/null
 trap 'docker start nanoshop-native >/dev/null' EXIT
-rm -rf /var/lib/nanoshop-native/storied.iac-restore /var/lib/nanoshop-native/storied.iac-previous
+rm -rf /var/lib/nanoshop-native/storied.iac-restore
 mkdir -m 0700 /var/lib/nanoshop-native/storied.iac-restore
 tar -C /var/lib/nanoshop-native/storied.iac-restore -xpf /var/lib/nanoshop-native/storied-backup.tar
 test -d /var/lib/nanoshop-native/storied.iac-restore/storied
 mv /var/lib/nanoshop-native/storied /var/lib/nanoshop-native/storied.iac-previous
 mv /var/lib/nanoshop-native/storied.iac-restore/storied /var/lib/nanoshop-native/storied
-rm -rf /var/lib/nanoshop-native/storied.iac-previous /var/lib/nanoshop-native/storied.iac-restore"""
+rm -rf /var/lib/nanoshop-native/storied.iac-restore"""
+settle = "rm -rf /var/lib/nanoshop-native/storied.iac-previous"
 timeout = 300

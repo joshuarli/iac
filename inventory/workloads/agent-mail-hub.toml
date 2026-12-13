@@ -64,11 +64,13 @@ timeout = 75
 path = "/var/lib/agent-mail-backup.tar"
 export = "set -eu; tar -C /var/lib -cf /var/lib/agent-mail-backup.tar agent-mail"
 restore = """set -eu
-rm -rf /var/lib/agent-mail.iac-restore /var/lib/agent-mail.iac-previous
+if [ -e /var/lib/agent-mail.iac-previous ]; then echo "/var/lib/agent-mail.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+rm -rf /var/lib/agent-mail.iac-restore
 mkdir -m 0700 /var/lib/agent-mail.iac-restore
 tar -C /var/lib/agent-mail.iac-restore -xpf /var/lib/agent-mail-backup.tar
 test -f /var/lib/agent-mail.iac-restore/agent-mail/roster.json
 mv /var/lib/agent-mail /var/lib/agent-mail.iac-previous
 mv /var/lib/agent-mail.iac-restore/agent-mail /var/lib/agent-mail
-rm -rf /var/lib/agent-mail.iac-previous /var/lib/agent-mail.iac-restore"""
+rm -rf /var/lib/agent-mail.iac-restore"""
+settle = "rm -rf /var/lib/agent-mail.iac-previous"
 timeout = 120

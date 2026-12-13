@@ -91,13 +91,15 @@ docker stop --time 15 agentctl-workerd >/dev/null
 trap 'docker start agentctl-workerd >/dev/null' EXIT
 tar -C /var/lib/agentctl-workerd -cf /var/lib/agentctl-workerd/control-plane-backup.tar control-plane"""
 restore = """set -eu
+if [ -e /var/lib/agentctl-workerd/control-plane.iac-previous ]; then echo "/var/lib/agentctl-workerd/control-plane.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
 docker stop --time 15 agentctl-workerd >/dev/null
 trap 'docker start agentctl-workerd >/dev/null' EXIT
-rm -rf /var/lib/agentctl-workerd/control-plane.iac-restore /var/lib/agentctl-workerd/control-plane.iac-previous
+rm -rf /var/lib/agentctl-workerd/control-plane.iac-restore
 mkdir -m 0700 /var/lib/agentctl-workerd/control-plane.iac-restore
 tar -C /var/lib/agentctl-workerd/control-plane.iac-restore -xpf /var/lib/agentctl-workerd/control-plane-backup.tar
 test -d /var/lib/agentctl-workerd/control-plane.iac-restore/control-plane
 mv /var/lib/agentctl-workerd/control-plane /var/lib/agentctl-workerd/control-plane.iac-previous
 mv /var/lib/agentctl-workerd/control-plane.iac-restore/control-plane /var/lib/agentctl-workerd/control-plane
-rm -rf /var/lib/agentctl-workerd/control-plane.iac-previous /var/lib/agentctl-workerd/control-plane.iac-restore"""
+rm -rf /var/lib/agentctl-workerd/control-plane.iac-restore"""
+settle = "rm -rf /var/lib/agentctl-workerd/control-plane.iac-previous"
 timeout = 300

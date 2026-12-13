@@ -101,11 +101,13 @@ timeout = 90
 path = "/var/lib/stats-node/main-backup.tar"
 export = "set -eu; tar -C /var/lib/stats-node -cf /var/lib/stats-node/main-backup.tar main"
 restore = """set -eu
-rm -rf /var/lib/stats-node/main.iac-restore /var/lib/stats-node/main.iac-previous
+if [ -e /var/lib/stats-node/main.iac-previous ]; then echo "/var/lib/stats-node/main.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+rm -rf /var/lib/stats-node/main.iac-restore
 mkdir -m 0700 /var/lib/stats-node/main.iac-restore
 tar -C /var/lib/stats-node/main.iac-restore -xpf /var/lib/stats-node/main-backup.tar
 test -d /var/lib/stats-node/main.iac-restore/main
 mv /var/lib/stats-node/main /var/lib/stats-node/main.iac-previous
 mv /var/lib/stats-node/main.iac-restore/main /var/lib/stats-node/main
-rm -rf /var/lib/stats-node/main.iac-previous /var/lib/stats-node/main.iac-restore"""
+rm -rf /var/lib/stats-node/main.iac-restore"""
+settle = "rm -rf /var/lib/stats-node/main.iac-previous"
 timeout = 600

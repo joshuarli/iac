@@ -104,7 +104,17 @@ def build(work: Path, release: str, reports: str | None = None):
 BACKUP = deploy.Backup(
     path="/var/lib/synth-backup.tar",
     export="set -eu; tar -C /var/lib/synth -cf /var/lib/synth-backup.tar data",
-    restore="set -eu; rm -rf /var/lib/synth/data; tar -C /var/lib/synth -xf /var/lib/synth-backup.tar",
+    restore=(
+        "set -eu\n"
+        "test ! -e /var/lib/synth/data.iac-previous\n"
+        "rm -rf /var/lib/synth/data.iac-restore\n"
+        "mkdir -m 0700 /var/lib/synth/data.iac-restore\n"
+        "tar -C /var/lib/synth/data.iac-restore -xpf /var/lib/synth-backup.tar\n"
+        "mv /var/lib/synth/data /var/lib/synth/data.iac-previous\n"
+        "mv /var/lib/synth/data.iac-restore/data /var/lib/synth/data\n"
+        "rm -rf /var/lib/synth/data.iac-restore\n"
+    ),
+    settle="rm -rf /var/lib/synth/data.iac-previous",
     timeout=60,
 )
 
@@ -238,6 +248,8 @@ def drill(work: Path, state: Path) -> None:
     check("restore-under-release", restored, "b" * 12)
     check("restored-version", target("cat /var/lib/synth/data/version").strip(), "v1")
     check("restored-binary-blob", target("sha256sum /var/lib/synth/data/blob | cut -d' ' -f1").strip(), seeded)
+    check("backup-file-private", target("stat -c %a /var/lib/synth-backup.tar").strip(), "600")
+    check("settled-previous-removed", target("test -e /var/lib/synth/data.iac-previous && echo kept || echo gone").strip(), "gone")
     check("lock-free-after-restore", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
 
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]

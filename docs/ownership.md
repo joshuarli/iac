@@ -65,7 +65,7 @@ environment has:
 | `probe` | Readiness: `command`, `expect`, `timeout` and optional `release_field` |
 | `artifact` | Optional selection: `release` and archive `sha256` |
 | `marker` | Optional `service` that receives Stats deployment markers |
-| `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout` |
+| `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout`, and an optional `settle` run only after the restored release passes its probe |
 
 A native environment adds `root` (the release tree root), `services`
 (OpenRC services restarted on activation), `retain` (releases kept) and
@@ -177,7 +177,11 @@ under `umask 077` and then sets the file to `0600`, reads the file's digest on t
 `~/.local/state/iac/lifecycle/backups/<target>/<digest>` and checks the copy
 against that digest, then probes the live release. `restore DIGEST`
 re-verifies the local copy before any contact, uploads it, refuses a target
-copy whose digest differs, runs `restore` with services stopped and probes.
+copy whose digest differs, runs `restore` with services stopped, probes, and
+only then runs `settle`. The records' restores move the replaced state to
+`<dir>.iac-previous` and `settle` deletes it, so a restore that fails its
+probe leaves the earlier state beside the restored one; the next restore
+refuses until an operator moves it back or removes it.
 After a restart, both re-probe every 2 s within the probe's timeout.
 Both release the lock on failure; a hard kill can leave services stopped and
 the lock held, which the next run reports instead of overriding.

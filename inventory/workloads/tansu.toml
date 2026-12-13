@@ -133,11 +133,13 @@ timeout = 150
 path = "/var/lib/tansu-backup.tar"
 export = "set -eu; tar -C /var/lib -cf /var/lib/tansu-backup.tar tansu"
 restore = """set -eu
-rm -rf /var/lib/tansu.iac-restore /var/lib/tansu.iac-previous
+if [ -e /var/lib/tansu.iac-previous ]; then echo "/var/lib/tansu.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+rm -rf /var/lib/tansu.iac-restore
 mkdir -m 0700 /var/lib/tansu.iac-restore
 tar -C /var/lib/tansu.iac-restore -xpf /var/lib/tansu-backup.tar
 test -d /var/lib/tansu.iac-restore/tansu/vault
 mv /var/lib/tansu /var/lib/tansu.iac-previous
 mv /var/lib/tansu.iac-restore/tansu /var/lib/tansu
-rm -rf /var/lib/tansu.iac-previous /var/lib/tansu.iac-restore"""
+rm -rf /var/lib/tansu.iac-restore"""
+settle = "rm -rf /var/lib/tansu.iac-previous"
 timeout = 300

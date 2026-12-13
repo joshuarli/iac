@@ -580,6 +580,8 @@ class ContainerWorkloadTest(unittest.TestCase):
         document["environments"][0]["backup"] = {"path": "/state/backup.tar", "export": "make-backup", "restore": "load-backup", "timeout": 60}
         desired = self.load(document)
         self.assertEqual(desired.backup, deploy.Backup(path="/state/backup.tar", export="make-backup", restore="load-backup", timeout=60))
+        document["environments"][0]["backup"]["settle"] = "drop-previous"
+        self.assertEqual(self.load(document).backup.settle, "drop-previous")
 
     def test_malformed_backup_is_refused(self):
         for change, fragment in (
@@ -587,6 +589,7 @@ class ContainerWorkloadTest(unittest.TestCase):
             ({"path": "/state/../backup.tar"}, "absolute path"),
             ({"path": "/state/it's.tar"}, "absolute path"),
             ({"timeout": 0}, "timeout"),
+            ({"settle": 1}, "settle"),
             ({"extra": "x"}, "unknown key"),
         ):
             document = container_workload_document()

@@ -1111,11 +1111,13 @@ def restore(
             _fail(label, "the uploaded backup does not match its digest")
 
         def put_back() -> None:
-            _run(host, transport, f"set -eu\nmv -f {shlex.quote(staged)} {shlex.quote(spec.path)}\n")
+            _run(host, transport, f"set -eu\nchmod 600 {shlex.quote(staged)}\nmv -f {shlex.quote(staged)} {shlex.quote(spec.path)}\n")
             _command(host, transport, spec.restore, spec.timeout, label, "restore")
 
         _with_services_stopped(host, transport, desired, put_back)
         _await_probe(host, transport, desired.probe, release, label)
+        if spec.settle is not None:
+            _command(host, transport, spec.settle, spec.timeout, label, "settle")
         return release
     finally:
         _release_lock(host, transport, root, run)

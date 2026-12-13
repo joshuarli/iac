@@ -54,6 +54,7 @@ JSON_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 WORKLOAD_CONFIG_KEYS = {"path", "mode", "content"}
 WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout", "release_field"}
 BACKUP_KEYS = {"path", "export", "restore", "timeout"}
+BACKUP_OPTIONAL_KEYS = {"settle"}
 DESCRIPTOR_KEYS = {
     "schema",
     "workload",
@@ -524,12 +525,16 @@ class ConfigFile:
 
 @dataclass(frozen=True)
 class Backup:
-    """Application-state backup: `export` writes `path` on the target and `restore` reads it back."""
+    """Application-state backup: `export` writes `path` on the target and `restore` reads it back.
+
+    `settle` runs only after the restored release passes its probe, so a restore can keep the state it replaced until then.
+    """
 
     path: str
     export: str
     restore: str
     timeout: int
+    settle: str | None = None
 
 
 @dataclass(frozen=True)
@@ -712,7 +717,7 @@ def _backup(raw: Any, location: str, source: str | Path) -> Backup | None:
     if raw is None:
         return None
     table = _table(raw, location, source)
-    _known(table, BACKUP_KEYS, location, source)
+    _known(table, BACKUP_KEYS | BACKUP_OPTIONAL_KEYS, location, source)
     for key in BACKUP_KEYS:
         _required(table, key, location, source)
     path = _text(table["path"], f"{location}.path", source)
@@ -723,6 +728,7 @@ def _backup(raw: Any, location: str, source: str | Path) -> Backup | None:
         export=_text(table["export"], f"{location}.export", source),
         restore=_text(table["restore"], f"{location}.restore", source),
         timeout=_integer(table["timeout"], f"{location}.timeout", source, minimum=1),
+        settle=_text(table["settle"], f"{location}.settle", source) if "settle" in table else None,
     )
 
 def _selected(raw: Any, location: str, source: str | Path) -> Selected | None:
