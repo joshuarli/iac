@@ -362,16 +362,33 @@ def rollback(
     return Outcome(receipt, (), ROLLED_BACK)
 
 
+@dataclass(frozen=True)
+class Settled:
+    result: str | None
+    kept: str | None
+
+
 def settle(
     root: Path, inventory: Inventory, spec: str, state: Path, *, takeover: str | None, yes: bool, transport: Transport
-) -> str | None:
-    """Settle the target's interrupted run; takeover names a run whose original controller the operator knows is gone."""
+) -> Settled:
+    """Settle the target's interrupted run and give the target the selected artifact this controller holds.
+
+    takeover names a run whose original controller the operator knows is gone.
+    """
     if takeover is not None and not lifecycle.RUN.fullmatch(takeover):
         raise OperateError(f"{takeover!r} is not a run identity", usage=True)
     desired = resolve(root, inventory, spec)
     _confirm(desired, yes)
     host = inventory.hosts[desired.target.host]
-    return lifecycle.settle(host, transport, desired, _lifecycle_state(state), takeover=takeover)
+    result = lifecycle.settle(host, transport, desired, _lifecycle_state(state), takeover=takeover)
+    selected, kept = desired.selected, None
+    if selected is not None and (
+        _entry(state, selected.sha256, desired.target.workload, desired.target.environment) / "artifact.json"
+    ).is_file():
+        descriptor = stored_artifact(state, selected, desired.target.workload, desired.target.environment)
+        if lifecycle.keep_artifact(host, transport, _lock_root(desired), descriptor, _archive_of(descriptor)):
+            kept = descriptor.release
+    return Settled(result, kept)
 
 
 def _observe(host: Host, transport: Transport, desired: Desired | ContainerDesired) -> lifecycle.Observed | lifecycle.ContainerObserved:

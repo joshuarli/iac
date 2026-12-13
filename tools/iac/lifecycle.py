@@ -921,6 +921,36 @@ def _retain_artifact(
         raise LifecycleError(host.id, f"cannot keep the artifact of {descriptor.release} on the target: {error}") from error
 
 
+def keep_artifact(host: Host, transport: Transport, root: str, descriptor: Descriptor, archive: Path) -> bool:
+    """Give the target a copy of an artifact it does not yet keep; return whether anything was written."""
+    directory = f"{_state_directory(root)}/artifacts/{descriptor.release}"
+    wanted = hashlib.sha256(descriptor.descriptor_path.read_bytes()).hexdigest()
+    kept = _run(
+        host,
+        transport,
+        f"set -eu\nif [ -f {directory}/artifact.json ]; then sha256sum < {directory}/artifact.json | cut -d' ' -f1; "
+        "else printf missing; fi\n",
+    ).strip()
+    if kept == wanted:
+        return False
+    target = f"{directory}/{descriptor.archive_path}"
+    _run(host, transport, f"set -eu\numask 077\nmkdir -p $(dirname {shlex.quote(target)})\n")
+    try:
+        transport.upload(host, archive, f"{target}.new")
+    except TransportError as error:
+        raise LifecycleError(host.id, f"cannot copy the artifact of {descriptor.release} to the target: {error}") from error
+    _run(host, transport, f"set -eu\nmv -f {shlex.quote(target + '.new')} {shlex.quote(target)}\n")
+    try:
+        transport.run(
+            host,
+            f"set -eu\numask 077\ncat > {directory}/artifact.json.new\nmv -f {directory}/artifact.json.new {directory}/artifact.json\n",
+            stdin=descriptor.descriptor_path.read_bytes().decode(),
+        )
+    except TransportError as error:
+        raise LifecycleError(host.id, f"cannot keep the artifact of {descriptor.release} on the target: {error}") from error
+    return True
+
+
 def fetch_artifact(host: Host, transport: Transport, root: str, release: str, destination: Path) -> Path:
     """Download a release's retained descriptor and archive from its target into destination; the caller verifies them."""
     if not contract.RELEASE.fullmatch(release):

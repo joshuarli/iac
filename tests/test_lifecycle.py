@@ -165,6 +165,16 @@ class FakeTransport(Transport):
                 if path.startswith(directory + "/") and (name in ("journal.json", "activations.json") or (name.startswith("releases/") and name.endswith(".json"))):
                     lines.append(f"{name} {text.rstrip()}")
             return "\n".join(lines) + ("\n" if lines else "")
+        if "sha256sum < " in script and "artifact.json" in script:
+            path = script.split("sha256sum < ")[1].split()[0]
+            kept = files.get(path)
+            if kept is None:
+                return "missing"
+            return hashlib.sha256(kept if isinstance(kept, bytes) else kept.encode()).hexdigest() + "\n"
+        if script.startswith("set -eu\nmv -f "):
+            source, destination = shlex.split(script.split("mv -f ", 1)[1])
+            files[destination] = files.pop(source)
+            return ""
         if "cp " in script and "mkdir -p" in script:
             source, destination = shlex.split(script.split("cp ")[1].split("\n")[0])
             files[destination.removesuffix(".new")] = self.target.blobs.get(source, b"")
@@ -177,6 +187,9 @@ class FakeTransport(Transport):
         return ""
 
     def upload(self, host, source, destination, *, timeout=120):
+        if "/deploy/state/" in destination:
+            self.target.state_files[destination] = source.read_bytes()
+            return CommandResult(stdout="", stderr="")
         self.target.calls.append(f"upload {destination}")
         self.target.blobs[destination] = getattr(self.target, "upload_override", None) or source.read_bytes()
         return CommandResult(stdout="", stderr="")
@@ -1155,6 +1168,16 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual((fetched / kept.archive_path).read_bytes(), archive.read_bytes())
         with self.assertRaisesRegex(lifecycle.LifecycleError, "no artifact retained"):
             lifecycle.fetch_artifact(self.host, transport, "/opt/synth", RELEASE2, Path(self.work) / "missing")
+
+    def test_a_target_receives_an_artifact_it_does_not_keep_once(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.fixture()
+        self.assertTrue(lifecycle.keep_artifact(self.host, transport, "/opt/synth", descriptor, archive))
+        self.assertFalse(lifecycle.keep_artifact(self.host, transport, "/opt/synth", descriptor, archive))
+        fetched = lifecycle.fetch_artifact(self.host, transport, "/opt/synth", RELEASE, Path(self.work) / "fetched")
+        self.assertEqual((fetched / "artifact.json").read_bytes(), descriptor.descriptor_path.read_bytes())
+        self.assertEqual((fetched / descriptor.archive_path).read_bytes(), archive.read_bytes())
 
     def test_a_step_the_target_cannot_record_fails_before_it_mutates(self):
         target = FakeTarget([file_entry()])

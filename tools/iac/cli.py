@@ -479,8 +479,13 @@ def _run_operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> 
             print(json.dumps(document, indent=2, sort_keys=True) if args.json else operate.render_status(document))
             return 0
         if args.command == "settle":
-            result = operate.settle(root, inventory, args.target, state, takeover=args.takeover, yes=args.yes, transport=transport)
-            print(json.dumps({"target": args.target, "settled": result}, indent=2, sort_keys=True) if args.json else f"{args.target}: {'interrupted run settled as ' + result if result else 'no interrupted run'}")
+            settled = operate.settle(root, inventory, args.target, state, takeover=args.takeover, yes=args.yes, transport=transport)
+            if args.json:
+                print(json.dumps({"target": args.target, "settled": settled.result, "kept": settled.kept}, indent=2, sort_keys=True))
+            else:
+                print(f"{args.target}: {'interrupted run settled as ' + settled.result if settled.result else 'no interrupted run'}")
+                if settled.kept:
+                    print(f"{args.target}: the target now keeps artifact {settled.kept}")
             return 0
         if args.command == "backup":
             record = operate.backup(root, inventory, args.target, state, yes=args.yes, transport=transport)

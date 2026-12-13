@@ -6,9 +6,23 @@ from pathlib import Path
 from unittest import mock
 
 from tools.iac import cli, lifecycle, operate
+from tools.iac.transport import Transport
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / ".work" / "test-cli-state"
+
+
+class NoContact(Transport):
+    """A CLI test must never reach a host."""
+
+    def run(self, host, script, **options):
+        raise AssertionError(f"a CLI test contacted {host.id}")
+
+    def upload(self, host, source, destination, **options):
+        raise AssertionError(f"a CLI test contacted {host.id}")
+
+    def download(self, host, source, destination, **options):
+        raise AssertionError(f"a CLI test contacted {host.id}")
 
 
 def receipt(result, errors=()):
@@ -26,7 +40,7 @@ def receipt(result, errors=()):
 
 def run(*argv):
     out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.object(cli, "Transport", NoContact):
         try:
             code = cli.main(["--root", str(ROOT), "--state", str(STATE), *argv])
         except SystemExit as exit:
