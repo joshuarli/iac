@@ -154,3 +154,35 @@ export proc read_toml(source: Path, file: Str) [fs, error] -> Result[Map[Any], R
   }
   Ok(table(data, file, "document")?)
 }
+
+## Python's repr of a decoded scalar, for messages that quote a value.
+export pure repr(value: Any) -> Str {
+  match value {
+    text is Str => quote(text)
+    flag is Bool => if flag { "True" } else { "False" }
+    number is Int => f"{number}"
+    else => if value == null { "None" } else { json.encode(value) ?? "?" }
+  }
+}
+
+## Python's str of a decoded scalar.
+export pure python_str(value: Any) -> Str {
+  match value {
+    text is Str => text
+    else => repr(value)
+  }
+}
+
+## Read a UTF-8 text file, naming a missing, unreadable or undecodable file.
+export proc read_text(source: Path, file: Str) [fs, error] -> Result[Str, RecordError] {
+  if !(source.exists() ?? false) {
+    return Err(invalid(file, "file", "missing"))
+  }
+  guard let raw = source.read_bytes() else { |error|
+    return Err(invalid(file, "file", os_detail(error.message)))
+  }
+  guard let text = raw.utf8() else {
+    return Err(invalid(file, "file", "not UTF-8"))
+  }
+  Ok(text)
+}

@@ -25,16 +25,6 @@ export type Artifact = {
 ## The artifacts and any verification failures.
 export type Report = {artifacts: List[Artifact], errors: List[Str]}
 
-## Python's repr of a decoded scalar, for messages that quote a value.
-export pure repr(value: Any) -> Str {
-  match value {
-    text is Str => check.quote(text)
-    flag is Bool => if flag { "True" } else { "False" }
-    number is Int => f"{number}"
-    else => if value == null { "None" } else { json.encode(value) ?? "?" }
-  }
-}
-
 pure field(raw: Map[Any], key: Str, location: Str, file: Str) -> Result[Str, check.RecordError] {
   check.string(check.optional(raw, key), f"{location}.{key}", file)
 }
@@ -115,7 +105,7 @@ export pure parse(data: Map[Any], file: Str, hosts: Map[inventory.Host], known: 
     else => 0
   }
   if version != 1 {
-    return Err(check.invalid(file, "schema", f"unsupported schema {repr(schema)}"))
+    return Err(check.invalid(file, "schema", f"unsupported schema {check.repr(schema)}"))
   }
   let raw = check.array(check.optional(data, "artifacts"), file, "artifacts", "expected an array")?
   var artifacts = known

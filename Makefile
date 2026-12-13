@@ -25,7 +25,8 @@ parity:
 xsh-check:
 	mkdir -p "$(TMPDIR)"
 	$(XSHT) check bin/iac.xsh lib tests/xsh
-	$(XSHT) test
+	mkdir -p .work/tmp
+	TMPDIR="$(CURDIR)/.work/tmp" $(XSHT) test
 
 test: check
 
