@@ -161,13 +161,36 @@ def _write_json(path: Path, document: dict[str, Any]) -> None:
     atomic_json(path.parent, path.name, document)
 
 
+@dataclass(frozen=True)
+class _Remote:
+    host: Host
+    transport: Transport
+    directory: str
+
+
+def _compact(document: dict[str, Any]) -> str:
+    return json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
+
+
 class Store:
-    """Controller-local lifecycle state for one target."""
+    """Lifecycle state for one target: kept on the target under <root>/deploy/state, cached in the controller's state directory."""
 
     def __init__(self, state_dir: Path, label: str) -> None:
         self.state_dir = state_dir
         self.label = label
         self.name = label.replace(":", "_").replace("@", "_").replace("/", "_")
+        self.remote: _Remote | None = None
+
+    def mirror(self, relative: str, document: dict[str, Any]) -> None:
+        """Write one state file on the target through a temporary file and a rename."""
+        if self.remote is None:
+            return
+        path = f"{self.remote.directory}/{relative}"
+        script = f"set -eu\numask 077\nmkdir -p {path.rsplit('/', 1)[0]}\ncat > {path}.new\nmv -f {path}.new {path}\n"
+        try:
+            self.remote.transport.run(self.remote.host, script, stdin=_compact(document))
+        except TransportError as error:
+            raise LifecycleError(self.label, f"cannot record {relative} on the target: {error}") from error
 
     @property
     def journal_path(self) -> Path:
@@ -176,7 +199,15 @@ class Store:
     def journal(self) -> dict[str, Any]:
         return _read_json(self.journal_path)
 
-    def write_journal(self, journal: dict[str, Any]) -> None:
+    def write_journal(self, journal: dict[str, Any], *, required: bool = True) -> None:
+        """Record the journal on the target before the controller; a required write fails the step when the target copy fails."""
+        try:
+            self.mirror("journal.json", journal)
+        except LifecycleError:
+            _write_json(self.journal_path, journal)
+            if required:
+                raise
+            return
         _write_json(self.journal_path, journal)
 
     def release_path(self, release: str) -> Path:
@@ -189,7 +220,12 @@ class Store:
         return record if record.get("release") == release else None
 
     def record_release(self, record: dict[str, Any]) -> None:
+        self.mirror(f"releases/{record['release']}.json", record)
         _write_json(self.release_path(record["release"]), record)
+
+    def recorded_releases(self) -> list[str]:
+        directory = self.state_dir / "releases" / self.name
+        return sorted(path.stem for path in directory.glob("*.json")) if directory.is_dir() else []
 
     @property
     def activations_path(self) -> Path:
@@ -200,7 +236,12 @@ class Store:
         return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
     def write_activations(self, items: list[dict[str, Any]]) -> None:
-        _write_json(self.activations_path, {"schema": SCHEMA, "activations": items})
+        document = {"schema": SCHEMA, "activations": items}
+        _write_json(self.activations_path, document)
+        try:
+            self.mirror("activations.json", document)
+        except LifecycleError:
+            pass
 
     def receipt(self, receipt: Receipt) -> None:
         run = receipt.run if RUN.fullmatch(receipt.run) else f"rejected-{secrets.token_hex(4)}"
@@ -218,12 +259,12 @@ def _mark(store: Store, journal: dict[str, Any], step: str, **facts: Any) -> dic
 
 def _error(store: Store, journal: dict[str, Any], message: str) -> None:
     journal.setdefault("errors", []).append(message)
-    store.write_journal(journal)
+    store.write_journal(journal, required=False)
 
 
 def _settle(store: Store, journal: dict[str, Any], result: str) -> dict[str, Any]:
     journal["result"] = result
-    store.write_journal(journal)
+    store.write_journal(journal, required=False)
     return journal
 
 
@@ -326,6 +367,96 @@ def previous_release(store: Store, current: str | None) -> str | None:
         if isinstance(previous, str) and previous != current and store.release(previous):
             return previous
     return None
+
+
+def _state_directory(root: str) -> str:
+    return f"{root}/deploy/state"
+
+
+def _journal_rank(journal: dict[str, Any]) -> tuple[str, bool, int, int]:
+    """Order two journals: the later run, then a settled one, then the one with more steps and errors."""
+    return (
+        str(journal.get("run", "")),
+        "result" in journal,
+        len(journal.get("steps", [])),
+        len(journal.get("errors", [])),
+    )
+
+
+def _merge_activations(*sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Union activations by id; a marker another controller already recorded or that Stats rejected stays settled."""
+    merged: dict[str, dict[str, Any]] = {}
+    for items in sources:
+        for item in items:
+            ident = item.get("id")
+            if not isinstance(ident, str):
+                continue
+            known = merged.get(ident)
+            if known is None or (known.get("marker") == "pending" and item.get("marker") != "pending"):
+                merged[ident] = item
+    return sorted(merged.values(), key=lambda item: (item.get("at_ms", 0), item["id"]))
+
+
+def _read_remote(host: Host, transport: Transport, directory: str) -> dict[str, dict[str, Any]]:
+    script = (
+        "set -eu\n"
+        f"[ -d {directory} ] || exit 0\n"
+        f"cd {directory}\n"
+        "for f in journal.json activations.json releases/*.json; do\n"
+        "  [ -f \"$f\" ] || continue\n"
+        "  printf '%s ' \"$f\"; cat \"$f\"\n"
+        "done\n"
+    )
+    files: dict[str, dict[str, Any]] = {}
+    for line in _run(host, transport, script).splitlines():
+        name, _, text = line.partition(" ")
+        try:
+            document = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(document, dict):
+            files[name] = document
+    return files
+
+
+def attach(store: Store, host: Host, transport: Transport, root: str, *, push: bool = True) -> Store:
+    """Bind store to the target's state and reconcile the two copies.
+
+    The target copy wins: it carries what every controller recorded. Records
+    only this controller holds (written before the target kept state, or while
+    the target was unreachable) are pushed to the target unless push is false.
+    """
+    directory = _state_directory(root)
+    files = _read_remote(host, transport, directory)
+    store.remote = _Remote(host, transport, directory) if push else None
+    for name, record in files.items():
+        release = record.get("release")
+        if (
+            name.startswith("releases/")
+            and isinstance(release, str)
+            and contract.RELEASE.fullmatch(release)
+            and name == f"releases/{release}.json"
+            and store.release(release) != record
+        ):
+            _write_json(store.release_path(release), record)
+    if push:
+        for release in store.recorded_releases():
+            if f"releases/{release}.json" not in files and (record := store.release(release)) is not None:
+                store.mirror(f"releases/{release}.json", record)
+    local = store.activations()
+    remote = [item for item in files.get("activations.json", {}).get("activations", []) if isinstance(item, dict)]
+    merged = _merge_activations(remote, local)
+    if merged != local:
+        _write_json(store.activations_path, {"schema": SCHEMA, "activations": merged})
+    if push and merged != remote:
+        store.mirror("activations.json", {"schema": SCHEMA, "activations": merged})
+    mine, theirs = store.journal(), files.get("journal.json", {})
+    if theirs and (not mine or _journal_rank(theirs) >= _journal_rank(mine)):
+        if theirs != mine:
+            _write_json(store.journal_path, theirs)
+    elif mine and push:
+        store.mirror("journal.json", mine)
+    return store
 
 
 def _run(host: Host, transport: Transport, script: str, *, timeout: int | None = None) -> str:
@@ -761,7 +892,52 @@ def _prune(host: Host, transport: Transport, root: str, retain: int, keep: set[s
         kept.add(release)
     for release in ordered:
         if release not in kept:
-            _run(host, transport, f"set -eu\nrm -rf {root}/releases/{release} {root}/releases/{release}.manifest\n")
+            _run(
+                host,
+                transport,
+                f"set -eu\nrm -rf {root}/releases/{release} {root}/releases/{release}.manifest "
+                f"{_state_directory(root)}/artifacts/{release}\n",
+            )
+
+
+def _retain_artifact(
+    host: Host, transport: Transport, root: str, descriptor: Descriptor, staged_archive: str
+) -> None:
+    """Keep the deployed descriptor and archive on the target, so a controller without them can fetch the release."""
+    directory = f"{_state_directory(root)}/artifacts/{descriptor.release}"
+    archive = shlex.quote(f"{directory}/{descriptor.archive_path}")
+    _run(
+        host,
+        transport,
+        f"set -eu\numask 077\nmkdir -p $(dirname {archive})\ncp {staged_archive} {archive}.new\nmv -f {archive}.new {archive}\n",
+    )
+    try:
+        transport.run(
+            host,
+            f"set -eu\numask 077\ncat > {directory}/artifact.json.new\nmv -f {directory}/artifact.json.new {directory}/artifact.json\n",
+            stdin=descriptor.descriptor_path.read_bytes().decode(),
+        )
+    except TransportError as error:
+        raise LifecycleError(host.id, f"cannot keep the artifact of {descriptor.release} on the target: {error}") from error
+
+
+def fetch_artifact(host: Host, transport: Transport, root: str, release: str, destination: Path) -> Path:
+    """Download a release's retained descriptor and archive from its target into destination; the caller verifies them."""
+    if not contract.RELEASE.fullmatch(release):
+        _fail(host.id, f"{release!r} is not a release")
+    directory = f"{_state_directory(root)}/artifacts/{release}"
+    destination.mkdir(parents=True, exist_ok=True)
+    try:
+        transport.download(host, f"{directory}/artifact.json", destination / "artifact.json")
+        descriptor = contract.load_descriptor(destination / "artifact.json")
+        archive = destination / descriptor.archive_path
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        transport.download(host, f"{directory}/{descriptor.archive_path}", archive)
+    except TransportError as error:
+        raise LifecycleError(host.id, f"release {release} has no artifact retained on the target: {error}") from error
+    except DeployError as error:
+        raise LifecycleError(host.id, f"the artifact retained for {release} is invalid: {error.message}") from error
+    return destination
 
 
 def _native_record(store: Store, release: str, source_revision: str, tree: str, manifest: str, config: tuple[ConfigFile, ...]) -> None:
@@ -920,7 +1096,7 @@ def settle(
     takeover: str | None = None,
 ) -> str | None:
     """Settle an interrupted run so the next plan observes the settled target; return how it settled, or None."""
-    store = Store(state_dir, desired.target.label)
+    store = attach(Store(state_dir, desired.target.label), host, transport, _lock_root(desired))
     if isinstance(desired, contract.ContainerDesired):
         return _container_settle(_container_ctx(host, transport, store, desired), takeover)
     return _settle_interrupted(
@@ -1009,6 +1185,7 @@ def deploy(
         plan.restart, plan.restart_on_release,
     )
     try:
+        attach(store, host, transport, plan.root)
         _settle_interrupted(ctx)
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
@@ -1030,6 +1207,7 @@ def deploy(
         _record_order(host, transport, plan.root, release)
         manifest = manifest_text(plan.descriptor.files)
         _native_record(store, release, plan.descriptor.source_revision, plan.descriptor.tree_sha256, manifest, plan.config)
+        _retain_artifact(host, transport, plan.root, plan.descriptor, f"{plan.root}/staging/{plan.run}/archive.tar.gz")
         journal = _mark(store, journal, "installed")
         unchanged = all(
             digests.get(entry.path) == hashlib.sha256(entry.content.encode()).hexdigest()
@@ -1080,6 +1258,7 @@ def rollback(
             check_desired(desired, label)
         except DeployError as error:
             _fail(label, error.message)
+        attach(store, host, transport, desired.root)
         if release is None:
             release = previous_release(store, observed.current)
             if release is None:
@@ -1232,8 +1411,8 @@ def backup(
     spec = desired.backup
     if spec is None:
         _fail(label, "the workload record declares no backup")
-    store = Store(state_dir, label)
     root = _lock_root(desired)
+    store = attach(Store(state_dir, label), host, transport, root)
     _acquire(host, transport, root, run, state_dir)
     try:
         release = _held_release(host, transport, desired, observed, label, store)
@@ -1292,6 +1471,7 @@ def restore(
     if not local.is_file() or _file_digest(local) != digest:
         _fail(label, f"backup {digest[:12]} is not in the local store or failed verification")
     root = _lock_root(desired)
+    attach(store, host, transport, root)
     _acquire(host, transport, root, run, state_dir)
     try:
         release = _held_release(host, transport, desired, observed, label, store)
@@ -1535,7 +1715,11 @@ def _container_retain(ctx: _Container, keep: set[str]) -> None:
         kept.add(name)
     for name in names:
         if name not in kept:
-            _run(ctx.host, ctx.transport, f"set -eu\nrm -rf {root}/{name} {root}/{name}.manifest\n")
+            _run(
+                ctx.host,
+                ctx.transport,
+                f"set -eu\nrm -rf {root}/{name} {root}/{name}.manifest {_state_directory(ctx.install_root)}/artifacts/{name}\n",
+            )
 
 
 def probe_release(host: Host, transport: Transport, probe: Probe) -> str | None:
@@ -1615,6 +1799,12 @@ def _container_settle(ctx: _Container, takeover: str | None = None) -> str | Non
         else:
             result = "abandoned"
         _error(store, journal, f"interrupted run settled as {result}")
+        store.receipt(
+            Receipt(
+                store.label, run, journal.get("release", ""), result, journal.get("previous"),
+                tuple(journal.get("restarted", [])), None, tuple(journal.get("errors", [])),
+            )
+        )
         _settle(store, journal, result)
         if result == "rollback-failed":
             _fail(store.label, f"interrupted run {run} could not be rolled back; inspect the target")
@@ -1648,6 +1838,7 @@ def deploy_container(
         return _early(store, plan.run, release, error.message)
     ctx = _container_ctx(host, transport, store, plan)
     try:
+        attach(store, host, transport, plan.install_root)
         _container_settle(ctx)
         _acquire(host, transport, plan.install_root, plan.run, state_dir)
     except LifecycleError as error:
@@ -1701,6 +1892,7 @@ def deploy_container(
             journal = _mark(store, journal, "healthy", restarted=[plan.container])
             _activate_log(store, journal, release, "deploy", "deployed", marked=True)
         _retain_stage(ctx, release, stage, manifest)
+        _retain_artifact(host, transport, plan.install_root, plan.descriptor, f"{run_root}/archive")
         store.record_release(
             {
                 "schema": SCHEMA,
@@ -1743,6 +1935,7 @@ def rollback_container(
     ctx = _container_ctx(host, transport, store, desired)
     try:
         _check_run(run, label)
+        attach(store, host, transport, desired.install_root)
         if release is None:
             release = previous_release(store, probe_release(host, transport, desired.probe))
             if release is None:

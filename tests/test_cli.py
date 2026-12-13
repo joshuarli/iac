@@ -68,7 +68,7 @@ class OperateSurfaceTest(unittest.TestCase):
     def test_a_reverted_deploy_exits_nonzero_through_the_operator_path(self):
         descriptor = mock.Mock(release="d" * 12, archive_sha256="a" * 64)
         with (
-            mock.patch.object(operate, "stored_artifact", return_value=descriptor),
+            mock.patch.object(operate, "_selected_artifact", return_value=descriptor),
             mock.patch.object(operate, "_archive_of", return_value=ROOT / "archive"),
             mock.patch.object(operate, "emitter", return_value=None),
             mock.patch.object(operate.lifecycle, "settle"),

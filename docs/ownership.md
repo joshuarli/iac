@@ -163,8 +163,10 @@ errors. Native and container workloads take the same commands.
 
 Each run:
 
-1. Settles any interrupted run of the same target from the local journal, but
-   only once its original process is proven gone (see Interrupted runs).
+1. Reconciles the controller's cache with the lifecycle state the target keeps
+   under `deploy/state/` ([recovery.md](recovery.md#controller-independent-recovery)),
+   then settles any interrupted run of the target, but only once its original
+   process is proven gone (see Interrupted runs).
 2. Observes the live state (the `current` link and config digests, or the
    container id, start time and image), and re-checks it under the target lock;
    any change between observation and lock refuses the run.

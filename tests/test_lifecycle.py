@@ -108,6 +108,7 @@ class FakeTarget:
         self.restarts = []
         self.lock = None
         self.owner: str | None = None
+        self.state_files: dict[str, str] = {}
         self.probe_output = "ok release\n"
         self.probe_down = False
         self.slow_probes = 0
@@ -136,15 +137,44 @@ class FakeTransport(Transport):
         if probe_output is not None:
             target.probe_output = probe_output
 
-    def run(self, host, script, *, timeout=120):
+    def run(self, host, script, *, timeout=120, stdin=None):
         if self.target.dead:
             raise Crash()
         if self.target.crash_on is not None and self.target.crash_on in script:
             self.target.dead = True
             raise Crash()
+        if "/deploy/state" in script:
+            if not script.startswith("set -eu\nrm -rf "):
+                return CommandResult(stdout=self.state_script(script, stdin), stderr="")
+            self.state_script(script, stdin)
         self.target.calls.append(script)
         self.target.timeouts.append((script, timeout))
         return CommandResult(stdout=self.handle(host, script), stderr="")
+
+    def state_script(self, script, stdin):
+        files = self.target.state_files
+        if "cat > " in script and stdin is not None:
+            path = script.split("cat > ")[1].split()[0].removesuffix(".new")
+            files[path] = stdin
+            return ""
+        if "for f in journal.json" in script:
+            directory = script.split("cd ")[1].split()[0]
+            lines = []
+            for path, text in sorted(files.items()):
+                name = path.removeprefix(directory + "/")
+                if path.startswith(directory + "/") and (name in ("journal.json", "activations.json") or (name.startswith("releases/") and name.endswith(".json"))):
+                    lines.append(f"{name} {text.rstrip()}")
+            return "\n".join(lines) + ("\n" if lines else "")
+        if "cp " in script and "mkdir -p" in script:
+            source, destination = shlex.split(script.split("cp ")[1].split("\n")[0])
+            files[destination.removesuffix(".new")] = self.target.blobs.get(source, b"")
+            return ""
+        if script.startswith("set -eu\nrm -rf "):
+            for path in shlex.split(script.split("rm -rf ", 1)[1]):
+                for known in list(files):
+                    if known == path or known.startswith(path + "/"):
+                        del files[known]
+        return ""
 
     def upload(self, host, source, destination, *, timeout=120):
         self.target.calls.append(f"upload {destination}")
@@ -153,6 +183,12 @@ class FakeTransport(Transport):
 
     def download(self, host, source, destination, *, timeout=120):
         self.target.calls.append(f"download {source}")
+        if source in self.target.state_files:
+            kept = self.target.state_files[source]
+            destination.write_bytes(kept if isinstance(kept, bytes) else kept.encode())
+            return
+        if source not in self.target.blobs:
+            raise TransportError(host.id, "command exited 1: no such file")
         destination.write_bytes(getattr(self.target, "download_override", None) or self.target.blobs[source])
 
     def handle(self, host, script):
@@ -1050,6 +1086,93 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(target.current, RELEASE)
         self.assertIsNone(target.lock)
 
+    def fresh(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory())) / "state"
+
+    def test_a_fresh_controller_rolls_back_from_the_targets_records(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, _ = self.deployed(transport, RELEASE2, "run-2")
+        fresh = self.fresh()
+        plan = make_plan(RELEASE2, "run-3", descriptor2)
+        receipt = lifecycle.rollback(
+            self.host, transport, desired_of(plan), fresh, run="run-3", observed=observed(target, plan.config)
+        )
+        self.assertEqual(receipt.result, "rolled-back", receipt.errors)
+        self.assertEqual(target.current, RELEASE)
+        self.assertEqual(lifecycle.Store(fresh, receipt.target).release(RELEASE)["release"], RELEASE)
+        self.assertEqual(
+            [item["id"] for item in lifecycle.Store(self.state, receipt.target).activations()], ["run-1", "run-2"]
+        )
+        lifecycle.settle(self.host, transport, desired_of(plan), self.state)
+        self.assertEqual(
+            [item["id"] for item in lifecycle.Store(self.state, receipt.target).activations()], ["run-1", "run-2", "run-3"]
+        )
+
+    def test_a_fresh_controller_takes_over_a_run_from_a_lost_controller(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired = self.interrupted_upgrade(transport)
+        target.owner = "lost-laptop\n/home/op/.local/state/iac/lifecycle/runs/run-2.lock"
+        fresh = self.fresh()
+        with self.assertRaisesRegex(lifecycle.LifecycleError, "belongs to controller lost-laptop"):
+            lifecycle.settle(self.host, transport, desired, fresh)
+        self.assertEqual(lifecycle.settle(self.host, transport, desired, fresh, takeover="run-2"), "rolled-back")
+        self.assertEqual(target.current, RELEASE)
+        self.assertIsNone(target.lock)
+        on_target = json.loads(target.state_files["/opt/synth/deploy/state/journal.json"])
+        self.assertEqual((on_target["run"], on_target["result"]), ("run-2", "rolled-back"))
+
+    def test_a_fresh_controller_delivers_markers_another_controller_left_pending(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.fixture()
+
+        def down(marker):
+            raise RuntimeError("Stats is unreachable")
+
+        first = self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive, emit=down)
+        self.assertEqual(first.marker, "pending")
+        emitted = []
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        second = self.deploy(
+            transport, make_plan(RELEASE2, "run-2", descriptor2), archive2,
+            emit=lambda marker: emitted.append(marker.id), state=self.fresh(),
+        )
+        self.assertEqual(second.marker, "recorded")
+        self.assertEqual(emitted, [lifecycle.marker_id(second.target, "run-1"), lifecycle.marker_id(second.target, "run-2")])
+        on_target = json.loads(target.state_files["/opt/synth/deploy/state/activations.json"])
+        self.assertEqual([item["marker"] for item in on_target["activations"]], ["recorded", "recorded"])
+
+    def test_the_target_keeps_each_deployed_artifact_for_a_fresh_controller(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.deployed(transport, RELEASE, "run-1")
+        fetched = lifecycle.fetch_artifact(self.host, transport, "/opt/synth", RELEASE, Path(self.work) / "fetched")
+        kept = deploy.load_descriptor(fetched / "artifact.json")
+        self.assertEqual((fetched / "artifact.json").read_bytes(), descriptor.descriptor_path.read_bytes())
+        self.assertEqual((fetched / kept.archive_path).read_bytes(), archive.read_bytes())
+        with self.assertRaisesRegex(lifecycle.LifecycleError, "no artifact retained"):
+            lifecycle.fetch_artifact(self.host, transport, "/opt/synth", RELEASE2, Path(self.work) / "missing")
+
+    def test_a_step_the_target_cannot_record_fails_before_it_mutates(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.fixture()
+        original = transport.state_script
+
+        def refuse(script, stdin):
+            if "journal.json.new" in script and '"mutating"' in (stdin or ""):
+                raise TransportError("proof", "command exited 1: disk full")
+            return original(script, stdin)
+
+        transport.state_script = refuse
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIsNone(target.current)
+        self.assertEqual(target.configs, {})
+
     def test_interrupted_deploy_is_reverted_by_the_next_run(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
@@ -1135,9 +1258,9 @@ class LifecycleTest(unittest.TestCase):
         calls = len(target.calls)
         receipt = self.deploy(transport, plan4, archive4)
         self.assertEqual(receipt.result, "deployed", receipt.errors)
-        settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
-        self.assertEqual(settled["result"], "superseded")
-        self.assertTrue(any("later run changed the target" in error for error in settled["errors"]))
+        settled = json.loads((other / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(settled["result"], "rolled-back")
+        self.assertFalse((self.state / "tansu_disposable_lisa.run-2.receipt").exists())
         self.assertEqual(lifecycle.Store(self.state, receipt.target).journal()["run"], "run-4")
         self.assertEqual(receipt.previous, newest)
         self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=7070\n"))

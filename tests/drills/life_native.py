@@ -17,7 +17,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools.iac import deploy, lifecycle, package
+from tools.iac import deploy, lifecycle, operate, package
 from tools.iac.deploy import Target
 from tools.iac.inventory import Host
 from tools.iac.transport import Transport
@@ -65,11 +65,11 @@ class CrashingTransport(Transport):
         self.marker = marker
         self.dead = False
 
-    def run(self, host, script, *, timeout=120):
+    def run(self, host, script, *, timeout=120, stdin=None):
         if self.dead or self.marker in script:
             self.dead = True
             raise Crash(self.marker)
-        return super().run(host, script, timeout=timeout)
+        return super().run(host, script, timeout=timeout, stdin=stdin)
 
 
 class HoldingTransport(Transport):
@@ -317,10 +317,56 @@ def drill(work: Path, state: Path) -> None:
     check("held-deploy-completes", finished, "deployed")
     check("current-after-held-deploy", target("readlink /opt/synth/current").strip(), "releases/" + "a" * 12)
 
+    fresh_controller(work, state, b)
+
     check("declared-restart-ran", target("wc -l < /run/synth.restarts").strip() != "0", True)
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]
     check("markers-unique", len(ids), len(set(ids)))
     check("markers-in-order", [version for _, version, _ in emitted][:3], ["a" * 12, "b" * 12, "b" * 12])
+
+
+def fresh_controller(work: Path, state: Path, b) -> None:
+    """Recover from a state directory that has never seen this target, as a new controller would."""
+    fresh = work / "fresh-controller"
+    store = lifecycle.attach(lifecycle.Store(fresh, TARGET.label), HOST, Transport({}), ROOT, push=False)
+    check("fresh-sees-activations", len(store.activations()) > 0, True)
+    check("fresh-sees-release-records", "a" * 12 in store.recorded_releases() and "b" * 12 in store.recorded_releases(), True)
+    check("fresh-rollback-target", lifecycle.previous_release(store, "a" * 12), "b" * 12)
+
+    fetched = lifecycle.fetch_artifact(HOST, Transport({}), ROOT, "b" * 12, work / "fetched")
+    imported = operate.import_artifact(fresh.parent / "fresh-store", fetched)
+    check("fetched-archive-digest", imported.archive_sha256, b[0].archive_sha256)
+    check(
+        "fetched-descriptor-bytes",
+        imported.descriptor_path.read_bytes() == b[0].descriptor_path.read_bytes(),
+        True,
+    )
+
+    crashing = CrashingTransport("rc-update add")
+    try:
+        run_deploy(*b, state, transport=crashing)
+    except Crash:
+        pass
+    run = target("cat /opt/synth/deploy/lock/run").strip()
+    target("printf 'lost-controller\\n/nowhere/runs/%s.lock' " + run + " > /opt/synth/deploy/lock/owner")
+    try:
+        lifecycle.settle(HOST, Transport({}), desired(), fresh)
+        refused = "settled"
+    except lifecycle.LifecycleError as error:
+        refused = "refused" if "belongs to controller lost-controller" in str(error) else str(error)
+    check("fresh-refuses-unproven-run", refused, "refused")
+    check("fresh-takeover-settles", lifecycle.settle(HOST, Transport({}), desired(), fresh, takeover=run), "rolled-back")
+    check("current-after-takeover", target("readlink /opt/synth/current").strip(), "releases/" + "a" * 12)
+    check("lock-free-after-takeover", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
+
+    rolled = lifecycle.rollback(
+        HOST, Transport({}), desired(), fresh, run=lifecycle.new_run(),
+        observed=lifecycle.observe(HOST, Transport({}), ROOT, CONFIG),
+    )
+    check("fresh-rollback", rolled.result, "rolled-back", rolled.errors)
+    check("current-after-fresh-rollback", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
+    original = lifecycle.attach(lifecycle.Store(state, TARGET.label), HOST, Transport({}), ROOT, push=False)
+    check("original-adopts-fresh-runs", original.activations()[-1]["id"], rolled.run)
 
 
 if __name__ == "__main__":

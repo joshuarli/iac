@@ -11,7 +11,7 @@ from unittest import mock
 
 from tools.iac import deploy, lifecycle, operate
 from tools.iac.inventory import Inventory
-from tools.iac.transport import Transport
+from tools.iac.transport import Transport, TransportError
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = Inventory.load(ROOT)
@@ -73,6 +73,59 @@ class TransportGuard(Transport):
     def upload(self, host, source, destination, *, timeout=120):
         raise AssertionError("contacted the target")
 
+    def download(self, host, source, destination, *, timeout=120):
+        raise AssertionError("contacted the target")
+
+
+class RetainingTarget(Transport):
+    """Serve downloads from files a target retained, keyed by their target path."""
+
+    def __init__(self, files):
+        super().__init__({})
+        self.files = files
+
+    def download(self, host, source, destination, *, timeout=120):
+        if source not in self.files:
+            raise TransportError(host.id, "command exited 1: no such file")
+        destination.write_bytes(self.files[source].read_bytes())
+
+
+class FetchTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source = self.work / "source"
+        self.source.mkdir()
+        document = artifact(self.source)
+        digest = hashlib.sha256((self.source / "artifact.json").read_bytes()).hexdigest()
+        selected = deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"], descriptor=digest)
+        self.desired = dataclasses.replace(operate.resolve(ROOT, INVENTORY, "tansu"), selected=selected)
+        self.host = INVENTORY.hosts[self.desired.target.host]
+        kept = f"{self.desired.root}/deploy/state/artifacts/{RELEASE}"
+        self.retained = {f"{kept}/artifact.json": self.source / "artifact.json", f"{kept}/release.tar.gz": self.source / "release.tar.gz"}
+
+    def test_a_controller_without_the_selected_artifact_fetches_it_from_the_target(self):
+        state = self.work / "state"
+        stored = operate._selected_artifact(state, self.desired, self.host, RetainingTarget(self.retained))
+        self.assertEqual(stored.archive_sha256, self.desired.selected.sha256)
+        self.assertTrue(stored.descriptor_path.is_relative_to(state / "artifacts"))
+        self.assertFalse(any((state / "fetched").iterdir()))
+
+    def test_a_target_without_the_artifact_is_refused(self):
+        with self.assertRaisesRegex(operate.OperateError, "could not be fetched from lisa"):
+            operate._selected_artifact(self.work / "state", self.desired, self.host, RetainingTarget({}))
+
+    def test_a_fetched_artifact_other_than_the_selection_is_refused(self):
+        other = self.work / "other"
+        other.mkdir()
+        artifact(other, workload="tansu", environment="production")
+        changed = json.loads((other / "artifact.json").read_text())
+        changed["values"] = {"vars": {"PORT": "1"}, "secrets": []}
+        (other / "artifact.json").write_text(json.dumps(changed))
+        retained = dict(self.retained)
+        retained[next(path for path in retained if path.endswith("artifact.json"))] = other / "artifact.json"
+        with self.assertRaisesRegex(operate.OperateError, "not the selected descriptor"):
+            operate._selected_artifact(self.work / "state", self.desired, self.host, RetainingTarget(retained))
+
 
 class DeployGuardTest(unittest.TestCase):
     def setUp(self):
@@ -92,14 +145,6 @@ class DeployGuardTest(unittest.TestCase):
         with self.assertRaises(operate.OperateError) as context:
             operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=True, transport=TransportGuard())
         self.assertIn("no selected artifact", str(context.exception))
-
-    def test_selected_artifact_missing_from_the_store_fails_before_contact(self):
-        desired = operate.resolve(ROOT, INVENTORY, "tansu")
-        selected = deploy.Selected(release=RELEASE, sha256="a" * 64, descriptor="b" * 64)
-        with mock.patch.object(operate, "resolve", return_value=type(desired)(**{**desired.__dict__, "selected": selected})):
-            with self.assertRaises(operate.OperateError) as context:
-                operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=True, transport=TransportGuard())
-        self.assertIn("not in the local store", str(context.exception))
 
 
 class DeployPlanTest(unittest.TestCase):

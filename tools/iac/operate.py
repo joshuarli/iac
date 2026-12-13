@@ -194,6 +194,30 @@ def stored_artifact(state: Path, selected: contract.Selected, workload: str, env
     return descriptor
 
 
+def _selected_artifact(state: Path, desired: Desired | ContainerDesired, host: Host, transport: Transport) -> Descriptor:
+    """The selected artifact from the local store, fetched first from the target's retained copy when this controller lacks it."""
+    selected = desired.selected
+    assert selected is not None
+    workload, environment = desired.target.workload, desired.target.environment
+    if not (_entry(state, selected.sha256, workload, environment) / "artifact.json").is_file():
+        fetched = state / "fetched" / f"{selected.release}.{secrets.token_hex(4)}"
+        try:
+            lifecycle.fetch_artifact(host, transport, _lock_root(desired), selected.release, fetched)
+            import_artifact(state, fetched)
+        except lifecycle.LifecycleError as error:
+            raise OperateError(
+                f"selected artifact {selected.release} ({selected.sha256[:12]}) is not in the local store and "
+                f"could not be fetched from {host.id}: {error.message}; import it with --artifact PATH"
+            ) from error
+        finally:
+            shutil.rmtree(fetched, ignore_errors=True)
+    return stored_artifact(state, selected, workload, environment)
+
+
+def _lock_root(desired: Desired | ContainerDesired) -> str:
+    return desired.install_root if isinstance(desired, ContainerDesired) else desired.root
+
+
 def _stats_origin(root: Path) -> str:
     path = root / "inventory" / "shared" / "stats.toml"
     try:
@@ -279,7 +303,7 @@ def deploy(
                 f"inventory/workloads/{desired.target.workload}.toml as {selection_line(descriptor)}"
             )
     elif desired.selected is not None:
-        descriptor = stored_artifact(state, desired.selected, desired.target.workload, desired.target.environment)
+        descriptor = _selected_artifact(state, desired, inventory.hosts[desired.target.host], transport)
     else:
         raise OperateError(f"{desired.target.label} has no selected artifact; pass --artifact PATH", usage=True)
     host = inventory.hosts[desired.target.host]
@@ -388,7 +412,9 @@ def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transpor
     """Live release and health, the local journal, activations, pending markers and retained releases."""
     desired = resolve(root, inventory, spec)
     host = inventory.hosts[desired.target.host]
-    store = lifecycle.Store(_lifecycle_state(state), desired.target.label)
+    store = lifecycle.attach(
+        lifecycle.Store(_lifecycle_state(state), desired.target.label), host, transport, _lock_root(desired), push=False
+    )
     if isinstance(desired, ContainerDesired):
         observed = lifecycle.observe_container(host, transport, desired.container).to_json()
         live = lifecycle.probe_release(host, transport, desired.probe)
@@ -399,9 +425,7 @@ def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transpor
     health = lifecycle.probe_error(host, transport, desired.probe, live)
     activations = store.activations()
     journal = store.journal()
-    retained = sorted(
-        path.stem for path in (store.state_dir / "releases" / store.name).glob("*.json")
-    ) if (store.state_dir / "releases" / store.name).is_dir() else []
+    retained = store.recorded_releases()
     selected = desired.selected
     return {
         "target": desired.target.label,

@@ -74,6 +74,7 @@ class FakeContainerTarget:
         self.corrupt_tree = False
         self.lock = None
         self.owner: str | None = None
+        self.state_files: dict[str, str] = {}
         self.blobs = {}
         self.calls = []
         self.activations = 0
@@ -113,9 +114,38 @@ class FakeContainerTransport(Transport):
         super().__init__({})
         self.target = target
 
-    def run(self, host, script, *, timeout=120):
+    def run(self, host, script, *, timeout=120, stdin=None):
+        if "/deploy/state" in script:
+            if not script.startswith("set -eu\nrm -rf "):
+                return CommandResult(stdout=self.state_script(script, stdin), stderr="")
+            self.state_script(script, stdin)
         self.target.calls.append(script)
         return CommandResult(stdout=self.handle(host, script), stderr="")
+
+    def state_script(self, script, stdin):
+        files = self.target.state_files
+        if "cat > " in script and stdin is not None:
+            path = script.split("cat > ")[1].split()[0].removesuffix(".new")
+            files[path] = stdin
+            return ""
+        if "for f in journal.json" in script:
+            directory = script.split("cd ")[1].split()[0]
+            lines = []
+            for path, text in sorted(files.items()):
+                name = path.removeprefix(directory + "/")
+                if path.startswith(directory + "/") and (name in ("journal.json", "activations.json") or (name.startswith("releases/") and name.endswith(".json"))):
+                    lines.append(f"{name} {text.rstrip()}")
+            return "\n".join(lines) + ("\n" if lines else "")
+        if "cp " in script and "mkdir -p" in script:
+            source, destination = shlex.split(script.split("cp ")[1].split("\n")[0])
+            files[destination.removesuffix(".new")] = self.target.blobs.get(source, b"")
+            return ""
+        if script.startswith("set -eu\nrm -rf "):
+            for path in shlex.split(script.split("rm -rf ", 1)[1]):
+                for known in list(files):
+                    if known == path or known.startswith(path + "/"):
+                        del files[known]
+        return ""
 
     def upload(self, host, source, destination, *, timeout=120):
         self.target.calls.append(f"upload {destination}")
@@ -332,6 +362,42 @@ class ContainerDeployTest(unittest.TestCase):
         self.assertFalse(any("\nmv " in call for call in target.calls[calls:]))
         self.assertTrue(any(call == "set -eu\nrm -rf /home/josh/.cache/discover-iac-preview/run-2/stage\n" for call in target.calls[calls:]))
         self.assertEqual(target.retained, [RELEASE])
+
+    def test_a_controller_with_a_stale_journal_does_not_revert_a_later_deploy(self):
+        descriptor_a, archive_a = self.fixture(RELEASE)
+        plan_a = plan_for(descriptor_a)
+        target = self.target(plan_a)
+        transport = FakeContainerTransport(target)
+        self.assertEqual(self.deploy(transport, plan_a, archive_a).result, "deployed")
+        descriptor_b, archive_b = self.fixture(RELEASE2)
+        handle = transport.handle
+
+        def interrupted(host, script):
+            if "activate.mjs" in script:
+                raise KeyboardInterrupt
+            return handle(host, script)
+
+        transport.handle = interrupted
+        with self.assertRaises(KeyboardInterrupt):
+            self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b)
+        transport.handle = handle
+        other = Path(self.work) / "other-controller"
+        newest = "c" * 12
+        descriptor_c, archive_c = self.fixture(newest)
+        later = lifecycle.deploy_container(
+            self.host, transport, self.bind(transport, plan_for(descriptor_c, run="run-3")), archive_c, other
+        )
+        self.assertEqual(later.result, "deployed", later.errors)
+        self.assertEqual(json.loads((other / "discover_iac-preview_lisa.run-2.receipt").read_text())["result"], "rolled-back")
+        activations = target.activations
+        self.assertIsNone(lifecycle.settle(self.host, transport, deploy.ContainerDesired(
+            target=plan_a.target, mode=plan_a.mode, container=plan_a.container, port=plan_a.port,
+            health_host=plan_a.health_host, install_root=plan_a.install_root, staging_root=plan_a.staging_root,
+            activator=plan_a.activator, mounts=plan_a.mounts, probe=plan_a.probe,
+        ), self.state))
+        self.assertEqual(target.activations, activations)
+        self.assertEqual(target.release, newest)
+        self.assertEqual(lifecycle.Store(self.state, later.target).journal()["run"], "run-3")
 
     def test_failure_that_restores_the_previous_container(self):
         descriptor_a, archive_a = self.fixture(RELEASE)

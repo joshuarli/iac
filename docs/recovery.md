@@ -9,9 +9,46 @@
 | Rendered scope output | `.work/render/<scope>/` | disposable |
 | Plans | `.work/plans/` | disposable |
 | Apply receipts and scope locks | `~/.local/state/iac/` | operator state |
-| Lifecycle journals, release records, backups | `~/.local/state/iac/lifecycle/` | operator state |
+| Lifecycle journal, release records, activations and markers, retained artifacts | `<root>/deploy/state/` on each target | target state, cached by each controller |
+| Lifecycle receipts, run claims, backups | `~/.local/state/iac/lifecycle/` | operator state |
+| Artifact store | `~/.local/state/iac/artifacts/` | controller cache |
 
 Nothing under `.work/` is a durable handoff; it may be deleted at any time.
+
+## Controller-independent recovery
+
+Every lifecycle fact a later operation needs lives on the target it describes,
+under `<root>/deploy/state/` (`<install_root>` for a container): the latest
+run's `journal.json`, `activations.json` with each Stats marker's state,
+`releases/<release>.json` for every verified release, and
+`artifacts/<release>/` holding the descriptor and archive of each retained
+release, pruned with it. Files are written with `umask 077` through a
+temporary file and a rename. A journal step reaches the target before the
+controller's copy, and a step the target cannot record fails before the run
+mutates anything.
+
+Each operation reconciles the controller's cache with the target first: the
+target's journal, release records and activations win, and records only the
+controller holds are pushed. `iac status` reads without pushing. So any
+controller with a checkout, the inventory's SSH access and nothing else can:
+
+- report the live release, the rollback target and pending markers
+  (`iac status WORKLOAD`);
+- roll back to a verified release another controller deployed
+  (`iac rollback WORKLOAD --yes`);
+- deliver Stats markers another controller left pending, on its next run;
+- deploy the selected artifact without a local copy: deploy fetches the
+  retained descriptor and archive from the target and verifies both against the
+  committed selection before use;
+- settle a run another controller left interrupted with
+  `iac settle WORKLOAD --takeover RUN --yes` once that controller is known to be
+  gone (see Interrupted runs in [ownership.md](ownership.md)).
+
+Backups stay controller-local under `lifecycle/backups/`; a copy kept only on
+the target it backs up would not survive that target's loss.
+
+`make accept-life` proves each of these from an empty state directory against a
+disposable Alpine/OpenRC target.
 
 ## Application state
 

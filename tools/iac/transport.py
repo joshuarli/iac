@@ -127,6 +127,8 @@ class Transport:
         elif host.transport == "docker":
             if host.container is None:
                 raise TransportError(host.id, "missing container name")
+            if stdin is not None:
+                return self._invoke(host.id, ["docker", "exec", "-i", host.container, "sh", "-c", script], timeout, stdin)
             return self._invoke(
                 host.id, ["docker", "exec", "-i", host.container, "sh", "-s"], timeout, script
             )
