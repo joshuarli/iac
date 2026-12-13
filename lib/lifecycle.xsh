@@ -942,11 +942,17 @@ export pure claim_path(state_dir: Path, run_id: Str) -> Path {
   fp"{state_dir}/runs/{run_id}.lock"
 }
 
-# Take a file's exclusive lock without waiting; null while another open file holds it.
+# Take a file's exclusive lock without waiting, creating it private to the user; null while another open file holds it.
 proc flock(where: Path) [fs, error] -> Result[FsLock?, LifecycleError] {
+  if !(where.exists() ?? false) {
+    if let Err(error) = where.write("", mode: 384) {
+      return Err(fault(error.message))
+    }
+  }
   match fs.lock(where, nonblocking: true) {
     Ok(lock) => Ok(lock)
     Err(error) => {
+      # fs.lock reports contention only as message text: EWOULDBLOCK is os error 35 on macOS and 11 on Linux.
       if "(os error 35)" in error.message or "(os error 11)" in error.message {
         return Ok(null)
       }

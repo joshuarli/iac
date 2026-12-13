@@ -790,6 +790,7 @@ test settle_refuses_a_run_another_process_still_holds { |ctx|
   env ({IAC_FAKE_TARGET: work.fake.display()}) {
     let desired = interrupted_upgrade(ctx, work)?
     let claim = lifecycle.claim_path(work.state, "run-2")
+    assert fs.stat(claim)?.mode % 512 == 384, "the claim file is not private to the user"
     let held = fp"{work.dir}/holder.held"
     let stop = fp"{work.dir}/holder.stop"
     let code = "import fcntl, os, sys, time\nfd = os.open(sys.argv[1], os.O_RDWR)\nfcntl.flock(fd, fcntl.LOCK_EX)\nopen(sys.argv[2], 'w').close()\nwhile not os.path.exists(sys.argv[3]):\n    time.sleep(0.02)\n"
