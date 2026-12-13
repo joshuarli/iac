@@ -13,7 +13,6 @@ from . import AdapterError, RenderedFile
 AGENT_PATH = "/usr/local/bin/stats"
 AGENT_HOSTS = ("lisa", "threadripper", "stuff-primary", "stats-recovery-vm")
 GUEST = "stats-recovery-vm"
-GUEST_CONF = "render/stats/stats-node.main.conf"
 OBSERVER_HOST = "threadripper"
 OBSERVER_SOURCE = "render/stats/stats-observer.openrc"
 OBSERVER_HTTP = (
@@ -24,17 +23,6 @@ OBSERVER_HTTP = (
     "mirror=https://mirror.17166969.xyz/current/SHA256SUMS",
 )
 OBSERVER_TCP = ("niceforge-ssh=100.98.145.91:12222",)
-GUEST_CHECK = r"""
-set -eu
-. /etc/conf.d/stats-node.main
-printf 'release=%s\n' "$stats_release"
-printf 'data=%s\n' "$stats_data"
-printf 'listen=%s\n' "$stats_listen"
-printf 'main=%s\n' "$(readlink /etc/init.d/stats-node.main)"
-printf 'manifest=%s\n' "$(wc -c < "/opt/stats-node/releases/$stats_release/MANIFEST.sha256")"
-stat -c 'data_meta=%a %U %G' "$stats_data"
-wget -q -O - "http://${stats_listen}/health"
-"""
 UNITS = (
     ("lisa", "/etc/init.d/stats", "units/stats/stats-legacy.openrc", 0o755),
     ("lisa", "/etc/local.d/stats-producer-egress.start", "render/edge/stats-producer-egress.start", 0o755),
@@ -49,8 +37,6 @@ UNITS = (
     ("threadripper", "/etc/conf.d/stats-recovery-vm", "render/stats/stats-recovery-vm.conf", 0o600),
     ("stuff-primary", "/etc/init.d/stats", "units/stats/stats.openrc", 0o755),
     ("stats-recovery-vm", "/etc/init.d/stats", "units/stats/stats.openrc", 0o755),
-    ("stats-recovery-vm", "/etc/init.d/stats-node", "units/stats/stats-node.openrc", 0o755),
-    ("stats-recovery-vm", "/etc/conf.d/stats-node.main", GUEST_CONF, 0o644),
 )
 
 
@@ -62,17 +48,6 @@ def _read(root: Path, relative: str) -> bytes:
         return path.read_bytes()
     except OSError as error:
         raise AdapterError(f"{relative}: {error.strerror or error}") from error
-
-
-def _conf(content: bytes) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in content.decode("utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip()
-    return values
 
 
 def _observer_targets(content: bytes) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -133,46 +108,6 @@ def _agent(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     return verify_artifacts(selected, inventory.hosts, transport).errors
 
 
-def _guest(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
-    host = inventory.hosts.get(GUEST)
-    if host is None:
-        return (f"{GUEST}: host is not in the inventory",)
-    expected = _conf(_read(inventory.root, GUEST_CONF))
-    try:
-        result = transport.run(host, GUEST_CHECK)
-    except TransportError as error:
-        return (f"{GUEST}: {error}",)
-    lines = result.stdout.splitlines()
-    values = dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("{"))
-    errors: list[str] = []
-    release = values.get("release", "")
-    if not release:
-        errors.append(f"{GUEST}: stats_node_main reports no release")
-    if release != expected.get("stats_release"):
-        errors.append(f"{GUEST}: release {release or '<missing>'}, expected {expected.get('stats_release')}")
-    if values.get("data") != expected.get("stats_data"):
-        errors.append(f"{GUEST}: data {values.get('data', '<missing>')}, expected {expected.get('stats_data')}")
-    if values.get("main") != "stats-node":
-        errors.append(f"{GUEST}: stats-node.main points to {values.get('main', '<missing>')}")
-    manifest = values.get("manifest", "0")
-    if not manifest.isdigit() or int(manifest) <= 0:
-        errors.append(f"{GUEST}: release manifest is missing")
-    if values.get("data_meta") != "700 stats-node stats-node":
-        errors.append(f"{GUEST}: data directory is {values.get('data_meta', '<missing>')}")
-    try:
-        document = json.loads(lines[-1])
-    except (IndexError, json.JSONDecodeError):
-        errors.append(f"{GUEST}: health response is not JSON")
-    else:
-        if document.get("service") != "stats":
-            errors.append(f"{GUEST}: health service is {document.get('service')!r}")
-        if document.get("status") not in {"ok", "degraded"}:
-            errors.append(f"{GUEST}: health status is {document.get('status')!r}")
-        if document.get("release") != f"stats-node-{release}":
-            errors.append(f"{GUEST}: health release is {document.get('release')!r}")
-    return tuple(errors)
-
-
 def _observer(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     host = inventory.hosts.get(OBSERVER_HOST)
     if host is None:
@@ -225,7 +160,6 @@ def _dns(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
 def verify(inventory: Inventory, transport: Transport) -> tuple[str, ...]:
     errors: list[str] = []
     errors.extend(_agent(inventory, transport))
-    errors.extend(_guest(inventory, transport))
     errors.extend(_observer(inventory, transport))
     errors.extend(_dns(inventory, transport))
     return tuple(errors)

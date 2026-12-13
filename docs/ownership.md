@@ -37,16 +37,17 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 
 | Workload | Environment | Kind | Host | Live release |
 | --- | --- | --- | --- | --- |
-| tansu | production | native | lisa | `589dbf20d3cb` |
+| tansu | production | native | lisa | `448545ccf0df` |
 | agentctl | production (node) | native | threadripper | `89216b431926` |
 | agentctl | workerd | container | lisa | `f1189d8a1dc7` |
 | agent-mail-hub | production | native | lisa | `685f50f5177e` |
 | discover | production, preview, wine, iac-preview | container | lisa | per mode |
 | nanoshop | production | container | lisa | pinned image digest |
+| stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
 
 Each transfer started with an exact no-op deploy of the live release, with
-the process or container identity unchanged. The live Stats receiver still
-runs through `iac stats-deploy` (see [Stats](#stats)). Edge, Stuff,
+the process or container identity unchanged; the Stats receiver moved onto
+the engine with its first real release (see [Stats](#stats)). Edge, Stuff,
 host/VM and provider resources are not workloads yet.
 
 ## Workload record
@@ -205,11 +206,17 @@ delivery never blocks or fails a deploy or rollback.
 
 ## Stats
 
-`iac stats-deploy --check` reads the production receiver through the
-inventory runner. `make stats-deploy` in Stats builds the release and passes
-its archive, source revision and activator to `iac stats-deploy`. The
-receiver is an Alpine guest reached through `guest_ssh`: a `guest_ssh` host
-can omit `jump` when its runner is its placement host, and the runner then
+The receiver is the `stats` workload: a native release under
+`/opt/stats-node` on an Alpine guest reached through `guest_ssh`, served by
+the `stats-node.main` OpenRC instance. The record owns `/etc/init.d/stats-node`
+(which runs `/opt/stats-node/current` and derives
+`APPLICATION_EVENTS_RELEASE` from the link and `STATS_SOURCE_COMMIT` from the
+release's `REVISION` file) and `/etc/conf.d/stats-node.main`. `make
+stats-deploy` in Stats builds the tree and runs `iac package stats` and `iac
+deploy stats`; the probe requires `/health` to report `stats-node-<release>`
+with status `ok` or `degraded`. `iac stats-guest --guest-command CMD`
+remains the guest shell for Stats' host enrollment. A `guest_ssh` host can
+omit `jump` when its runner is its placement host, and the runner then
 connects to its loopback forward with the inventory's pinned guest host key.
 
 Threadripper owns the canonical DNS address and both Stats HTTPS listeners.

@@ -1,13 +1,9 @@
 import hashlib
 import json
 import shlex
-import tarfile
-import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
-from tools.iac import stats_receiver
 from tools.iac.accept import verify_files
 from tools.iac.adapters import stats as stats_adapter
 from tools.iac.adapters import render_scope
@@ -30,8 +26,6 @@ LIVE = {
     ("threadripper", "/etc/conf.d/stats-recovery-vm"): "c299f401efc701bc21025e426d030ac0e9be45ff274a18cc86dd1c4ad3674036",
     ("stuff-primary", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
     ("stats-recovery-vm", "/etc/init.d/stats"): "9255948ad45e37fecf11ca18944837691e64f04b0cad87f77173ac2a8ee44cf3",
-    ("stats-recovery-vm", "/etc/init.d/stats-node"): "5c05e793965cea28f463c801ec36bba6496106eca0d39e29e39bd40ad22f9d95",
-    ("stats-recovery-vm", "/etc/conf.d/stats-node.main"): "fd8b70ba8170ff420a7ced184e7068cef053b23f9630df0314bebd3467387df2",
 }
 AGENTS = {
     "lisa": "6f485d4b0bc3140b00735a470a8b597b7b10b565bc356c077d1cfaab2b76a7e3",
@@ -39,21 +33,10 @@ AGENTS = {
     "stuff-primary": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
     "stats-recovery-vm": "b86653ab66c231c321fa50e90082291d5a5aa38caa2d357f5bf9024010c953d6",
 }
-GUEST = """release=0e8ef0ad19b0
-data=/var/lib/stats-node/main
-listen=127.0.0.1:8080
-main=stats-node
-manifest=7337
-data_meta=700 stats-node stats-node
-{"status":"ok","service":"stats","release":"stats-node-0e8ef0ad19b0","checks":{}}
-"""
-
-
 class FakeTransport:
-    def __init__(self, files, agents=None, guest=GUEST, observer=True, dns="100.98.145.91"):
+    def __init__(self, files, agents=None, observer=True, dns="100.98.145.91"):
         self.files = files
         self.agents = dict(AGENTS if agents is None else agents)
-        self.guest = guest
         self.observer = observer
         self.dns = dns
 
@@ -68,10 +51,6 @@ class FakeTransport:
             if not self.observer:
                 raise TransportError(host.id, "command exited 1: stopped")
             return CommandResult(stdout=" * status: started\n", stderr="")
-        if "stats_release" in script:
-            if isinstance(self.guest, Exception):
-                raise TransportError(host.id, str(self.guest))
-            return CommandResult(stdout=self.guest, stderr="")
         if script.startswith("sha256sum /usr/local/bin/stats"):
             return CommandResult(stdout=f"{self.agents[host.id]}  /usr/local/bin/stats\n", stderr="")
         if script.startswith("stat -c"):
@@ -161,19 +140,6 @@ class StatsTests(unittest.TestCase):
         errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), agents=agents))
         self.assertTrue(any("stats/agent-stuff-primary" in error for error in errors), errors)
 
-    def test_guest_release_mismatch(self) -> None:
-        inventory, files = self.render()
-        guest = GUEST.replace("0e8ef0ad19b0", "000000000000")
-        errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), guest=guest))
-        self.assertTrue(any("release 000000000000" in error for error in errors), errors)
-
-    def test_guest_unreachable(self) -> None:
-        inventory, files = self.render()
-        errors = stats_adapter.verify(
-            inventory, FakeTransport(file_map(files), guest=TransportError("stats-recovery-vm", "timed out"))
-        )
-        self.assertTrue(any("stats-recovery-vm" in error for error in errors), errors)
-
     def test_observer_service_stopped(self) -> None:
         inventory, files = self.render()
         errors = stats_adapter.verify(inventory, FakeTransport(file_map(files), observer=False))
@@ -198,25 +164,3 @@ class StatsTests(unittest.TestCase):
         transport = FakeTransport(file_map(files), dns="100.68.104.43")
         self.assertIn("Stats has no matching DNS-only Cloudflare record", stats_adapter.verify(inventory, transport))
 
-    def test_interrupted_upload_cleans_up_staging_under_receiver_lock(self) -> None:
-        inventory = Inventory.load(ROOT)
-        host = stats_receiver.receiver(inventory)
-        temporary = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        archive = temporary / "release.tar"
-        payload = temporary / "payload"
-        payload.write_text("fixture", encoding="utf-8")
-        with tarfile.open(archive, "w") as tar:
-            tar.add(payload, arcname="payload")
-        activator = temporary / "activate.mjs"
-        activator.write_text("export {};", encoding="utf-8")
-        transport = Mock(spec=Transport)
-        staging = "/opt/stats-node/releases/.stage.ABC123"
-        transport.run.side_effect = [CommandResult(staging + "\n", ""), CommandResult("", "")]
-        transport.upload.side_effect = KeyboardInterrupt
-
-        with self.assertRaises(KeyboardInterrupt):
-            stats_receiver.deploy(host, transport, archive, activator, "a" * 40)
-
-        cleanup = transport.run.call_args.args[1]
-        self.assertIn("flock -n 9 &&", cleanup)
-        self.assertIn(staging, cleanup)

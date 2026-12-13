@@ -7,8 +7,6 @@ import os
 import re
 import signal
 import sys
-import tarfile
-from datetime import UTC, datetime
 from pathlib import Path
 from collections.abc import Iterator
 from typing import Any, NoReturn
@@ -20,7 +18,7 @@ from .artifacts import ArtifactError, Report as ArtifactReport, load as load_art
 from .inventory import Inventory, InventoryError
 from .lock import LockError
 from .observe import ObservationError, Summary, collect, read, work_directory, write
-from .plan import PlanError, atomic_json, build as build_plan, load as load_plan, write as write_plan
+from .plan import PlanError, build as build_plan, load as load_plan, write as write_plan
 from .projection import ProjectionError, build as build_projection, render_json, write as write_projection
 from .status import (
     Ownership,
@@ -81,8 +79,6 @@ EXAMPLES = (
     "iac apply --plan plan.json",
     "iac render --scope edge",
     "iac accept --scope edge",
-    "iac stats-deploy --check",
-    "iac stats-deploy --artifact .work/release.tar --activator deploy/native/activate.mjs --revision FULL_GIT_HASH",
     "iac stats-guest --guest-command hostname",
 )
 
@@ -107,8 +103,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "deploy", "rollback", "backup", "restore", "package", "stats-deploy", "stats-guest"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; package writes a schema 2 artifact for a workload from a release tree; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
+        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "deploy", "rollback", "backup", "restore", "package", "stats-guest"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; package writes a schema 2 artifact for a workload from a release tree; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-guest runs a command through the receiver SSH transport",
     )
     parser.add_argument(
         "target",
@@ -133,11 +129,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--plan", help="plan file for apply")
     parser.add_argument(
         "--artifact",
-        help="artifact directory or artifact.json to import and deploy instead of the committed selection; release tar for stats-deploy",
+        help="artifact directory or artifact.json to import and deploy instead of the committed selection",
     )
     parser.add_argument("--yes", action="store_true", help="confirm deploy, rollback, backup or restore of a production target")
-    parser.add_argument("--activator", help="Stats application activation module for stats-deploy")
-    parser.add_argument("--revision", help="full source Git hash for package or stats-deploy")
+    parser.add_argument("--revision", help="full source Git hash for package")
     parser.add_argument("--tree", help="release tree directory for package")
     parser.add_argument("--executable", help="entry executable inside the tree for a native package")
     parser.add_argument("--image", help="digest-pinned image for a container package")
@@ -536,46 +531,6 @@ def _resolve_path(root: Path, value: str) -> Path:
     return path if path.is_absolute() else root / path
 
 
-def _run_stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
-    try:
-        host = stats_receiver.receiver(inventory)
-        transport = Transport(inventory.hosts)
-        release = stats_receiver.check(host, transport)
-        result = {"host": host.id, "runner": host.runner, "release": release}
-        if not args.check:
-            digest = stats_receiver.deploy(
-                host, transport, Path(args.artifact), Path(args.activator), args.revision
-            )
-            now = datetime.now(UTC)
-            result.update(
-                previous_release=release, release=args.revision[:12],
-                source_revision=args.revision, archive_sha256=digest, checked_at=now.isoformat(),
-            )
-            receipt = atomic_json(
-                _state_dir(args.state) / "deployments",
-                now.strftime("%Y%m%dT%H%M%S%fZ-stats.json"),
-                result,
-            )
-            print(f"Stats receiver deployment receipt: {receipt}", file=sys.stderr)
-    except (OSError, tarfile.TarError, TransportError, stats_receiver.StatsReceiverError) as error:
-        print(f"iac: {error}", file=sys.stderr)
-        for note in getattr(error, "__notes__", ()):
-            print(f"iac: {note}", file=sys.stderr)
-        return 1
-    print(json.dumps(result) if args.json else f"{result['host']} through {result['runner']}: {result['release']}")
-    return 0
-
-
-def _stats_deploy(inventory: Inventory, args: argparse.Namespace) -> int:
-    try:
-        with interrupts():
-            return _run_stats_deploy(inventory, args)
-    except KeyboardInterrupt as error:
-        for note in getattr(error, "__notes__", ()):
-            print(f"iac: {note}", file=sys.stderr)
-        _interrupted("iac: Stats receiver operation interrupted; inspect current health before retrying")
-
-
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
     if arguments == ["--version"]:
@@ -589,8 +544,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(arguments)
-    if args.command not in {"deploy", "stats-deploy"} and args.artifact:
-        parser.error("--artifact is only valid with deploy or stats-deploy")
+    if args.command != "deploy" and args.artifact:
+        parser.error("--artifact is only valid with deploy")
     if args.target and args.command not in OPERATIONS | {"package"}:
         parser.error("WORKLOAD is only valid with deploy, rollback, backup, restore, package or status")
     if args.command != "package" and (args.tree or args.executable or args.image or args.user or args.var or args.secret):
@@ -605,10 +560,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("restore needs WORKLOAD[:ENV] BACKUP")
     if args.command == "restore" and args.release and not re.fullmatch(r"[0-9a-f]{64}", args.release):
         parser.error("BACKUP is the 64-hex digest that backup printed")
-    if args.command != "stats-deploy" and args.activator:
-        parser.error("--activator is only valid with stats-deploy")
-    if args.command not in {"package", "stats-deploy"} and args.revision:
-        parser.error("--revision is only valid with package or stats-deploy")
+    if args.command != "package" and args.revision:
+        parser.error("--revision is only valid with package")
     if args.command != "stats-guest" and args.guest_command:
         parser.error("--guest-command is only valid with stats-guest")
 
@@ -671,15 +624,6 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, TransportError, stats_receiver.StatsReceiverError) as error:
             print(f"iac: {error}", file=sys.stderr)
             return 1
-    if args.command == "stats-deploy":
-        if args.host or args.out or args.obs or args.verify or args.scope or args.plan:
-            parser.error("only --check, --artifact, --activator, --revision, --state and --json are valid with stats-deploy")
-        if args.check:
-            if args.artifact or args.activator or args.revision:
-                parser.error("--check requires no artifact, activator or revision")
-        elif not (args.artifact and args.activator and args.revision):
-            parser.error("stats-deploy requires --artifact, --activator and --revision, or --check")
-        return _stats_deploy(inventory, args)
     if args.command == "package":
         if args.host or args.obs or args.verify or args.scope or args.plan or args.check or args.state or args.artifact or args.yes:
             parser.error("only WORKLOAD, --tree, --out, --revision, --executable, --image, --user, --var, --secret and --json are valid with package")

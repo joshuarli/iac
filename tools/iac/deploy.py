@@ -23,6 +23,7 @@ PRODUCTION = "production"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 RELEASE = re.compile(r"^[0-9a-f]{12}$")
+SERVICE = re.compile(r"^[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)?$")
 MODE = re.compile(r"^[0-7]{4}$")
 VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 SECRET_NAME = re.compile(r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY)(?:_|$)")
@@ -654,7 +655,7 @@ def check_desired(desired: Desired, source: str | Path = "workload") -> None:
     if len(parts) < 2:
         _fail(source, "root", "root must name a workload directory below a base")
     for service in desired.services:
-        if not WORKLOAD.fullmatch(service):
+        if not SERVICE.fullmatch(service):
             _fail(source, "services", f"service {service!r} is not a valid service name")
     for entry in desired.config:
         if not entry.path.startswith("/"):

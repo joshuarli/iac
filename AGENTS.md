@@ -65,7 +65,6 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac rollback WORKLOAD[:ENV] [RELEASE] [--yes]`: reactivate the verified previous release, or the named one.
 - `bin/iac backup WORKLOAD[:ENV] [--yes]`: run the record's backup export and keep a digest-verified copy under `~/.local/state/iac/lifecycle/backups/`.
 - `bin/iac restore WORKLOAD[:ENV] BACKUP [--yes]`: upload a stored backup by digest, verify it on the target and run the record's restore.
-- `bin/iac stats-deploy --check`: verify the production Stats receiver over the inventory-selected guest transport. Stats uses `stats-deploy` to submit a release archive and its activator.
 - `bin/iac stats-guest --guest-command COMMAND`: pass stdin and a shell command to the inventory-selected Stats guest.
 
 ## Rules

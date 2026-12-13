@@ -1,0 +1,111 @@
+schema = 2
+workload = "stats"
+
+[[environments]]
+name = "production"
+host = "stats-recovery-vm"
+disposable = false
+kind = "native"
+root = "/opt/stats-node"
+services = ["stats-node.main"]
+retain = 3
+artifact = { release = "3121f2890777", sha256 = "3414e9b7f796df0134eac8c5b8db60d86d794b3e6fb91fde80b19a5392a96967" }
+
+[[environments.config]]
+path = "/etc/init.d/stats-node"
+mode = "0755"
+content = """#!/sbin/openrc-run
+# Instances link to this script: ln -s stats-node /etc/init.d/stats-node.NAME
+# /etc/conf.d/stats-node.NAME sets stats_data (an existing 0700 directory) and stats_listen (IPV4:PORT).
+# /opt/stats-node/current links to the active release; iac switches it.
+# /etc/stats-node/gateway-secret and /etc/stats-node/verifiers.env are root:stats-node 0640.
+
+STATS_INSTANCE="${RC_SVCNAME#stats-node.}"
+description="Stats native Node server (${STATS_INSTANCE})"
+supervisor=supervise-daemon
+command="/usr/bin/node"
+command_args="/opt/stats-node/current/cloudflare/src/node/main.mjs"
+command_user="stats-node:stats-node"
+directory="/opt/stats-node/current/cloudflare"
+output_log="/var/log/stats-node/${STATS_INSTANCE}.log"
+error_log="/var/log/stats-node/${STATS_INSTANCE}.log"
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+retry="TERM/15/KILL/5"
+
+export STATS_DATA_DIR="${stats_data}"
+export STATS_LISTEN="${stats_listen}"
+export STATS_AUTH=gateway
+export STATS_GATEWAY_SECRET_FILE=/etc/stats-node/gateway-secret
+
+depend() {
+	need net
+}
+
+start_pre() {
+	[ "${STATS_INSTANCE}" != "${RC_SVCNAME}" ] || { eerror "use an instance: stats-node.NAME"; return 1; }
+	[ -f /opt/stats-node/current/cloudflare/src/node/main.mjs ] || { eerror "no current Stats release"; return 1; }
+	stats_release=$(basename "$(readlink /opt/stats-node/current)")
+	export APPLICATION_EVENTS_RELEASE="stats-node-${stats_release}"
+	export STATS_SOURCE_COMMIT="$(cat /opt/stats-node/current/REVISION)"
+	checkpath --directory --owner stats-node:stats-node --mode 0750 /var/log/stats-node
+	. /etc/stats-node/verifiers.env
+}
+
+start_post() {
+	cgroup="/sys/fs/cgroup/openrc.${RC_SVCNAME}"
+	if [ -d "$cgroup" ] && id stats >/dev/null 2>&1; then
+		chgrp stats "$cgroup" && chmod 0750 "$cgroup" ||
+			ewarn "could not enable stats agent reads of $cgroup"
+	fi
+	i=0
+	while [ "$i" -lt 30 ]; do
+		wget -q -T 2 -O /dev/null "http://${stats_listen}/health" && return 0
+		i=$((i + 1))
+		sleep 0.5
+	done
+	eerror "stats-node.${STATS_INSTANCE} did not become ready"
+	return 1
+}
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/stats-node.main"
+mode = "0644"
+content = """stats_data=/var/lib/stats-node/main
+stats_listen=127.0.0.1:8080
+"""
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+while :; do
+  body=$(wget -q -T 4 -O - http://127.0.0.1:8080/health 2>/dev/null || true)
+  case "$body" in
+    *'"service":"stats"'*) case "$body" in
+      *'"release":"stats-node-{release}"'*) case "$body" in
+        *'"status":"ok"'*|*'"status":"degraded"'*) printf 'ready stats-node-{release}\n'; exit 0 ;;
+      esac ;;
+    esac ;;
+  esac
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats release {release} did not become ready\n'
+    exit 1
+  fi
+  sleep 1
+done'''
+expect = "ready stats-node-"
+timeout = 90
+
+[environments.backup]
+path = "/var/lib/stats-node/main-backup.tar"
+export = "set -eu; tar -C /var/lib/stats-node -cf /var/lib/stats-node/main-backup.tar main"
+restore = """set -eu
+rm -rf /var/lib/stats-node/main.iac-restore /var/lib/stats-node/main.iac-previous
+mkdir -m 0700 /var/lib/stats-node/main.iac-restore
+tar -C /var/lib/stats-node/main.iac-restore -xpf /var/lib/stats-node/main-backup.tar
+test -d /var/lib/stats-node/main.iac-restore/main
+mv /var/lib/stats-node/main /var/lib/stats-node/main.iac-previous
+mv /var/lib/stats-node/main.iac-restore/main /var/lib/stats-node/main
+rm -rf /var/lib/stats-node/main.iac-previous /var/lib/stats-node/main.iac-restore"""
+timeout = 600
