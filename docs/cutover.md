@@ -28,15 +28,16 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 | --- | --- | --- | --- | --- |
 | stats | `deploy/deploy-host.sh` | scope `stats`, host argument | transport, ssh, `ssh_config`/`ssh_host`, init, elevate, placement | agent build and version, artifact path, install, swap, drain, rollback, receipt wait |
 | stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build, tests, bundle, release staging, native activation |
-| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build, release generation, activation, identity contract |
+| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | `iac package discover:MODE`, `iac deploy discover:MODE` | host, staging, verification, activator invocation, probe, rollback | workerd build, release generation, the container activator, identity contract |
 | usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes, setup payload staging, `cf deploy`, installers |
-| stats | `make stats-deploy` | none; recorded legacy writer | nothing | native build and activation until the owner removal |
-| discover | `sh deploy/workerd/deploy.sh lisa wine` | none; recorded legacy writer | nothing | wine build and activation until the owner removal |
+| stats | `make stats-deploy` | `iac package stats`, `iac deploy stats` | guest, unit and conf.d, install, switch, restart, probe, rollback | receiver build and release tree |
+| discover | `sh deploy/workerd/deploy.sh lisa wine` | `iac package discover:wine`, `iac deploy discover:wine` (now `deploy.sh wine`) | as for the other Discover modes | Wine build and release generation |
 
-The last two rows are ordinary production commands that still bypass `iac`.
-They are recorded legacy writers with the removal items
-`owner:deploy-through-iac-stats` and `owner:deploy-through-iac-discover`; they
-stay until one production deployment through `iac` exercises their scope. Every
+The last two rows were legacy writers until 2026-12-13; both now package
+and deploy through `iac` (Stats `3121f289`, Discover `49e06adf`). The
+close audit still checks them against the pinned historical worktrees in
+`tests/fixtures/delegation/integration.toml`, where they are recorded as
+legacy writers. Every
 entry in the close audit's entry-point list must appear in this table, and each
 listed file must exist, so deleting a row or its command fails the audit. The
 table does not discover new commands; adding an ordinary deploy command requires
@@ -52,11 +53,9 @@ The "Taken from `iac`" column is deliberately narrow. Stats obtains transport, S
 
 The next contract is: `iac` resolves the selected immutable artifact, environment configuration, target and expected current state, passes those verified inputs to the application's existing activator, then verifies the installed result. The application keeps the activation implementation. OWN-6 demonstrates this on one disposable Discover preview path before the other scopes transfer.
 
-The two remaining direct commands are not covered by this limit: `make
-stats-deploy` and `sh deploy/workerd/deploy.sh lisa wine` build and activate
-without the `iac` preflight. They are recorded, not delegated. A production
-deployment through `iac` per scope is still required before their removal items
-retire.
+Stats and Discover have moved past this limit: their deploy commands run
+`iac package` and `iac deploy`, so the selected artifact, target and
+lifecycle come from `iac`. Stuff and usr remain at the preflight contract.
 
 ## Ownership states
 

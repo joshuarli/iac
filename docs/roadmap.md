@@ -4,58 +4,45 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-2026-12-13: LIFE steering slices from the 2026-12-12 owner review. LIFE stays open.
+2026-12-13: LIFE continues from the 2026-12-12 owner review and the owner's approval of the outstanding grants. LIFE stays open.
 
-Accepted and pushed, in order:
-- `ad8375b` hardens the engine.
-  - Atomic release switch (`mv -T`).
-  - Each config backup is journaled before its write, and interrupted runs are settled from the journal.
-  - Rollback is bound to verified release records.
-  - Run ids are unique within the same second, and the lock re-checks the observed state.
-  - Tansu's readiness check is release-aware again.
-- `9f18961` and `31b19d0` add `iac deploy|status|rollback WORKLOAD[:ENV]`, the content-addressed artifact store and per-activation Stats markers. Markers stay pending across outages and later deploys, A->B->A yields three, a permanent 4xx is recorded as rejected, and delivery never blocks a deploy.
-- `e2499e5` deletes the schema-1 path: `ownership.py`, `ownership_recovery.py`, `deploy --deployment` and `inventory/deployments/`.
-- `b4e4654` and `6c42418` add `iac backup|restore WORKLOAD` from `[environments.backup]`: a digest-verified local copy, staged restores, and services always restarted.
-- `5c2a283` and `7221baa` add explicit transient container classes (`inventory/transient.toml`). Containers named by workload records count as recorded.
-- `381d7e9` deletes the recovery drill and cutover tooling (`recover.py`, `cutover.py`, `iac recover`, and the `accept-drill`, `accept-recovery` and `accept-cutover` targets).
-- `a3285f3` rewrites `docs/ownership.md` around the single engine.
+Accepted and pushed, in order (iac `master`):
+- `ad8375b` hardens the engine: atomic switch, journaled config writes, rollback bound to verified records, collision-free run ids, observed-state binding, release-aware Tansu probe.
+- `9f18961` and `31b19d0` add `iac deploy|status|rollback`, the content-addressed store and per-activation Stats markers.
+- `e2499e5` and `381d7e9` delete the schema-1 path, the recovery drill and the cutover tooling.
+- `b4e4654` and `6c42418` add `iac backup|restore`.
+- `5c2a283` and `7221baa` add explicit transient container classes.
+- `9f10753` adds `iac package`: applications build a tree and iac writes the reproducible schema-2 archive and descriptor. The native drill builds its artifacts with it.
+- `51fab5e` queues Stats markers only for workloads with a marker service.
+- `43ee018` makes backup and restore re-probe until the probe timeout after their restart.
+- `188cf53` moves the Stats receiver onto the engine and deletes `iac stats-deploy` and its upload/activator path.
 
-Runtime LOC (`tools/iac/**/*.py`): 15,839 at `d20e7e8`, 10,400 now (-5,439, -34%). Tests are down a net 2,014 lines; the repository is down a net 8,207. Sibling repositories have not been re-measured.
+Real lifecycle evidence (production unless noted):
+- Tansu: `589dbf20d3cb` -> `448545ccf0df` built by Tansu, packaged by `iac package`, deployed by the engine; backup `a5cd8956` taken first.
+- Discover preview: A->B->A (`217eac38de71`, `49e06adfb352`, rollback to `217eac38de71` through the retained release, rollback to `49e06adfb352`); backup `63d69686` restored and healthy.
+- Discover wine: `5cdec3e4639a` -> `49e06adfb352`; backup `d53505c9` first.
+- Stats: `0e8ef0ad19b0` -> `3121f2890777` through `guest_ssh`, the unit and conf.d written by the engine; backup `4a9ecd7d` (3 GB) afterwards.
+- Backups also taken: Discover production `df00a119`, Agent Mail Hub `8ddf8e88`, agentctl workerd `77af61a9`.
 
-Verification:
-- `make check` passes 429 tests in 13 s (was about 40 s).
-- `make accept-life` (disposable Alpine/OpenRC) passes the atomic switch (link never missing), stale-process rollback, same-second controller exclusion, tampered-rollback refusal, crash settlement, a binary backup and restore, and three distinct markers.
-- `iac status --check` against the 2026-12-12 snapshots passes, with 16 classified transient exclusions.
-- `make accept-close` has one expected finding: the recorded close review predates these slices, and a new review is due at close.
-- A standards gate ran for every slice, and its must-fix findings were applied.
-- Consider items left: a typed status document, and the breadth of `docker_generated_names`, which is documented in the file.
+Sibling commits pushed under the owner's grants: Discover `main` `49e06adf` (retained-release reuse, deploy through iac, `require-iac` removed), agentctl `main` `f6e7ae7` (retained-release reuse and the `previous=` reset that broke every real switch), Stats `master` `3121f289` (deploy through iac; activator deleted). Tansu `8901084` on local branch `chore/iac-package` in `~/repos/tansu/.work/wt/iac-package` (`make release`, current deploy docs) is not pushed: Tansu was not among the granted repositories.
+
+Runtime LOC: `tools/iac` 15,839 at `d20e7e8`, 10,378 now (-34%), including the new packager. Stats deploy code is down a net 194 lines; Discover, agentctl and Tansu changed by +24, +20 and +19.
+
+Verification: `make check` (434 tests), `make accept-life` with packaged artifacts, `make accept-close` with the one expected finding (the recorded close review predates these slices).
 
 Open, in order:
-1. Stats convergence (prepared; needs a Stats push grant and a production window). The receiver unit reads `stats_release` from conf.d rather than a `current` link. Stats packages a `MANIFEST.sha256` tar, not a schema-2 artifact, and its activator rewrites conf.d and restarts with its own rollback. The move:
-   - change `units/stats/stats-node.openrc` to run `/opt/stats-node/current/...`, deriving `APPLICATION_EVENTS_RELEASE` from the link;
-   - add `inventory/workloads/stats.toml` (native, `guest_ssh`, `/opt/stats-node`, `stats-node.main`, `/health` probe);
-   - have Stats `make stats-deploy` build a schema-2 artifact and call `iac deploy stats`;
-   - deploy an exact no-op;
-   - delete `stats_receiver.py`, `stats-deploy` and `stats-guest`.
-   The native engine's support for `guest_ssh` is unverified on a real guest.
-2. Backup records. Declare `[environments.backup]` for each stateful workload (Tansu vault, Discover `/state`, Nanoshop `/state`, agentctl, Agent Mail Hub) with the application's export and restore commands, and prove each one once in an owner window.
-3. Contract regressions from the migration audit:
-   - Nanoshop `/healthz` reports the content revision, not the code release.
-   - agentctl-node lacks the hub-generation readiness check and the launcher refresh.
-   - Tansu `stats.env`, user and `/etc/tansu` preparation and settings validation are unmanaged.
-   - Container rollback: the Discover and agentctl workerd activators refused to reactivate a retained release, so `iac rollback` failed for every container. Fixed on local, unpushed branches `fix/workerd-retained-release`: Discover `96069c9e` and agentctl `f6e7ae7`, each in `<repo>/.work/wt/retained-release`. Each reuses a retained release only when it matches the stage byte for byte. Discover also removes the stopped previous container, so A to B to A no longer collides. The agentctl branch also fixes a reset of `previous=` that broke every real switch: the only iac run so far was a no-op. Both need a push grant, then one `iac rollback` in a window as proof.
-4. Transfers. Merge Discover `discover-preview` and remove Nanoshop's `deploy/native/deploy.sh` (app-side, grant-gated). The agentctl-node upgrade waits on a matching hub deployment (`c800226`). Then Stuff, edge, host/VM and provider ownership, each as workload records.
-5. Close. Every managed writer transferred, obsolete paths removed, real lifecycle evidence, a fresh close review and a measured fleet LOC reduction including the siblings.
+1. Discover production. `make deploy` stops at its release gate on this Mac: `apps/artists/src/ffmpeg.ts` pins `/opt/homebrew/bin/ffmpeg`, which is gone, and the owned `~/.local/bin/ffmpeg` lacks the `testsrc` filter (and libwebp) that eight media tests use; `make cloud-check` then hung after the same failures. Not bypassed. Retry when a full ffmpeg is available or Discover's media tests take one; then `make deploy` in Discover.
+2. Nanoshop. The engine cannot name its live release: `/healthz` reports the content digest, and the image is built and loaded on lisa as `nanoshop-native:<release>`, which is not digest-pinned. Converging needs an image delivery decision (publish to `oci.17166969.xyz` and pull by digest, or ship the release tree on a pinned base as Discover does) plus `/healthz` reporting the code release. Its backup record is declared and refused until then.
+3. agentctl. The workerd hub's source now builds uplink v3, which needs the coordinated host rollout (`docs/operations.md` in agentctl). The hub, the Threadripper node and any hosts outside iac must move together; the activator fix is pushed but no real switch has run. agentctl-node still lacks the hub-generation readiness check and the launcher refresh.
+4. Restore proofs in production. Restores were proven on the disposable drill and Discover preview only; a restore of live Tansu, Stats, Agent Mail Hub or agentctl state loses writes made since the backup and needs a quiet window.
+5. Tansu: push `chore/iac-package` (needs a Tansu grant); `stats.env`, the user and `/etc/tansu` preparation remain unmanaged.
+6. Transfers not started: Stuff, edge, host/VM and provider ownership, each as workload records.
+7. Close: rework `tools/iac/close.py` entry points from the scope-preflight contract to `iac package`/`iac deploy`, a fresh close review, and fleet LOC including siblings.
+8. smolrunners (Later P2): the niceforge session handed over an artifact (`make smolrunners-artifact`, native, `/opt/smolrunners`, loopback `/readyz`). Root host preparation on Threadripper (KVM, cgroup v2 delegation, runtime and rootfs) and the owner installing `/etc/smolrunners/app.pem` (0600) are owner decisions.
 
-Local branch `life-recover-delete` is held by `381d7e9` (squash-integrated). Remove it with `git branch -D` once the owner agrees; it was never pushed.
+Notes: backup exports stay on the target at the declared path (Stats keeps a 3 GB tar under `/var/lib/stats-node`). The x86_64 Tansu build cannot run under amd64 emulation on Apple Silicon (the fleet Alpine image's `wget` uses graviola, which requires ADX/AVX2); build with `DOCKER_HOST=ssh://lisa`.
 
-Needs owner:
-- Stats: a push grant and a production window (item 1).
-- App pushes for Discover, Nanoshop, agentctl and workerd (items 3-4), including both `fix/workerd-retained-release` branches.
-- Windows to prove backups (item 2).
-Never push a sibling repo without an explicit grant for that push.
-
-Resume: say "resume the roadmap". The iac side has no unblocked work left. Every remaining item needs a grant or window listed above. Scratch under `.work/` is disposable.
+Resume: say "resume the roadmap". Items 1-5 and 8 wait on the owner inputs named in them; 6-7 are iac work.
 
 ## Charter
 
