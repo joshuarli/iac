@@ -49,7 +49,7 @@ class StatusTests(unittest.TestCase):
     def test_committed_ledger(self) -> None:
         inventory = Inventory.load(ROOT)
         self.assertGreaterEqual(len(inventory.resources), 41)
-        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 26)
+        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 20)
         report = ledger(inventory)
         self.assertGreaterEqual(len(report.resources), 41)
         self.assertTrue(report.ok)
@@ -74,6 +74,12 @@ class StatusTests(unittest.TestCase):
                         "deployment:stats/receiver@20261203T172830757349Z",
                         "deployment:stats/receiver@20261203T172837911502Z",
                         "deployment:stats/production@20261213T023742571175Z-2052fe86",
+                        "deployment:stats/agent-lisa@20261213T044730396640Z-00b33c14",
+                        "deployment:stats/agent-threadripper@20261213T044941782213Z-22c58941",
+                        "deployment:stats/agent-stuff-primary@20261213T044950608399Z-1bdbe530",
+                        "deployment:stats/agent-stats-recovery-vm@20261213T045003102960Z-14900782",
+                        "deployment:stats/recovery@20261213T045019483946Z-0a3959fb",
+                        "deployment:stats/observer@20261213T045313400177Z-f30b0d37",
                     ],
                 )
         operation = ownership.operation("discover-iac-preview")
@@ -374,7 +380,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertGreaterEqual(data["resources"], 41)
-        self.assertEqual(data["legacy_writers"], 26)
+        self.assertEqual(data["legacy_writers"], 20)
         states = {item["id"]: item["state"] for item in data["ownership"]["scopes"]}
         self.assertEqual(states["edge"], "delegated")
         self.assertEqual(states["stats"], "exercised")

@@ -4,7 +4,7 @@ schema = 1
 repository = "stats"
 worktree = "iac-13-stats"
 remote = "https://github.com/joshuarli/stats.git"
-revision = "3121f28907777301f7f3c07811267c65be357a7e"
+revision = "101c68b995ba65f12a8052797e84f827116386b9"
 
 [scopes.stuff]
 repository = "laputa-systems/stuff"

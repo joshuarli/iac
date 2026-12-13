@@ -104,3 +104,521 @@ mv /var/lib/stats-node/main.iac-restore/main /var/lib/stats-node/main
 rm -rf /var/lib/stats-node/main.iac-restore"""
 settle = "rm -rf /var/lib/stats-node/main.iac-previous"
 timeout = 600
+
+[[environments]]
+name = "agent-lisa"
+host = "lisa"
+disposable = false
+kind = "native"
+root = "/opt/stats-agent"
+services = ["stats"]
+retain = 3
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+
+[[environments.config]]
+path = "/etc/init.d/stats"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+name="stats"
+description="Static-musl host telemetry agent"
+command="/bin/setpriv"
+agent_args="/opt/stats-agent/current/stats --config /etc/stats/agent.json"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/stats.log"
+error_log="/var/log/stats.log"
+
+# The block-latency probe reads tracepoint ids below tracefs; keep it readable
+# by the stats group only. Best effort: the agent omits the block group otherwise.
+start_pre() {
+	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	case "$("$command" --help 2>&1)" in
+		*--bounding-set*)
+			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
+			mount -o remount,gid="$(id -g stats)",mode=750 -t tracefs tracefs /sys/kernel/tracing ||
+				ewarn "stats: tracefs remount failed; block latency will be unavailable"
+			;;
+		*)
+			command_user="stats:stats"
+			command_args="--nnp $agent_args"
+			;;
+	esac
+	return 0
+}
+
+depend() {
+	need net
+	after firewall
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+want=/opt/stats-agent/releases/{release}/stats
+seen=0
+while :; do
+  exe=
+  if /sbin/rc-service stats status >/dev/null 2>&1 && [ -s /run/stats.pid ]; then
+    exe=$(readlink "/proc/$(cat /run/stats.pid)/exe" 2>/dev/null || true)
+  fi
+  if [ "$exe" = "$want" ]; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 3 ]; then
+      printf 'running %s\n' "$exe"
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats agent release {release} is not running\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "running /opt/stats-agent/releases/"
+timeout = 90
+
+[[environments]]
+name = "agent-threadripper"
+host = "threadripper"
+disposable = false
+kind = "native"
+root = "/opt/stats-agent"
+services = ["stats"]
+retain = 3
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+
+[[environments.config]]
+path = "/etc/init.d/stats"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+name="stats"
+description="Static-musl host telemetry agent"
+command="/bin/setpriv"
+agent_args="/opt/stats-agent/current/stats --config /etc/stats/agent.json"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/stats.log"
+error_log="/var/log/stats.log"
+
+# The block-latency probe reads tracepoint ids below tracefs; keep it readable
+# by the stats group only. Best effort: the agent omits the block group otherwise.
+start_pre() {
+	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	case "$("$command" --help 2>&1)" in
+		*--bounding-set*)
+			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
+			mount -o remount,gid="$(id -g stats)",mode=750 -t tracefs tracefs /sys/kernel/tracing ||
+				ewarn "stats: tracefs remount failed; block latency will be unavailable"
+			;;
+		*)
+			command_user="stats:stats"
+			command_args="--nnp $agent_args"
+			;;
+	esac
+	return 0
+}
+
+depend() {
+	need net
+	after firewall
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+want=/opt/stats-agent/releases/{release}/stats
+seen=0
+while :; do
+  exe=
+  if /sbin/rc-service stats status >/dev/null 2>&1 && [ -s /run/stats.pid ]; then
+    exe=$(readlink "/proc/$(cat /run/stats.pid)/exe" 2>/dev/null || true)
+  fi
+  if [ "$exe" = "$want" ]; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 3 ]; then
+      printf 'running %s\n' "$exe"
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats agent release {release} is not running\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "running /opt/stats-agent/releases/"
+timeout = 90
+
+[[environments]]
+name = "agent-stuff-primary"
+host = "stuff-primary"
+disposable = false
+kind = "native"
+root = "/opt/stats-agent"
+services = ["stats"]
+retain = 3
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+
+[[environments.config]]
+path = "/etc/init.d/stats"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+name="stats"
+description="Static-musl host telemetry agent"
+command="/bin/setpriv"
+agent_args="/opt/stats-agent/current/stats --config /etc/stats/agent.json"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/stats.log"
+error_log="/var/log/stats.log"
+
+# The block-latency probe reads tracepoint ids below tracefs; keep it readable
+# by the stats group only. Best effort: the agent omits the block group otherwise.
+start_pre() {
+	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	case "$("$command" --help 2>&1)" in
+		*--bounding-set*)
+			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
+			mount -o remount,gid="$(id -g stats)",mode=750 -t tracefs tracefs /sys/kernel/tracing ||
+				ewarn "stats: tracefs remount failed; block latency will be unavailable"
+			;;
+		*)
+			command_user="stats:stats"
+			command_args="--nnp $agent_args"
+			;;
+	esac
+	return 0
+}
+
+depend() {
+	need net
+	after firewall
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+want=/opt/stats-agent/releases/{release}/stats
+seen=0
+while :; do
+  exe=
+  if /sbin/rc-service stats status >/dev/null 2>&1 && [ -s /run/stats.pid ]; then
+    exe=$(readlink "/proc/$(cat /run/stats.pid)/exe" 2>/dev/null || true)
+  fi
+  if [ "$exe" = "$want" ]; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 3 ]; then
+      printf 'running %s\n' "$exe"
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats agent release {release} is not running\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "running /opt/stats-agent/releases/"
+timeout = 90
+
+[[environments]]
+name = "agent-stats-recovery-vm"
+host = "stats-recovery-vm"
+disposable = false
+kind = "native"
+root = "/opt/stats-agent"
+services = ["stats"]
+retain = 3
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+
+[[environments.config]]
+path = "/etc/init.d/stats"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+name="stats"
+description="Static-musl host telemetry agent"
+command="/bin/setpriv"
+agent_args="/opt/stats-agent/current/stats --config /etc/stats/agent.json"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/stats.log"
+error_log="/var/log/stats.log"
+
+# The block-latency probe reads tracepoint ids below tracefs; keep it readable
+# by the stats group only. Best effort: the agent omits the block group otherwise.
+start_pre() {
+	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	case "$("$command" --help 2>&1)" in
+		*--bounding-set*)
+			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
+			mount -o remount,gid="$(id -g stats)",mode=750 -t tracefs tracefs /sys/kernel/tracing ||
+				ewarn "stats: tracefs remount failed; block latency will be unavailable"
+			;;
+		*)
+			command_user="stats:stats"
+			command_args="--nnp $agent_args"
+			;;
+	esac
+	return 0
+}
+
+depend() {
+	need net
+	after firewall
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+want=/opt/stats-agent/releases/{release}/stats
+seen=0
+while :; do
+  exe=
+  if /sbin/rc-service stats status >/dev/null 2>&1 && [ -s /run/stats.pid ]; then
+    exe=$(readlink "/proc/$(cat /run/stats.pid)/exe" 2>/dev/null || true)
+  fi
+  if [ "$exe" = "$want" ]; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 3 ]; then
+      printf 'running %s\n' "$exe"
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats agent release {release} is not running\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "running /opt/stats-agent/releases/"
+timeout = 90
+
+[[environments]]
+name = "observer"
+host = "threadripper"
+disposable = false
+kind = "native"
+root = "/opt/stats-observer"
+services = ["stats-observer"]
+retain = 3
+artifact = { release = "101c68b995ba", sha256 = "45f4320709089f735af04e22a1a50fe9d892e8243ccfb9006b84be78a8bc5618" }
+
+[[environments.config]]
+path = "/etc/init.d/stats-observer"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+# /opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node is the observer's Node runtime, installed on the host outside the release.
+
+description="Stats independent observer"
+supervisor=supervise-daemon
+command="/opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node"
+command_args="/opt/stats-observer/current/observer.mjs --state-dir /var/lib/stats-observer --candidate-dir /var/lib/stats-recovery-vm --statsctl /opt/stats-observer/current/statsctl --hosts lisa,threadripper --health https://stats.17166969.xyz/health --interval-s 60 --http niceforge=https://niceforge.17166969.xyz/api/forge/v1/health,crates=https://crates.17166969.xyz/current/registry/config.json,npm=https://npm.17166969.xyz/current/,pypi=https://pypi.17166969.xyz/current/simple/,mirror=https://mirror.17166969.xyz/current/SHA256SUMS --tcp niceforge-ssh=100.98.145.91:12222 --content-file /opt/stats-observer/current/stuff-content.json --content-interval-s 15"
+command_user=stats-observer:stats-observer
+output_log=/var/log/stats-observer/observer.log
+error_log=/var/log/stats-observer/observer.log
+respawn_delay=10
+respawn_max=0
+
+depend() {
+    need net
+}
+
+start_pre() {
+    test -x /opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node || { eerror "the observer Node runtime is missing"; return 1; }
+    test -r /opt/stats-observer/current/observer.mjs || { eerror "no current observer release"; return 1; }
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+last=
+seen=0
+while :; do
+  pid=$(pgrep -f '/opt/stats-observer/current/observer.mjs' | head -n 1)
+  if [ -n "$pid" ] && [ "$pid" = "$last" ]; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 5 ]; then
+      printf 'stats-observer steady\n'
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  last=$pid
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats-observer did not stay running\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "stats-observer steady"
+timeout = 90
+
+[[environments]]
+name = "recovery"
+host = "threadripper"
+disposable = false
+kind = "native"
+root = "/opt/stats-recovery"
+services = ["stats-recovery-vm-watchdog"]
+retain = 3
+artifact = { release = "be8185602f54", sha256 = "678d582fdc8ac9c721905a2a38a2387abae20e41a6c3286fc4531bd7b342d1b6" }
+
+[[environments.config]]
+path = "/etc/init.d/stats-recovery-vm"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+description="Stats recovery writer VM"
+qemu=/usr/bin/qemu-system-x86_64
+pidfile="${recovery_dir}/qemu.pid"
+forward="user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${recovery_ssh_port}-:22"
+
+recovery_io_device() {
+    n=$(stat -c %d "$recovery_dir/stats.qcow2" 2>/dev/null) || return 1
+    block="/sys/dev/block/$(( (n >> 8) & 0xfff )):$(( (n & 0xff) | ((n >> 12) & 0xfff00) ))"
+    [ -f "$block/partition" ] && block="$block/.."
+    cat "$block/dev" 2>/dev/null
+}
+
+recovery_io=$(recovery_io_device)
+rc_cgroup_settings="cpu.weight 10000
+memory.min 1G
+memory.swap.max 0
+${recovery_io:+io.latency $recovery_io target=10000}"
+
+depend() {
+    need localmount
+}
+
+guest_running() {
+    [ -r "$pidfile" ] || return 1
+    read -r pid < "$pidfile" || return 1
+    case "$pid" in ""|*[!0-9]*) return 1 ;; esac
+    [ "$(readlink "/proc/$pid/exe")" = "$qemu" ] &&
+        tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fxq -- "$forward"
+}
+
+guest_control() {
+    /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5 -o IdentitiesOnly=yes \
+        -o StrictHostKeyChecking=yes -o "HostKeyAlias=$recovery_host_key_alias" \
+        -o "UserKnownHostsFile=$recovery_dir/known_hosts" -i "$recovery_dir/shutdown" \
+        -p "$recovery_ssh_port" root@127.0.0.1 "$1"
+}
+
+start() {
+    ebegin "Starting Stats recovery VM"
+    if guest_running; then
+        eend 0
+        return
+    fi
+    if [ ! -s "$recovery_dir/stats.qcow2" ] || [ ! -s "$recovery_dir/seed.iso" ]; then
+        eend 1 "Recovery disk or seed ISO missing"
+        return 1
+    fi
+    start-stop-daemon --start --user "$recovery_user" --chdir "$recovery_dir" \
+        --pidfile "$pidfile" --exec "$qemu" -- -enable-kvm -cpu host -smp 8 -m 2048 \
+        -device virtio-balloon-pci,free-page-reporting=on \
+        -drive file=stats.qcow2,format=qcow2,if=virtio -cdrom seed.iso \
+        -nic "$forward" -display none -serial file:console.log -monitor none \
+        -pidfile qemu.pid -daemonize && guest_running
+    eend $?
+}
+
+start_post() {
+    read -r pid < "$pidfile" || return 1
+    case "$pid" in ""|*[!0-9]*) return 1 ;; esac
+    rc=0
+    for tid in /proc/"$pid"/task/*; do
+        [ -d "$tid" ] || continue
+        if ! renice -n -10 "${tid##*/}" >/dev/null; then
+            eerror "could not raise recovery VM priority"
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
+stop() {
+    ebegin "Shutting down Stats recovery VM"
+    if ! guest_running; then
+        eend 0
+        return
+    fi
+    if ! guest_control poweroff; then
+        eend 1 "Guest did not accept a graceful shutdown"
+        return 1
+    fi
+    elapsed=0
+    while guest_running && [ "$elapsed" -lt 60 ]; do
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    ! guest_running
+    eend $?
+}
+'''
+
+[[environments.config]]
+path = "/etc/init.d/stats-recovery-vm-watchdog"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+description="Restart the Stats recovery VM after it crashes"
+supervisor=supervise-daemon
+command=/opt/stats-recovery/current/stats-recovery-vm-watchdog
+. /etc/conf.d/stats-recovery-vm
+export WATCHDOG_RECOVERY_DIR="${recovery_dir}"
+respawn_delay=10
+respawn_max=0
+
+depend() {
+    after stats-recovery-vm
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+seen=0
+while :; do
+  if /sbin/rc-service stats-recovery-vm status 2>/dev/null | grep -q started && /sbin/rc-service stats-recovery-vm-watchdog status 2>/dev/null | grep -q started; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 5 ]; then
+      printf 'stats-recovery steady\n'
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stats-recovery did not stay started\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "stats-recovery steady"
+timeout = 90

@@ -22,7 +22,13 @@ SIBLINGS_ENV = "IAC_SIBLINGS"
 REQUIRE_ENV = "IAC_REQUIRE_SIBLINGS"
 SIBLING_SCOPES = ("stats", "stuff", "discover", "usr")
 SIBLING_FILES = {
-    "stats": (("deploy/deploy-host.sh", "sh"),),
+    "stats": (
+        ("deploy/deploy-host.sh", "workload"),
+        ("deploy/observer/deploy.sh", "workload"),
+        ("deploy/native/recovery-deploy.sh", "workload"),
+        ("deploy/native/deploy.sh", "workload"),
+        ("deploy/hosts.json", "data"),
+    ),
     "stuff": (("Makefile", "make"),),
     "discover": (("Makefile", "make"), ("deploy/workerd/deploy.sh", "workload")),
     "usr": (("tailscale/Makefile", "make"), ("host/setup-deploy", "sh")),
@@ -680,7 +686,7 @@ class SiblingDelegation(unittest.TestCase):
         return files
 
     def test_scripts_carry_the_accepted_block(self) -> None:
-        for app in ("stats", "usr"):
+        for app in ("usr",):
             with self.subTest(app=app):
                 files = self.sibling_files(app)
                 for relative, kind in SIBLING_FILES[app]:
@@ -704,6 +710,16 @@ class SiblingDelegation(unittest.TestCase):
         self.assertIn('"$iac" package "discover:$mode"', script)
         self.assertIn('"$iac" deploy "discover:$mode"', script)
         self.assertNotIn("require-iac", files["Makefile"])
+        stats = self.sibling_files("stats")
+        for relative, target in (
+            ("deploy/deploy-host.sh", '"stats:agent-$name"'),
+            ("deploy/observer/deploy.sh", "stats:observer"),
+            ("deploy/native/recovery-deploy.sh", "stats:recovery"),
+            ("deploy/native/deploy.sh", "stats:production"),
+        ):
+            with self.subTest(relative=relative):
+                self.assertIn(f'"$iac" package {target}', stats[relative])
+                self.assertIn(f'"$iac" deploy {target}', stats[relative])
 
     def test_makefiles_carry_the_accepted_recipe(self) -> None:
         for app in ("stuff", "usr"):
@@ -718,66 +734,39 @@ class SiblingDelegation(unittest.TestCase):
                 self.assertTrue(makefiles, app)
                 self.assertTrue(any(recipe in normalize(text) for text in makefiles), app)
 
-    def test_stats_script_reaches_activation_with_iac_fields(self) -> None:
+    def test_stats_agent_hosts_match_the_workload_environments(self) -> None:
+        hosts = set(json.loads(self.sibling_files("stats")["deploy/hosts.json"])["hosts"])
+        document = tomllib.loads((ROOT / "inventory" / "workloads" / "stats.toml").read_text(encoding="utf-8"))
+        environments = {
+            item["name"].removeprefix("agent-"): item["host"]
+            for item in document["environments"]
+            if item["name"].startswith("agent-")
+        }
+        self.assertEqual(hosts, set(environments))
+        self.assertTrue(all(name == host for name, host in environments.items()))
+
+    def test_stats_agent_rollback_goes_through_iac(self) -> None:
         worktree = self.checkout("stats")
-        inventory = Path(self.enterContext(tempfile.TemporaryDirectory())) / "inventory.json"
-        inventory.write_text(
-            json.dumps(Inventory.load(ROOT).to_json(), sort_keys=True),
-            encoding="utf-8",
-        )
         with tempfile.TemporaryDirectory() as directory:
-            binaries = Path(directory)
-            log = binaries / "ssh.log"
-            iac = binaries / "iac"
-            iac.write_text(
-                f'#!/bin/sh\n/bin/cat "{inventory}"\n', encoding="utf-8"
-            )
+            root = Path(directory)
+            (root / "bin").mkdir()
+            log = root / "iac.log"
+            iac = root / "bin" / "iac"
+            iac.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{log}"\n', encoding="utf-8")
             iac.chmod(0o755)
-            ssh = binaries / "ssh"
-            ssh.write_text(
-                f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{log}"\nprintf \'0\\n\'\n',
-                encoding="utf-8",
-            )
-            ssh.chmod(0o755)
             env = {
                 "HOME": str(Path.home()),
-                "PATH": f"{binaries}:{os.environ.get('PATH', '/usr/sbin:/sbin:/usr/bin:/bin')}",
-                "TMPDIR": str(binaries),
+                "PATH": os.environ.get("PATH", "/usr/sbin:/sbin:/usr/bin:/bin"),
+                "IAC_ROOT": str(root),
+                "TMPDIR": str(root),
                 "LC_ALL": "C",
             }
-            expected = {
-                "lisa": ["--", "josh@lisa"],
-                "stuff-primary": [
-                    "-F",
-                    str(Path.home() / ".config/stuff/primary/ssh_config"),
-                    "--",
-                    "stuff-primary",
-                ],
-            }
-            for host in expected:
-                log.write_text("", encoding="utf-8")
-                result = subprocess.run(
-                    ["sh", "deploy/deploy-host.sh", host],
-                    cwd=worktree,
-                    env=env,
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("run make agent-build", result.stderr)
-                self.assertNotIn("inventory", result.stderr)
-                self.assertIn(" ".join(expected[host]), log.read_text(encoding="utf-8"))
-            dash = shutil.which("dash")
-            if dash is not None:
-                result = subprocess.run(
-                    [dash, "deploy/deploy-host.sh", "stuff-primary"],
-                    cwd=worktree,
-                    env=env,
-                    text=True,
-                    capture_output=True,
-                )
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("run make agent-build", result.stderr)
+            result = subprocess.run(
+                ["sh", "deploy/deploy-host.sh", "lisa", "--rollback"],
+                cwd=worktree, env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8"), "rollback stats:agent-lisa --yes\n")
 
     def test_app_paths_do_not_call_iac(self) -> None:
         checks = {

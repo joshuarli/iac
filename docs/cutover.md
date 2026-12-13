@@ -26,11 +26,13 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 
 | Application | Entry point | `iac` query | Taken from `iac` | Stays in the application |
 | --- | --- | --- | --- | --- |
-| stats | `deploy/deploy-host.sh` | scope `stats`, host argument | transport, ssh, `ssh_config`/`ssh_host`, init, elevate, placement | agent build and version, artifact path, install, swap, drain, rollback, receipt wait |
+| stats | `make deploy-hosts` (also `make deploy-host-HOST`) | `iac package stats:agent-HOST`, `iac deploy stats:agent-HOST` | host, unit, install, switch, restart, probe, rollback | agent build and release tree |
+| stats | `make observer-deploy` | `iac package stats:observer`, `iac deploy stats:observer` | unit, install, switch, restart, probe, rollback | observer and statsctl bundle |
+| stats | `make recovery-deploy` | `iac package stats:recovery`, `iac deploy stats:recovery` | VM and watchdog units, install, switch, watchdog restart, probe, rollback | watchdog script |
 | stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build, tests, bundle, release staging, native activation |
 | discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | `iac package discover:MODE`, `iac deploy discover:MODE` | host, staging, verification, activator invocation, probe, rollback | workerd build, release generation, the container activator, identity contract |
 | usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes, setup payload staging, `cf deploy`, installers |
-| stats | `make stats-deploy` | `iac package stats`, `iac deploy stats` | guest, unit and conf.d, install, switch, restart, probe, rollback | receiver build and release tree |
+| stats | `make stats-deploy` | `iac package stats:production`, `iac deploy stats:production` | guest, unit and conf.d, install, switch, restart, probe, rollback | receiver build and release tree |
 | discover | `sh deploy/workerd/deploy.sh wine` | `iac package discover:wine`, `iac deploy discover:wine` | as for the other Discover modes | Wine build and release generation |
 
 The last two rows were legacy writers until 2026-12-13; both now package

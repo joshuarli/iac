@@ -158,7 +158,9 @@ def report_text(
 CUTOVER_ROWS = (
     "| Application | Entry point | `iac` query | Taken from `iac` | Stays in the application |",
     "| --- | --- | --- | --- | --- |",
-    "| stats | `deploy/deploy-host.sh` | scope `stats`, host argument | transport and placement | agent build and activation |",
+    "| stats | `make deploy-hosts` | `iac package stats:agent-HOST`, `iac deploy stats:agent-HOST` | lifecycle | agent build |",
+    "| stats | `make observer-deploy` | `iac package stats:observer`, `iac deploy stats:observer` | lifecycle | observer bundle |",
+    "| stats | `make recovery-deploy` | `iac package stats:recovery`, `iac deploy stats:recovery` | lifecycle | watchdog script |",
     "| stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build and activation |",
     "| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build and activation |",
     "| usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes and setup payload |",
@@ -167,7 +169,26 @@ CUTOVER_ROWS = (
 )
 
 
-STATS_MAKEFILE = "stats-deploy:\n\tdeploy/native/deploy.sh\n"
+STATS_MAKEFILE = (
+    "stats-deploy:\n\tdeploy/native/deploy.sh\n\n"
+    "deploy-hosts: agent-build\n\t@$(MAKE) --no-print-directory push-hosts\n\n"
+    "push-hosts:\n\tfor host in $hosts; do deploy/deploy-host.sh \"$host\"; done\n\n"
+    "observer-deploy:\n\tdeploy/observer/deploy.sh\n\n"
+    "recovery-deploy:\n\tdeploy/native/recovery-deploy.sh\n"
+)
+STATS_SCRIPTS = {
+    "deploy/native/deploy.sh": '"$iac" package stats:production --tree t\n"$iac" deploy stats:production --yes\n',
+    "deploy/deploy-host.sh": '"$iac" package "stats:agent-$name" --tree t\n"$iac" deploy "stats:agent-$name" --yes\n',
+    "deploy/observer/deploy.sh": '"$iac" package stats:observer --tree t\n"$iac" deploy stats:observer --yes\n',
+    "deploy/native/recovery-deploy.sh": '"$iac" package stats:recovery --tree t\n"$iac" deploy stats:recovery --yes\n',
+}
+
+
+def write_stats(path: Path) -> None:
+    (path / "Makefile").write_text(STATS_MAKEFILE, encoding="utf-8")
+    for name, text in STATS_SCRIPTS.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text("#!/bin/sh\n" + text, encoding="utf-8")
 
 
 def cutover_text(drop: str | None = None, omit_limit: str | None = None) -> str:
@@ -371,10 +392,10 @@ class CutoverAuditTests(unittest.TestCase):
 
     def test_omitted_limit(self) -> None:
         findings = audit_cutover(
-            self.root(cutover_text(omit_limit="deploy/deploy-host.sh"))
+            self.root(cutover_text(omit_limit="make deploy-hosts"))
         )
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].subject, "deploy/deploy-host.sh")
+        self.assertEqual(findings[0].subject, "make deploy-hosts")
         self.assertIn("documented limit", findings[0].detail)
 
     def test_missing_current_limit(self) -> None:
@@ -396,7 +417,7 @@ class EntryPointAuditTests(unittest.TestCase):
         (path / "docs").mkdir(parents=True)
         (path / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
         if name == "stats":
-            (path / "Makefile").write_text(STATS_MAKEFILE, encoding="utf-8")
+            write_stats(path)
         return path
 
     def test_make_bypass(self) -> None:
@@ -427,42 +448,43 @@ class EntryPointAuditTests(unittest.TestCase):
         )
         self.assertEqual(audit_entry_points((), {"stuff": str(path)}), ())
 
+    def test_current_stats_checkout_passes(self) -> None:
+        path = self.checkout("stats")
+        self.assertEqual(audit_entry_points((), {"stats": str(path)}), ())
+
     def test_script_bypass(self) -> None:
         path = self.checkout("stats")
-        (path / "deploy" / "native").mkdir(parents=True)
         (path / "deploy" / "deploy-host.sh").write_text(
             "#!/bin/sh\nprintf 'deployed\\n'\n", encoding="utf-8"
         )
-        (path / "deploy" / "native" / "deploy.sh").write_text(
-            "#!/bin/sh\n\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
-        )
         findings = audit_entry_points((), {"stats": str(path)})
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].subject, "deploy/deploy-host.sh")
+        self.assertEqual(findings[0].subject, "make deploy-hosts")
         self.assertIn("bypasses iac", findings[0].detail)
 
     def test_missing_entry_file(self) -> None:
         path = self.checkout("stats")
-        (path / "deploy" / "native").mkdir(parents=True)
-        (path / "deploy" / "native" / "deploy.sh").write_text(
-            "#!/bin/sh\n\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
-        )
+        (path / "deploy" / "observer" / "deploy.sh").unlink()
         findings = audit_entry_points((), {"stats": str(path)})
         self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].subject, "make observer-deploy")
         self.assertIn("entry point file is missing", findings[0].detail)
 
     def test_missing_workload_entry_file(self) -> None:
         path = self.checkout("stats")
-        (path / "deploy").mkdir()
-        (path / "deploy" / "deploy-host.sh").write_text(
-            "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
-            "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
-            encoding="utf-8",
-        )
+        (path / "deploy" / "native" / "deploy.sh").unlink()
         findings = audit_entry_points((), {"stats": str(path)})
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].subject, "make stats-deploy")
         self.assertIn("entry point file is missing", findings[0].detail)
+
+    def test_make_target_must_reach_the_agent_script(self) -> None:
+        path = self.checkout("stats")
+        (path / "Makefile").write_text(
+            STATS_MAKEFILE.replace('\t@$(MAKE) --no-print-directory push-hosts', '\t@sh deploy/direct.sh'), encoding="utf-8"
+        )
+        findings = audit_entry_points((), {"stats": str(path)})
+        self.assertEqual([item.subject for item in findings], ["make deploy-hosts"])
 
     def discover(self, script: str, makefile: str) -> Path:
         path = self.checkout("discover")
@@ -499,16 +521,8 @@ class EntryPointAuditTests(unittest.TestCase):
 
     def test_stats_make_target_reaches_its_script_through_a_variable(self) -> None:
         path = self.checkout("stats")
-        (path / "deploy" / "native").mkdir(parents=True)
-        (path / "deploy" / "deploy-host.sh").write_text(
-            "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
-            "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
-            encoding="utf-8",
-        )
-        (path / "deploy" / "native" / "deploy.sh").write_text(
-            "\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
-        )
-        rule = "NATIVE_DEPLOY ?= deploy/native/deploy.sh\nstats-deploy native-deploy: work-ready\n\t$(NATIVE_DEPLOY)\n"
+        rest = STATS_MAKEFILE.split("\n\n", 1)[1]
+        rule = "NATIVE_DEPLOY ?= deploy/native/deploy.sh\nstats-deploy native-deploy: work-ready\n\t$(NATIVE_DEPLOY)\n\n" + rest
         (path / "Makefile").write_text(rule, encoding="utf-8")
         self.assertEqual(audit_entry_points((), {"stats": str(path)}), ())
         (path / "Makefile").write_text(rule.replace("\t$(NATIVE_DEPLOY)", "\tsh deploy/direct.sh"), encoding="utf-8")
@@ -880,16 +894,7 @@ class AuditTests(unittest.TestCase):
         checkout = self.root / "checkouts" / "stats"
         (checkout / "docs").mkdir(parents=True)
         (checkout / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
-        (checkout / "deploy" / "native").mkdir(parents=True)
-        (checkout / "Makefile").write_text(STATS_MAKEFILE, encoding="utf-8")
-        (checkout / "deploy" / "deploy-host.sh").write_text(
-            "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
-            "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
-            encoding="utf-8",
-        )
-        (checkout / "deploy" / "native" / "deploy.sh").write_text(
-            "#!/bin/sh\n\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
-        )
+        write_stats(checkout)
         items = inventory(
             [resource("alpha/one", legacy="app:deploy", removal="IAC-14")],
             scopes={"alpha": scope("alpha")},

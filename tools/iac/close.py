@@ -80,7 +80,9 @@ class EntryPoint:
 
 
 ENTRY_POINTS = (
-    EntryPoint("stats", "deploy/deploy-host.sh", "script", "deploy/deploy-host.sh"),
+    EntryPoint("stats", "make deploy-hosts", "workload", "deploy/deploy-host.sh", "stats", "deploy-hosts"),
+    EntryPoint("stats", "make observer-deploy", "workload", "deploy/observer/deploy.sh", "stats", "observer-deploy"),
+    EntryPoint("stats", "make recovery-deploy", "workload", "deploy/native/recovery-deploy.sh", "stats", "recovery-deploy"),
     EntryPoint("stuff", "make worker-deploy", "make", "Makefile", "worker-deploy"),
     EntryPoint("stuff", "make deploy", "make", "Makefile", "deploy"),
     EntryPoint("discover", "make cloud-deploy", "workload", "deploy/workerd/deploy.sh", "discover", "cloud-deploy"),
