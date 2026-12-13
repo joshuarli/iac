@@ -162,8 +162,8 @@ CUTOVER_ROWS = (
     "| stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build and activation |",
     "| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build and activation |",
     "| usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes and setup payload |",
-    "| stats | `make stats-deploy` | none; recorded legacy writer | nothing | native build and activation until the owner removal |",
-    "| discover | `sh deploy/workerd/deploy.sh lisa wine` | none; recorded legacy writer | nothing | wine build and activation until the owner removal |",
+    "| stats | `make stats-deploy` | `iac package stats`, `iac deploy stats` | lifecycle | receiver build |",
+    "| discover | `sh deploy/workerd/deploy.sh wine` | `iac package discover:wine`, `iac deploy discover:wine` | lifecycle | wine build |",
 )
 
 
@@ -429,7 +429,7 @@ class EntryPointAuditTests(unittest.TestCase):
             "#!/bin/sh\nprintf 'deployed\\n'\n", encoding="utf-8"
         )
         (path / "deploy" / "native" / "deploy.sh").write_text(
-            "#!/bin/sh\nprintf 'deployed\\n'\n", encoding="utf-8"
+            "#!/bin/sh\n\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
         )
         findings = audit_entry_points((), {"stats": str(path)})
         self.assertEqual(len(findings), 1)
@@ -440,13 +440,13 @@ class EntryPointAuditTests(unittest.TestCase):
         path = self.checkout("stats")
         (path / "deploy" / "native").mkdir(parents=True)
         (path / "deploy" / "native" / "deploy.sh").write_text(
-            "#!/bin/sh\n", encoding="utf-8"
+            "#!/bin/sh\n\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
         )
         findings = audit_entry_points((), {"stats": str(path)})
         self.assertEqual(len(findings), 1)
         self.assertIn("entry point file is missing", findings[0].detail)
 
-    def test_missing_legacy_entry_file(self) -> None:
+    def test_missing_workload_entry_file(self) -> None:
         path = self.checkout("stats")
         (path / "deploy").mkdir()
         (path / "deploy" / "deploy-host.sh").write_text(
@@ -458,6 +458,36 @@ class EntryPointAuditTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].subject, "make stats-deploy")
         self.assertIn("entry point file is missing", findings[0].detail)
+
+    def discover(self, script: str, makefile: str) -> Path:
+        path = self.checkout("discover")
+        (path / "deploy" / "workerd").mkdir(parents=True)
+        (path / "deploy" / "workerd" / "deploy.sh").write_text(script, encoding="utf-8")
+        (path / "Makefile").write_text(makefile, encoding="utf-8")
+        return path
+
+    DEPLOYS = '"$iac" package "discover:$mode" --tree t\n"$iac" deploy "discover:$mode" --yes\n'
+    MAKEFILE = (
+        "deploy:\n\t$(MAKE) cloud-deploy\n\n"
+        "cloud-deploy:\n\tsh deploy/workerd/deploy.sh production\n\n"
+        "cloud-preview: work-ready\n\tsh deploy/workerd/deploy.sh preview\n"
+    )
+
+    def test_workload_entry_points_deploy_through_iac(self) -> None:
+        path = self.discover(self.DEPLOYS, self.MAKEFILE)
+        self.assertEqual(audit_entry_points((), {"discover": str(path)}), ())
+
+    def test_workload_script_that_skips_iac_deploy_is_a_bypass(self) -> None:
+        path = self.discover('"$iac" package "discover:$mode"\nsh activate.sh\n', self.MAKEFILE)
+        findings = audit_entry_points((), {"discover": str(path)})
+        self.assertEqual(len(findings), 4)
+        self.assertTrue(all("bypasses iac" in item.detail for item in findings))
+
+    def test_make_target_that_skips_the_workload_script_is_a_bypass(self) -> None:
+        makefile = self.MAKEFILE.replace("sh deploy/workerd/deploy.sh preview", "sh deploy/direct.sh preview")
+        path = self.discover(self.DEPLOYS, makefile)
+        findings = audit_entry_points((), {"discover": str(path)})
+        self.assertEqual([item.subject for item in findings], ["make cloud-preview"])
 
     def test_absent_worktree_fails_unless_skipped_explicitly(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -825,7 +855,7 @@ class AuditTests(unittest.TestCase):
             encoding="utf-8",
         )
         (checkout / "deploy" / "native" / "deploy.sh").write_text(
-            "#!/bin/sh\n", encoding="utf-8"
+            "#!/bin/sh\n\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
         )
         items = inventory(
             [resource("alpha/one", legacy="app:deploy", removal="IAC-14")],

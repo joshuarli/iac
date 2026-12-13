@@ -24,7 +24,7 @@ SIBLING_SCOPES = ("stats", "stuff", "discover", "usr")
 SIBLING_FILES = {
     "stats": (("deploy/deploy-host.sh", "sh"),),
     "stuff": (("Makefile", "make"),),
-    "discover": (("Makefile", "make"),),
+    "discover": (("Makefile", "make"), ("deploy/workerd/deploy.sh", "workload")),
     "usr": (("tailscale/Makefile", "make"), ("host/setup-deploy", "sh")),
 }
 SCOPES = {
@@ -698,8 +698,15 @@ class SiblingDelegation(unittest.TestCase):
                         app,
                     )
 
+    def test_workload_scripts_package_and_deploy_through_iac(self) -> None:
+        files = self.sibling_files("discover")
+        script = files["deploy/workerd/deploy.sh"]
+        self.assertIn('"$iac" package "discover:$mode"', script)
+        self.assertIn('"$iac" deploy "discover:$mode"', script)
+        self.assertNotIn("require-iac", files["Makefile"])
+
     def test_makefiles_carry_the_accepted_recipe(self) -> None:
-        for app in ("stuff", "discover", "usr"):
+        for app in ("stuff", "usr"):
             with self.subTest(app=app):
                 files = self.sibling_files(app)
                 recipe = normalize(make_recipe(*SCOPES[app]))

@@ -4,7 +4,7 @@ schema = 1
 repository = "stats"
 worktree = "iac-13-stats"
 remote = "https://github.com/joshuarli/stats.git"
-revision = "62065ad0c3c4aa4bcbaab39f73cc9d838ce903a1"
+revision = "3121f28907777301f7f3c07811267c65be357a7e"
 
 [scopes.stuff]
 repository = "laputa-systems/stuff"
@@ -16,7 +16,7 @@ revision = "73511f5d5e389fa59dbb9879b511e1309c39a2cf"
 repository = "discover"
 worktree = "iac-13-discover"
 remote = "https://github.com/joshuarli/discover.git"
-revision = "7ed4cb2b9d351b80fe64b132303be3c7488ce936"
+revision = "49e06adfb352d8f3303f8561e38cc40da750025e"
 
 [scopes.usr]
 repository = "usr"

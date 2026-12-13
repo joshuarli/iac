@@ -31,19 +31,19 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 | discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | `iac package discover:MODE`, `iac deploy discover:MODE` | host, staging, verification, activator invocation, probe, rollback | workerd build, release generation, the container activator, identity contract |
 | usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes, setup payload staging, `cf deploy`, installers |
 | stats | `make stats-deploy` | `iac package stats`, `iac deploy stats` | guest, unit and conf.d, install, switch, restart, probe, rollback | receiver build and release tree |
-| discover | `sh deploy/workerd/deploy.sh lisa wine` | `iac package discover:wine`, `iac deploy discover:wine` (now `deploy.sh wine`) | as for the other Discover modes | Wine build and release generation |
+| discover | `sh deploy/workerd/deploy.sh wine` | `iac package discover:wine`, `iac deploy discover:wine` | as for the other Discover modes | Wine build and release generation |
 
 The last two rows were legacy writers until 2026-12-13; both now package
-and deploy through `iac` (Stats `3121f289`, Discover `49e06adf`). The
-close audit still checks them against the pinned historical worktrees in
-`tests/fixtures/delegation/integration.toml`, where they are recorded as
-legacy writers. Every
+and deploy through `iac` (Stats `3121f289`, Discover `49e06adf`, the
+revisions pinned in `tests/fixtures/delegation/integration.toml`). The close
+audit checks each workload row's script for `"$iac" package` and
+`"$iac" deploy` of its workload and, for a Make row, that the target reaches
+that script; preflight rows keep the scope check. Every
 entry in the close audit's entry-point list must appear in this table, and each
 listed file must exist, so deleting a row or its command fails the audit. The
 table does not discover new commands; adding an ordinary deploy command requires
 adding it to `ENTRY_POINTS` as well. `make accept-close` reports a bypass for
-every gated row and records the two legacy rows without pretending they consult
-`iac`.
+every row that neither runs the preflight nor deploys through `iac`.
 
 `make check`, `make test`, `make agent-build`, `make worker-bundle`, `make cloud-build` and the usr `check` target do not consult `iac`.
 

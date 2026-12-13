@@ -64,37 +64,32 @@ class CloseError(Exception):
 
 @dataclass(frozen=True)
 class EntryPoint:
+    """A sibling deploy command the close audit reads.
+
+    `script` and `make` entries run the scope preflight; a `workload` entry's
+    script packages and deploys `target` through `iac`, and `via`, when set,
+    names the Makefile target that must reach that script.
+    """
+
     scope: str
     command: str
     kind: str
     path: str
     target: str = ""
-    legacy_writer: str = ""
+    via: str = ""
 
 
 ENTRY_POINTS = (
     EntryPoint("stats", "deploy/deploy-host.sh", "script", "deploy/deploy-host.sh"),
     EntryPoint("stuff", "make worker-deploy", "make", "Makefile", "worker-deploy"),
     EntryPoint("stuff", "make deploy", "make", "Makefile", "deploy"),
-    EntryPoint("discover", "make cloud-deploy", "make", "Makefile", "cloud-deploy"),
-    EntryPoint("discover", "make cloud-preview", "make", "Makefile", "cloud-preview"),
-    EntryPoint("discover", "make deploy", "make", "Makefile", "deploy"),
+    EntryPoint("discover", "make cloud-deploy", "workload", "deploy/workerd/deploy.sh", "discover", "cloud-deploy"),
+    EntryPoint("discover", "make cloud-preview", "workload", "deploy/workerd/deploy.sh", "discover", "cloud-preview"),
+    EntryPoint("discover", "make deploy", "workload", "deploy/workerd/deploy.sh", "discover", "deploy"),
     EntryPoint("usr", "make -C tailscale apply", "make", "tailscale/Makefile", "apply"),
     EntryPoint("usr", "sh host/setup-deploy", "script", "host/setup-deploy"),
-    EntryPoint(
-        "stats",
-        "make stats-deploy",
-        "legacy",
-        "deploy/native/deploy.sh",
-        legacy_writer="stats:deploy/native/deploy.sh",
-    ),
-    EntryPoint(
-        "discover",
-        "sh deploy/workerd/deploy.sh lisa wine",
-        "legacy",
-        "deploy/workerd/deploy.sh",
-        legacy_writer="discover:deploy/workerd/deploy.sh",
-    ),
+    EntryPoint("stats", "make stats-deploy", "workload", "deploy/native/deploy.sh", "stats"),
+    EntryPoint("discover", "sh deploy/workerd/deploy.sh wine", "workload", "deploy/workerd/deploy.sh", "discover"),
 )
 
 IMPLEMENTATION = (
@@ -378,19 +373,21 @@ def _make_targets(text: str) -> dict[str, tuple[set[str], list[str]]]:
 def _make_reaches(
     targets: Mapping[str, tuple[set[str], list[str]]],
     name: str,
+    reached: Callable[[set[str], list[str]], bool],
     seen: frozenset[str] = frozenset(),
 ) -> bool:
     if name in seen or name not in targets:
         return False
     prerequisites, recipe = targets[name]
-    if "require-iac" in prerequisites:
+    if reached(prerequisites, recipe):
         return True
     seen = seen | {name}
     for prerequisite in prerequisites:
-        if _make_reaches(targets, prerequisite, seen):
+        if _make_reaches(targets, prerequisite, reached, seen):
             return True
-    for token in re.findall(r"[A-Za-z0-9_.-]+", " ".join(recipe)):
-        if token != name and _make_reaches(targets, token, seen):
+    invoked = " ".join(line for line in recipe if re.search(r"\$\(MAKE\)|\bmake\b", line))
+    for token in re.findall(r"[A-Za-z0-9_.-]+", invoked):
+        if token != name and _make_reaches(targets, token, reached, seen):
             return True
     return False
 
@@ -403,11 +400,22 @@ def _script_uses_iac(text: str, scope: str) -> bool:
     )
 
 
+def _script_deploys(text: str, workload: str) -> bool:
+    return all(
+        re.search(rf'"\$iac" {verb} "?{re.escape(workload)}\b', text) is not None
+        for verb in ("package", "deploy")
+    )
+
+
+def _make_runs(text: str, target: str, script: str) -> bool:
+    return _make_reaches(_make_targets(text), target, lambda _, recipe: any(script in line for line in recipe))
+
+
 def _make_uses_iac(text: str, target: str) -> bool:
     targets = _make_targets(text)
     if target not in targets or "require-iac" not in targets:
         return False
-    if not _make_reaches(targets, target):
+    if not _make_reaches(targets, target, lambda prerequisites, _: "require-iac" in prerequisites):
         return False
     recipe = " ".join(targets["require-iac"][1])
     return "inventory --json" in recipe and ".schema == 1" in recipe
@@ -479,9 +487,15 @@ def audit_entry_points(
                     )
                 )
                 continue
-            if entry.legacy_writer:
-                continue
-            if entry.kind == "script":
+            if entry.kind == "workload":
+                ok = _script_deploys(text, entry.target)
+                if ok and entry.via:
+                    try:
+                        makefile = (worktree / "Makefile").read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        makefile = ""
+                    ok = _make_runs(makefile, entry.via, entry.path)
+            elif entry.kind == "script":
                 ok = _script_uses_iac(text, scope)
             else:
                 ok = _make_uses_iac(text, entry.target)
@@ -797,13 +811,15 @@ def audit_delegations(
             continue
         if DELEGATION_LINE in text.splitlines():
             delegations.append(Delegation(scope, str(worktree), "historical", str(path)))
+        elif f"iac deploy {scope}" in text:
+            delegations.append(Delegation(scope, str(worktree), "workload", str(path)))
         else:
             delegations.append(Delegation(scope, str(worktree), "stale", str(path)))
             findings.append(
                 Finding(
                     "delegation",
                     scope,
-                    f"{path}: lacks the historical delegation marker",
+                    f"{path}: lacks the historical delegation marker or the iac deploy command",
                 )
             )
     return tuple(delegations), tuple(findings)
