@@ -486,6 +486,7 @@ TRANSIENT = "inventory/transient.toml"
 TRANSIENT_KEYS = {"schema", "classes"}
 TRANSIENT_CLASS_KEYS = {"id", "hosts", "names", "docker_generated_names", "owner", "reason"}
 DOCKER_GENERATED = re.compile(r"^[a-z]+_[a-z]+[0-9]*$")
+GLOB_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]")
 
 
 @dataclass(frozen=True)
@@ -514,13 +515,14 @@ def load_transient(root: Path, inventory: Inventory) -> tuple[TransientClass, ..
         document = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return ()
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise ObservationError(TRANSIENT, "document", str(error)) from error
 
     def fail(location: str, message: str) -> None:
         raise ObservationError(TRANSIENT, location, message)
 
-    if set(document) - TRANSIENT_KEYS or document.get("schema") != 1 or not isinstance(document.get("classes"), list):
+    schema = document.get("schema")
+    if set(document) - TRANSIENT_KEYS or type(schema) is not int or schema != 1 or not isinstance(document.get("classes"), list):
         fail("document", "expected schema = 1 and a [[classes]] array")
     classes: list[TransientClass] = []
     for index, raw in enumerate(document["classes"]):
@@ -528,10 +530,10 @@ def load_transient(root: Path, inventory: Inventory) -> tuple[TransientClass, ..
         if not isinstance(raw, dict) or set(raw) != TRANSIENT_CLASS_KEYS:
             fail(location, f"expected exactly the keys {', '.join(sorted(TRANSIENT_CLASS_KEYS))}")
         hosts, names = raw["hosts"], raw["names"]
-        if not isinstance(hosts, list) or not hosts or any(host not in inventory.hosts for host in hosts):
+        if not isinstance(hosts, list) or not hosts or any(not isinstance(host, str) or host not in inventory.hosts for host in hosts):
             fail(f"{location}.hosts", "expected inventory host ids")
-        if not isinstance(names, list) or any(not isinstance(item, str) or not item.strip("*?") for item in names):
-            fail(f"{location}.names", "expected name globs with a literal part")
+        if not isinstance(names, list) or any(not isinstance(item, str) or not GLOB_PREFIX.match(item) for item in names):
+            fail(f"{location}.names", "expected name globs that start with at least two literal characters")
         if not isinstance(raw["docker_generated_names"], bool):
             fail(f"{location}.docker_generated_names", "expected a boolean")
         for key in ("id", "owner", "reason"):

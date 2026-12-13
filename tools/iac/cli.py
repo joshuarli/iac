@@ -10,7 +10,8 @@ import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator, NoReturn
+from collections.abc import Iterator
+from typing import Any, NoReturn
 
 from .accept import AcceptError, verify as verify_scope, write as write_scope
 from .adapters import AdapterError, render_scope
@@ -403,7 +404,7 @@ def interrupts() -> Iterator[None]:
         yield
     finally:
         for number, handler in previous.items():
-            signal.signal(number, handler)
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 def _interrupted(message: str) -> NoReturn:

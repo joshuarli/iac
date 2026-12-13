@@ -287,6 +287,10 @@ class StatusTests(unittest.TestCase):
             "schema = 2\nclasses = []\n",
             'schema = 1\n[[classes]]\nid = "x"\nhosts = ["nowhere"]\nnames = ["a-*"]\ndocker_generated_names = false\nowner = "o"\nreason = "r"\n',
             'schema = 1\n[[classes]]\nid = "x"\nhosts = ["alpha"]\nnames = ["*"]\ndocker_generated_names = false\nowner = "o"\nreason = "r"\n',
+            'schema = 1\n[[classes]]\nid = "x"\nhosts = ["alpha"]\nnames = ["*-*"]\ndocker_generated_names = false\nowner = "o"\nreason = "r"\n',
+            'schema = 1\n[[classes]]\nid = "x"\nhosts = [["alpha"]]\nnames = ["ab-*"]\ndocker_generated_names = false\nowner = "o"\nreason = "r"\n',
+            'schema = true\nclasses = []\n',
+            "schema = 1\nclasses = [\n",
         ):
             with self.subTest(text=text):
                 (root / "inventory" / "transient.toml").write_text(text, encoding="utf-8")
@@ -296,6 +300,9 @@ class StatusTests(unittest.TestCase):
                 report = inspect(inventory, observations)
                 self.assertFalse(report.ok)
                 self.assertIn("inventory/transient.toml", " ".join(report.errors))
+        (root / "inventory" / "transient.toml").write_bytes(b"schema = 1\n\xff\n")
+        report = inspect(Inventory.load(root), observations)
+        self.assertIn("inventory/transient.toml", " ".join(report.errors))
 
     def test_workload_containers_count_as_recorded(self) -> None:
         inventory = Inventory.load(ROOT)

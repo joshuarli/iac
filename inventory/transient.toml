@@ -3,6 +3,9 @@ schema = 1
 # Unrecorded containers that are short-lived builds or probes run by agent
 # sessions, never deployed workloads. A container that publishes a port never
 # matches a class, so an unrecorded service still fails the ledger check.
+# docker_generated_names matches any adjective_name container without a
+# published port on the class's hosts; give deployed containers a name and a
+# ledger or workload record.
 
 [[classes]]
 id = "buildx"
