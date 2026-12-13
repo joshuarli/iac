@@ -87,7 +87,7 @@ accept-delegation: version check-prereqs delegation
 
 close:
 	mkdir -p "$(TMPDIR)"
-	IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m tools.iac.close
+	IAC_SIBLINGS="$(IAC_SIBLINGS)" sh bootstrap/pinned xsh tools/close.xsh --
 
 accept-close: version close
 
