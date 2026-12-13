@@ -48,8 +48,8 @@ export proc write_atomic(directory: Path, name: Str, data: Str) [env, fs, proces
   let token = hex(random.bytes(8)?)
   let temporary = fp"{directory}/.{name}.{pid}.{token}.tmp"
   let target = fp"{directory}/{name}"
-  temporary.write(data, mode: 0o600)?
   let published = try {
+    temporary.write(data, mode: 0o600)?
     fs.fsync(temporary)?
     temporary.rename(to: target, overwrite: true)?
     fs.fsync(directory)?

@@ -132,6 +132,11 @@ export proc apply(applied: plan.Plan, inputs: identity.Inputs, state: Path) [env
     }
   }
   let outcome = settled(applied, inputs, state)
-  let _ = lock.release(held)
-  outcome
+  match lock.release(held) {
+    Ok(_) => outcome
+    Err(failure) => match outcome {
+      Ok(_) => Err(ApplyError.Failed(failure.message), cause: failure)
+      Err(_) => outcome
+    }
+  }
 }

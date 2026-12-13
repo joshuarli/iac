@@ -144,8 +144,12 @@ export proc verify_in(loaded: inventory.Inventory, base: Path) [fs, error] -> Re
           match check.optional(table, "hosts") {
             hosts_raw is Map[Any] => {
               let hosts = tables.tabled(hosts_raw)
-              let actual = pyjson.compact(hosts) ?? "x"
-              let wanted = pyjson.compact(inventory.host_map(loaded)) ?? "y"
+              guard let actual = pyjson.compact(hosts) else { |failure|
+                return Err(adapters.failed(f"{found.policy}: {failure.message}"))
+              }
+              guard let wanted = pyjson.compact(inventory.host_map(loaded)) else { |failure|
+                return Err(adapters.failed(f"{found.policy}: {failure.message}"))
+              }
               if actual != wanted {
                 errors += [f"{found.policy}: hosts do not match inventory/hosts.toml"]
               }

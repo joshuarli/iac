@@ -33,10 +33,10 @@ while IFS= read -r line || [ -n "$line" ]; do
     count=$((count + 1))
     eval "set -- $line"
     status=0
-    (cd "$root" && PYTHONPATH=$root PYTHONDONTWRITEBYTECODE=1 python3 -m tools.iac "$@") >"$work/py.out" 2>"$work/py.err" || status=$?
+    (cd "$root" && PYTHONPATH=$root PYTHONDONTWRITEBYTECODE=1 python3 -m tools.iac "$@") </dev/null >"$work/py.out" 2>"$work/py.err" || status=$?
     printf '%s\n' "$status" >>"$work/py.out"
     status=0
-    (cd "$root" && sh bootstrap/pinned xsh bin/iac.xsh -- "$@") >"$work/xsh.out" 2>"$work/xsh.err" || status=$?
+    (cd "$root" && sh bootstrap/pinned xsh bin/iac.xsh -- "$@") </dev/null >"$work/xsh.out" 2>"$work/xsh.err" || status=$?
     printf '%s\n' "$status" >>"$work/xsh.out"
     if ! cmp -s "$work/py.out" "$work/xsh.out" || ! cmp -s "$work/py.err" "$work/xsh.err"; then
         printf 'parity: differs: iac %s\n' "$line" >&2

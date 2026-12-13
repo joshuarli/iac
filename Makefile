@@ -57,10 +57,10 @@ engine:
 accept-engine: version engine
 
 render:
-	sh bin/iac render --scope $(SCOPE)
+	sh bin/iac render --scope "$(SCOPE)"
 
 accept-scope: version
-	sh bin/iac accept --scope $(SCOPE)
+	sh bin/iac accept --scope "$(SCOPE)"
 
 accept-life: version
 	mkdir -p "$(CURDIR)/.work"
