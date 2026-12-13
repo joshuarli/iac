@@ -10,33 +10,9 @@ while [ -L "$self" ]; do
     esac
 done
 root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
-# Whether the arguments after the command name a workload: a word that is no option and no option's value.
-names_workload() {
-    first=yes
-    skip=no
-    options_ended=no
-    for word in "$@"; do
-        if [ "$first" = yes ]; then
-            first=no
-        elif [ "$skip" = yes ]; then
-            skip=no
-        elif [ "$options_ended" = yes ]; then
-            return 0
-        else
-            case "$word" in
-                --) options_ended=yes ;;
-                --root|--host|--out|--obs|--scope|--plan|--artifact|--takeover|--revision|--tree|--executable|--image|--user|--var|--secret|--guest-command|--state) skip=yes ;;
-                -*) ;;
-                *) return 0 ;;
-            esac
-        fi
-    done
-    return 1
-}
 ported=no
 case "${1:-}" in
-    inventory|hosts|validate|artifacts|stats-guest|package|observe|render|plan|apply|accept|project) ported=yes ;;
-    status) if ! names_workload "$@"; then ported=yes; fi ;;
+    inventory|hosts|validate|artifacts|stats-guest|package|observe|render|plan|apply|accept|project|status|deploy|rollback|settle|backup|restore) ported=yes ;;
 esac
 if [ "$ported" = yes ]; then
     exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"

@@ -138,7 +138,7 @@ export proc package(request: Request) [fs, time, error] -> Result[records.Descri
   let release = request.revision.byte_slice(0, length: 12)
   let name = f"{target.workload}-{target.environment}-{release}.tar.gz"
   let built_at = match request.built_at {
-    null => time.format(time.now(), "%Y-%m-%dT%H:%M:%SZ", utc: true) ?? ""
+    null => time.format(time.now() * 1000000, "%Y-%m-%dT%H:%M:%SZ", utc: true) ?? ""
     else => request.built_at ?? ""
   }
   guard let made = request.out.mkdir(parents: true) else { |error|

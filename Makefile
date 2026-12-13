@@ -24,7 +24,7 @@ parity:
 
 xsh-check:
 	mkdir -p "$(TMPDIR)"
-	$(XSHT) check bin/iac.xsh lib tests/xsh tests/delegation tools/*.xsh
+	$(XSHT) check bin/iac.xsh lib tests/xsh tests/delegation tests/drills tools/*.xsh
 	mkdir -p .work/tmp
 	TMPDIR="$(CURDIR)/.work/tmp" $(XSHT) test
 
@@ -66,7 +66,7 @@ accept-scope: version
 
 accept-life: version
 	mkdir -p "$(CURDIR)/.work"
-	$(PY) -m tests.drills.life_native
+	PYTHON="$(PYTHON)" sh bootstrap/pinned xsh tests/drills/life_native.xsh
 
 discover-drill: version
 	sh bootstrap/pinned xsh tools/discover.xsh -- --drill

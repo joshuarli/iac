@@ -138,3 +138,34 @@ project --scope usr --json
 project --scope usr --out $work/projection/usr.json
 project --scope usr --out $work/projection/usr.json --json
 project --scope usr --root tests/fixtures/valid
+deploy
+rollback
+settle
+backup
+restore
+deploy tansu
+rollback tansu
+settle tansu
+backup tansu
+restore tansu eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+deploy nope --yes
+deploy Tansu/prod
+deploy discover --yes
+deploy discover:iac-preview
+deploy agent-mail-hub --yes
+deploy tansu --yes --artifact .work/tmp/parity-missing
+rollback tansu --artifact x
+deploy tansu --host lisa
+settle tansu --takeover 'bad run' --yes
+restore tansu abc
+restore tansu
+status nope
+status Tansu/x
+backup smolrunners --yes
+restore smolrunners eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --yes
+deploy tansu extra
+settle discover
+deploy discover:iac-preview --json
+status tansu --check
+rollback nope --yes
+deploy tansu --yes --artifact /nonexistent/dir
