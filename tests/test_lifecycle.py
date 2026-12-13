@@ -343,7 +343,7 @@ BACKUP = deploy.Backup(path="/var/lib/synth/auth.db", export="export-auth", rest
 SITE_RESTART = deploy.Restart(command="site-restart {service}", timeout=900)
 
 
-def make_plan(release, run, descriptor, retain=2, probe=None, restart=None):
+def make_plan(release, run, descriptor, retain=2, probe=None, restart=None, restart_on_release=True):
     inventory = Inventory.load(ROOT)
     target = deploy.resolve_target("tansu", "disposable", "lisa", True, inventory)
     return lifecycle.Plan(
@@ -357,6 +357,7 @@ def make_plan(release, run, descriptor, retain=2, probe=None, restart=None):
         probe=probe or deploy.Probe(command="probe-service", expect="ok", timeout=5),
         retain=retain,
         restart=restart,
+        restart_on_release=restart_on_release,
     )
 
 
@@ -379,6 +380,7 @@ def desired_of(plan):
         probe=plan.probe,
         retain=plan.retain,
         restart=plan.restart,
+        restart_on_release=plan.restart_on_release,
     )
 
 
@@ -723,6 +725,92 @@ class LifecycleTest(unittest.TestCase):
         settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
         self.assertEqual(settled["result"], "rolled-back")
         self.assertEqual(self.rc_restarts(target), [])
+
+    def upgrade(self, transport, release, run, content=None, **options):
+        descriptor, archive = self.fixture(release)
+        plan = make_plan(release, run, descriptor, **options)
+        if content is not None:
+            plan = replace(plan, config=(deploy.ConfigFile(path="/etc/synth.env", content=content),))
+        return plan, self.deploy(transport, plan, archive)
+
+    def test_a_release_only_change_restarts_by_default(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        _, receipt = self.upgrade(transport, RELEASE2, "run-2")
+        self.assertEqual((receipt.result, receipt.restarted), ("deployed", ("synth",)))
+        self.assertEqual(target.restarts.count("synth"), 2)
+
+    def test_a_release_only_change_does_not_restart_when_restart_on_release_is_false(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart_on_release=False)
+        restarts = target.restarts.count("synth")
+        calls = len(target.calls)
+        _, receipt = self.upgrade(transport, RELEASE2, "run-2", restart_on_release=False)
+        self.assertEqual((receipt.result, receipt.restarted), ("deployed", ()))
+        self.assertEqual((target.current, target.restarts.count("synth")), (RELEASE2, restarts))
+        self.assertFalse(any("rc-service" in script and "restart" in script for script in target.calls[calls:]))
+        self.assertIn("probe-service", target.calls[calls:])
+        self.assertEqual(target.restarts.count("enable:synth"), 2)
+
+    def test_a_config_change_restarts_when_restart_on_release_is_false(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART, restart_on_release=False)
+        _, receipt = self.upgrade(
+            transport, RELEASE2, "run-2", content="PORT=9090\n", restart=SITE_RESTART, restart_on_release=False
+        )
+        self.assertEqual((receipt.result, receipt.restarted), ("deployed", ("synth",)))
+        self.assertEqual(len(self.site_restarts(target)), 2)
+
+    def test_a_failed_release_only_change_reverts_without_restarting(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart_on_release=False)
+        restarts = target.restarts.count("synth")
+        target.healthy = RELEASE
+        _, receipt = self.upgrade(transport, RELEASE2, "run-2", restart_on_release=False)
+        self.assertEqual((receipt.result, receipt.restarted), ("rolled-back", ()))
+        self.assertEqual((target.current, target.restarts.count("synth")), (RELEASE, restarts))
+
+    def test_a_failed_config_change_reverts_with_a_restart_when_restart_on_release_is_false(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart_on_release=False)
+        target.healthy = RELEASE
+        _, receipt = self.upgrade(transport, RELEASE2, "run-2", content="PORT=9090\n", restart_on_release=False)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
+        self.assertEqual(target.restarts.count("synth"), 3)
+
+    def test_an_explicit_rollback_of_a_release_only_change_does_not_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart_on_release=False)
+        plan2, _ = self.upgrade(transport, RELEASE2, "run-2", restart_on_release=False)
+        restarts = target.restarts.count("synth")
+        receipt = self.rollback(transport, plan2)
+        self.assertEqual((receipt.result, receipt.restarted, target.current), ("rolled-back", (), RELEASE))
+        self.assertEqual(target.restarts.count("synth"), restarts)
+
+    def test_a_failed_first_install_over_identical_config_touches_no_service(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        self.adopted(target, "PORT=8080\n")
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor, restart_on_release=False), archive)
+        self.assertEqual((receipt.result, receipt.restarted), ("failed", ()))
+        self.assertIsNone(target.current)
+        self.assertEqual(target.restarts, ["enable:synth"])
+
+    def test_a_drifted_service_is_still_restarted_when_restart_on_release_is_false(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.deployed(transport, RELEASE, "run-1", restart_on_release=False)
+        target.probe_down = True
+        rerun = self.deploy(transport, make_plan(RELEASE, "run-2", descriptor, restart_on_release=False), archive)
+        self.assertEqual((rerun.result, rerun.restarted), ("recovered", ("synth",)))
 
     def test_partial_config_write_is_restored(self):
         target = FakeTarget([file_entry()])

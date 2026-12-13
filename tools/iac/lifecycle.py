@@ -96,6 +96,7 @@ class Plan:
     probe: Probe | None = None
     retain: int = 2
     restart: Restart | None = None
+    restart_on_release: bool = True
 
 
 @dataclass(frozen=True)
@@ -685,6 +686,7 @@ class _Native:
     probe: Probe | None
     retain: int
     restart: Restart | None = None
+    restart_on_release: bool = True
 
 
 def _restart_services(ctx: _Native, journal: dict[str, Any]) -> None:
@@ -698,6 +700,7 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
     """Return the target to the release and config it had before this run mutated it."""
     host, transport, store = ctx.host, ctx.transport, ctx.store
     previous = journal.get("previous")
+    untouched = not ctx.restart_on_release and not journal.get("config_backup")
     journal = _mark(store, journal, "reverting")
     try:
         if previous is not None:
@@ -711,13 +714,16 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
         _restore_config(host, transport, store.state_dir, journal.get("config_backup") or {})
         _switch(host, transport, ctx.root, journal["run"], previous)
         if previous is None:
-            if any(saved is not None for saved in (journal.get("config_backup") or {}).values()):
+            if untouched:
+                pass
+            elif any(saved is not None for saved in (journal.get("config_backup") or {}).values()):
                 _restart_services(ctx, journal)
             else:
                 _services(host, transport, ctx.services, "stop")
             _mark(store, journal, "reverted")
             return "failed"
-        _restart_services(ctx, journal)
+        if not untouched:
+            _restart_services(ctx, journal)
         _check_probe(host, transport, ctx.probe, previous, store.label)
     except LifecycleError as error:
         _error(store, journal, f"rollback: {error.message}")
@@ -774,7 +780,10 @@ def settle(
         _container_settle(_container_ctx(host, transport, store, desired))
         return
     _settle_interrupted(
-        _Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain, desired.restart)
+        _Native(
+            host, transport, store, desired.root, desired.services, desired.probe, desired.retain,
+            desired.restart, desired.restart_on_release,
+        )
     )
 
 
@@ -795,9 +804,12 @@ def _apply(
         _switch(host, transport, ctx.root, journal["run"], release)
         journal = _mark(store, journal, "activated")
         journal = _mark(store, journal, "enabled", enabled=_services(host, transport, ctx.services, "enable"))
-        journal = _mark(
-            store, journal, "restarted", restarted=_services(host, transport, ctx.services, "restart", ctx.restart)
+        restarted = (
+            _services(host, transport, ctx.services, "restart", ctx.restart)
+            if ctx.restart_on_release or changed
+            else []
         )
+        journal = _mark(store, journal, "restarted", restarted=restarted)
         _check_probe(host, transport, ctx.probe, release, store.label)
     except LifecycleError as error:
         _error(store, journal, error.message)
@@ -829,6 +841,7 @@ def deploy(
                 contract.Desired(
                     target=plan.target, root=plan.root, services=plan.services, config=plan.config,
                     probe=plan.probe, retain=plan.retain, restart=plan.restart,
+                    restart_on_release=plan.restart_on_release,
                 ),
                 label,
             )
@@ -846,7 +859,10 @@ def deploy(
             _fail(label, f"selected archive failed verification: {error}")
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
-    ctx = _Native(host, transport, store, plan.root, plan.services, plan.probe, plan.retain, plan.restart)
+    ctx = _Native(
+        host, transport, store, plan.root, plan.services, plan.probe, plan.retain,
+        plan.restart, plan.restart_on_release,
+    )
     try:
         _settle_interrupted(ctx)
     except LifecycleError as error:
@@ -927,7 +943,10 @@ def rollback(
             _fail(label, f"release {release} has no verified record from an earlier deploy")
     except LifecycleError as error:
         return _early(store, run, release or "", error.message)
-    ctx = _Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain, desired.restart)
+    ctx = _Native(
+        host, transport, store, desired.root, desired.services, desired.probe, desired.retain,
+        desired.restart, desired.restart_on_release,
+    )
     try:
         _settle_interrupted(ctx)
         _acquire(host, transport, desired.root, run)

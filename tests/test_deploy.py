@@ -376,6 +376,8 @@ def workload_toml_text(document):
             lines.append(f'root = "{env["root"]}"')
             lines.append(f'services = {env["services"]!r}'.replace("'", '"'))
             lines.append(f'retain = {env["retain"]}')
+            if "restart_on_release" in env:
+                lines.append(f'restart_on_release = {json.dumps(env["restart_on_release"])}')
             for entry in env["config"]:
                 lines.append("[[environments.config]]")
                 lines.append(f'path = "{entry["path"]}"')
@@ -493,6 +495,21 @@ class WorkloadTest(unittest.TestCase):
                 with self.assertRaises(DeployError) as context:
                     deploy.check_desired(replace(desired, restart=restart))
                 self.assertIn(fragment, str(context.exception))
+
+    def test_restart_on_release_defaults_to_true_and_parses_false(self):
+        document = workload_document()
+        self.assertTrue(self.load(document).restart_on_release)
+        document["environments"][0]["restart_on_release"] = False
+        self.assertFalse(self.load(document).restart_on_release)
+        document["environments"][0]["restart_on_release"] = True
+        self.assertTrue(self.load(document).restart_on_release)
+
+    def test_restart_on_release_must_be_a_boolean(self):
+        for value in ("false", 0, 1):
+            document = workload_document()
+            document["environments"][0]["restart_on_release"] = value
+            with self.subTest(value=value):
+                self.load_error(document, "expected a boolean")
 
     def test_missing_file_is_refused(self):
         inventory = Inventory.load(ROOT)
@@ -650,6 +667,11 @@ class ContainerWorkloadTest(unittest.TestCase):
             document["environments"][0]["backup"] = backup
             with self.subTest(change=change):
                 self.load_error(document, fragment)
+
+    def test_a_container_environment_refuses_restart_on_release(self):
+        document = container_workload_document()
+        document["environments"][0]["restart_on_release"] = False
+        self.load_error(document, "unknown key")
 
     def test_a_container_environment_refuses_restart(self):
         document = container_workload_document()

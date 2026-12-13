@@ -110,13 +110,15 @@ class DeployPlanTest(unittest.TestCase):
         restart = deploy.Restart(command="restart-one {service}", timeout=900)
         load = operate.contract.load_workload
         self.enterContext(mock.patch.object(
-            operate.contract, "load_workload", side_effect=lambda *args: dataclasses.replace(load(*args), restart=restart)
+            operate.contract, "load_workload",
+            side_effect=lambda *args: dataclasses.replace(load(*args), restart=restart, restart_on_release=False),
         ))
         self.enterContext(mock.patch.object(operate.lifecycle, "settle"))
         self.enterContext(mock.patch.object(operate.lifecycle, "observe", return_value=lifecycle.Observed(current=None, configs=())))
         sent = self.enterContext(mock.patch.object(operate.lifecycle, "deploy"))
         operate.deploy(ROOT, INVENTORY, "tansu", work / "state", artifact=source, yes=True, transport=TransportGuard())
         self.assertEqual(sent.call_args.args[2].restart, restart)
+        self.assertFalse(sent.call_args.args[2].restart_on_release)
 
 
 class BackupGuardTest(unittest.TestCase):

@@ -33,10 +33,10 @@ CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
 WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker", "backup"}
-WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup", "restart"}
+WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup", "restart", "restart_on_release"}
 SELECTED_KEYS = {"release", "sha256"}
 MARKER_KEYS = {"service"}
-WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config", "restart"}
+WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config", "restart", "restart_on_release"}
 WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
     "mode",
     "container",
@@ -567,6 +567,7 @@ class Desired:
     marker_service: str | None = None
     backup: Backup | None = None
     restart: Restart | None = None
+    restart_on_release: bool = True
 
     @property
     def kind(self) -> str:
@@ -873,6 +874,7 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
             marker_service=marker_service,
             backup=backup,
             restart=_restart(record.get("restart"), f"{location}.restart", path),
+            restart_on_release=_boolean(record.get("restart_on_release", True), f"{location}.restart_on_release", path),
         )
         check_desired(desired, path)
         return desired
