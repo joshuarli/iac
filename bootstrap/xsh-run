@@ -1,0 +1,157 @@
+#!/bin/sh
+# Acquire a pinned XSH executable (xsh or xsht) named by a lock file, verify it, and run it.
+set -eu
+fail() { printf 'xsh-run: %s\n' "$*" >&2; exit 1; }
+[ "$#" -ge 3 ] || fail 'expected TARGET LOCK ENTRY [ARGS...]'
+target=$1
+lock=$2
+shift 2
+url='' size='' digest='' revision=''
+while read -r row_target row_url row_size row_digest row_revision extra || [ -n "$row_target" ]; do
+    [ -z "$extra" ] || fail 'invalid runtime lock record'
+    case "$row_target" in
+        aarch64-apple-darwin|aarch64-unknown-linux-musl|x86_64-unknown-linux-musl) ;;
+        *) fail "unknown target in runtime lock: $row_target" ;;
+    esac
+    case "$row_url" in https://?*) ;; *) fail 'runtime URL must use HTTPS' ;; esac
+    case "$row_size" in ''|0|0*|*[!0-9]*) fail 'invalid runtime size' ;; esac
+    [ "${#row_digest}" -eq 64 ] || fail 'invalid runtime SHA-256'
+    case "$row_digest" in *[!0-9a-f]*) fail 'invalid runtime SHA-256' ;; esac
+    [ "${#row_revision}" -eq 40 ] || fail 'invalid runtime source revision'
+    case "$row_revision" in *[!0-9a-f]*) fail 'invalid runtime source revision' ;; esac
+    if [ "$row_target" = "$target" ]; then
+        [ -z "$url" ] || fail "duplicate runtime for $target"
+        url=$row_url size=$row_size digest=$row_digest revision=$row_revision
+    fi
+done < "$lock"
+[ -n "$revision" ] || fail "no runtime pinned for $target in $lock"
+command -v sha256sum >/dev/null 2>&1 || fail 'need sha256sum'
+checksum() { sha256sum < "$1"; }
+verify() {
+    actual=$(wc -c < "$1") || return 1
+    [ "$((actual + 0))" = "$size" ] || return 1
+    sum=$(checksum "$1") || return 1
+    [ "${sum%% *}" = "$digest" ]
+}
+cache=${IAC_XSH_CACHE:-${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}/usr-xsh}
+case "$cache" in /*) ;; *) fail 'runtime cache must be an absolute path' ;; esac
+saved_umask=$(umask)
+umask 077
+[ ! -L "$cache" ] || fail 'runtime cache is a symlink'
+mkdir -p "$cache"
+[ -n "${user:-}" ] || user=$(id -u)
+private() {
+    listing=$(LC_ALL=C ls -lnd -- "$@") || return 1
+    count=0
+    while read -r mode _ owner rest; do
+        count=$((count + 1))
+        case "$mode" in ?????w*|????????w*) return 1 ;; esac
+        [ "$owner" = "$user" ] || return 1
+    done <<EOF
+$listing
+EOF
+    [ "$count" -eq "$#" ]
+}
+not_private() {
+    fail "$1 must be owned by uid $user and not group- or world-writable: $2"
+}
+product=$cache/$digest
+stamp=$product.stamp
+identity() {
+    LC_ALL=C ls -ilnd -- "$1"
+}
+stamp_matches() {
+    [ ! -L "$stamp" ] && [ -f "$stamp" ] && [ -r "$stamp" ] || return 1
+    listing=$(LC_ALL=C ls -lnd -- "$stamp") || return 1
+    read -r mode links owner rest <<EOF
+$listing
+EOF
+    case "$mode" in -*) ;; *) return 1 ;; esac
+    case "$links" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$owner" = "$user" ] || return 1
+    current=$(identity "$product") || return 1
+    read -r inode mode links owner rest <<EOF
+$current
+EOF
+    case "$mode" in -*) ;; *) return 1 ;; esac
+    case "$inode:$links" in *[!0-9:]*|:*|*:) return 1 ;; esac
+    [ "$owner" = "$user" ] || return 1
+    printf '%s %s %s\n' "$digest" "$size" "$current" | cmp -s - "$stamp" || return 1
+    newer=$(find "$stamp" -newer "$product" -print) || return 1
+    [ -n "$newer" ]
+}
+write_stamp() (
+    temporary=$(mktemp "$cache/.xsh-stamp.XXXXXXXX" 2>/dev/null) || exit 0
+    trap 'rm -f "$temporary"' 0
+    trap 'trap - HUP; kill -HUP "$$"; exit 1' HUP
+    trap 'trap - INT; kill -INT "$$"; exit 1' INT
+    trap 'trap - TERM; kill -TERM "$$"; exit 1' TERM
+    printf '%s %s %s\n' "$digest" "$size" "$after" > "$temporary" &&
+        mv -f "$temporary" "$stamp"
+)
+verify_and_stamp() {
+    before=$(identity "$product") || before=''
+    verify "$product" || return 1
+    after=$(identity "$product") || after=''
+    if [ -n "$before" ] && [ "$before" = "$after" ] && [ ! -d "$stamp" ]; then
+        write_stamp 2>/dev/null || :
+    fi
+}
+if [ -L "$product" ]; then
+    fail 'cached runtime is a symlink'
+elif [ -f "$product" ]; then
+    if ! private "$cache" "$product"; then
+        private "$cache" || not_private 'runtime cache' "$cache"
+        not_private 'cached runtime' "$product"
+    fi
+    if [ ! -x "$product" ] || ! { stamp_matches || verify_and_stamp; }; then
+        fail "corrupt cached runtime: remove $product and retry"
+    fi
+else
+    [ ! -e "$product" ] || fail "unexpected runtime cache entry: $product"
+    private "$cache" || not_private 'runtime cache' "$cache"
+    stage=$(mktemp -d "$cache/.xsh-run.XXXXXXXX")
+    fetching=''
+    trap 'rm -rf "$stage"' 0
+    interrupted() {
+        if [ -n "$fetching" ]; then
+            kill -TERM "$fetching" 2>/dev/null || :
+            wait "$fetching" 2>/dev/null || :
+        fi
+        rm -rf "$stage"
+        printf 'xsh-run: interrupted by SIG%s; no runtime was published\n' "$1" >&2
+        trap - "$1" 0
+        kill -"$1" "$$"
+        exit "$2"
+    }
+    trap 'interrupted HUP 129' HUP
+    trap 'interrupted INT 130' INT
+    trap 'interrupted QUIT 131' QUIT
+    trap 'interrupted TERM 143' TERM
+    candidate=$stage/xsh
+    if [ -n "${IAC_XSH_ASSET:-}" ]; then
+        [ -f "$IAC_XSH_ASSET" ] || fail 'preseeded XSH asset is not a regular file'
+        cp "$IAC_XSH_ASSET" "$candidate"
+    else
+        curl --fail --location --max-time 120 --proto '=https' --proto-redir '=https' \
+            --max-filesize "$size" --output "$candidate" "$url" &
+        fetching=$!
+        wait "$fetching"
+        fetching=''
+    fi
+    verify "$candidate" || fail 'runtime size or SHA-256 mismatch'
+    chmod 700 "$candidate"
+    touch -t 200001010000 "$candidate"
+    "$candidate" --help >/dev/null || fail 'verified runtime failed its startup smoke check'
+    # An exclusive hard link publishes only complete bytes, without replacing
+    # a concurrent verified install or moving into a directory at this name.
+    mv "$candidate" "$stage/$digest"
+    ln "$stage/$digest" "$cache" 2>/dev/null || :
+    rm -rf "$stage"
+    trap - 0 HUP INT QUIT TERM
+    if [ -L "$product" ] || [ ! -f "$product" ] || [ ! -x "$product" ] || ! verify_and_stamp; then
+        fail 'failed to publish a verified runtime'
+    fi
+fi
+umask "$saved_umask"
+exec "$product" "$@"

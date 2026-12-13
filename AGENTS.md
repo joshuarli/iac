@@ -6,6 +6,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 ## Prerequisites
 
+- The XSH runtime and `xsht`, pinned in `bootstrap/xsh.lock` and `bootstrap/xsht.lock`; `bootstrap/pinned xsh|xsht` fetches, verifies and runs them (curl and sha256sum needed once).
 - Python 3.12 or newer. The fleet's 3.15 (3.15.1) remains the production pin.
 - `jaq` 3.0 or newer on `PATH`; the fleet pins 3.2.0.
 
@@ -25,6 +26,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
 - `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), and the campaign close report [docs/report.md](docs/report.md).
+- `bin/iac.xsh`, `lib/`: the XSH implementation; `bin/iac` runs the commands ported so far on it (see the XSH port campaign in the roadmap).
+- `tests/xsh/`: native XSH tests (`xsht test`); `tests/parity.txt`: command lines whose XSH output must equal Python's.
 - `tools/iac/`: Python standard-library validator, observer and CLI.
 - `tools/iac/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point.
@@ -33,6 +36,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 ## Commands
 
 - `make test` (or `make check`): validate the committed inventory and run the unit suite; never contacts a host.
+- `make xsh-check`: `xsht check` and the native XSH tests (part of `make check`).
+- `make parity`: run every line of `tests/parity.txt` through both implementations and require identical output.
 - `make check-prereqs`: check the Python floor (3.12) and a supported `jaq` (3.0 or newer; pinned 3.2.0).
 - `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.

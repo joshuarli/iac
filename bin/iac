@@ -1,9 +1,21 @@
-#!/usr/bin/env python3
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from tools.iac.cli import main
-
-raise SystemExit(main())
+#!/bin/sh
+# Run iac: the commands ported to XSH on the pinned runtime, the rest on the Python implementation.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case "$link" in
+        /*) self=$link ;;
+        *) self=$(dirname -- "$self")/$link ;;
+    esac
+done
+root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
+case "${1:-}" in
+    inventory|hosts)
+        exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"
+        ;;
+esac
+PYTHONPATH=$root${PYTHONPATH:+:$PYTHONPATH}
+PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH PYTHONDONTWRITEBYTECODE
+exec python3 -m tools.iac "$@"

@@ -4,6 +4,10 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+2026-12-13: **XSH port (campaign below) is active.** The owner asked to port iac from Python to XSH. Slices land on `master` one command group at a time: `bin/iac` runs ported commands on the pinned XSH runtime and the rest on Python until XSH-7 removes Python. Landed: XSH-1 (`inventory`, `hosts`, help and usage on XSH; runtime pins; `make xsh-check` and `make parity`). Next: XSH-2. Blocked work outside the campaign is unchanged: IAC-2 (STUF-147), IAC-3 (owner's GitHub App files), hosted CI (GitHub billing, IAC-1).
+
+LIFE (closed):
+
 2026-12-13: LIFE is closed. The owner closed it with handoffs: the remaining work is ticketed in `TODO.md` (IAC-2 Stuff native and edge Caddy/identity after STUF-147, IAC-3 the smolrunners deploy after the owner's GitHub App, IAC-4 provider configuration stays read-only). The close report is `docs/report.md`.
 
 Reliability follow-up (2026-12-13, after an external review), pushed to `master`:
@@ -387,6 +391,34 @@ If LIFE-1 finds a workload not named in LIFE-4 through LIFE-9, add it to the app
 ### Execution boundary
 
 The owner requested fleet-wide consolidation, not a production outage, credential change, destructive restore or storage relocation. Inherit IaC master push permission and read-only observation/local disposable work from Charter; prepare sibling changes in isolated local worktrees, with build/test and integration evidence, and request the specific missing sibling push/merge grant or production operation/window only when required. This roadmap is not itself permission to mutate production or change provider accounts. Authorized normal deployments may have a non-empty bounded plan after verification; adoption-only no-op remains mandatory before the first transfer. Record a concrete blocker and continue other unblocked slices rather than asking for broad authority or closing the campaign prematurely. Preserve other agents' trees and processes, avoid heavy IO on Threadripper until its risk is re-evaluated, and do not touch STUF-147 or another campaign's state outside its own authority. No secret values in output or history.
+
+## Campaign: XSH port
+
+### Goal and state
+
+Port iac from Python to XSH without changing its command-line contract: every command, flag, output, exit status, receipt, state file and target script stays as it is, so the siblings that call `bin/iac package` and `bin/iac deploy` need no change. When the campaign closes, no Python remains in iac and `make check` runs only XSH.
+
+### Decisions
+
+- Runtime: XSH and xsht release `439ecf3d`, pinned per target in `bootstrap/xsh.lock` and `bootstrap/xsht.lock` and fetched and verified by `bootstrap/xsh-run` (from usr's bootstrap, sharing its digest-keyed cache). `bootstrap/pinned xsh|xsht` picks the target.
+- Layout: `bin/iac.xsh` is the entry; modules live in `lib/` (`xsht-config.ini` `module_path`); native tests in `tests/xsh/`.
+- Migration: `bin/iac` is a POSIX sh launcher that sends ported commands to XSH and the rest to Python. Each slice moves a command group, proves byte parity with `make parity` (`tests/parity.txt`), ports its tests to native XSH tests, and lands green. Python stays the reference until XSH-7 deletes it.
+- Parity exceptions, recorded as they arise: `--version` reads the revision from Git at run time instead of the generated `_version.py`; a TOML syntax error's detail text is XSH's.
+- XSH defects met on the way are filed in laputa-systems/xsh and worked around in place (#191: a `is Map[Any]` type pattern keeps a TOML table's record form).
+
+### Sequence
+
+| ID | Slice | Owned files | Acceptance |
+| --- | --- | --- | --- |
+| XSH-1 | Runtime pins, launcher, `inventory`, `hosts`, help and usage | `bootstrap/`, `bin/`, `lib/{check,inventory,options}.xsh`, `tests/xsh/test-inventory.xsh`, `tests/parity.*`, `Makefile` | `make check`, `make parity` |
+| XSH-2 | Workload records, artifacts, ownership and transient records; `validate`, `artifacts` | `lib/{records,artifacts,ownership}.xsh` | `make parity` over `validate` and `artifacts` (JSON and text), ported record tests |
+| XSH-3 | Transport and packaging; `package`, `artifacts --verify`, `stats-guest` | `lib/{transport,package}.xsh` | `make parity` over package fixtures (reproducible archives), transport tests against a local target |
+| XSH-4 | The lifecycle engine; `deploy`, `rollback`, `settle`, `status WORKLOAD`, `backup`, `restore` | `lib/{lifecycle,operate}.xsh`, `tests/drills/` | ported engine tests, `make accept-life` on XSH, read-only `iac status` parity on every deployed target |
+| XSH-5 | Scope machinery; `observe`, `status`, `plan`, `apply`, `render`, `accept`, `project` and the adapters | `lib/{observe,status,plan,apply,lock,identity,accept,projection}.xsh`, `lib/adapters/` | `make parity` over the read-only commands, `make accept-scope` for edge, stats and stuff |
+| XSH-6 | Close audit, delegation, workflow, prerequisites, Discover drill, `deploy-units` | `lib/{close,workflow,prereqs}.xsh`, `tools/deploy-units.sh` | `make accept-close`, `make accept-delegation` |
+| XSH-7 | Delete Python; docs | `tools/iac/`, `tests/*.py`, docs | `make check` with no Python; `git ls-files '*.py'` is empty |
+
+XSH-5 and XSH-6 own files disjoint from XSH-3 and XSH-4 once XSH-2 lands, so they may run in parallel lanes.
 
 ## Later
 

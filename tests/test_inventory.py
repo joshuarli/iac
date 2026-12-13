@@ -410,7 +410,7 @@ class InventoryTests(unittest.TestCase):
     def test_bin_iac(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
-                [sys.executable, str(ROOT / "bin" / "iac"), "inventory", "--json"],
+                ["sh", str(ROOT / "bin" / "iac"), "inventory", "--json"],
                 cwd=directory,
                 text=True,
                 capture_output=True,

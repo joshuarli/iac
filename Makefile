@@ -1,10 +1,11 @@
 PYTHON ?= python3
 PY := PYTHONDONTWRITEBYTECODE=1 $(PYTHON)
 TMPDIR := $(CURDIR)/.work/tmp
+XSHT := sh bootstrap/pinned xsht
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: deploy-units check-prereqs check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close version
+.PHONY: deploy-units check-prereqs check xsh-check parity test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -13,10 +14,18 @@ check-prereqs:
 	@command -v "$(PYTHON)" >/dev/null 2>&1 || { printf 'check-prereqs: %s is not on PATH; Python 3.12 or newer is required\n' "$(PYTHON)" >&2; exit 1; }
 	@$(PY) -m tools.iac.prereqs
 
-check: version check-prereqs
+check: version check-prereqs xsh-check
 	mkdir -p "$(TMPDIR)"
 	IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m unittest discover -s tests -t . -v
 	$(PY) -m tools.iac validate
+
+parity:
+	sh tests/parity.sh
+
+xsh-check:
+	mkdir -p "$(TMPDIR)"
+	$(XSHT) check bin/iac.xsh lib tests/xsh
+	$(XSHT) test
 
 test: check
 

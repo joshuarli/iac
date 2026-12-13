@@ -1,0 +1,15 @@
+# Command lines whose output the XSH implementation must reproduce exactly.
+hosts
+hosts --json
+inventory
+inventory --json
+hosts --scope x
+inventory --out x
+inventory --check
+inventory --host lisa
+frob
+-h
+hosts extra arguments here
+inventory --root tests/fixtures/valid
+hosts --root tests/fixtures/valid --json
+inventory --root /nonexistent

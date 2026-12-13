@@ -1,0 +1,184 @@
+##! iac: deployed infrastructure inventory and operations.
+
+use options
+use inventory
+
+const VERSION = "0.1.0"
+
+proc revision(root: Path) [process] -> Str {
+  let out = try run.capture --text git -C $root rev-parse --short=12 HEAD
+  match out {
+    Ok(found) => if found.status.ok { found.stdout.trim() } else { "unknown" }
+    else => "unknown"
+  }
+}
+
+proc usage(message: Str) [io] -> Int {
+  eprint (options.USAGE.join("\n"))
+  eprint f"iac: error: {message}"
+  eprint "Run 'iac -h' for usage."
+  2
+}
+
+pure optional_field(document: Map[Any], key: Str, value: Str?) -> Map[Any] {
+  var out = document
+  if value != null {
+    out[key] = value
+  }
+  out
+}
+
+pure host_json(host: inventory.Host) -> Map[Any] {
+  var document: Map[Any] = {
+    id: host.id,
+    kind: host.kind,
+    managed: host.managed,
+    transport: host.transport,
+    init: host.init,
+    elevate: host.elevate,
+    tailnet: host.tailnet,
+    placement: host.placement,
+    provisioner_profile: host.provisioner_profile,
+    provisioner_revision: host.provisioner_revision,
+    ssh: host.ssh,
+    ssh_config: host.ssh_config,
+    ssh_host: host.ssh_host,
+    port: host.port,
+    key_reference: host.key_reference,
+    known_hosts_reference: host.known_hosts_reference,
+    host_key_alias: host.host_key_alias,
+    runner: host.runner,
+    jump: host.jump,
+  }
+  optional_field(document, "container", host.container)
+}
+
+pure resource_json(resource: inventory.Resource) -> Map[Any] {
+  let document: Map[Any] = {
+    id: resource.id,
+    scope: resource.scope,
+    kind: resource.kind,
+    host: resource.host,
+    name: resource.name,
+    owner: resource.owner,
+    writer: resource.writer,
+    legacy_writer: resource.legacy_writer,
+    removal_item: resource.removal_item,
+    state: resource.state,
+    apply: resource.apply,
+    evidence: resource.evidence,
+  }
+  optional_field(document, "protocol", resource.protocol)
+}
+
+pure inventory_json(loaded: inventory.Inventory) -> Map[Any] {
+  {
+    schema: inventory.SCHEMA,
+    hosts: [host_json(host) for host in loaded.hosts.values()],
+    scopes: [scope for scope in loaded.scopes.values()],
+    resources: [resource_json(resource) for resource in loaded.resources.values()],
+  }
+}
+
+pure inventory_text(loaded: inventory.Inventory) -> Str {
+  var lines = [f"hosts ({loaded.hosts.len()}):"]
+  for host in loaded.hosts.values() {
+    let managed = if host.managed { "managed" } else { "unmanaged" }
+    lines += ["  " + check_pad(host.id, 20) + " " + check_pad(host.kind, 12) + " " + check_pad(managed, 10) + " " + inventory.transport_detail(host)]
+  }
+  lines += ["", f"scopes ({loaded.scopes.len()}):"]
+  for scope in loaded.scopes.values() {
+    let apply = if scope.production_apply { "apply" } else { "no-apply" }
+    let hosts = if scope.hosts.is_empty() { "-" } else { scope.hosts.join(", ") }
+    lines += ["  " + check_pad(scope.id, 20) + " " + check_pad(scope.kind, 12) + " " + check_pad(apply, 9) + " " + hosts]
+  }
+  lines += ["", f"resources ({loaded.resources.len()}):"]
+  for resource in loaded.resources.values() {
+    var legacy = ""
+    if resource.legacy_writer != null {
+      let item = resource.removal_item ?? ""
+      legacy = f" legacy {resource.legacy_writer} ({item})"
+    }
+    lines += [
+      "  " + check_pad(resource.id, 36) + " " + check_pad(resource.scope, 10) + " " + check_pad(resource.kind, 9) + " "
+        + check_pad(resource.host, 18) + " " + check_pad(resource.state, 10) + " " + resource.writer + legacy,
+    ]
+  }
+  lines.join("\n")
+}
+
+pure check_pad(text: Str, width: Int) -> Str {
+  var out = text
+  var count = text.count_chars()
+  while count < width {
+    out += " "
+    count += 1
+  }
+  out
+}
+
+proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> Int {
+  let early = options.early(parsed)
+  if early != null {
+    return usage(early)
+  }
+  guard let loaded = inventory.load(root) else { |error|
+    eprint (error.message)
+    return 1
+  }
+  if parsed.command == "hosts" {
+    if !parsed.host.is_empty() or parsed.out != null or parsed.obs != null or parsed.check or parsed.verify or parsed.scope != null or parsed.plan != null or parsed.state != null {
+      return usage("only --json is valid with hosts")
+    }
+    let hosts = inventory.host_map(loaded)
+    if parsed.json {
+      print (json.encode({hosts: hosts}, pretty: true)?)
+    } else {
+      for {key: name, value: address} in hosts {
+        print (check_pad(name, 20) + " " + address)
+      }
+    }
+    return 0
+  }
+  let late = options.late(parsed)
+  if late != null {
+    return usage(late)
+  }
+  if parsed.command == "inventory" {
+    if parsed.json {
+      print (json.encode(inventory_json(loaded), pretty: true)?)
+    } else {
+      print (inventory_text(loaded))
+    }
+    return 0
+  }
+  eprint f"iac: {parsed.command} is not available in this implementation"
+  1
+}
+
+# The resolved path, or for a path that does not exist the absolute normalized one, as Python's Path.resolve gives.
+proc absolute(given: Path) [fs, error] -> Result[Path] {
+  match given.resolve() {
+    Ok(found) => Ok(found)
+    else => if given.display().starts_with("/") { Ok(given.normalize()) } else { Ok(fp"{fs.cwd()?}/{given}".normalize()) }
+  }
+}
+
+proc main(...argv: List[Str]) [fs, io, process, error] {
+  let home = process.script_path()?.resolve()?.parent().parent()
+  match options.parse(argv) {
+    options.Help => {
+      print (options.HELP.join("\n"))
+      exit 0
+    }
+    options.Version => {
+      print f"iac {VERSION} (git {revision(home)})"
+      exit 0
+    }
+    options.Usage(message) => exit usage(message)
+    options.Run(parsed) => {
+      let root = if parsed.root != null { absolute(fp"{parsed.root}")? } else { home }
+      exit run_command(parsed, root)
+    }
+  }
+}
