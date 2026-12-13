@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import shlex
 import tarfile
 import tempfile
 import unittest
@@ -72,6 +73,7 @@ class FakeContainerTarget:
         self.probe_output = None
         self.corrupt_tree = False
         self.lock = None
+        self.owner: str | None = None
         self.blobs = {}
         self.calls = []
         self.activations = 0
@@ -129,10 +131,16 @@ class FakeContainerTransport(Transport):
             return ""
         if "mkdir" in script and "deploy/lock" in script:
             run = script.split("printf '%s' '")[1].split("'")[0]
+            owner = shlex.split(script.split("lock/run\n  printf '%s' ")[1].split(" > ")[0])[0]
             if target.lock is not None and target.lock != run:
                 raise TransportError(host.id, "command exited 3: held by other")
-            target.lock = run
+            if target.lock == run:
+                return "resumed\n" + (target.owner or "")
+            target.lock, target.owner = run, owner
             return "locked\n"
+        if "deploy/lock/owner" in script and script.startswith("set -eu\nprintf "):
+            target.owner = shlex.split(script.split("printf '%s' ")[1].split(" > ")[0])[0]
+            return ""
         if "docker image inspect" in script:
             return target.image_id() + "\n" if target.image_present else "absent\n"
         if "docker inspect" in script:

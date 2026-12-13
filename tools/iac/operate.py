@@ -314,6 +314,18 @@ def rollback(
     return Outcome(receipt, (), ROLLED_BACK)
 
 
+def settle(
+    root: Path, inventory: Inventory, spec: str, state: Path, *, takeover: str | None, yes: bool, transport: Transport
+) -> str | None:
+    """Settle the target's interrupted run; takeover names a run whose original controller the operator knows is gone."""
+    if takeover is not None and not lifecycle.RUN.fullmatch(takeover):
+        raise OperateError(f"{takeover!r} is not a run identity", usage=True)
+    desired = resolve(root, inventory, spec)
+    _confirm(desired, yes)
+    host = inventory.hosts[desired.target.host]
+    return lifecycle.settle(host, transport, desired, _lifecycle_state(state), takeover=takeover)
+
+
 def _observe(host: Host, transport: Transport, desired: Desired | ContainerDesired) -> lifecycle.Observed | lifecycle.ContainerObserved:
     if isinstance(desired, ContainerDesired):
         return lifecycle.observe_container(host, transport, desired.container)

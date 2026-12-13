@@ -46,7 +46,7 @@ If this tool blocks the task, you may fix, test, open and merge a PR under Joshu
 standing instructions. Release only when needed to deliver the verified fix.
 Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md"""
 
-OPERATIONS = frozenset({"deploy", "rollback", "backup", "restore", "status"})
+OPERATIONS = frozenset({"deploy", "rollback", "settle", "backup", "restore", "status"})
 
 EXAMPLES = (
     "iac inventory",
@@ -68,6 +68,8 @@ EXAMPLES = (
     "iac deploy discover:iac-preview --artifact .work/artifact",
     "iac rollback tansu --yes",
     "iac rollback tansu 589dbf20d3cb --yes",
+    "iac settle tansu --yes",
+    "iac settle tansu --takeover 20261213T052026448374Z-d3811cd4 --yes",
     "iac backup tansu --yes",
     "iac restore tansu e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --yes",
     "iac project --scope usr",
@@ -103,14 +105,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "deploy", "rollback", "backup", "restore", "package", "stats-guest"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; package writes a schema 2 artifact for a workload from a release tree; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-guest runs a command through the receiver SSH transport",
+        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "deploy", "rollback", "settle", "backup", "restore", "package", "stats-guest"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; settle finishes an interrupted run once its original process is proven gone, or with --takeover RUN when it ran on another controller; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; package writes a schema 2 artifact for a workload from a release tree; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-guest runs a command through the receiver SSH transport",
     )
     parser.add_argument(
         "target",
         nargs="?",
         metavar="WORKLOAD[:ENV]",
-        help="workload for deploy, rollback, backup, restore, package or status; ENV is needed only when the workload has several",
+        help="workload for deploy, rollback, settle, backup, restore, package or status; ENV is needed only when the workload has several",
     )
     parser.add_argument(
         "release",
@@ -131,7 +133,8 @@ def _parser() -> argparse.ArgumentParser:
         "--artifact",
         help="artifact directory or artifact.json to import and deploy instead of the committed selection",
     )
-    parser.add_argument("--yes", action="store_true", help="confirm deploy, rollback, backup or restore of a production target")
+    parser.add_argument("--yes", action="store_true", help="confirm deploy, rollback, settle, backup or restore of a production target")
+    parser.add_argument("--takeover", metavar="RUN", help="settle RUN although it ran on another controller; only once that controller has stopped")
     parser.add_argument("--revision", help="full source Git hash for package")
     parser.add_argument("--tree", help="release tree directory for package")
     parser.add_argument("--executable", help="entry executable inside the tree for a native package")
@@ -475,6 +478,10 @@ def _run_operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> 
             document = operate.status(root, inventory, args.target, state, transport=transport)
             print(json.dumps(document, indent=2, sort_keys=True) if args.json else operate.render_status(document))
             return 0
+        if args.command == "settle":
+            result = operate.settle(root, inventory, args.target, state, takeover=args.takeover, yes=args.yes, transport=transport)
+            print(json.dumps({"target": args.target, "settled": result}, indent=2, sort_keys=True) if args.json else f"{args.target}: {'interrupted run settled as ' + result if result else 'no interrupted run'}")
+            return 0
         if args.command == "backup":
             record = operate.backup(root, inventory, args.target, state, yes=args.yes, transport=transport)
             print(json.dumps(record.to_json(), indent=2, sort_keys=True) if args.json else f"{record.target}: backup {record.digest} of {record.release} at {record.path}")
@@ -547,7 +554,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command != "deploy" and args.artifact:
         parser.error("--artifact is only valid with deploy")
     if args.target and args.command not in OPERATIONS | {"package"}:
-        parser.error("WORKLOAD is only valid with deploy, rollback, backup, restore, package or status")
+        parser.error("WORKLOAD is only valid with deploy, rollback, settle, backup, restore, package or status")
     if args.command != "package" and (args.tree or args.executable or args.image or args.user or args.var or args.secret):
         parser.error("--tree, --executable, --image, --user, --var and --secret are only valid with package")
     if args.command == "package" and not (args.target and args.tree and args.out and args.revision):
@@ -555,7 +562,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.release and args.command not in {"rollback", "restore"}:
         parser.error("RELEASE is only valid with rollback, and BACKUP with restore")
     if args.yes and args.command not in OPERATIONS - {"status"}:
-        parser.error("--yes is only valid with deploy, rollback, backup or restore")
+        parser.error("--yes is only valid with deploy, rollback, settle, backup or restore")
+    if args.takeover and args.command != "settle":
+        parser.error("--takeover is only valid with settle")
     if args.command == "restore" and args.target and not args.release:
         parser.error("restore needs WORKLOAD[:ENV] BACKUP")
     if args.command == "restore" and args.release and not re.fullmatch(r"[0-9a-f]{64}", args.release):

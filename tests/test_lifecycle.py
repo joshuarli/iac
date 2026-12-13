@@ -2,6 +2,9 @@ import hashlib
 import io
 import json
 import shlex
+import socket
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -104,6 +107,7 @@ class FakeTarget:
         self.blobs = {}
         self.restarts = []
         self.lock = None
+        self.owner: str | None = None
         self.probe_output = "ok release\n"
         self.probe_down = False
         self.slow_probes = 0
@@ -162,10 +166,16 @@ class FakeTransport(Transport):
             return ""
         if "mkdir" in script and "deploy/lock" in script:
             run = script.split("printf '%s' '")[1].split("'")[0]
+            owner = shlex.split(script.split("lock/run\n  printf '%s' ")[1].split(" > ")[0])[0]
             if target.lock is not None and target.lock != run:
                 raise TransportError(host.id, "command exited 3: held by other")
-            target.lock = run
-            return "locked\n" if target.lock == run else "resumed\n"
+            if target.lock == run:
+                return "resumed\n" + (target.owner or "")
+            target.lock, target.owner = run, owner
+            return "locked\n"
+        if "deploy/lock/owner" in script and script.startswith("set -eu\nprintf "):
+            target.owner = shlex.split(script.split("printf '%s' ")[1].split(" > ")[0])[0]
+            return ""
         if "readlink" in script and "current" in script:
             link = "missing\n" if target.current is None else f"releases/{target.current}\n"
             if "for path in" not in script:
@@ -965,6 +975,80 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(receipt.result, "rolled-back")
         self.assertTrue(any(f"not release {RELEASE2}" in error for error in receipt.errors))
         self.assertEqual(target.current, RELEASE)
+
+    def interrupted_upgrade(self, transport):
+        """Leave run-2 crashed mid-activation of RELEASE2 over a healthy RELEASE, with the target lock still held."""
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        transport.target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2)
+        transport.target.dead = False
+        transport.target.crash_on = None
+        self.assertEqual(transport.target.lock, "run-2")
+        return desired_of(make_plan(RELEASE2, "run-3", descriptor2))
+
+    def test_settle_refuses_a_run_another_process_still_holds(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired = self.interrupted_upgrade(transport)
+        claim = lifecycle._claim_path(self.state, "run-2")
+        holder = subprocess.Popen(
+            [
+                sys.executable, "-c",
+                "import fcntl, os, sys\n"
+                "fd = os.open(sys.argv[1], os.O_RDWR)\n"
+                "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                "print('held', flush=True)\n"
+                "sys.stdin.read()\n",
+                str(claim),
+            ],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            with self.assertRaisesRegex(lifecycle.LifecycleError, "still active in another iac process"):
+                lifecycle.settle(self.host, transport, desired, self.state)
+            self.assertEqual(target.current, RELEASE2)
+            self.assertEqual(target.lock, "run-2")
+            self.assertNotIn("result", lifecycle.Store(self.state, desired.target.label).journal())
+        finally:
+            holder.stdin.close()
+            holder.wait()
+            holder.stdout.close()
+        lifecycle.settle(self.host, transport, desired, self.state)
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(settled["result"], "rolled-back")
+        self.assertEqual(target.current, RELEASE)
+        self.assertIsNone(target.lock)
+        self.assertFalse(claim.exists())
+
+    def test_settle_proves_a_dead_claim_from_another_state_directory(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired = self.interrupted_upgrade(transport)
+        other = Path(self.work) / "other" / "run-2.lock"
+        other.parent.mkdir()
+        other.touch()
+        target.owner = f"{socket.gethostname()}\n{other}"
+        lifecycle.settle(self.host, transport, desired, self.state)
+        self.assertEqual(target.current, RELEASE)
+        self.assertIsNone(target.lock)
+
+    def test_settle_of_another_controllers_run_needs_a_named_takeover(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired = self.interrupted_upgrade(transport)
+        target.owner = "elsewhere\n/home/op/.local/state/iac/lifecycle/runs/run-2.lock"
+        with self.assertRaisesRegex(lifecycle.LifecycleError, "belongs to controller elsewhere.*--takeover run-2"):
+            lifecycle.settle(self.host, transport, desired, self.state)
+        with self.assertRaisesRegex(lifecycle.LifecycleError, "belongs to controller elsewhere"):
+            lifecycle.settle(self.host, transport, desired, self.state, takeover="run-9")
+        self.assertEqual(target.current, RELEASE2)
+        self.assertEqual(target.lock, "run-2")
+        lifecycle.settle(self.host, transport, desired, self.state, takeover="run-2")
+        self.assertEqual(target.current, RELEASE)
+        self.assertIsNone(target.lock)
 
     def test_interrupted_deploy_is_reverted_by_the_next_run(self):
         target = FakeTarget([file_entry()])

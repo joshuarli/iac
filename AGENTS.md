@@ -65,6 +65,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac package WORKLOAD[:ENV] --tree DIR --out DIR --revision SHA (--executable PATH | --image IMAGE --user UID:GID) [--var NAME=VALUE] [--secret NAME]`: write a reproducible schema-2 archive and `artifact.json` from a built release tree; applications call it instead of writing descriptors themselves.
 - `bin/iac deploy WORKLOAD[:ENV] [--artifact DIR] [--yes]`: deploy the selected artifact from the local store, or import and deploy `DIR`; production needs `--yes`.
 - `bin/iac rollback WORKLOAD[:ENV] [RELEASE] [--yes]`: reactivate the verified previous release, or the named one.
+- `bin/iac settle WORKLOAD[:ENV] [--takeover RUN] [--yes]`: settle an interrupted run once its process is proven gone; `--takeover` names a run from a controller the operator knows has stopped.
 - `bin/iac backup WORKLOAD[:ENV] [--yes]`: run the record's backup export and keep a digest-verified copy under `~/.local/state/iac/lifecycle/backups/`.
 - `bin/iac restore WORKLOAD[:ENV] BACKUP [--yes]`: upload a stored backup by digest, verify it on the target and run the record's restore.
 - `bin/iac stats-guest --guest-command COMMAND`: pass stdin and a shell command to the inventory-selected Stats guest.

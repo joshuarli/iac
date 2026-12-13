@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import shlex
+import socket
 import sys
 import time
 from dataclasses import dataclass
@@ -346,36 +349,119 @@ def _feed(host: Host, transport: Transport, state_dir: Path, dest: str, data: by
         raise LifecycleError(host.id, f"upload to {dest} failed: {error}") from error
 
 
-def _acquire(host: Host, transport: Transport, root: str, run: str) -> None:
+_CLAIMS: dict[str, int] = {}
+
+
+def _claim_path(state_dir: Path, run: str) -> Path:
+    return state_dir / "runs" / f"{run}.lock"
+
+
+def _flock(path: Path) -> int | None:
+    """Open path and take its exclusive lock without waiting; None while another open file holds it."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _claim(state_dir: Path, run: str, label: str) -> None:
+    """Hold run's claim file for as long as this process works on the run; the kernel drops it when the process dies."""
+    path = _claim_path(state_dir, run)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = _flock(path)
+    if fd is None:
+        _fail(label, f"run {run} is still active in another iac process on this controller")
+    _CLAIMS[run] = fd
+
+
+def _unclaim(state_dir: Path, run: str, *, remove: bool) -> None:
+    fd = _CLAIMS.pop(run, None)
+    if fd is not None:
+        os.close(fd)
+    if remove:
+        _claim_path(state_dir, run).unlink(missing_ok=True)
+
+
+def _owner(state_dir: Path, run: str) -> str:
+    return f"{socket.gethostname()}\n{_claim_path(state_dir, run).resolve()}"
+
+
+def _prove_stopped(owner: str, state_dir: Path, run: str, label: str, takeover: str | None) -> None:
+    """Refuse to settle run unless its original process is proven gone or the operator takes the run over by name."""
+    host, _, path = owner.partition("\n")
+    if takeover == run:
+        return
+    if host == socket.gethostname() and path:
+        claim = Path(path)
+        if claim == _claim_path(state_dir, run).resolve():
+            return
+        if claim.is_file():
+            fd = _flock(claim)
+            if fd is None:
+                _fail(label, f"run {run} is still active in another iac process on this controller")
+            os.close(fd)
+            return
+    who = f"controller {host}" if host else "an unrecorded controller"
+    _fail(
+        label,
+        f"interrupted run {run} belongs to {who}; once that controller has stopped, "
+        f"settle it with `iac settle {label.partition('@')[0]} --takeover {run}`",
+    )
+
+
+def _acquire(
+    host: Host, transport: Transport, root: str, run: str, state_dir: Path, *, takeover: str | None = None
+) -> None:
+    """Take the target lock for run; a lock run already holds is resumed only once its original process is proven gone."""
+    _claim(state_dir, run, root)
+    owner = shlex.quote(_owner(state_dir, run))
     script = (
         "set -eu\n"
         f"mkdir -p {root}/deploy\n"
         f"if mkdir {root}/deploy/lock 2>/dev/null; then\n"
         f"  printf '%s' '{run}' > {root}/deploy/lock/run\n"
-        "  printf locked\n"
+        f"  printf '%s' {owner} > {root}/deploy/lock/owner\n"
+        "  printf 'locked\\n'\n"
         "else\n"
         f"  holder=$(cat {root}/deploy/lock/run 2>/dev/null || printf unknown)\n"
-        f"  if [ \"$holder\" = '{run}' ]; then printf resumed; else printf \"held by %s\" \"$holder\"; exit 3; fi\n"
+        f"  if [ \"$holder\" = '{run}' ]; then printf 'resumed\\n'; cat {root}/deploy/lock/owner 2>/dev/null || true; "
+        "else printf \"held by %s\" \"$holder\"; exit 3; fi\n"
         "fi\n"
     )
     try:
-        transport.run(host, script)
-    except TransportError as error:
-        if "exited 3" in str(error):
-            _fail(root, "target lock is held by another run")
-        raise LifecycleError(root, str(error)) from error
+        try:
+            out = transport.run(host, script).stdout
+        except TransportError as error:
+            if "exited 3" in str(error):
+                _fail(root, "target lock is held by another run")
+            raise LifecycleError(root, str(error)) from error
+        state, _, prior = out.partition("\n")
+        if state.strip() == "resumed":
+            _prove_stopped(prior, state_dir, run, root, takeover)
+            _run(host, transport, f"set -eu\nprintf '%s' {owner} > {root}/deploy/lock/owner\n")
+    except BaseException:
+        _unclaim(state_dir, run, remove=True)
+        raise
 
 
-def _release_lock(host: Host, transport: Transport, root: str, run: str) -> None:
+def _release_lock(host: Host, transport: Transport, root: str, run: str, state_dir: Path) -> None:
     script = (
         "set -eu\n"
         f"holder=$(cat {root}/deploy/lock/run 2>/dev/null || printf unknown)\n"
-        f"if [ \"$holder\" = '{run}' ]; then rm -f {root}/deploy/lock/run; rmdir {root}/deploy/lock 2>/dev/null || true; fi\n"
+        f"if [ \"$holder\" = '{run}' ]; then rm -f {root}/deploy/lock/run {root}/deploy/lock/owner; "
+        f"rmdir {root}/deploy/lock 2>/dev/null || true; fi\n"
     )
+    released = False
     try:
         transport.run(host, script)
+        released = True
     except TransportError:
         pass
+    finally:
+        _unclaim(state_dir, run, remove=released)
 
 
 def _read_current(
@@ -781,14 +867,14 @@ def _superseded(ctx: _Native, journal: dict[str, Any]) -> str | None:
     )
 
 
-def _settle_interrupted(ctx: _Native) -> None:
-    """Finish a run this controller left unsettled before a new run starts."""
+def _settle_interrupted(ctx: _Native, takeover: str | None = None) -> str | None:
+    """Finish a run this controller left unsettled before a new run starts; return how it settled, or None."""
     store = ctx.store
     journal = store.journal()
     if journal.get("schema") != SCHEMA or journal.get("result") in SETTLED or not journal.get("run"):
-        return
+        return None
     run = journal["run"]
-    _acquire(ctx.host, ctx.transport, ctx.root, run)
+    _acquire(ctx.host, ctx.transport, ctx.root, run, ctx.store.state_dir, takeover=takeover)
     try:
         steps = journal.get("steps", [])
         mutated = "mutating" in steps
@@ -820,23 +906,29 @@ def _settle_interrupted(ctx: _Native) -> None:
         _settle(store, journal, result)
         if result == "rollback-failed":
             _fail(store.label, f"interrupted run {run} could not be rolled back; inspect the target")
+        return result
     finally:
-        _release_lock(ctx.host, ctx.transport, ctx.root, run)
+        _release_lock(ctx.host, ctx.transport, ctx.root, run, ctx.store.state_dir)
 
 
 def settle(
-    host: Host, transport: Transport, desired: contract.Desired | contract.ContainerDesired, state_dir: Path
-) -> None:
-    """Settle a run this controller left interrupted, so the next plan observes the settled target."""
+    host: Host,
+    transport: Transport,
+    desired: contract.Desired | contract.ContainerDesired,
+    state_dir: Path,
+    *,
+    takeover: str | None = None,
+) -> str | None:
+    """Settle an interrupted run so the next plan observes the settled target; return how it settled, or None."""
     store = Store(state_dir, desired.target.label)
     if isinstance(desired, contract.ContainerDesired):
-        _container_settle(_container_ctx(host, transport, store, desired))
-        return
-    _settle_interrupted(
+        return _container_settle(_container_ctx(host, transport, store, desired), takeover)
+    return _settle_interrupted(
         _Native(
             host, transport, store, desired.root, desired.services, desired.probe, desired.retain,
             desired.restart, desired.restart_on_release,
-        )
+        ),
+        takeover,
     )
 
 
@@ -922,7 +1014,7 @@ def deploy(
         return _early(store, plan.run, release, error.message)
     journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": [], "markers": emit is not None}
     try:
-        _acquire(host, transport, plan.root, plan.run)
+        _acquire(host, transport, plan.root, plan.run, state_dir)
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
     try:
@@ -966,7 +1058,7 @@ def deploy(
         _error(store, journal, error.message)
         return _finish(store, journal, "failed", emit)
     finally:
-        _release_lock(host, transport, plan.root, plan.run)
+        _release_lock(host, transport, plan.root, plan.run, state_dir)
 
 
 def rollback(
@@ -1003,7 +1095,7 @@ def rollback(
     )
     try:
         _settle_interrupted(ctx)
-        _acquire(host, transport, desired.root, run)
+        _acquire(host, transport, desired.root, run, state_dir)
     except LifecycleError as error:
         return _early(store, run, release, error.message)
     journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": [], "markers": emit is not None}
@@ -1024,7 +1116,7 @@ def rollback(
         _error(store, journal, error.message)
         return _finish(store, journal, "failed", emit)
     finally:
-        _release_lock(host, transport, desired.root, run)
+        _release_lock(host, transport, desired.root, run, state_dir)
 
 
 def _target_digest(host: Host, transport: Transport, path: str) -> str:
@@ -1142,7 +1234,7 @@ def backup(
         _fail(label, "the workload record declares no backup")
     store = Store(state_dir, label)
     root = _lock_root(desired)
-    _acquire(host, transport, root, run)
+    _acquire(host, transport, root, run, state_dir)
     try:
         release = _held_release(host, transport, desired, observed, label, store)
         _with_services_stopped(
@@ -1169,7 +1261,7 @@ def backup(
         _write_json(directory.parent / f"{store.name}.json", index)
         return record
     finally:
-        _release_lock(host, transport, root, run)
+        _release_lock(host, transport, root, run, state_dir)
 
 
 def backups(state_dir: Path, label: str) -> list[dict[str, Any]]:
@@ -1200,7 +1292,7 @@ def restore(
     if not local.is_file() or _file_digest(local) != digest:
         _fail(label, f"backup {digest[:12]} is not in the local store or failed verification")
     root = _lock_root(desired)
-    _acquire(host, transport, root, run)
+    _acquire(host, transport, root, run, state_dir)
     try:
         release = _held_release(host, transport, desired, observed, label, store)
         staged = f"{spec.path}.iac-{run}"
@@ -1224,7 +1316,7 @@ def restore(
             _command(host, transport, spec.settle, spec.timeout, label, "settle")
         return release
     finally:
-        _release_lock(host, transport, root, run)
+        _release_lock(host, transport, root, run, state_dir)
 
 
 def _container_inspect(host: Host, transport: Transport, name: str) -> dict[str, Any] | None:
@@ -1467,13 +1559,13 @@ def _check_container_plan(plan: ContainerPlan) -> None:
                 _fail(label, f"activator[{index}] has an unknown placeholder {{{name}}}")
 
 
-def _container_settle(ctx: _Container) -> None:
+def _container_settle(ctx: _Container, takeover: str | None = None) -> str | None:
     store = ctx.store
     journal = store.journal()
     if journal.get("schema") != SCHEMA or journal.get("result") in SETTLED or not journal.get("run"):
-        return
+        return None
     run = journal["run"]
-    _acquire(ctx.host, ctx.transport, ctx.install_root, run)
+    _acquire(ctx.host, ctx.transport, ctx.install_root, run, ctx.store.state_dir, takeover=takeover)
     try:
         steps = journal.get("steps", [])
         if "healthy" in steps:
@@ -1489,8 +1581,9 @@ def _container_settle(ctx: _Container) -> None:
         _settle(store, journal, result)
         if result == "rollback-failed":
             _fail(store.label, f"interrupted run {run} could not be rolled back; inspect the target")
+        return result
     finally:
-        _release_lock(ctx.host, ctx.transport, ctx.install_root, run)
+        _release_lock(ctx.host, ctx.transport, ctx.install_root, run, ctx.store.state_dir)
 
 
 def deploy_container(
@@ -1519,7 +1612,7 @@ def deploy_container(
     ctx = _container_ctx(host, transport, store, plan)
     try:
         _container_settle(ctx)
-        _acquire(host, transport, plan.install_root, plan.run)
+        _acquire(host, transport, plan.install_root, plan.run, state_dir)
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
     journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": [], "markers": emit is not None}
@@ -1598,7 +1691,7 @@ def deploy_container(
             _run(host, transport, f"set -eu\nrm -rf {run_root}\n")
         except LifecycleError:
             pass
-        _release_lock(host, transport, plan.install_root, plan.run)
+        _release_lock(host, transport, plan.install_root, plan.run, state_dir)
 
 
 def rollback_container(
@@ -1627,7 +1720,7 @@ def rollback_container(
         _container_settle(ctx)
         if probe_release(host, transport, desired.probe) is None:
             _fail(label, "cannot read the running release from the probe; a rollback needs it to revert")
-        _acquire(host, transport, desired.install_root, run)
+        _acquire(host, transport, desired.install_root, run, state_dir)
     except LifecycleError as error:
         return _early(store, run, release or "", error.message)
     journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": [], "markers": emit is not None}
@@ -1656,4 +1749,4 @@ def rollback_container(
         _error(store, journal, error.message)
         return _finish(store, journal, "failed", emit)
     finally:
-        _release_lock(host, transport, desired.install_root, run)
+        _release_lock(host, transport, desired.install_root, run, state_dir)

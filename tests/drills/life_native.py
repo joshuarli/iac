@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,6 +70,31 @@ class CrashingTransport(Transport):
             self.dead = True
             raise Crash(self.marker)
         return super().run(host, script, timeout=timeout)
+
+
+class HoldingTransport(Transport):
+    """Pause the first activation step until the gate file exists, so another process can race this run."""
+
+    def __init__(self, gate: Path) -> None:
+        super().__init__({})
+        self.gate = gate
+        self.held = False
+
+    def run(self, host, script, *, timeout=120, stdin=None):
+        if not self.held and "rc-update add" in script:
+            self.held = True
+            print("holding", flush=True)
+            while not self.gate.exists():
+                time.sleep(0.1)
+        return super().run(host, script, timeout=timeout, stdin=stdin)
+
+
+def held_deploy(state: Path, descriptor_path: Path, gate: Path) -> None:
+    descriptor = deploy.load_descriptor(descriptor_path)
+    receipt = run_deploy(
+        descriptor, descriptor_path.parent / descriptor.archive_path, state, transport=HoldingTransport(gate)
+    )
+    print(receipt.result, flush=True)
 
 
 def docker(*args: str, check: bool = True) -> str:
@@ -145,6 +171,9 @@ def start() -> None:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--held-deploy"]:
+        held_deploy(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+        return
     with tempfile.TemporaryDirectory(dir=Path.cwd() / ".work") as directory:
         work = Path(directory)
         state = work / "state"
@@ -265,6 +294,28 @@ def drill(work: Path, state: Path) -> None:
     check("live-data-kept", target("cat /var/lib/synth/data/version").strip(), "v1")
     target("rm -rf /var/lib/synth/data.iac-previous")
     check("lock-free-after-restore", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
+
+    gate = work / "release-held-deploy"
+    held = subprocess.Popen(
+        [sys.executable, "-m", "tests.drills.life_native", "--held-deploy", str(state), str(a[0].descriptor_path), str(gate)],
+        stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        check("held-deploy-paused", held.stdout.readline().strip(), "holding")
+        try:
+            lifecycle.settle(HOST, Transport({}), desired(), state)
+            raced = "settled"
+        except lifecycle.LifecycleError as error:
+            raced = "refused" if "still active in another iac process" in str(error) else str(error)
+        check("second-process-refuses-active-run", raced, "refused")
+        check("active-run-kept-its-lock", target("cat /opt/synth/deploy/lock/run").strip() != "", True)
+    finally:
+        gate.touch()
+        finished = held.stdout.read().strip()
+        held.wait()
+        held.stdout.close()
+    check("held-deploy-completes", finished, "deployed")
+    check("current-after-held-deploy", target("readlink /opt/synth/current").strip(), "releases/" + "a" * 12)
 
     check("declared-restart-ran", target("wc -l < /run/synth.restarts").strip() != "0", True)
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]

@@ -146,6 +146,8 @@ bin/iac deploy tansu --artifact ../tansu/.work/release --yes
 bin/iac deploy discover:iac-preview --artifact .work/artifact
 bin/iac rollback tansu --yes
 bin/iac rollback tansu 589dbf20d3cb --yes
+bin/iac settle tansu --yes
+bin/iac settle tansu --takeover RUN --yes
 bin/iac backup tansu --yes
 bin/iac restore tansu BACKUP_DIGEST --yes
 ```
@@ -158,12 +160,14 @@ errors. Native and container workloads take the same commands.
 
 Each run:
 
-1. Settles any interrupted run of the same target from the local journal.
+1. Settles any interrupted run of the same target from the local journal, but
+   only once its original process is proven gone (see Interrupted runs).
 2. Observes the live state (the `current` link and config digests, or the
    container id, start time and image), and re-checks it under the target lock;
    any change between observation and lock refuses the run.
 3. Takes the target lock, `<root>/deploy/lock`, created with `mkdir` and
-   holding the run id. Run ids are `<UTC microseconds>Z-<8 hex>`, unique
+   holding the run id and its owner: the controller's host name and the path
+   of the run's claim file. Run ids are `<UTC microseconds>Z-<8 hex>`, unique
    across controllers in the same second. A run that finds the lock held
    by another run fails without touching the target.
 4. Stages the archive and verifies every file against the descriptor's tree.
@@ -198,6 +202,21 @@ file existed before the deploy (an adopted hand-installed service whose old
 config was just restored) the services are restarted, through the declared
 `restart` if any, so the legacy service comes back; when no config existed
 they are stopped.
+
+### Interrupted runs
+
+A run holds an exclusive `flock` on `<state>/runs/<run>.lock` from taking the
+target lock until it releases it; the kernel drops the claim when the process
+dies. Settling a run whose target lock is still held first proves the run's
+process has stopped: in the same state directory the settling process must take
+that claim itself, and on the same host it must be able to lock the claim path
+the target lock names. A claim that is still held refuses the settlement with
+"still active", so a second CLI process sharing the state directory cannot
+mistake a running deploy for an interrupted one. A run owned by another host,
+or by an owner the target lock does not record, is settled only by
+`iac settle WORKLOAD[:ENV] --takeover RUN`, which the operator runs once that
+controller has stopped. `iac settle` without `--takeover` settles what it can
+prove and prints how the run settled.
 
 `rollback` reactivates the previous release of the latest activation, or the
 named release. It requires a verified release record (manifest, tree digest,
