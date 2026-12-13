@@ -52,6 +52,24 @@ command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{po
 expect = '"ok":true'
 timeout = 30
 
+[environments.backup]
+path = "/var/lib/discover-workerd/preview-backup.tar"
+export = """set -eu
+docker stop --time 15 discover-preview-workerd >/dev/null
+trap 'docker start discover-preview-workerd >/dev/null' EXIT
+tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/preview-backup.tar preview"""
+restore = """set -eu
+docker stop --time 15 discover-preview-workerd >/dev/null
+trap 'docker start discover-preview-workerd >/dev/null' EXIT
+rm -rf /var/lib/discover-workerd/preview.iac-restore /var/lib/discover-workerd/preview.iac-previous
+mkdir -m 0700 /var/lib/discover-workerd/preview.iac-restore
+tar -C /var/lib/discover-workerd/preview.iac-restore -xpf /var/lib/discover-workerd/preview-backup.tar
+test -d /var/lib/discover-workerd/preview.iac-restore/preview
+mv /var/lib/discover-workerd/preview /var/lib/discover-workerd/preview.iac-previous
+mv /var/lib/discover-workerd/preview.iac-restore/preview /var/lib/discover-workerd/preview
+rm -rf /var/lib/discover-workerd/preview.iac-previous /var/lib/discover-workerd/preview.iac-restore"""
+timeout = 300
+
 [[environments]]
 name = "production"
 host = "lisa"
@@ -78,6 +96,24 @@ command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{po
 expect = '"ok":true'
 timeout = 30
 
+[environments.backup]
+path = "/var/lib/discover-workerd/production-backup.tar"
+export = """set -eu
+docker stop --time 15 discover-production-workerd >/dev/null
+trap 'docker start discover-production-workerd >/dev/null' EXIT
+tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/production-backup.tar production"""
+restore = """set -eu
+docker stop --time 15 discover-production-workerd >/dev/null
+trap 'docker start discover-production-workerd >/dev/null' EXIT
+rm -rf /var/lib/discover-workerd/production.iac-restore /var/lib/discover-workerd/production.iac-previous
+mkdir -m 0700 /var/lib/discover-workerd/production.iac-restore
+tar -C /var/lib/discover-workerd/production.iac-restore -xpf /var/lib/discover-workerd/production-backup.tar
+test -d /var/lib/discover-workerd/production.iac-restore/production
+mv /var/lib/discover-workerd/production /var/lib/discover-workerd/production.iac-previous
+mv /var/lib/discover-workerd/production.iac-restore/production /var/lib/discover-workerd/production
+rm -rf /var/lib/discover-workerd/production.iac-previous /var/lib/discover-workerd/production.iac-restore"""
+timeout = 300
+
 [[environments]]
 name = "wine"
 host = "lisa"
@@ -102,3 +138,21 @@ release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
 timeout = 30
+
+[environments.backup]
+path = "/var/lib/discover-workerd/wine-backup.tar"
+export = """set -eu
+docker stop --time 15 discover-wine-workerd >/dev/null
+trap 'docker start discover-wine-workerd >/dev/null' EXIT
+tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/wine-backup.tar wine"""
+restore = """set -eu
+docker stop --time 15 discover-wine-workerd >/dev/null
+trap 'docker start discover-wine-workerd >/dev/null' EXIT
+rm -rf /var/lib/discover-workerd/wine.iac-restore /var/lib/discover-workerd/wine.iac-previous
+mkdir -m 0700 /var/lib/discover-workerd/wine.iac-restore
+tar -C /var/lib/discover-workerd/wine.iac-restore -xpf /var/lib/discover-workerd/wine-backup.tar
+test -d /var/lib/discover-workerd/wine.iac-restore/wine
+mv /var/lib/discover-workerd/wine /var/lib/discover-workerd/wine.iac-previous
+mv /var/lib/discover-workerd/wine.iac-restore/wine /var/lib/discover-workerd/wine
+rm -rf /var/lib/discover-workerd/wine.iac-previous /var/lib/discover-workerd/wine.iac-restore"""
+timeout = 300
