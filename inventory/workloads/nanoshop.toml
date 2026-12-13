@@ -30,7 +30,7 @@ docker stop --time 15 nanoshop-native >/dev/null
 trap 'docker start nanoshop-native >/dev/null' EXIT
 tar -C /var/lib/nanoshop-native -cf /var/lib/nanoshop-native/storied-backup.tar storied"""
 restore = """set -eu
-if [ -e /var/lib/nanoshop-native/storied.iac-previous ]; then echo "/var/lib/nanoshop-native/storied.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+if [ -e /var/lib/nanoshop-native/storied.iac-previous ]; then echo "/var/lib/nanoshop-native/storied.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
 docker stop --time 15 nanoshop-native >/dev/null
 trap 'docker start nanoshop-native >/dev/null' EXIT
 rm -rf /var/lib/nanoshop-native/storied.iac-restore

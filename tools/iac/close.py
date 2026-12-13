@@ -88,7 +88,7 @@ ENTRY_POINTS = (
     EntryPoint("discover", "make deploy", "workload", "deploy/workerd/deploy.sh", "discover", "deploy"),
     EntryPoint("usr", "make -C tailscale apply", "make", "tailscale/Makefile", "apply"),
     EntryPoint("usr", "sh host/setup-deploy", "script", "host/setup-deploy"),
-    EntryPoint("stats", "make stats-deploy", "workload", "deploy/native/deploy.sh", "stats"),
+    EntryPoint("stats", "make stats-deploy", "workload", "deploy/native/deploy.sh", "stats", "stats-deploy"),
     EntryPoint("discover", "sh deploy/workerd/deploy.sh wine", "workload", "deploy/workerd/deploy.sh", "discover"),
 )
 
@@ -341,22 +341,26 @@ def audit_cutover(root: Path) -> tuple[Finding, ...]:
 
 def _make_targets(text: str) -> dict[str, tuple[set[str], list[str]]]:
     targets: dict[str, tuple[set[str], list[str]]] = {}
-    current: str | None = None
+    variables = {
+        match.group(1): match.group(2).strip()
+        for match in re.finditer(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\?|:|::)?=(.*)$", text, re.MULTILINE)
+    }
+
+    def expand(line: str) -> str:
+        return re.sub(r"\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]", lambda found: variables.get(found.group(1), found.group(0)), line)
+
+    current: list[str] = []
     for line in text.splitlines():
         if line.startswith("\t"):
-            if current is not None:
-                targets[current][1].append(line.strip())
+            for name in current:
+                targets[name][1].append(expand(line.strip()))
             continue
-        if not line or line.lstrip().startswith("#"):
-            current = None
-            continue
-        if ":" not in line:
-            current = None
+        current = []
+        if not line or line.lstrip().startswith("#") or ":" not in line:
             continue
         name, rest = line.split(":", 1)
-        name = name.strip()
-        if name.startswith(".") or re.fullmatch(r"[A-Za-z0-9_-]+", name) is None:
-            current = None
+        names = name.split()
+        if not names or any(item.startswith(".") or re.fullmatch(r"[A-Za-z0-9_-]+", item) is None for item in names):
             continue
         if rest.lstrip().startswith("=") or any(
             marker in rest for marker in (":=", "?=", "+=")
@@ -364,9 +368,10 @@ def _make_targets(text: str) -> dict[str, tuple[set[str], list[str]]]:
             prerequisites: set[str] = set()
         else:
             prerequisites = set(rest.split())
-        existing = targets.get(name, (set(), []))
-        targets[name] = (existing[0] | prerequisites, existing[1])
-        current = name
+        for item in names:
+            existing = targets.get(item, (set(), []))
+            targets[item] = (existing[0] | prerequisites, existing[1])
+        current = names
     return targets
 
 
@@ -402,7 +407,7 @@ def _script_uses_iac(text: str, scope: str) -> bool:
 
 def _script_deploys(text: str, workload: str) -> bool:
     return all(
-        re.search(rf'"\$iac" {verb} "?{re.escape(workload)}\b', text) is not None
+        re.search(rf'^[^#]*"\$iac" {verb} "?{re.escape(workload)}(?![\w-])', text, re.MULTILINE) is not None
         for verb in ("package", "deploy")
     )
 

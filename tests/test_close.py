@@ -167,6 +167,9 @@ CUTOVER_ROWS = (
 )
 
 
+STATS_MAKEFILE = "stats-deploy:\n\tdeploy/native/deploy.sh\n"
+
+
 def cutover_text(drop: str | None = None, omit_limit: str | None = None) -> str:
     lines = ["# Cutover", "", "## Per-application boundary", ""]
     for row in CUTOVER_ROWS:
@@ -392,6 +395,8 @@ class EntryPointAuditTests(unittest.TestCase):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / name
         (path / "docs").mkdir(parents=True)
         (path / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
+        if name == "stats":
+            (path / "Makefile").write_text(STATS_MAKEFILE, encoding="utf-8")
         return path
 
     def test_make_bypass(self) -> None:
@@ -482,6 +487,33 @@ class EntryPointAuditTests(unittest.TestCase):
         findings = audit_entry_points((), {"discover": str(path)})
         self.assertEqual(len(findings), 4)
         self.assertTrue(all("bypasses iac" in item.detail for item in findings))
+
+    def test_workload_script_matches_only_live_commands_for_its_workload(self) -> None:
+        for script in (
+            '"$iac" package "discover-other:$mode"\n"$iac" deploy "discover-other:$mode"\n',
+            '# "$iac" package "discover:$mode"\n# "$iac" deploy "discover:$mode"\n',
+        ):
+            with self.subTest(script=script):
+                path = self.discover(script, self.MAKEFILE)
+                self.assertEqual(len(audit_entry_points((), {"discover": str(path)})), 4)
+
+    def test_stats_make_target_reaches_its_script_through_a_variable(self) -> None:
+        path = self.checkout("stats")
+        (path / "deploy" / "native").mkdir(parents=True)
+        (path / "deploy" / "deploy-host.sh").write_text(
+            "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
+            "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",
+            encoding="utf-8",
+        )
+        (path / "deploy" / "native" / "deploy.sh").write_text(
+            "\"$iac\" package stats --tree t\n\"$iac\" deploy stats --yes\n", encoding="utf-8"
+        )
+        rule = "NATIVE_DEPLOY ?= deploy/native/deploy.sh\nstats-deploy native-deploy: work-ready\n\t$(NATIVE_DEPLOY)\n"
+        (path / "Makefile").write_text(rule, encoding="utf-8")
+        self.assertEqual(audit_entry_points((), {"stats": str(path)}), ())
+        (path / "Makefile").write_text(rule.replace("\t$(NATIVE_DEPLOY)", "\tsh deploy/direct.sh"), encoding="utf-8")
+        findings = audit_entry_points((), {"stats": str(path)})
+        self.assertEqual([item.subject for item in findings], ["make stats-deploy"])
 
     def test_make_target_that_skips_the_workload_script_is_a_bypass(self) -> None:
         makefile = self.MAKEFILE.replace("sh deploy/workerd/deploy.sh preview", "sh deploy/direct.sh preview")
@@ -849,6 +881,7 @@ class AuditTests(unittest.TestCase):
         (checkout / "docs").mkdir(parents=True)
         (checkout / "docs" / "delegation.md").write_text(DELEGATION_LINE, encoding="utf-8")
         (checkout / "deploy" / "native").mkdir(parents=True)
+        (checkout / "Makefile").write_text(STATS_MAKEFILE, encoding="utf-8")
         (checkout / "deploy" / "deploy-host.sh").write_text(
             "iac_scope=stats\ninventory=$(\"$iac\" inventory --json)\n"
             "printf '%s\\n' \"$inventory\" | jaq -e '.schema == 1'\n",

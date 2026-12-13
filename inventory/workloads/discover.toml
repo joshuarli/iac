@@ -60,7 +60,7 @@ docker stop --time 15 discover-preview-workerd >/dev/null
 trap 'docker start discover-preview-workerd >/dev/null' EXIT
 tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/preview-backup.tar preview"""
 restore = """set -eu
-if [ -e /var/lib/discover-workerd/preview.iac-previous ]; then echo "/var/lib/discover-workerd/preview.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+if [ -e /var/lib/discover-workerd/preview.iac-previous ]; then echo "/var/lib/discover-workerd/preview.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
 docker stop --time 15 discover-preview-workerd >/dev/null
 trap 'docker start discover-preview-workerd >/dev/null' EXIT
 rm -rf /var/lib/discover-workerd/preview.iac-restore
@@ -106,7 +106,7 @@ docker stop --time 15 discover-production-workerd >/dev/null
 trap 'docker start discover-production-workerd >/dev/null' EXIT
 tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/production-backup.tar production"""
 restore = """set -eu
-if [ -e /var/lib/discover-workerd/production.iac-previous ]; then echo "/var/lib/discover-workerd/production.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+if [ -e /var/lib/discover-workerd/production.iac-previous ]; then echo "/var/lib/discover-workerd/production.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
 docker stop --time 15 discover-production-workerd >/dev/null
 trap 'docker start discover-production-workerd >/dev/null' EXIT
 rm -rf /var/lib/discover-workerd/production.iac-restore
@@ -152,7 +152,7 @@ docker stop --time 15 discover-wine-workerd >/dev/null
 trap 'docker start discover-wine-workerd >/dev/null' EXIT
 tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/wine-backup.tar wine"""
 restore = """set -eu
-if [ -e /var/lib/discover-workerd/wine.iac-previous ]; then echo "/var/lib/discover-workerd/wine.iac-previous holds the state an unsettled restore replaced; move it back or remove it" >&2; exit 1; fi
+if [ -e /var/lib/discover-workerd/wine.iac-previous ]; then echo "/var/lib/discover-workerd/wine.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
 docker stop --time 15 discover-wine-workerd >/dev/null
 trap 'docker start discover-wine-workerd >/dev/null' EXIT
 rm -rf /var/lib/discover-workerd/wine.iac-restore

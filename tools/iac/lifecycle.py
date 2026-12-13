@@ -1106,12 +1106,13 @@ def restore(
         except TransportError as error:
             _run(host, transport, f"rm -f {shlex.quote(staged)}\n")
             raise LifecycleError(label, f"backup upload failed: {error}") from error
+        _run(host, transport, f"set -eu\nchmod 600 {shlex.quote(staged)}\n")
         if _target_digest(host, transport, staged) != digest:
             _run(host, transport, f"rm -f {shlex.quote(staged)}\n")
             _fail(label, "the uploaded backup does not match its digest")
 
         def put_back() -> None:
-            _run(host, transport, f"set -eu\nchmod 600 {shlex.quote(staged)}\nmv -f {shlex.quote(staged)} {shlex.quote(spec.path)}\n")
+            _run(host, transport, f"set -eu\nmv -f {shlex.quote(staged)} {shlex.quote(spec.path)}\n")
             _command(host, transport, spec.restore, spec.timeout, label, "restore")
 
         _with_services_stopped(host, transport, desired, put_back)

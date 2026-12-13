@@ -271,9 +271,13 @@ class FakeTransport(Transport):
         if "rc-update add " in script:
             target.restarts.append("enable:" + script.split("rc-update add ")[1].split()[0])
             return ""
-        if script.startswith("set -eu\nchmod 600 ") and "\nmv -f " in script:
+        if script.startswith("set -eu\nchmod 600 "):
+            target.private.add(shlex.split(script.split("chmod 600 ", 1)[1])[0])
+            return ""
+        if script.startswith("set -eu\nmv -f "):
             source, destination = shlex.split(script.split("mv -f ", 1)[1])
-            target.private.add(destination)
+            if source in target.private:
+                target.private.add(destination)
             target.blobs[destination] = target.blobs.pop(source)
             target.restarts.append("moved")
             return ""

@@ -106,7 +106,7 @@ BACKUP = deploy.Backup(
     export="set -eu; tar -C /var/lib/synth -cf /var/lib/synth-backup.tar data",
     restore=(
         "set -eu\n"
-        "test ! -e /var/lib/synth/data.iac-previous\n"
+        "if [ -e /var/lib/synth/data.iac-previous ]; then echo 'unsettled restore' >&2; exit 1; fi\n"
         "rm -rf /var/lib/synth/data.iac-restore\n"
         "mkdir -m 0700 /var/lib/synth/data.iac-restore\n"
         "tar -C /var/lib/synth/data.iac-restore -xpf /var/lib/synth-backup.tar\n"
@@ -250,6 +250,19 @@ def drill(work: Path, state: Path) -> None:
     check("restored-binary-blob", target("sha256sum /var/lib/synth/data/blob | cut -d' ' -f1").strip(), seeded)
     check("backup-file-private", target("stat -c %a /var/lib/synth-backup.tar").strip(), "600")
     check("settled-previous-removed", target("test -e /var/lib/synth/data.iac-previous && echo kept || echo gone").strip(), "gone")
+    target("mkdir /var/lib/synth/data.iac-previous && printf kept > /var/lib/synth/data.iac-previous/version")
+    try:
+        lifecycle.restore(
+            HOST, Transport({}), desired(), state, run=lifecycle.new_run(),
+            observed=lifecycle.observe(HOST, Transport({}), ROOT, CONFIG), digest=saved.digest,
+        )
+        refused = "restored"
+    except lifecycle.LifecycleError as error:
+        refused = "refused" if "unsettled restore" in str(error) else str(error)
+    check("unsettled-restore-refused", refused, "refused")
+    check("unsettled-previous-kept", target("cat /var/lib/synth/data.iac-previous/version").strip(), "kept")
+    check("live-data-kept", target("cat /var/lib/synth/data/version").strip(), "v1")
+    target("rm -rf /var/lib/synth/data.iac-previous")
     check("lock-free-after-restore", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
 
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]
