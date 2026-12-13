@@ -19,7 +19,7 @@ content = """#!/sbin/openrc-run
 name="agentctl-node"
 description="agentctl node service for josh"
 supervisor="supervise-daemon"
-command="/home/josh/.local/share/agentctl/bin/agentctl-node"
+command="/home/josh/.local/share/agentctl/current/apps/node/deploy/agentctl-node"
 command_user="josh:josh"
 directory="/home/josh"
 output_log="/home/josh/.local/state/agentctl/node.log"
@@ -39,15 +39,19 @@ depend() {
 command = '''deadline=$(( $(date +%s) + 90 ))
 PATH=/home/josh/.local/bin:/usr/local/bin:/usr/bin:/bin:/sbin
 export PATH
+log=/home/josh/.local/state/agentctl/node.log
 while :; do
   if /sbin/rc-service agentctl-node status >/dev/null 2>&1; then
-    ready=$(grep 'AGENTCTL_NODE_READY' /home/josh/.local/state/agentctl/node.log 2>/dev/null | tail -1)
-    port=${ready##*:}
-    port=${port%% *}
-    if [ -n "$port" ] && PORT=$port node -e 'const net=require("net");const s=net.connect(Number(process.env.PORT),"127.0.0.1");s.on("connect",()=>process.exit(0));s.on("error",()=>process.exit(1));setTimeout(()=>process.exit(1),2000);' >/dev/null 2>&1; then
-      if curl -fsS --max-time 10 https://agentctl.17166969.xyz/api/hosts | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const h=JSON.parse(s).hosts.find(x=>x.hostId==="threadripper");process.stdout.write(`${h.lastState} ${h.ahpReady}`)})' | grep -qx 'connected true'; then
-        printf 'connected true\n'
-        exit 0
+    since=$(awk '/AGENTCTL_NODE_READY/ { n = NR } END { print n + 0 }' "$log" 2>/dev/null || echo 0)
+    if [ "${since:-0}" -gt 0 ] && tail -n "+$since" "$log" | grep -q 'AGENTCTL_UPLINK state=connected'; then
+      ready=$(sed -n "${since}p" "$log")
+      port=${ready##*:}
+      port=${port%% *}
+      if [ -n "$port" ] && PORT=$port node -e 'const net=require("net");const s=net.connect(Number(process.env.PORT),"127.0.0.1");s.on("connect",()=>process.exit(0));s.on("error",()=>process.exit(1));setTimeout(()=>process.exit(1),2000);' >/dev/null 2>&1; then
+        if curl -fsS --max-time 10 https://agentctl.17166969.xyz/api/hosts | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const h=JSON.parse(s).hosts.find(x=>x.hostId==="threadripper");process.stdout.write(`${h.lastState} ${h.ahpReady && h.probedGeneration === h.generation}`)})' | grep -qx 'connected true'; then
+          printf 'connected true\n'
+          exit 0
+        fi
       fi
     fi
   fi
