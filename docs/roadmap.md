@@ -4,33 +4,59 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-2026-12-13, LIFE steering slices 1-4 (owner review of 2026-12-12). LIFE stays open.
+2026-12-13: LIFE steering slices from the 2026-12-12 owner review. LIFE stays open.
 
-Accepted and pushed:
-- `ad8375b` hardens the engine. The release link switches atomically (`mv -T`). Each config backup is journaled before its write, and an interrupted run is settled from the journal (reverted unless it reached a healthy probe). Rollback is bound to verified release records (tree, config, image, user). Run ids are unique within the same second, and the lock is re-checked against the observed state rather than a timestamp. Tansu's readiness check is release-aware again (`/api/v2/health`, `ok` and the release).
-- `9f18961` and `31b19d0` add `iac deploy|status|rollback WORKLOAD[:ENV]`, a content-addressed artifact store and per-activation Stats markers (`env:host:run`). Pending markers survive outages and later deploys, A->B->A yields three markers, and delivery never blocks a deploy.
+Accepted and pushed, in order:
+- `ad8375b` hardens the engine.
+  - Atomic release switch (`mv -T`).
+  - Each config backup is journaled before its write, and interrupted runs are settled from the journal.
+  - Rollback is bound to verified release records.
+  - Run ids are unique within the same second, and the lock re-checks the observed state.
+  - Tansu's readiness check is release-aware again.
+- `9f18961` and `31b19d0` add `iac deploy|status|rollback WORKLOAD[:ENV]`, the content-addressed artifact store and per-activation Stats markers. Markers stay pending across outages and later deploys, A->B->A yields three, a permanent 4xx is recorded as rejected, and delivery never blocks a deploy.
 - `e2499e5` deletes the schema-1 path: `ownership.py`, `ownership_recovery.py`, `deploy --deployment` and `inventory/deployments/`.
+- `b4e4654` and `6c42418` add `iac backup|restore WORKLOAD` from `[environments.backup]`: a digest-verified local copy, staged restores, and services always restarted.
+- `5c2a283` and `7221baa` add explicit transient container classes (`inventory/transient.toml`). Containers named by workload records count as recorded.
+- `381d7e9` deletes the recovery drill and cutover tooling (`recover.py`, `cutover.py`, `iac recover`, and the `accept-drill`, `accept-recovery` and `accept-cutover` targets).
+- `a3285f3` rewrites `docs/ownership.md` around the single engine.
 
-Runtime LOC (`tools/iac/**/*.py`): 15,839 at `d20e7e8`, 13,584 now (-2,255), after the hardening and the new operator surface. Tests are down a net 653 lines, and the repository a net 3,296 lines. Sibling repositories have not been re-measured.
+Runtime LOC (`tools/iac/**/*.py`): 15,839 at `d20e7e8`, 10,400 now (-5,439, -34%). Tests are down a net 2,014 lines; the repository is down a net 8,207. Sibling repositories have not been re-measured.
 
-Verification: `make check` passes 504 tests in 36 s. `make accept-life` (disposable Alpine/OpenRC) passes the atomic switch (link never missing), stale-process rollback, same-second controller exclusion, tampered-rollback refusal, crash settlement and three distinct markers. `make accept-close` has one expected finding: the recorded close review digest predates these slices, and a new close review is due at LIFE close. The standards gate for `9f18961` was applied in `31b19d0`. Not applied, with reasons: a typed status document (consider) and the `_container_settle` running-fact assumption (consider, untouched code).
+Verification:
+- `make check` passes 429 tests in 13 s (was about 40 s).
+- `make accept-life` (disposable Alpine/OpenRC) passes the atomic switch (link never missing), stale-process rollback, same-second controller exclusion, tampered-rollback refusal, crash settlement, a binary backup and restore, and three distinct markers.
+- `iac status --check` against the 2026-12-12 snapshots passes, with 16 classified transient exclusions.
+- `make accept-close` has one expected finding: the recorded close review predates these slices, and a new review is due at close.
+- A standards gate ran for every slice, and its must-fix findings were applied.
+- Consider items left: a typed status document, and the breadth of `docker_generated_names`, which is documented in the file.
 
 Open, in order:
-1. Stats convergence. Give the receiver a workload record (native, `guest_ssh` to the Alpine guest, `/opt/stats-node`, OpenRC `stats-node.main`, release-aware `/health` whose release is `stats-node-<12hex>`), prepare the Stats repo to call `iac deploy stats`, then delete `stats_receiver.py`, `stats-deploy` and `stats-guest`. This needs a Stats push grant and a production no-op window.
-2. Recovery convergence. Wire per-workload application-state snapshots (`lifecycle.export_snapshot`/`import_snapshot` exist; no record declares one) as `iac backup|restore WORKLOAD`. Replace the cutover evidence gate, then delete `recover.py`, `cutover.py` and the old drills (about 5,000 lines with tests).
+1. Stats convergence (prepared; needs a Stats push grant and a production window). The receiver unit reads `stats_release` from conf.d rather than a `current` link. Stats packages a `MANIFEST.sha256` tar, not a schema-2 artifact, and its activator rewrites conf.d and restarts with its own rollback. The move:
+   - change `units/stats/stats-node.openrc` to run `/opt/stats-node/current/...`, deriving `APPLICATION_EVENTS_RELEASE` from the link;
+   - add `inventory/workloads/stats.toml` (native, `guest_ssh`, `/opt/stats-node`, `stats-node.main`, `/health` probe);
+   - have Stats `make stats-deploy` build a schema-2 artifact and call `iac deploy stats`;
+   - deploy an exact no-op;
+   - delete `stats_receiver.py`, `stats-deploy` and `stats-guest`.
+   The native engine's support for `guest_ssh` is unverified on a real guest.
+2. Backup records. Declare `[environments.backup]` for each stateful workload (Tansu vault, Discover `/state`, Nanoshop `/state`, agentctl, Agent Mail Hub) with the application's export and restore commands, and prove each one once in an owner window.
 3. Contract regressions from the migration audit:
-   - Nanoshop `/healthz` reports the content revision, not the code release, so the app must report it.
-   - The agentctl-node probe lacks the hub-generation increase, and the launcher `bin/agentctl-node` is not refreshed.
+   - Nanoshop `/healthz` reports the content revision, not the code release.
+   - agentctl-node lacks the hub-generation readiness check and the launcher refresh.
    - Tansu `stats.env`, user and `/etc/tansu` preparation and settings validation are unmanaged.
    - Agent Mail Hub's probe is TCP-only.
-   - The workerd/Discover activators refuse to reactivate a retained release (`test ! -e`), so container rollback to a retained stage needs an app change.
-4. Transfers. Merge Discover `discover-preview` and remove Nanoshop's `deploy/native/deploy.sh` (both app-side, grant-gated). The agentctl-node upgrade waits on a matching hub deployment (`c800226`). Then Stuff, edge, host/VM and provider ownership.
-5. Explicit classification for transient build containers in the ledger, so `accept-ledger` stops failing on other agents' `o7b-*`/forge containers.
-6. Close: every managed writer transferred, obsolete paths removed, real lifecycle evidence, a fresh close review and a measured fleet LOC reduction.
+   - The workerd/Discover activators refuse to reactivate a retained stage (`test ! -e`).
+4. Transfers. Merge Discover `discover-preview` and remove Nanoshop's `deploy/native/deploy.sh` (app-side, grant-gated). The agentctl-node upgrade waits on a matching hub deployment (`c800226`). Then Stuff, edge, host/VM and provider ownership, each as workload records.
+5. Close. Every managed writer transferred, obsolete paths removed, real lifecycle evidence, a fresh close review and a measured fleet LOC reduction including the siblings.
 
-Needs owner: a Stats push grant and production window (item 1); app pushes for Discover, Nanoshop, agentctl and workerd (items 3-4). Never push a sibling repo without an explicit grant for that push.
+Local branch `life-recover-delete` is held by `381d7e9` (squash-integrated). Remove it with `git branch -D` once the owner agrees; it was never pushed.
 
-Resume: say "resume the roadmap" and start at item 1's iac-side preparation or item 2, whichever is unblocked. Scratch under `.work/` is disposable.
+Needs owner:
+- Stats: a push grant and a production window (item 1).
+- App pushes for Discover, Nanoshop, agentctl and workerd (items 3-4).
+- Windows to prove backups (item 2).
+Never push a sibling repo without an explicit grant for that push.
+
+Resume: say "resume the roadmap". The next unblocked iac-side work is item 3's probe fixes that need no app change, and item 1's preparation. Scratch under `.work/` is disposable.
 
 ## Charter
 
