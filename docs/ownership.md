@@ -93,6 +93,16 @@ over the sorted file list, `entry` (`executable` for native; a
 digest-pinned `image` and `user` for container), `values` (`vars` and
 secret *names* only) and `built_at`. Unknown keys and the wrong schema fail.
 
+The application does not write the descriptor itself. It builds a release tree
+and runs `iac package WORKLOAD[:ENV] --tree TREE --out DIR --revision SHA`
+with `--executable` (native) or `--image` and `--user` (container), plus any
+`--var NAME=VALUE` and `--secret NAME`. The archive is reproducible: entries are
+sorted, owned by root, dated zero and gzip-stamped zero, so the same tree and
+revision give the same digest. Package refuses special files, setuid bits, links
+that leave the tree, a kind that contradicts the workload record, and a
+secret-looking variable value; it re-reads what it wrote through the descriptor
+parser before returning.
+
 `iac deploy WORKLOAD --artifact DIR` verifies the descriptor and archive
 digest, then copies both into a content-addressed store,
 `~/.local/state/iac/artifacts/<archive sha256>/`, through fsynced temporary

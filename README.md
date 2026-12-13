@@ -78,6 +78,8 @@ bin/iac apply --plan .work/plans/edge.json
 bin/iac render --scope edge
 bin/iac accept --scope edge
 bin/iac status tansu
+bin/iac package tansu --tree ../tansu/.work/tree --out ../tansu/.work/release \
+  --revision "$(git -C ../tansu rev-parse HEAD)" --executable tansu
 bin/iac deploy tansu --yes
 bin/iac deploy tansu --artifact ../tansu/.work/release --yes
 bin/iac deploy discover:iac-preview --artifact .work/artifact

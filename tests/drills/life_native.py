@@ -7,20 +7,17 @@ contacts a managed host.
 
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools.iac import deploy, lifecycle
-from tools.iac.deploy import DescriptorFile, Target, tree_sha256
+from tools.iac import deploy, lifecycle, package
+from tools.iac.deploy import Target
 from tools.iac.inventory import Host
 from tools.iac.transport import Transport
 
@@ -91,37 +88,17 @@ def check(name: str, actual, expected, errors=()) -> None:
 
 def build(work: Path, release: str, reports: str | None = None):
     reported = reports or release
-    synth = (
+    tree = Path(tempfile.mkdtemp(dir=work))
+    (tree / "synth").write_text(
         "#!/bin/sh\n"
         f"printf '{{\"ok\":true,\"release\":\"{reported}\"}}\\n' > /run/synth.health\n"
         "exec sleep 100000\n"
-    ).encode()
-    files = {"synth": (synth, 0o755), "VERSION": (release.encode(), 0o644)}
-    archive = work / f"{release}.tar.gz"
-    entries = []
-    with tarfile.open(archive, "w:gz") as tar:
-        for name in sorted(files):
-            content, mode = files[name]
-            info = tarfile.TarInfo(name)
-            info.size = len(content)
-            info.mode = mode
-            tar.addfile(info, io.BytesIO(content))
-            entries.append(
-                DescriptorFile(path=name, mode=f"{mode:04o}", sha256=hashlib.sha256(content).hexdigest(), bytes=len(content))
-            )
-    raw = archive.read_bytes()
-    document = {
-        "schema": 2, "workload": "synth", "environment": "disposable", "kind": "native",
-        "source_revision": release + "a" * 28, "release": release,
-        "archive": {"path": archive.name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
-        "tree_sha256": tree_sha256(tuple(entries)),
-        "files": [{"path": e.path, "mode": e.mode, "sha256": e.sha256, "bytes": e.bytes} for e in entries],
-        "entry": {"executable": "synth"}, "values": {"vars": {}, "secrets": []},
-        "built_at": "2026-12-12T00:00:00Z",
-    }
-    path = work / f"{release}.json"
-    path.write_text(json.dumps(document))
-    return deploy.load_descriptor(path), archive
+    )
+    (tree / "synth").chmod(0o755)
+    (tree / "VERSION").write_text(release)
+    (tree / "VERSION").chmod(0o644)
+    descriptor = package.package(desired(), tree, Path(tempfile.mkdtemp(dir=work)), revision=release + "a" * 28, executable="synth")
+    return descriptor, descriptor.descriptor_path.parent / descriptor.archive_path
 
 
 BACKUP = deploy.Backup(

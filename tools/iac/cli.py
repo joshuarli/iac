@@ -30,7 +30,7 @@ from .status import (
     load_ownership,
 )
 from .transport import Transport, TransportError
-from . import lifecycle, operate, stats_receiver
+from . import lifecycle, operate, package, stats_receiver
 from .deploy import DeployError
 
 try:
@@ -64,6 +64,7 @@ EXAMPLES = (
     "iac status --json",
     "iac status --check",
     "iac status tansu",
+    "iac package tansu --tree .work/tansu/tree --out .work/tansu/artifact --revision 589dbf20d3cbdbf8e2c95e5c5f0f63e4c4d3fa21 --executable tansu",
     "iac deploy tansu --yes",
     "iac deploy tansu --artifact ../tansu/.work/release --yes",
     "iac deploy discover:iac-preview --artifact .work/artifact",
@@ -106,14 +107,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "deploy", "rollback", "backup", "restore", "stats-deploy", "stats-guest"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
+        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "deploy", "rollback", "backup", "restore", "package", "stats-deploy", "stats-guest"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; package writes a schema 2 artifact for a workload from a release tree; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
     )
     parser.add_argument(
         "target",
         nargs="?",
         metavar="WORKLOAD[:ENV]",
-        help="workload for deploy, rollback, backup, restore or status; ENV is needed only when the workload has several",
+        help="workload for deploy, rollback, backup, restore, package or status; ENV is needed only when the workload has several",
     )
     parser.add_argument(
         "release",
@@ -136,7 +137,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--yes", action="store_true", help="confirm deploy, rollback, backup or restore of a production target")
     parser.add_argument("--activator", help="Stats application activation module for stats-deploy")
-    parser.add_argument("--revision", help="full source Git hash for stats-deploy")
+    parser.add_argument("--revision", help="full source Git hash for package or stats-deploy")
+    parser.add_argument("--tree", help="release tree directory for package")
+    parser.add_argument("--executable", help="entry executable inside the tree for a native package")
+    parser.add_argument("--image", help="digest-pinned image for a container package")
+    parser.add_argument("--user", help="container user (UID:GID) for a container package")
+    parser.add_argument("--var", action="append", default=[], metavar="NAME=VALUE", help="non-secret variable recorded in a package (repeatable)")
+    parser.add_argument("--secret", action="append", default=[], metavar="NAME", help="secret variable name recorded in a package (repeatable)")
     parser.add_argument("--guest-command", help="command passed to the Stats guest shell by stats-guest")
     parser.add_argument("--state", help="state directory for locks and receipts (default: ~/.local/state/iac)")
     parser.add_argument("--version", action="version", version=f"iac {VERSION} (git {REVISION})")
@@ -497,6 +504,33 @@ def _run_operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> 
     return _print_outcome(outcome, args.json)
 
 
+def _package(inventory: Inventory, root: Path, args: argparse.Namespace) -> int:
+    try:
+        desired = operate.resolve(root, inventory, args.target)
+        descriptor = package.package(
+            desired,
+            Path(args.tree).expanduser(),
+            Path(args.out).expanduser(),
+            revision=args.revision,
+            executable=args.executable,
+            image=args.image,
+            user=args.user,
+            variables=tuple(args.var),
+            secrets=tuple(args.secret),
+        )
+    except operate.OperateError as error:
+        print(f"iac: {'error: ' if error.usage else ''}{error}", file=sys.stderr)
+        return 2 if error.usage else 1
+    except (package.PackageError, OSError) as error:
+        print(f"iac: {error}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({**descriptor.to_json(), "descriptor": str(descriptor.descriptor_path)}, indent=2, sort_keys=True))
+    else:
+        print(f"{descriptor.label}: {descriptor.descriptor_path} ({descriptor.archive_sha256[:12]}, {len(descriptor.files)} files)")
+    return 0
+
+
 def _resolve_path(root: Path, value: str) -> Path:
     path = Path(value).expanduser()
     return path if path.is_absolute() else root / path
@@ -557,8 +591,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     if args.command not in {"deploy", "stats-deploy"} and args.artifact:
         parser.error("--artifact is only valid with deploy or stats-deploy")
-    if args.target and args.command not in OPERATIONS:
-        parser.error("WORKLOAD is only valid with deploy, rollback, backup, restore or status")
+    if args.target and args.command not in OPERATIONS | {"package"}:
+        parser.error("WORKLOAD is only valid with deploy, rollback, backup, restore, package or status")
+    if args.command != "package" and (args.tree or args.executable or args.image or args.user or args.var or args.secret):
+        parser.error("--tree, --executable, --image, --user, --var and --secret are only valid with package")
+    if args.command == "package" and not (args.target and args.tree and args.out and args.revision):
+        parser.error("package needs WORKLOAD[:ENV], --tree, --out and --revision")
     if args.release and args.command not in {"rollback", "restore"}:
         parser.error("RELEASE is only valid with rollback, and BACKUP with restore")
     if args.yes and args.command not in OPERATIONS - {"status"}:
@@ -567,8 +605,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("restore needs WORKLOAD[:ENV] BACKUP")
     if args.command == "restore" and args.release and not re.fullmatch(r"[0-9a-f]{64}", args.release):
         parser.error("BACKUP is the 64-hex digest that backup printed")
-    if args.command != "stats-deploy" and (args.activator or args.revision):
-        parser.error("--activator and --revision are only valid with stats-deploy")
+    if args.command != "stats-deploy" and args.activator:
+        parser.error("--activator is only valid with stats-deploy")
+    if args.command not in {"package", "stats-deploy"} and args.revision:
+        parser.error("--revision is only valid with package or stats-deploy")
     if args.command != "stats-guest" and args.guest_command:
         parser.error("--guest-command is only valid with stats-guest")
 
@@ -640,6 +680,10 @@ def main(argv: list[str] | None = None) -> int:
         elif not (args.artifact and args.activator and args.revision):
             parser.error("stats-deploy requires --artifact, --activator and --revision, or --check")
         return _stats_deploy(inventory, args)
+    if args.command == "package":
+        if args.host or args.obs or args.verify or args.scope or args.plan or args.check or args.state or args.artifact or args.yes:
+            parser.error("only WORKLOAD, --tree, --out, --revision, --executable, --image, --user, --var, --secret and --json are valid with package")
+        return _package(inventory, root, args)
     if args.command in OPERATIONS and args.target:
         if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.check:
             parser.error(f"only WORKLOAD, --artifact, --yes, --state and --json are valid with {args.command} WORKLOAD")

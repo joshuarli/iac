@@ -60,6 +60,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac render --scope SCOPE`: write a scope's rendered files under `.work/render/`.
 - `bin/iac accept --scope SCOPE`: refresh the scope's snapshots and verify its live bytes.
 - `bin/iac status WORKLOAD[:ENV]`: live release and health, retained releases, the rollback target, recent activations and pending Stats markers.
+- `bin/iac package WORKLOAD[:ENV] --tree DIR --out DIR --revision SHA (--executable PATH | --image IMAGE --user UID:GID) [--var NAME=VALUE] [--secret NAME]`: write a reproducible schema-2 archive and `artifact.json` from a built release tree; applications call it instead of writing descriptors themselves.
 - `bin/iac deploy WORKLOAD[:ENV] [--artifact DIR] [--yes]`: deploy the selected artifact from the local store, or import and deploy `DIR`; production needs `--yes`.
 - `bin/iac rollback WORKLOAD[:ENV] [RELEASE] [--yes]`: reactivate the verified previous release, or the named one.
 - `bin/iac backup WORKLOAD[:ENV] [--yes]`: run the record's backup export and keep a digest-verified copy under `~/.local/state/iac/lifecycle/backups/`.

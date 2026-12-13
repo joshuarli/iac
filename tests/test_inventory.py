@@ -12,12 +12,13 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from tools.iac import lifecycle, operate
+from tools.iac import lifecycle, operate, package
 from tools.iac.cli import EXAMPLES, FOOTER, main
 from tools.iac.inventory import Inventory, InventoryError, toml_error
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
+PACKAGED = mock.Mock(label="tansu:production#589dbf20d3cb", descriptor_path=Path("artifact.json"), archive_sha256="f" * 64, files=())
 BACKED_UP = lifecycle.BackupRecord(target="tansu:production@lisa", run="run-1", digest="e" * 64, release="d" * 12, path=Path("backup"))
 OPERATED = lifecycle.Receipt(
     target="tansu:production@lisa", run="run-1", release="d" * 12, result="deployed",
@@ -311,6 +312,8 @@ class InventoryTests(unittest.TestCase):
                         stack.enter_context(mock.patch.object(operate, "render_status", return_value="tansu"))
                         stack.enter_context(mock.patch.object(operate, "backup", return_value=BACKED_UP))
                         stack.enter_context(mock.patch.object(operate, "restore", return_value="d" * 12))
+                    if args[0] == "package":
+                        stack.enter_context(mock.patch.object(package, "package", return_value=PACKAGED))
                     code = main(args)
                 self.assertEqual(code, 0, err.getvalue())
 
