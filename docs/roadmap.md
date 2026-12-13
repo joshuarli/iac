@@ -16,6 +16,8 @@ Accepted and pushed, in order (iac `master`):
 - `51fab5e` queues Stats markers only for workloads with a marker service.
 - `43ee018` makes backup and restore re-probe until the probe timeout after their restart.
 - The close review's findings: `iac package` validates in a staging directory before replacing an artifact; backup exports run under `umask 077` and end `0600` (the seven backup files already on lisa and the Stats guest were `0644` and were set to `0600`); probe retries stay within the probe timeout.
+- Restores keep the replaced state as `<dir>.iac-previous` until the probe passes, then run the record's new `settle`; a restore refuses while an unsettled one exists. The Stats record writes `/etc/init.d/stats-node.main` itself (a rebuilt guest needs no hand-made link; the live link is replaced at the next Stats deploy, leaving `/etc/init.d/stats-node` as residue to remove), refuses a release without `REVISION`, and waits 60 s in `start_post`.
+- Discover is exercised (engine deploys and rollbacks as evidence) and its three containers and the Stats receiver no longer record legacy writers: 27 remain (edge 8, Stuff 12, Stats agents/observer/VM 6, Nanoshop 1). The close audit pins Stats `3121f289` and Discover `49e06adf` and checks workload entry points for `"$iac" package`/`"$iac" deploy`.
 - `188cf53` moves the Stats receiver onto the engine and deletes `iac stats-deploy` and its upload/activator path.
 
 Real lifecycle evidence (production unless noted):
@@ -29,7 +31,7 @@ Sibling commits pushed under the owner's grants: Discover `main` `49e06adf` (ret
 
 Runtime LOC: `tools/iac` 15,839 at `d20e7e8`, 10,378 now (-34%), including the new packager. Stats deploy code is down a net 194 lines; Discover, agentctl and Tansu changed by +24, +20 and +19.
 
-Verification: `make check` (436 tests), `make accept-life` with packaged artifacts, `make accept-close` with the one expected finding (the recorded close review predates these slices).
+Verification: `make check` (all tests), `make accept-delegation` (28), `make accept-life` with packaged artifacts, `make accept-close` with the one expected finding (the recorded close review predates these slices).
 
 Open, in order:
 1. Discover production. `make deploy` stops at its release gate on this Mac: `apps/artists/src/ffmpeg.ts` pins `/opt/homebrew/bin/ffmpeg`, which is gone, and the owned `~/.local/bin/ffmpeg` lacks the `testsrc` filter (and libwebp) that eight media tests use; `make cloud-check` then hung after the same failures. Not bypassed. Retry when a full ffmpeg is available or Discover's media tests take one; then `make deploy` in Discover.
@@ -37,14 +39,13 @@ Open, in order:
 3. agentctl. The workerd hub's source now builds uplink v3, which needs the coordinated host rollout (`docs/operations.md` in agentctl). The hub, the Threadripper node and any hosts outside iac must move together; the activator fix is pushed but no real switch has run. agentctl-node still lacks the hub-generation readiness check and the launcher refresh.
 4. Restore proofs in production. Restores were proven on the disposable drill and Discover preview only; a restore of live Tansu, Stats, Agent Mail Hub or agentctl state loses writes made since the backup and needs a quiet window.
 5. Tansu: push `chore/iac-package` (needs a Tansu grant); `stats.env`, the user and `/etc/tansu` preparation remain unmanaged.
-6. Backup records, from the close review. Each `restore` deletes the previous state before the probe confirms the restored state, and a failed second `mv` leaves the live directory renamed to `.iac-previous`, which the next restore deletes; keep the previous state until the probe passes. The Stats record writes `/etc/init.d/stats-node` but not the `stats-node.main` instance link a rebuilt guest needs, and its `start_post` gives up after 15 s against a 90 s probe.
-7. Transfers not started: Stuff, edge, host/VM and provider ownership, each as workload records.
-8. Close: rework `tools/iac/close.py` entry points from the scope-preflight contract to `iac package`/`iac deploy`, a fresh close review, and fleet LOC including siblings.
-9. smolrunners (Later P2): the niceforge session handed over an artifact (`make smolrunners-artifact`, native, `/opt/smolrunners`, loopback `/readyz`). Root host preparation on Threadripper (KVM, cgroup v2 delegation, runtime and rootfs) and the owner installing `/etc/smolrunners/app.pem` (0600) are owner decisions.
+6. Transfers not started: Stuff (12 resources) and edge (8), the Stats agents, observer, recovery VM and watchdog (6, written by `deploy/deploy-host.sh` and the host scripts), and provider ownership, each as workload records. Each moves a production writer and, for Stuff, needs a push to `laputa-systems/stuff`.
+7. Close: a fresh close review bound to the current implementation digest, recorded in `docs/report.md` once items 1-6 settle, and fleet LOC including siblings. `make accept-close` reports only that the recorded review predates the tree.
+8. smolrunners (Later P2): the niceforge session handed over an artifact (`make smolrunners-artifact`, native, `/opt/smolrunners`, loopback `/readyz`). Root host preparation on Threadripper (KVM, cgroup v2 delegation, runtime and rootfs) and the owner installing `/etc/smolrunners/app.pem` (0600) are owner decisions.
 
 Notes: backup exports stay on the target at the declared path (Stats keeps a 3 GB tar under `/var/lib/stats-node`). The x86_64 Tansu build cannot run under amd64 emulation on Apple Silicon (the fleet Alpine image's `wget` uses graviola, which requires ADX/AVX2); build with `DOCKER_HOST=ssh://lisa`.
 
-Resume: say "resume the roadmap". Items 1-5 and 9 wait on the owner inputs named in them; 6-8 are iac work.
+Resume: say "resume the roadmap". Items 1-5 and 8 wait on the owner inputs named in them; 6 waits on approval to write those hosts and push Stuff; 7 follows the rest.
 
 ## Charter
 
