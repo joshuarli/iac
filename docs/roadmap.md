@@ -15,6 +15,7 @@ Accepted and pushed, in order (iac `master`):
 - `9f10753` adds `iac package`: applications build a tree and iac writes the reproducible schema-2 archive and descriptor. The native drill builds its artifacts with it.
 - `51fab5e` queues Stats markers only for workloads with a marker service.
 - `43ee018` makes backup and restore re-probe until the probe timeout after their restart.
+- The close review's findings: `iac package` validates in a staging directory before replacing an artifact; backup exports run under `umask 077` and end `0600` (the seven backup files already on lisa and the Stats guest were `0644` and were set to `0600`); probe retries stay within the probe timeout.
 - `188cf53` moves the Stats receiver onto the engine and deletes `iac stats-deploy` and its upload/activator path.
 
 Real lifecycle evidence (production unless noted):
@@ -28,7 +29,7 @@ Sibling commits pushed under the owner's grants: Discover `main` `49e06adf` (ret
 
 Runtime LOC: `tools/iac` 15,839 at `d20e7e8`, 10,378 now (-34%), including the new packager. Stats deploy code is down a net 194 lines; Discover, agentctl and Tansu changed by +24, +20 and +19.
 
-Verification: `make check` (434 tests), `make accept-life` with packaged artifacts, `make accept-close` with the one expected finding (the recorded close review predates these slices).
+Verification: `make check` (436 tests), `make accept-life` with packaged artifacts, `make accept-close` with the one expected finding (the recorded close review predates these slices).
 
 Open, in order:
 1. Discover production. `make deploy` stops at its release gate on this Mac: `apps/artists/src/ffmpeg.ts` pins `/opt/homebrew/bin/ffmpeg`, which is gone, and the owned `~/.local/bin/ffmpeg` lacks the `testsrc` filter (and libwebp) that eight media tests use; `make cloud-check` then hung after the same failures. Not bypassed. Retry when a full ffmpeg is available or Discover's media tests take one; then `make deploy` in Discover.
@@ -36,13 +37,14 @@ Open, in order:
 3. agentctl. The workerd hub's source now builds uplink v3, which needs the coordinated host rollout (`docs/operations.md` in agentctl). The hub, the Threadripper node and any hosts outside iac must move together; the activator fix is pushed but no real switch has run. agentctl-node still lacks the hub-generation readiness check and the launcher refresh.
 4. Restore proofs in production. Restores were proven on the disposable drill and Discover preview only; a restore of live Tansu, Stats, Agent Mail Hub or agentctl state loses writes made since the backup and needs a quiet window.
 5. Tansu: push `chore/iac-package` (needs a Tansu grant); `stats.env`, the user and `/etc/tansu` preparation remain unmanaged.
-6. Transfers not started: Stuff, edge, host/VM and provider ownership, each as workload records.
-7. Close: rework `tools/iac/close.py` entry points from the scope-preflight contract to `iac package`/`iac deploy`, a fresh close review, and fleet LOC including siblings.
-8. smolrunners (Later P2): the niceforge session handed over an artifact (`make smolrunners-artifact`, native, `/opt/smolrunners`, loopback `/readyz`). Root host preparation on Threadripper (KVM, cgroup v2 delegation, runtime and rootfs) and the owner installing `/etc/smolrunners/app.pem` (0600) are owner decisions.
+6. Backup records, from the close review. Each `restore` deletes the previous state before the probe confirms the restored state, and a failed second `mv` leaves the live directory renamed to `.iac-previous`, which the next restore deletes; keep the previous state until the probe passes. The Stats record writes `/etc/init.d/stats-node` but not the `stats-node.main` instance link a rebuilt guest needs, and its `start_post` gives up after 15 s against a 90 s probe.
+7. Transfers not started: Stuff, edge, host/VM and provider ownership, each as workload records.
+8. Close: rework `tools/iac/close.py` entry points from the scope-preflight contract to `iac package`/`iac deploy`, a fresh close review, and fleet LOC including siblings.
+9. smolrunners (Later P2): the niceforge session handed over an artifact (`make smolrunners-artifact`, native, `/opt/smolrunners`, loopback `/readyz`). Root host preparation on Threadripper (KVM, cgroup v2 delegation, runtime and rootfs) and the owner installing `/etc/smolrunners/app.pem` (0600) are owner decisions.
 
 Notes: backup exports stay on the target at the declared path (Stats keeps a 3 GB tar under `/var/lib/stats-node`). The x86_64 Tansu build cannot run under amd64 emulation on Apple Silicon (the fleet Alpine image's `wget` uses graviola, which requires ADX/AVX2); build with `DOCKER_HOST=ssh://lisa`.
 
-Resume: say "resume the roadmap". Items 1-5 and 8 wait on the owner inputs named in them; 6-7 are iac work.
+Resume: say "resume the roadmap". Items 1-5 and 9 wait on the owner inputs named in them; 6-8 are iac work.
 
 ## Charter
 
