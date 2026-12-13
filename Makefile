@@ -31,7 +31,7 @@ xsh-check:
 test: check
 
 inventory:
-	$(PY) -m tools.iac inventory
+	sh bin/iac inventory
 
 observe: version
 	mkdir -p "$(CURDIR)/.work/obs"
@@ -46,13 +46,15 @@ status:
 	sh bin/iac status
 
 artifacts:
-	$(PY) -m tools.iac artifacts
+	sh bin/iac artifacts
 
 accept-artifacts: version
-	$(PY) -m tools.iac artifacts --verify
+	sh bin/iac artifacts --verify
 
 engine:
-	$(PY) -m unittest tests.test_plan tests.test_lock -v
+	mkdir -p "$(TMPDIR)"
+	TMPDIR="$(TMPDIR)" $(XSHT) test test-plan.xsh
+	TMPDIR="$(TMPDIR)" $(XSHT) test test-lock.xsh
 
 accept-engine: version engine
 
@@ -75,7 +77,8 @@ accept-ledger: version
 	sh bin/iac status --check --obs "$(CURDIR)/.work/obs"
 
 coverage:
-	$(PY) -m unittest tests.test_coverage -v
+	mkdir -p "$(TMPDIR)"
+	TMPDIR="$(TMPDIR)" $(XSHT) test test-coverage.xsh
 
 accept-inventory: version accept-ledger coverage
 
