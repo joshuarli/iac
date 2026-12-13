@@ -57,7 +57,7 @@ engine:
 accept-engine: version engine
 
 render:
-	$(PY) -m tools.iac render --scope $(SCOPE)
+	sh bin/iac render --scope $(SCOPE)
 
 accept-scope: version
 	$(PY) -m tools.iac accept --scope $(SCOPE)

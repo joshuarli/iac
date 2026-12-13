@@ -5,6 +5,7 @@ use artifacts
 use inventory
 use observe
 use ownership
+use rendering
 use report
 use stats
 use status
@@ -190,6 +191,13 @@ proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, 
       return usage(refusal ?? "")
     }
     return report.emit(observe.command(loaded, root, parsed))
+  }
+  if parsed.command == "render" {
+    let refusal = rendering.misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(rendering.command(loaded, root, parsed))
   }
   if parsed.command == "status" {
     if parsed.target != null {

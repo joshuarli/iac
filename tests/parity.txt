@@ -52,3 +52,24 @@ status --check --json --root $work/fixture --obs $work/fixture/.work/obs
 status --check --root $work/fixture --obs $work/fixture/.work/missing
 status --check --root $work/fixture --obs $work
 status --check --root tests/fixtures/valid
+render
+render --scope
+render --scope nope
+render --scope Bad_1
+render --scope inventory
+render --scope edge --host lisa
+render --scope edge --check
+render --scope edge --verify
+render --scope edge --plan x
+render --scope edge --state x
+render --scope edge --obs x
+render --scope edge --root $work/fixture
+render --scope edge --out ../x
+render --scope edge --out /nonexistent/x
+render --scope edge --out $work/render/edge
+render --scope edge --out $work/render/edge --json
+render --scope discover --out $work/render/discover
+render --scope stats --out $work/render/stats --json
+render --scope stuff --out $work/render/stuff
+render --scope usr --out $work/render/usr
+render --scope usr --out $work/render/usr --json
