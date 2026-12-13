@@ -327,6 +327,7 @@ def deploy(
             observed=lifecycle.observe(host, transport, desired.root, desired.config),
             services=desired.services, config=desired.config, probe=desired.probe, retain=desired.retain,
             restart=desired.restart, restart_on_release=desired.restart_on_release,
+            account=desired.account, secrets=desired.secrets,
         )
         receipt = lifecycle.deploy(host, transport, native, archive, life, emit=emit)
     return Outcome(receipt, tuple(notes), DEPLOYED)
@@ -440,6 +441,10 @@ def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transpor
         observed = found.to_json()
         live = found.current
     health = lifecycle.probe_error(host, transport, desired.probe, live)
+    preparation = (
+        [] if isinstance(desired, ContainerDesired)
+        else lifecycle.prepare(host, transport, desired.account, desired.secrets, apply=False)
+    )
     activations = store.activations()
     journal = store.journal()
     retained = store.recorded_releases()
@@ -451,6 +456,7 @@ def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transpor
         "release": live,
         "healthy": health is None,
         "health_error": health,
+        "preparation": preparation,
         "observed": observed,
         "selected": None if selected is None else {"release": selected.release, "sha256": selected.sha256, "descriptor": selected.descriptor},
         "in_progress": None
@@ -476,6 +482,8 @@ def render_status(document: dict[str, Any]) -> str:
         lines.append(f"  selected  {selected['release']} ({state})")
     else:
         lines.append("  selected  none recorded")
+    for problem in document.get("preparation") or []:
+        lines.append(f"  prepare   {problem}")
     if document["in_progress"]:
         lines.append(f"  interrupted run {document['in_progress']['run']}: {', '.join(document['in_progress']['steps'])}")
     lines.append(f"  rollback  {document['rollback_to'] or 'no verified previous release'}")

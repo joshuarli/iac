@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import re
 import shlex
 import socket
 import subprocess
@@ -109,6 +110,9 @@ class FakeTarget:
         self.lock = None
         self.owner: str | None = None
         self.state_files: dict[str, str] = {}
+        self.groups: set[str] = set()
+        self.accounts: set[str] = set()
+        self.secret_files: dict[str, str] = {}
         self.probe_output = "ok release\n"
         self.probe_down = False
         self.slow_probes = 0
@@ -143,6 +147,9 @@ class FakeTransport(Transport):
         if self.target.crash_on is not None and self.target.crash_on in script:
             self.target.dead = True
             raise Crash()
+        if "getent " in script or "stat -c '%U:%G %a'" in script:
+            self.target.calls.append(script)
+            return CommandResult(stdout=self.prepare_script(script), stderr="")
         if "/deploy/state" in script:
             if not script.startswith("set -eu\nrm -rf "):
                 return CommandResult(stdout=self.state_script(script, stdin), stderr="")
@@ -150,6 +157,28 @@ class FakeTransport(Transport):
         self.target.calls.append(script)
         self.target.timeouts.append((script, timeout))
         return CommandResult(stdout=self.handle(host, script), stderr="")
+
+    def prepare_script(self, script):
+        target, problems = self.target, []
+        for name in re.findall(r"getent group (\S+)", script):
+            if name not in target.groups:
+                if f"addgroup -S {name}" in script:
+                    target.groups.add(name)
+                else:
+                    problems.append(f"group {name} is missing")
+        for name in re.findall(r"getent passwd (\S+)", script):
+            if name not in target.accounts:
+                if "adduser -S" in script:
+                    target.accounts.add(name)
+                else:
+                    problems.append(f"account {name} is missing")
+        for path, owner, mode in re.findall(r"echo 'secret (\S+) is missing; provide it as (\S+) (\S+)'", script):
+            found = target.secret_files.get(path)
+            if found is None:
+                problems.append(f"secret {path} is missing")
+            elif found != f"{owner} {int(mode, 8):o}":
+                problems.append(f"secret {path} is {found}, not {owner} {mode}")
+        return "\n".join(problems)
 
     def state_script(self, script, stdin):
         files = self.target.state_files
@@ -1178,6 +1207,39 @@ class LifecycleTest(unittest.TestCase):
         fetched = lifecycle.fetch_artifact(self.host, transport, "/opt/synth", RELEASE, Path(self.work) / "fetched")
         self.assertEqual((fetched / "artifact.json").read_bytes(), descriptor.descriptor_path.read_bytes())
         self.assertEqual((fetched / descriptor.archive_path).read_bytes(), archive.read_bytes())
+
+    def prepared_plan(self, descriptor, run="run-1"):
+        return replace(
+            make_plan(RELEASE, run, descriptor),
+            account=deploy.Account(name="synth", home="/var/lib/synth"),
+            secrets=(deploy.SecretFile(path="/etc/synth/token.env", owner="root:synth", mode="0640"),),
+        )
+
+    def test_deploy_creates_the_declared_account_and_needs_the_declared_secret(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.fixture()
+        missing = self.deploy(transport, self.prepared_plan(descriptor), archive)
+        self.assertEqual(missing.result, "failed")
+        self.assertIn("secret /etc/synth/token.env is missing", missing.errors[0])
+        self.assertIsNone(target.current)
+        self.assertFalse(any(call.startswith("upload") for call in target.calls))
+        self.assertEqual(target.configs, {})
+        self.assertEqual(target.accounts, {"synth"})
+        target.secret_files["/etc/synth/token.env"] = "root:synth 644"
+        loose = self.deploy(transport, self.prepared_plan(descriptor, "run-2"), archive)
+        self.assertIn("is root:synth 644, not root:synth 0640", loose.errors[0])
+        target.secret_files["/etc/synth/token.env"] = "root:synth 640"
+        deployed = self.deploy(transport, self.prepared_plan(descriptor, "run-3"), archive)
+        self.assertEqual(deployed.result, "deployed", deployed.errors)
+        self.assertEqual(
+            lifecycle.prepare(self.host, transport, deploy.Account(name="synth", home="/var/lib/synth"), (), apply=False), []
+        )
+        self.assertEqual(
+            lifecycle.prepare(self.host, transport, deploy.Account(name="other", home="/var/lib/other"), (), apply=False),
+            ["group other is missing", "account other is missing"],
+        )
+        self.assertNotIn("other", target.accounts)
 
     def test_a_step_the_target_cannot_record_fails_before_it_mutates(self):
         target = FakeTarget([file_entry()])

@@ -70,6 +70,20 @@ content = """stats_data=/var/lib/stats-node/main
 stats_listen=127.0.0.1:8080
 """
 
+[environments.account]
+name = "stats-node"
+home = "/home/stats-node"
+
+[[environments.secret]]
+path = "/etc/stats-node/gateway-secret"
+owner = "root:stats-node"
+mode = "0640"
+
+[[environments.secret]]
+path = "/etc/stats-node/verifiers.env"
+owner = "root:stats-node"
+mode = "0640"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 300 ))
 while :; do
@@ -153,6 +167,15 @@ depend() {
 }
 '''
 
+[environments.account]
+name = "stats"
+home = "/home/stats"
+
+[[environments.secret]]
+path = "/etc/stats/agent.json"
+owner = "stats:stats"
+mode = "0600"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
 PATH=/sbin:/usr/sbin:/usr/bin:/bin
@@ -229,6 +252,15 @@ depend() {
 	after firewall
 }
 '''
+
+[environments.account]
+name = "stats"
+home = "/nonexistent"
+
+[[environments.secret]]
+path = "/etc/stats/agent.json"
+owner = "stats:stats"
+mode = "0600"
 
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
@@ -307,6 +339,15 @@ depend() {
 }
 '''
 
+[environments.account]
+name = "stats"
+home = "/home/stats"
+
+[[environments.secret]]
+path = "/etc/stats/agent.json"
+owner = "stats:stats"
+mode = "0600"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
 PATH=/sbin:/usr/sbin:/usr/bin:/bin
@@ -384,6 +425,15 @@ depend() {
 }
 '''
 
+[environments.account]
+name = "stats"
+home = "/home/stats"
+
+[[environments.secret]]
+path = "/etc/stats/agent.json"
+owner = "stats:stats"
+mode = "0600"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
 PATH=/sbin:/usr/sbin:/usr/bin:/bin
@@ -448,6 +498,10 @@ start_pre() {
     test -r /opt/stats-observer/current/observer.mjs || { eerror "no current observer release"; return 1; }
 }
 '''
+
+[environments.account]
+name = "stats-observer"
+home = "/var/lib/stats-observer"
 
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))

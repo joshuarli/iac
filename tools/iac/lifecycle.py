@@ -102,6 +102,8 @@ class Plan:
     retain: int = 2
     restart: Restart | None = None
     restart_on_release: bool = True
+    account: contract.Account | None = None
+    secrets: tuple[contract.SecretFile, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -970,6 +972,60 @@ def fetch_artifact(host: Host, transport: Transport, root: str, release: str, de
     return destination
 
 
+def prepare(
+    host: Host,
+    transport: Transport,
+    account: contract.Account | None,
+    secrets: tuple[contract.SecretFile, ...],
+    *,
+    apply: bool,
+) -> list[str]:
+    """Check the host preparation a record declares; with apply, create a missing account and secret directory.
+
+    Return what still stands in the way: a secret file the operator has not
+    provided, or one whose owner or mode differs from the record.
+    """
+    if account is None and not secrets:
+        return []
+    lines = ["set -eu"]
+    if account is not None:
+        name = account.name
+        lines += [
+            f"if ! getent group {name} >/dev/null 2>&1; then",
+            f"  addgroup -S {name}" if apply else f"  echo 'group {name} is missing'",
+            "fi",
+            f"if ! getent passwd {name} >/dev/null 2>&1; then",
+            f"  adduser -S -D -H -h {account.home} -s /sbin/nologin -G {name} {name}"
+            if apply
+            else f"  echo 'account {name} is missing'",
+            "fi",
+        ]
+    for secret in secrets:
+        directory = secret.path.rsplit("/", 1)[0]
+        group = secret.owner.partition(":")[2]
+        wanted = f"{secret.owner} {int(secret.mode, 8):o}"
+        lines += [
+            f"if [ ! -d {directory} ]; then",
+            f"  mkdir -p {directory}; chown root:{group} {directory}; chmod 0750 {directory}"
+            if apply
+            else f"  echo 'directory {directory} is missing'",
+            "fi",
+            f"if [ ! -f {secret.path} ]; then",
+            f"  echo 'secret {secret.path} is missing; provide it as {secret.owner} {secret.mode}'",
+            "else",
+            f"  found=$(stat -c '%U:%G %a' {secret.path})",
+            f"  [ \"$found\" = '{wanted}' ] || echo \"secret {secret.path} is $found, not {secret.owner} {secret.mode}\"",
+            "fi",
+        ]
+    return [line for line in _run(host, transport, "\n".join(lines) + "\n").splitlines() if line.strip()]
+
+
+def _prepared(host: Host, transport: Transport, account: contract.Account | None, secrets: tuple[contract.SecretFile, ...], label: str) -> None:
+    problems = prepare(host, transport, account, secrets, apply=True)
+    if problems:
+        _fail(label, "host preparation is incomplete: " + "; ".join(problems))
+
+
 def _native_record(store: Store, release: str, source_revision: str, tree: str, manifest: str, config: tuple[ConfigFile, ...]) -> None:
     store.record_release(
         {
@@ -1231,6 +1287,7 @@ def deploy(
         current = found.current
         journal = _mark(store, journal, "read", previous=current)
         _refuse_rewrite(host, transport, plan, store)
+        _prepared(host, transport, plan.account, plan.secrets, label)
         _stage(host, transport, plan, archive, state_dir)
         journal = _mark(store, journal, "staged")
         reinstalled = _install_tree(host, transport, plan, state_dir)
@@ -1317,6 +1374,7 @@ def rollback(
         journal = _mark(store, journal, "read", previous=found.current)
         if found.current == release:
             _fail(label, f"release {release} is already current")
+        _prepared(host, transport, desired.account, desired.secrets, label)
         _verify_tree(host, transport, record["manifest"], f"{desired.root}/releases/{release}", state_dir, label)
         journal = _mark(store, journal, "verified")
         result = _apply(ctx, journal, release, config, digests, "rollback")

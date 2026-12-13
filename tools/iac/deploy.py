@@ -29,14 +29,20 @@ VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 SECRET_NAME = re.compile(r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|PRIVATE_KEY)(?:_|$)")
 IMAGE = re.compile(r"^[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[0-9a-f]{64}$")
 CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
+ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+SAFE_PATH = re.compile(r"^/[A-Za-z0-9._/-]+$")
 
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
 WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker", "backup"}
-WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup", "restart", "restart_on_release"}
+WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup", "restart", "restart_on_release", "account", "secret"}
+ACCOUNT_KEYS = {"name", "home"}
+SECRET_KEYS = {"path", "owner", "mode"}
 SELECTED_KEYS = {"release", "sha256", "descriptor"}
 MARKER_KEYS = {"service"}
-WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config", "restart", "restart_on_release"}
+WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
+    "root", "services", "retain", "config", "restart", "restart_on_release", "account", "secret",
+}
 WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
     "mode",
     "container",
@@ -548,6 +554,23 @@ class Restart:
 
 
 @dataclass(frozen=True)
+class Account:
+    """A system user and group of the same name the services run as; created without a login shell or home directory."""
+
+    name: str
+    home: str
+
+
+@dataclass(frozen=True)
+class SecretFile:
+    """A file the host operator provides; the record names its path, owner and mode, never its content."""
+
+    path: str
+    owner: str
+    mode: str
+
+
+@dataclass(frozen=True)
 class Selected:
     """The committed artifact choice for one environment: its release, archive digest and descriptor digest."""
 
@@ -569,6 +592,8 @@ class Desired:
     backup: Backup | None = None
     restart: Restart | None = None
     restart_on_release: bool = True
+    account: Account | None = None
+    secrets: tuple[SecretFile, ...] = ()
 
     @property
     def kind(self) -> str:
@@ -776,6 +801,44 @@ def _restart(raw: Any, location: str, source: str | Path) -> Restart | None:
     return Restart(command=command, timeout=timeout)
 
 
+def _account(raw: Any, location: str, source: str | Path) -> Account | None:
+    if raw is None:
+        return None
+    table = _table(raw, location, source)
+    _known(table, ACCOUNT_KEYS, location, source)
+    name = _text(_required(table, "name", location, source), f"{location}.name", source)
+    if not ACCOUNT.fullmatch(name):
+        _fail(source, f"{location}.name", "expected a lower-case account name of at most 32 characters")
+    home = _absolute(_required(table, "home", location, source), f"{location}.home", source)
+    if not SAFE_PATH.fullmatch(home):
+        _fail(source, f"{location}.home", "expected letters, digits, '.', '_', '-' and '/' only")
+    return Account(name=name, home=home)
+
+
+def _secrets(raw: Any, location: str, source: str | Path) -> tuple[SecretFile, ...]:
+    if raw is None:
+        return ()
+    secrets: list[SecretFile] = []
+    for index, item in enumerate(_array(raw, location, source)):
+        where = f"{location}[{index}]"
+        table = _table(item, where, source)
+        _known(table, SECRET_KEYS, where, source)
+        path = _absolute(_required(table, "path", where, source), f"{where}.path", source, below=True)
+        if not SAFE_PATH.fullmatch(path):
+            _fail(source, f"{where}.path", "expected letters, digits, '.', '_', '-' and '/' only")
+        owner = _text(_required(table, "owner", where, source), f"{where}.owner", source)
+        user, _, group = owner.partition(":")
+        if not (ACCOUNT.fullmatch(user) and ACCOUNT.fullmatch(group)):
+            _fail(source, f"{where}.owner", "expected USER:GROUP")
+        mode = _text(_required(table, "mode", where, source), f"{where}.mode", source)
+        if not MODE.fullmatch(mode) or int(mode, 8) & 0o007:
+            _fail(source, f"{where}.mode", "expected a four-digit octal mode with no access for others")
+        secrets.append(SecretFile(path=path, owner=owner, mode=mode))
+    if len({secret.path for secret in secrets}) != len(secrets):
+        _fail(source, location, "each secret path appears once")
+    return tuple(secrets)
+
+
 def _selected(raw: Any, location: str, source: str | Path) -> Selected | None:
     if raw is None:
         return None
@@ -890,7 +953,13 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
             backup=backup,
             restart=_restart(record.get("restart"), f"{location}.restart", path),
             restart_on_release=_boolean(record.get("restart_on_release", True), f"{location}.restart_on_release", path),
+            account=_account(record.get("account"), f"{location}.account", path),
+            secrets=_secrets(record.get("secret"), f"{location}.secret", path),
         )
+        configured = {entry.path for entry in config}
+        for index, secret in enumerate(desired.secrets):
+            if secret.path in configured:
+                _fail(path, f"{location}.secret[{index}].path", "a secret cannot also be a rendered config file")
         check_desired(desired, path)
         return desired
     port = _integer(record["port"], f"{location}.port", path, minimum=1)

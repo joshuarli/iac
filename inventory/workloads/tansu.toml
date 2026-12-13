@@ -108,6 +108,15 @@ content = """TANSU_REDIRECT_ORIGIN=https://tansu.17166969.xyz
 TANSU_HOME=/var/lib/tansu
 """
 
+[environments.account]
+name = "tansu"
+home = "/var/lib/tansu"
+
+[[environments.secret]]
+path = "/etc/tansu/stats.env"
+owner = "root:tansu"
+mode = "0640"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 120 ))
 PATH=/sbin:/usr/sbin:/usr/bin:/bin

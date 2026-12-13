@@ -408,6 +408,14 @@ def workload_toml_text(document):
                 }:
                     continue
                 lines.append(f"{key} = {json.dumps(value)}")
+        if "account" in env:
+            lines.append("[environments.account]")
+            for key, value in env["account"].items():
+                lines.append(f"{key} = {json.dumps(value)}")
+        for secret in env.get("secret", []):
+            lines.append("[[environments.secret]]")
+            for key, value in secret.items():
+                lines.append(f"{key} = {json.dumps(value)}")
         lines.append("[environments.probe]")
         lines.append(f'command = {json.dumps(env["probe"]["command"])}')
         lines.append(f'expect = {json.dumps(env["probe"]["expect"])}')
@@ -572,6 +580,33 @@ class WorkloadTest(unittest.TestCase):
         document = workload_document()
         document["environments"][0]["config"][0]["path"] = "/opt/tansu/env"
         self.load_error(document, "outside the release root")
+
+    def test_account_and_secrets_are_parsed(self):
+        document = workload_document()
+        document["environments"][0]["account"] = {"name": "tansu", "home": "/var/lib/tansu"}
+        document["environments"][0]["secret"] = [{"path": "/etc/tansu/stats.env", "owner": "root:tansu", "mode": "0640"}]
+        desired = self.load(document)
+        self.assertEqual(desired.account, deploy.Account(name="tansu", home="/var/lib/tansu"))
+        self.assertEqual(desired.secrets, (deploy.SecretFile(path="/etc/tansu/stats.env", owner="root:tansu", mode="0640"),))
+        self.assertIsNone(self.load(workload_document()).account)
+
+    def test_malformed_preparation_is_refused(self):
+        secret = {"path": "/etc/tansu/stats.env", "owner": "root:tansu", "mode": "0640"}
+        for change, fragment in (
+            ({"account": {"name": "Tansu", "home": "/var/lib/tansu"}}, "account name"),
+            ({"account": {"name": "tansu", "home": "var/lib"}}, "absolute path"),
+            ({"account": {"name": "tansu"}}, "home"),
+            ({"secret": [{**secret, "mode": "0644"}]}, "no access for others"),
+            ({"secret": [{**secret, "owner": "root"}]}, "USER:GROUP"),
+            ({"secret": [{**secret, "path": "/etc/tansu/$(id).env"}]}, "letters, digits"),
+            ({"secret": [secret, secret]}, "appears once"),
+            ({"secret": [{**secret, "path": "/etc/synth.env"}]}, "cannot also be a rendered config file"),
+        ):
+            with self.subTest(change):
+                document = workload_document()
+                document["environments"][0]["config"][0]["path"] = "/etc/synth.env"
+                document["environments"][0].update(change)
+                self.load_error(document, fragment)
 
 
 def container_workload_document(**overrides):

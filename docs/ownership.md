@@ -64,6 +64,8 @@ environment has:
 | `kind` | `native` or `container` |
 | `probe` | Readiness: `command`, `expect`, `timeout` and optional `release_field` |
 | `artifact` | Optional selection: `release`, archive `sha256` and `descriptor`, the SHA-256 of `artifact.json` |
+| `account` | Native only, optional: `name` and `home` of the system user and group the services run as. Deploy and rollback create a missing one (`addgroup -S`, `adduser -S -D -H`, `/sbin/nologin`); an existing account is never changed |
+| `secret` | Native only, optional array: `path`, `owner` (`USER:GROUP`) and `mode` (no access for others) of a file the host operator provides. Deploy and rollback create a missing parent directory as `root:GROUP` 0750, then refuse before staging while the file is absent or its owner or mode differs. iac never reads or writes the content |
 | `marker` | Optional `service` that receives Stats deployment markers |
 | `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout`, and an optional `settle` run only after the restored release passes its probe |
 
@@ -125,6 +127,9 @@ that leave the tree, a kind that contradicts the workload record, and a
 variable whose name looks like a secret (the check reads names only; values are
 never inspected, so a secret must be declared with `--secret NAME`); it re-reads what it wrote through the descriptor
 parser before returning.
+
+`iac status WORKLOAD` runs the same account and secret checks read-only and lists
+what a fresh host still lacks under `prepare`.
 
 `iac deploy WORKLOAD --artifact DIR` verifies the descriptor and archive
 digest, then copies both into a content-addressed store,

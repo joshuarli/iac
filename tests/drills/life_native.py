@@ -318,11 +318,43 @@ def drill(work: Path, state: Path) -> None:
     check("current-after-held-deploy", target("readlink /opt/synth/current").strip(), "releases/" + "a" * 12)
 
     fresh_controller(work, state, b)
+    host_preparation()
 
     check("declared-restart-ran", target("wc -l < /run/synth.restarts").strip() != "0", True)
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]
     check("markers-unique", len(ids), len(set(ids)))
     check("markers-in-order", [version for _, version, _ in emitted][:3], ["a" * 12, "b" * 12, "b" * 12])
+
+
+def host_preparation() -> None:
+    """Exercise the declared account and secret checks against real BusyBox tools."""
+    account = deploy.Account(name="synthsvc", home="/var/lib/synthsvc")
+    secret = deploy.SecretFile(path="/etc/synthsvc/token.env", owner="root:synthsvc", mode="0640")
+    check(
+        "prepare-reports-missing",
+        lifecycle.prepare(HOST, Transport({}), account, (secret,), apply=False),
+        [
+            "group synthsvc is missing",
+            "account synthsvc is missing",
+            "directory /etc/synthsvc is missing",
+            "secret /etc/synthsvc/token.env is missing; provide it as root:synthsvc 0640",
+        ],
+    )
+    check(
+        "prepare-creates-account-and-directory",
+        lifecycle.prepare(HOST, Transport({}), account, (secret,), apply=True),
+        ["secret /etc/synthsvc/token.env is missing; provide it as root:synthsvc 0640"],
+    )
+    check("account-entry", target("getent passwd synthsvc | cut -d: -f6,7").strip(), "/var/lib/synthsvc:/sbin/nologin")
+    check("secret-directory", target("stat -c '%U:%G %a' /etc/synthsvc").strip(), "root:synthsvc 750")
+    target("printf 'TOKEN=x\\n' > /etc/synthsvc/token.env && chmod 0644 /etc/synthsvc/token.env")
+    check(
+        "prepare-reports-loose-secret",
+        lifecycle.prepare(HOST, Transport({}), account, (secret,), apply=True),
+        ["secret /etc/synthsvc/token.env is root:root 644, not root:synthsvc 0640"],
+    )
+    target("chown root:synthsvc /etc/synthsvc/token.env && chmod 0640 /etc/synthsvc/token.env")
+    check("prepare-complete", lifecycle.prepare(HOST, Transport({}), account, (secret,), apply=False), [])
 
 
 def fresh_controller(work: Path, state: Path, b) -> None:
