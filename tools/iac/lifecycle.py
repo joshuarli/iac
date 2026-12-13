@@ -249,7 +249,7 @@ def _early(store: Store, run: str, release: str, message: str) -> Receipt:
 def _activate_log(
     store: Store, journal: dict[str, Any], release: str, kind: str, result: str, *, marked: bool
 ) -> None:
-    """Record what runs after this run; only a healthy activation queues a Stats marker."""
+    """Record what runs after this run; only a healthy activation of a workload with a marker service queues a Stats marker."""
     items = [item for item in store.activations() if item.get("id") != journal["run"]]
     items.append(
         {
@@ -259,7 +259,7 @@ def _activate_log(
             "kind": kind,
             "result": result,
             "at_ms": time.time_ns() // 1_000_000,
-            "marker": "pending" if marked else "none",
+            "marker": "pending" if marked and journal.get("markers", True) else "none",
         }
     )
     store.write_activations(items)
@@ -815,7 +815,7 @@ def deploy(
         _settle_interrupted(ctx)
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
-    journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": []}
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": [], "markers": emit is not None}
     try:
         _acquire(host, transport, plan.root, plan.run)
     except LifecycleError as error:
@@ -894,7 +894,7 @@ def rollback(
         _acquire(host, transport, desired.root, run)
     except LifecycleError as error:
         return _early(store, run, release, error.message)
-    journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": []}
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": [], "markers": emit is not None}
     try:
         journal = _mark(store, journal, "locked")
         config = _record_config(record)
@@ -1391,7 +1391,7 @@ def deploy_container(
         _acquire(host, transport, plan.install_root, plan.run)
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
-    journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": []}
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": [], "markers": emit is not None}
     run_root = f"{plan.staging_root}/{plan.run}"
     manifest = manifest_text(plan.descriptor.files)
     try:
@@ -1499,7 +1499,7 @@ def rollback_container(
         _acquire(host, transport, desired.install_root, run)
     except LifecycleError as error:
         return _early(store, run, release or "", error.message)
-    journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": []}
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": [], "markers": emit is not None}
     try:
         journal = _mark(store, journal, "locked")
         before = _container_facts(_container_inspect(host, transport, desired.container))

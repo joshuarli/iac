@@ -801,6 +801,15 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual([ident.rsplit(":", 1)[1] for ident in emitted], ["run-1", "run-2"])
         self.assertEqual(lifecycle.sync_markers(store, lambda m: emitted.append(m.id)), {"recorded": 0, "pending": 0, "rejected": 0})
 
+    def test_a_workload_without_a_marker_service_queues_no_marker(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.fixture(RELEASE)
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual((receipt.result, receipt.marker), ("deployed", None))
+        store = lifecycle.Store(self.state, "tansu:disposable@lisa")
+        self.assertEqual([item["marker"] for item in store.activations()], ["none"])
+
     def test_a_rejected_marker_does_not_hold_later_markers(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)

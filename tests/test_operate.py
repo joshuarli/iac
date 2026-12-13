@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import io
 import json
@@ -83,6 +84,10 @@ class DeployGuardTest(unittest.TestCase):
         self.assertIn("--yes", str(context.exception))
 
     def test_no_selection_and_no_artifact_is_usage(self):
+        load = operate.contract.load_workload
+        self.enterContext(mock.patch.object(
+            operate.contract, "load_workload", side_effect=lambda *args: dataclasses.replace(load(*args), selected=None)
+        ))
         with self.assertRaises(operate.OperateError) as context:
             operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=True, transport=TransportGuard())
         self.assertIn("no selected artifact", str(context.exception))
@@ -106,6 +111,11 @@ class BackupGuardTest(unittest.TestCase):
         self.assertTrue(context.exception.usage)
 
     def test_a_record_without_backup_is_refused_before_contact(self):
+        load = operate.contract.load_workload
+        unbacked = mock.patch.object(
+            operate.contract, "load_workload", side_effect=lambda *args: dataclasses.replace(load(*args), backup=None)
+        )
+        self.enterContext(unbacked)
         for call in (
             lambda: operate.backup(ROOT, INVENTORY, "tansu", self.work, yes=True, transport=TransportGuard()),
             lambda: operate.restore(ROOT, INVENTORY, "tansu", self.work, digest="e" * 64, yes=True, transport=TransportGuard()),

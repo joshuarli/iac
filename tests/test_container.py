@@ -436,9 +436,13 @@ class ContainerDeployTest(unittest.TestCase):
         descriptor_a, archive_a = self.fixture(RELEASE)
         target = self.target(plan_for(descriptor_a))
         transport = FakeContainerTransport(target)
-        self.deploy(transport, plan_for(descriptor_a), archive_a)
+
+        def outage(marker):
+            raise RuntimeError("telemetry down")
+
+        self.deploy(transport, plan_for(descriptor_a), archive_a, emit=outage)
         descriptor_b, archive_b = self.fixture(RELEASE2)
-        self.assertEqual(self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b).result, "deployed")
+        self.assertEqual(self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b, emit=outage).result, "deployed")
         plan = self.bind(transport, plan_for(descriptor_b, run="run-3"))
         desired = deploy.ContainerDesired(
             target=plan.target, mode=plan.mode, container=plan.container, port=plan.port,
