@@ -212,6 +212,10 @@ only then runs `settle`. The records' restores move the replaced state to
 `<dir>.iac-previous` and `settle` deletes it, so a restore that fails its
 probe leaves the earlier state beside the restored one; the next restore
 refuses until an operator moves it back or removes it.
+A container whose probe cannot name its release because the application is
+unhealthy is taken to run the release of the engine's newest activation on this
+controller, so a restore can repair broken state; with no such record the
+command refuses. Native targets always read the `current` link.
 After a restart, both re-probe every 2 s within the probe's timeout.
 Both release the lock on failure; a hard kill can leave services stopped and
 the lock held, which the next run reports instead of overriding.

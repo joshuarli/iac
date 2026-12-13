@@ -480,6 +480,73 @@ class ContainerDeployTest(unittest.TestCase):
         self.assertTrue(any("activation failed" in error for error in receipt.errors))
         self.assertEqual(target.release, RELEASE2)
 
+    def backup_desired(self, plan):
+        return deploy.ContainerDesired(
+            target=plan.target, mode=plan.mode, container=plan.container, port=plan.port,
+            health_host=plan.health_host, install_root=plan.install_root, staging_root=plan.staging_root,
+            activator=plan.activator, mounts=plan.mounts, probe=plan.probe,
+            backup=deploy.Backup(path="/state/app.db", export="export-state", restore="import-state", timeout=5),
+        )
+
+    def stored_backup(self, label):
+        data = b"saved-state"
+        digest = hashlib.sha256(data).hexdigest()
+        directory = self.state / "backups" / lifecycle.Store(self.state, label).name
+        directory.mkdir(parents=True)
+        (directory / digest).write_bytes(data)
+        return digest
+
+    def restore_transport(self, target):
+        transport = FakeContainerTransport(target)
+        handle = transport.handle
+
+        def restoring(host, script):
+            if script.startswith("set -eu\nchmod 600 "):
+                return ""
+            if script.startswith("set -eu\nmv -f "):
+                target.blobs["/state/app.db"] = target.blobs.pop(script.split()[-2])
+                return ""
+            if script == "import-state":
+                target.probe_output = "live"
+                return ""
+            return handle(host, script)
+
+        transport.handle = restoring
+        return transport
+
+    def test_restore_of_an_unhealthy_container_uses_the_engines_record_of_the_live_release(self):
+        descriptor, archive = self.fixture(RELEASE)
+        plan = plan_for(descriptor)
+        target = self.target(plan)
+        transport = self.restore_transport(target)
+        self.assertEqual(self.deploy(transport, plan, archive).result, "deployed")
+        digest = self.stored_backup(plan.target.label)
+        target.probe_output = None
+        bound = self.bind(transport, plan)
+        released = lifecycle.restore(
+            self.host, transport, self.backup_desired(plan), self.state, run="run-r", observed=bound.observed, digest=digest
+        )
+        self.assertEqual(released, RELEASE)
+        self.assertEqual(target.blobs["/state/app.db"], b"saved-state")
+        self.assertIsNone(target.lock)
+
+    def test_restore_of_an_unhealthy_container_with_no_record_is_refused(self):
+        descriptor, _ = self.fixture(RELEASE)
+        plan = plan_for(descriptor)
+        target = self.target(plan)
+        target.make(RELEASE, "01")
+        target.probe_output = None
+        transport = self.restore_transport(target)
+        digest = self.stored_backup(plan.target.label)
+        bound = self.bind(transport, plan)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.restore(
+                self.host, transport, self.backup_desired(plan), self.state, run="run-r", observed=bound.observed, digest=digest
+            )
+        self.assertIn("no live release", str(context.exception))
+        self.assertNotIn("import-state", target.calls)
+        self.assertIsNone(target.lock)
+
     def test_changed_observation_fails_before_staging(self):
         descriptor, archive = self.fixture()
         target = self.target(plan_for(descriptor))

@@ -1035,19 +1035,29 @@ def _lock_root(desired: contract.Desired | contract.ContainerDesired) -> str:
     return desired.install_root if isinstance(desired, contract.ContainerDesired) else desired.root
 
 
+def _recorded_release(store: Store) -> str | None:
+    """The release this controller last made live: the newest activation, which a revert records as the release it restored."""
+    for item in reversed(store.activations()):
+        release = item.get("release")
+        if isinstance(release, str) and contract.RELEASE.fullmatch(release):
+            return release
+    return None
+
+
 def _held_release(
     host: Host,
     transport: Transport,
     desired: contract.Desired | contract.ContainerDesired,
     observed: Observed | ContainerObserved,
     label: str,
+    store: Store,
 ) -> str:
     """Under the target lock: confirm the observed state and return the live release."""
     if isinstance(desired, contract.ContainerDesired):
         facts = _container_facts(_container_inspect(host, transport, desired.container))
         if facts is None or _observed_container(facts) != observed:
             _fail(label, "observed state changed since the plan")
-        release = probe_release(host, transport, desired.probe)
+        release = probe_release(host, transport, desired.probe) or _recorded_release(store)
     else:
         if not isinstance(observed, Observed):
             _fail(label, "a native target needs a native observation")
@@ -1110,7 +1120,7 @@ def backup(
     root = _lock_root(desired)
     _acquire(host, transport, root, run)
     try:
-        release = _held_release(host, transport, desired, observed, label)
+        release = _held_release(host, transport, desired, observed, label, store)
         _with_services_stopped(
             host, transport, desired, lambda: _command(host, transport, _private(spec), spec.timeout, label, "export")
         )
@@ -1168,7 +1178,7 @@ def restore(
     root = _lock_root(desired)
     _acquire(host, transport, root, run)
     try:
-        release = _held_release(host, transport, desired, observed, label)
+        release = _held_release(host, transport, desired, observed, label, store)
         staged = f"{spec.path}.iac-{run}"
         try:
             transport.upload(host, local, staged, timeout=spec.timeout)
