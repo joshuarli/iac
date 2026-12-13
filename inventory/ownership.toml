@@ -55,6 +55,7 @@ evidence = [
   "recovery:discover/preview@20261213T013558121803Z-76471fb5",
   "recovery:discover/preview@20261213T013607252221Z-eea21d3b",
   "deployment:discover/wine@20261213T023200225838Z-f2deb729",
+  "deployment:discover/production@20261213T034507908720Z-907d3687",
 ]
 
 [scopes.usr]

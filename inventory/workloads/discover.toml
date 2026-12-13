@@ -79,6 +79,7 @@ host = "lisa"
 disposable = false
 kind = "container"
 mode = "production"
+artifact = { release = "474aa21f680b", sha256 = "a7696d38ceb6b9ccd85a6b9d31a322a1a9708f079f9229ce43100116419f208c" }
 container = "discover-production-workerd"
 port = 18462
 health_host = "hq.17166969.xyz"
