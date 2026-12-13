@@ -662,6 +662,10 @@ def check_container(desired: ContainerDesired, source: str | Path = "workload") 
         _absolute(mount, "mounts", source)
 
 
+def _reads_release_tree(root: str, content: str) -> bool:
+    return re.search(re.escape(root.rstrip("/")) + r"/current(?![A-Za-z0-9._-])", content) is not None
+
+
 def check_desired(desired: Desired, source: str | Path = "workload") -> None:
     root = desired.root
     if not root.startswith("/") or "//" in root:
@@ -684,6 +688,13 @@ def check_desired(desired: Desired, source: str | Path = "workload") -> None:
             _fail(source, "config.path", f"config {entry.path!r} must live outside the release root")
         if not MODE.fullmatch(entry.mode):
             _fail(source, "config.mode", f"config {entry.path!r} needs a four-digit octal mode")
+        if not desired.restart_on_release and _reads_release_tree(root, entry.content):
+            _fail(
+                source,
+                "restart_on_release",
+                f"config {entry.path!r} runs from {root.rstrip('/')}/current, so a release change must restart "
+                "its services; remove restart_on_release = false",
+            )
     if desired.retain < 1:
         _fail(source, "retain", "retain must keep at least the current release")
     if desired.restart is not None:

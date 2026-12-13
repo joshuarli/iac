@@ -84,7 +84,9 @@ Enable, stop and start are never replaced, and container environments refuse
 the table.
 
 `restart_on_release` (boolean, native only, default `true`) set to `false`
-is for config-only environments whose services never read the release tree. A
+is for config-only environments whose services never read the release tree;
+loading a record whose config content references the environment's own
+`<root>/current` path with it set to `false` fails. A
 deploy or rollback whose config files are all byte-equal to the live ones then
 switches `current` and probes without restarting the services (enable still
 runs, and a drifted service is still restarted and reported `recovered`). Any

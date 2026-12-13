@@ -511,6 +511,34 @@ class WorkloadTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.load_error(document, "expected a boolean")
 
+    def test_skipping_the_restart_is_refused_when_the_config_runs_from_the_release_tree(self):
+        for content in (
+            "command=/opt/tansu/current/tansu\n",
+            "command=/opt/tansu/current\n",
+            "exec /opt/tansu/current/bin/run --serve\n",
+        ):
+            document = workload_document()
+            document["environments"][0]["restart_on_release"] = False
+            document["environments"][0]["config"][0]["content"] = content
+            with self.subTest(content=content):
+                self.load_error(document, "restart_on_release")
+                document["environments"][0]["restart_on_release"] = True
+                self.assertTrue(self.load(document).restart_on_release)
+
+    def test_skipping_the_restart_allows_config_that_names_other_paths(self):
+        document = workload_document()
+        document["environments"][0]["restart_on_release"] = False
+        document["environments"][0]["config"][0]["content"] = (
+            "command=/opt/other/current/run\nlog=/opt/tansu/current-log\nroot=/opt/tansu/releases/x\n"
+        )
+        self.assertFalse(self.load(document).restart_on_release)
+
+    def test_committed_vm_watchdog_restarts_on_release(self):
+        inventory = Inventory.load(ROOT)
+        desired = deploy.load_workload(ROOT, "stuff", "vm-watchdog", inventory)
+        self.assertTrue(desired.restart_on_release)
+        self.assertTrue(any("/opt/stuff-vm-watchdog/current/" in entry.content for entry in desired.config))
+
     def test_missing_file_is_refused(self):
         inventory = Inventory.load(ROOT)
         with tempfile.TemporaryDirectory() as directory:

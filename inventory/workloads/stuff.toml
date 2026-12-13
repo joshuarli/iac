@@ -398,7 +398,6 @@ root = "/opt/stuff-vm-watchdog"
 services = ["stuff-primary-vm-watchdog"]
 retain = 3
 artifact = { release = "11d416e253f5", sha256 = "4bdf7e19560483f0521bf2e5c1596ede2bf04b8e41df946aeba2f30cb5f11d14" }
-restart_on_release = false
 
 [[environments.config]]
 path = "/etc/init.d/stuff-primary-vm-watchdog"
