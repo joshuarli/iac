@@ -127,3 +127,16 @@ done'''
 expect = '"ok":true'
 release_field = "release"
 timeout = 150
+
+[environments.backup]
+path = "/var/lib/tansu-backup.tar"
+export = "set -eu; tar -C /var/lib -cf /var/lib/tansu-backup.tar tansu"
+restore = """set -eu
+rm -rf /var/lib/tansu.iac-restore /var/lib/tansu.iac-previous
+mkdir -m 0700 /var/lib/tansu.iac-restore
+tar -C /var/lib/tansu.iac-restore -xpf /var/lib/tansu-backup.tar
+test -d /var/lib/tansu.iac-restore/tansu/vault
+mv /var/lib/tansu /var/lib/tansu.iac-previous
+mv /var/lib/tansu.iac-restore/tansu /var/lib/tansu
+rm -rf /var/lib/tansu.iac-previous /var/lib/tansu.iac-restore"""
+timeout = 300
