@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import shutil
+import sys
 import tomllib
 import urllib.error
 import urllib.request
@@ -103,9 +104,11 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
     destination = _entry(state, source.archive_sha256, source.workload, source.environment)
     if destination.is_dir():
         try:
-            return stored_artifact(state, selected, source.workload, source.environment)
+            stored = stored_artifact(state, selected, source.workload, source.environment)
         except OperateError:
             shutil.rmtree(destination)
+        else:
+            return _refresh_descriptor(state, stored, source, descriptor_path, selected)
     destination.parent.mkdir(parents=True, exist_ok=True)
     staging = destination.parent / f".{destination.name}.{secrets.token_hex(4)}"
     try:
@@ -121,6 +124,26 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
         shutil.rmtree(staging, ignore_errors=True)
         if not any(destination.parent.iterdir()):
             destination.parent.rmdir()
+    return stored_artifact(state, selected, source.workload, source.environment)
+
+
+def _refresh_descriptor(
+    state: Path, stored: Descriptor, source: Descriptor, descriptor_path: Path, selected: contract.Selected
+) -> Descriptor:
+    """Keep the stored descriptor equal to the one being imported; the archive bytes are the same by digest."""
+    document = descriptor_path.read_bytes()
+    if stored.descriptor_path.read_bytes() == document:
+        return stored
+    directory = stored.descriptor_path.parent
+    archive = directory / source.archive_path
+    if not archive.is_file():
+        atomic_bytes(archive.parent, archive.name, _archive_of(source).read_bytes())
+    atomic_bytes(directory, "artifact.json", document)
+    print(
+        f"iac: replaced the stored descriptor of {source.workload}:{source.environment} {source.release} "
+        f"({source.archive_sha256[:12]}); the archive bytes are unchanged",
+        file=sys.stderr,
+    )
     return stored_artifact(state, selected, source.workload, source.environment)
 
 

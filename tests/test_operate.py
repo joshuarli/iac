@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import hashlib
 import io
@@ -184,6 +185,38 @@ class StoreTest(unittest.TestCase):
         again = operate.import_artifact(self.state, self.source)
         self.assertEqual(again.archive_sha256, document["archive"]["sha256"])
         self.assertEqual(sorted(path.name for path in (self.state / "artifacts").iterdir()), [document["archive"]["sha256"]])
+
+    def test_reimport_with_a_changed_descriptor_replaces_the_stored_one(self):
+        document = artifact(self.source)
+        first = operate.import_artifact(self.state, self.source)
+        self.assertEqual(first.built_at, "2026-12-12T00:00:00Z")
+        changed = json.loads((self.source / "artifact.json").read_text())
+        changed["built_at"] = "2026-12-13T00:00:00Z"
+        changed["values"] = {"vars": {"PORT": "9090"}, "secrets": []}
+        (self.source / "artifact.json").write_text(json.dumps(changed))
+        archive = first.descriptor_path.parent / "release.tar.gz"
+        before = archive.read_bytes()
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            again = operate.import_artifact(self.state, self.source)
+        self.assertEqual(again.built_at, "2026-12-13T00:00:00Z")
+        self.assertEqual(again.variables, {"PORT": "9090"})
+        self.assertEqual(json.loads(again.descriptor_path.read_text()), changed)
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertIn("replaced the stored descriptor", errors.getvalue())
+        self.assertEqual(sorted(path.name for path in again.descriptor_path.parent.iterdir()), ["artifact.json", "release.tar.gz"])
+        selected = deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"])
+        self.assertEqual(operate.stored_artifact(self.state, selected, "tansu", "production").built_at, "2026-12-13T00:00:00Z")
+
+    def test_reimport_of_an_identical_descriptor_keeps_the_store_and_stays_quiet(self):
+        artifact(self.source)
+        first = operate.import_artifact(self.state, self.source)
+        stamp = first.descriptor_path.stat().st_mtime_ns
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            again = operate.import_artifact(self.state, self.source)
+        self.assertEqual(again.descriptor_path.stat().st_mtime_ns, stamp)
+        self.assertEqual(errors.getvalue(), "")
 
     def test_interrupted_import_leaves_no_staging(self):
         artifact(self.source)

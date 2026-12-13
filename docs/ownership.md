@@ -129,7 +129,10 @@ parser before returning.
 `iac deploy WORKLOAD --artifact DIR` verifies the descriptor and archive
 digest, then copies both into a content-addressed store,
 `~/.local/state/iac/artifacts/<archive sha256>/`, through fsynced temporary
-files and an atomic rename. Without `--artifact`, deploy uses the record's
+files and an atomic rename. Importing an archive whose digest is already stored
+keeps the stored archive and, when the descriptor differs (a rebuilt image
+digest, say), atomically replaces the stored descriptor and says so on stderr.
+Without `--artifact`, deploy uses the record's
 `[environments.artifact]` selection from that store and re-verifies it. A
 deploy of an artifact other than the committed selection succeeds and prints
 a note to commit the selection.
