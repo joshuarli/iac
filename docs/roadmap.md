@@ -4,19 +4,34 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-Resumed and advanced 2026-12-12. IAC/OWN are accepted history; LIFE-1..4 accepted and pushed (`e211bf4`..`bf91bf9`). LIFE-5's agentctl-node disposable proof is green on a fresh `node:26-alpine` OpenRC container: stale-tree repair, no-op with an unchanged pid and an untouched release tree, upgrade, failed-health and explicit rollback, backup export and data-loss restore, marker outage and retry, and lock contention. The proof found and fixed release reuse in the shared engine (`bc139ae`).
+2026-12-13, LIFE steering slices 1-4 (owner review of 2026-12-12). LIFE stays open.
 
-LIFE-6's container backend is implemented (`32e66f7`) and all four Discover modes migrated through it with their canonical activators: the disposable preview (`3b90d9219924`, including a failed-candidate rollback drill), preview (`2d5966d44f45`), production (`784137fa5640`) and wine (`5cdec3e4639a`). Every production/preview/wine deploy was tree-verified and an exact no-op with the live container id and start time unchanged. Agentctl-workerd (`f1189d8a1dc7`) and nanoshop-native (`6250a67a9e9f`, image `nanoshop-native@sha256:b8f042…`) also parity no-ops. The engine resolves the selected image id on the target before invoking an activator. The direct `sh deploy/workerd/deploy.sh lisa wine` mode is removed on the pushed `discover-preview` branch (`e953e53e`), which is not merged to `main`.
+Accepted and pushed:
+- `ad8375b` hardens the engine. The release link switches atomically (`mv -T`). Each config backup is journaled before its write, and an interrupted run is settled from the journal (reverted unless it reached a healthy probe). Rollback is bound to verified release records (tree, config, image, user). Run ids are unique within the same second, and the lock is re-checked against the observed state rather than a timestamp. Tansu's readiness check is release-aware again (`/api/v2/health`, `ok` and the release).
+- `9f18961` and `31b19d0` add `iac deploy|status|rollback WORKLOAD[:ENV]`, a content-addressed artifact store and per-activation Stats markers (`env:host:run`). Pending markers survive outages and later deploys, A->B->A yields three markers, and delivery never blocks a deploy.
+- `e2499e5` deletes the schema-1 path: `ownership.py`, `ownership_recovery.py`, `deploy --deployment` and `inventory/deployments/`.
 
-Native transfers on the owner's grant: tansu `589dbf20d3cb`, agentctl-node parity `89216b431926`, and agent-mail-hub `685f50f5177e` (source `usr/tools/mail/mail.py` plus the dotfiles wrapper); each was an exact no-op with an unchanged pid or listener. The sibling branches are merged: tansu `master` `448545c`, agentctl `main` `f8b971d` (which adds the workerd activator); the ledger now records `iac` as the only writer for tansu and agentctl-node. The first CLI deploy exposed a timestamp defect (`c065975`), the first tansu deploy exposed a retention ordering defect (`b521c61`; the deleted previous release was restored from the verified artifact), and nanoshop accepts the pinned image reference in its activator (`6250a67`).
+Runtime LOC (`tools/iac/**/*.py`): 15,839 at `d20e7e8`, 13,584 now (-2,255), after the hardening and the new operator surface. Tests are down a net 653 lines, and the repository a net 3,296 lines. Sibling repositories have not been re-measured.
 
-Verification: `make check` 533 tests, 47s; `make accept-delegation` 27 tests against the four pinned revisions; `make accept-close` is clean with the four delegation worktrees present and the review digest refreshed. `make accept-ledger` remains red only on other agents' transient containers (`o7b-*`, chromium/forge/nb-crypto and random names); the disposable preview is an explicit exclusion because its deployment record, not the ledger, owns it. No lane is running.
+Verification: `make check` passes 504 tests in 36 s. `make accept-life` (disposable Alpine/OpenRC) passes the atomic switch (link never missing), stale-process rollback, same-second controller exclusion, tampered-rollback refusal, crash settlement and three distinct markers. `make accept-close` has one expected finding: the recorded close review digest predates these slices, and a new close review is due at LIFE close. The standards gate for `9f18961` was applied in `31b19d0`. Not applied, with reasons: a typed status document (consider) and the `_container_settle` running-fact assumption (consider, untouched code).
 
-Parked, each with cause and retry: the agentctl-node upgrade to branch head `a3d4cc6` starts and then fails the hub uplink because main carries a breaking protocol change (`c800226`); it needs a matching hub deployment, then retry (the engine rolled back to the healthy `89216b4`). Discover `main` still carries the direct production/preview deploy script; merging the `discover-preview` branch and preparing production/wine artifacts there is app-side work, so that branch remains pushed but unmerged. Nanoshop's direct `deploy/native/deploy.sh` remains a legacy writer with its removal item. Recovery-path convergence, the Stats/edge container transfers, Mail-hub LIFE-7..11, and the Stats/STUF-147 authorities are untouched.
+Open, in order:
+1. Stats convergence. Give the receiver a workload record (native, `guest_ssh` to the Alpine guest, `/opt/stats-node`, OpenRC `stats-node.main`, release-aware `/health` whose release is `stats-node-<12hex>`), prepare the Stats repo to call `iac deploy stats`, then delete `stats_receiver.py`, `stats-deploy` and `stats-guest`. This needs a Stats push grant and a production no-op window.
+2. Recovery convergence. Wire per-workload application-state snapshots (`lifecycle.export_snapshot`/`import_snapshot` exist; no record declares one) as `iac backup|restore WORKLOAD`. Replace the cutover evidence gate, then delete `recover.py`, `cutover.py` and the old drills (about 5,000 lines with tests).
+3. Contract regressions from the migration audit:
+   - Nanoshop `/healthz` reports the content revision, not the code release, so the app must report it.
+   - The agentctl-node probe lacks the hub-generation increase, and the launcher `bin/agentctl-node` is not refreshed.
+   - Tansu `stats.env`, user and `/etc/tansu` preparation and settings validation are unmanaged.
+   - Agent Mail Hub's probe is TCP-only.
+   - The workerd/Discover activators refuse to reactivate a retained release (`test ! -e`), so container rollback to a retained stage needs an app change.
+4. Transfers. Merge Discover `discover-preview` and remove Nanoshop's `deploy/native/deploy.sh` (both app-side, grant-gated). The agentctl-node upgrade waits on a matching hub deployment (`c800226`). Then Stuff, edge, host/VM and provider ownership.
+5. Explicit classification for transient build containers in the ledger, so `accept-ledger` stops failing on other agents' `o7b-*`/forge containers.
+6. Close: every managed writer transferred, obsolete paths removed, real lifecycle evidence, a fresh close review and a measured fleet LOC reduction.
 
-Pre-existing: 3 `test_inventory` recover-example failures in a bare `unittest` run on macOS (TMPDIR policy); `make check` exports `.work/tmp` and passes. Never push a sibling repo without your explicit grant for that push.
+Needs owner: a Stats push grant and production window (item 1); app pushes for Discover, Nanoshop, agentctl and workerd (items 3-4). Never push a sibling repo without an explicit grant for that push.
 
-Resume: say "resume the roadmap"; the next work is recovery convergence and the remaining Stats/edge container records, while the agentctl-node upgrade waits on a matching hub deployment. Scratch under `.work/` is disposable and not required to resume.
+Resume: say "resume the roadmap" and start at item 1's iac-side preparation or item 2, whichever is unblocked. Scratch under `.work/` is disposable.
+
 ## Charter
 
 Every campaign's executor runs by these rules; a campaign's Decisions state only its departures.
@@ -346,3 +361,5 @@ The owner requested fleet-wide consolidation, not a production outage, credentia
 ## Later
 
 No deferred managed deployment migrations: LIFE owns the complete census and closure. Reconsider new provisioner implementations or unrelated infrastructure changes only after the corresponding LIFE contracts are established.
+
+P2, smolrunners on Threadripper (laputa-systems/stuff#342): an IaC-managed disposable deployment of the niceforge `smolrunners/` runner. It waits for the descriptor shape and Threadripper unit and state facts from the CI-independence campaign, and targets the workload contract in [docs/ownership.md](ownership.md).
