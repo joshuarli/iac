@@ -82,4 +82,22 @@ mounts = [
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
-timeout = 30
+timeout = 120
+
+[environments.backup]
+path = "/var/lib/agentctl-workerd/control-plane-backup.tar"
+export = """set -eu
+docker stop --time 15 agentctl-workerd >/dev/null
+trap 'docker start agentctl-workerd >/dev/null' EXIT
+tar -C /var/lib/agentctl-workerd -cf /var/lib/agentctl-workerd/control-plane-backup.tar control-plane"""
+restore = """set -eu
+docker stop --time 15 agentctl-workerd >/dev/null
+trap 'docker start agentctl-workerd >/dev/null' EXIT
+rm -rf /var/lib/agentctl-workerd/control-plane.iac-restore /var/lib/agentctl-workerd/control-plane.iac-previous
+mkdir -m 0700 /var/lib/agentctl-workerd/control-plane.iac-restore
+tar -C /var/lib/agentctl-workerd/control-plane.iac-restore -xpf /var/lib/agentctl-workerd/control-plane-backup.tar
+test -d /var/lib/agentctl-workerd/control-plane.iac-restore/control-plane
+mv /var/lib/agentctl-workerd/control-plane /var/lib/agentctl-workerd/control-plane.iac-previous
+mv /var/lib/agentctl-workerd/control-plane.iac-restore/control-plane /var/lib/agentctl-workerd/control-plane
+rm -rf /var/lib/agentctl-workerd/control-plane.iac-previous /var/lib/agentctl-workerd/control-plane.iac-restore"""
+timeout = 300

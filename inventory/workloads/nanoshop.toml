@@ -21,4 +21,22 @@ mounts = [
 [environments.probe]
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz && curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/ >/dev/null"
 expect = '"ok":true'
-timeout = 30
+timeout = 120
+
+[environments.backup]
+path = "/var/lib/nanoshop-native/storied-backup.tar"
+export = """set -eu
+docker stop --time 15 nanoshop-native >/dev/null
+trap 'docker start nanoshop-native >/dev/null' EXIT
+tar -C /var/lib/nanoshop-native -cf /var/lib/nanoshop-native/storied-backup.tar storied"""
+restore = """set -eu
+docker stop --time 15 nanoshop-native >/dev/null
+trap 'docker start nanoshop-native >/dev/null' EXIT
+rm -rf /var/lib/nanoshop-native/storied.iac-restore /var/lib/nanoshop-native/storied.iac-previous
+mkdir -m 0700 /var/lib/nanoshop-native/storied.iac-restore
+tar -C /var/lib/nanoshop-native/storied.iac-restore -xpf /var/lib/nanoshop-native/storied-backup.tar
+test -d /var/lib/nanoshop-native/storied.iac-restore/storied
+mv /var/lib/nanoshop-native/storied /var/lib/nanoshop-native/storied.iac-previous
+mv /var/lib/nanoshop-native/storied.iac-restore/storied /var/lib/nanoshop-native/storied
+rm -rf /var/lib/nanoshop-native/storied.iac-previous /var/lib/nanoshop-native/storied.iac-restore"""
+timeout = 300

@@ -59,3 +59,16 @@ PROBE
 done'''
 expect = "answering"
 timeout = 75
+
+[environments.backup]
+path = "/var/lib/agent-mail-backup.tar"
+export = "set -eu; tar -C /var/lib -cf /var/lib/agent-mail-backup.tar agent-mail"
+restore = """set -eu
+rm -rf /var/lib/agent-mail.iac-restore /var/lib/agent-mail.iac-previous
+mkdir -m 0700 /var/lib/agent-mail.iac-restore
+tar -C /var/lib/agent-mail.iac-restore -xpf /var/lib/agent-mail-backup.tar
+test -f /var/lib/agent-mail.iac-restore/agent-mail/roster.json
+mv /var/lib/agent-mail /var/lib/agent-mail.iac-previous
+mv /var/lib/agent-mail.iac-restore/agent-mail /var/lib/agent-mail
+rm -rf /var/lib/agent-mail.iac-previous /var/lib/agent-mail.iac-restore"""
+timeout = 120
