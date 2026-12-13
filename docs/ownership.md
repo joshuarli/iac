@@ -224,7 +224,11 @@ the lock held, which the next run reports instead of overriding.
 
 An interrupt (`SIGINT` or `SIGTERM`) stops the run and keeps its journal.
 The next deploy or rollback of that target settles it: a run that reached a
-healthy probe is completed, anything earlier is reverted from the journal.
+healthy probe is completed, anything earlier is reverted from the journal. A
+native journal is reverted only while `current` still names the run's release
+or the release it replaced; when another controller has since moved `current`
+elsewhere, nothing is reverted and the journal is closed as `superseded`, with
+the reason in its receipt.
 
 Local state lives under `~/.local/state/iac/lifecycle/`: the journal
 (`<target>.json`), release records (`releases/<target>/<release>.json`),

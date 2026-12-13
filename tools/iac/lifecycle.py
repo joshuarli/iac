@@ -25,7 +25,9 @@ RUN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 CONTAINER_TIMEOUT = 600
 RETAIN_CONTAINER = 2
 PROBE_RETRY_SECONDS = 2
-SETTLED = frozenset({"deployed", "no-op", "recovered", "rolled-back", "rollback-failed", "failed", "abandoned"})
+SETTLED = frozenset(
+    {"deployed", "no-op", "recovered", "rolled-back", "rollback-failed", "failed", "abandoned", "superseded"}
+)
 
 
 
@@ -760,6 +762,25 @@ def _reverted(kind: Any, result: str) -> str:
     return "failed" if kind == "rollback" and result == "rolled-back" else result
 
 
+def _current_release(host: Host, transport: Transport, root: str) -> str | None:
+    out = _run(
+        host, transport, f"set -eu\nif [ -L {root}/current ]; then readlink {root}/current; else printf missing; fi\n"
+    ).strip()
+    return out.removeprefix("releases/") if out.startswith("releases/") else None
+
+
+def _superseded(ctx: _Native, journal: dict[str, Any]) -> str | None:
+    """Return why an open journal no longer describes the target: a later run moved `current` somewhere this run never put it."""
+    current = _current_release(ctx.host, ctx.transport, ctx.root)
+    expected = {journal.get("release"), journal.get("previous")}
+    if current in expected:
+        return None
+    return (
+        f"current is {current or 'missing'}, not {journal.get('release')} or "
+        f"{journal.get('previous') or 'missing'}; a later run changed the target, so nothing was reverted"
+    )
+
+
 def _settle_interrupted(ctx: _Native) -> None:
     """Finish a run this controller left unsettled before a new run starts."""
     store = ctx.store
@@ -775,6 +796,9 @@ def _settle_interrupted(ctx: _Native) -> None:
             result = "deployed" if journal.get("kind") == "deploy" else "rolled-back"
             if not journal.get("activation"):
                 _activate_log(store, journal, journal.get("release", ""), journal.get("kind", "deploy"), result, marked=True)
+        elif mutated and (moved := _superseded(ctx, journal)) is not None:
+            result = "superseded"
+            _error(store, journal, moved)
         elif mutated:
             result = _revert(ctx, journal)
             if (

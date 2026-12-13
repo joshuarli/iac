@@ -1025,6 +1025,57 @@ class LifecycleTest(unittest.TestCase):
         settled = json.loads((self.state / "tansu_disposable_lisa.run-3.receipt").read_text())
         self.assertEqual(settled["result"], "failed")
 
+    def test_a_stale_journal_does_not_revert_a_newer_deploy_by_another_controller(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
+        target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.deploy(transport, replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,)), archive2)
+        target.dead = False
+        target.crash_on = None
+        target.lock = None
+        newest = "c" * 12
+        descriptor3, archive3 = self.fixture(newest)
+        newer = deploy.ConfigFile(path="/etc/synth.env", content="PORT=7070\n")
+        other = Path(self.work) / "other-controller"
+        built = self.deploy(
+            transport, replace(make_plan(newest, "run-3", descriptor3), config=(newer,)), archive3, state=other
+        )
+        self.assertEqual(built.result, "deployed", built.errors)
+        self.assertEqual(target.current, newest)
+        descriptor4, archive4 = self.fixture("a" * 12)
+        plan4 = replace(make_plan("a" * 12, "run-4", descriptor4), config=(newer,))
+        calls = len(target.calls)
+        receipt = self.deploy(transport, plan4, archive4)
+        self.assertEqual(receipt.result, "deployed", receipt.errors)
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(settled["result"], "superseded")
+        self.assertTrue(any("later run changed the target" in error for error in settled["errors"]))
+        self.assertEqual(lifecycle.Store(self.state, receipt.target).journal()["run"], "run-4")
+        self.assertEqual(receipt.previous, newest)
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=7070\n"))
+        self.assertFalse(any(f"ln -s releases/{RELEASE} " in call for call in target.calls[calls:]))
+        self.assertIsNone(target.lock)
+
+    def test_a_stale_journal_whose_release_is_still_current_is_reverted(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2)
+        target.dead = False
+        target.crash_on = None
+        target.lock = None
+        lifecycle.settle(self.host, transport, desired_of(make_plan(RELEASE2, "run-3", descriptor2)), self.state)
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(settled["result"], "rolled-back")
+        self.assertEqual(target.current, RELEASE)
+
     def test_interrupted_after_health_is_kept(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
