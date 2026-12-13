@@ -64,14 +64,18 @@ highest state is reported only when the lower booleans hold.
 
 | Scope | Inventoried | Parity | Delegation | Exercised | Highest |
 | --- | --- | --- | --- | --- | --- |
-| edge, stats, stuff, discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stats, discover | yes | yes, rendered bytes or engine deployments | yes | yes | exercised |
+| edge, stuff | yes | yes, no-change cutover receipt | yes | no | delegated |
 | usr | yes | yes, rendered bytes | yes | no | delegated |
 | inventory | yes | no | no | no | inventoried |
 
 The disposable `operations.discover-iac-preview` record is the one exercised
 operation: scope `discover`, `production = false`, with deployment and recovery
-receipts plus `docs/ownership.md` as evidence. The four production scopes have no
-deployment through `iac`, so their 34 legacy writers remain recorded. A legacy
+receipts plus `docs/ownership.md` as evidence. Stats and Discover are exercised
+by engine deployments and rollbacks (`deployment:` and `recovery:` references
+to their activation runs), which also establish parity; Discover's three
+containers and the Stats receiver no longer record a legacy writer. Edge and
+Stuff have no deployment through `iac`, and 27 legacy writers remain. A legacy
 writer is removed only after its scope is exercised; `make accept-close` fails
 when one disappears before then, when a production scope claims an exercise
 without deployment evidence, or when a no-change receipt is used as an exercise.

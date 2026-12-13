@@ -372,11 +372,11 @@ def _read_ownership(document: dict[str, Any], inventory: Inventory) -> Ownership
                 f"{location}.evidence", "inventoried requires an inventory: reference"
             )
         if parity and not any(
-            item.startswith(NO_CHANGE) or item.startswith("render:") for item in evidence
+            item.startswith((NO_CHANGE, "render:", "deployment:")) for item in evidence
         ):
             _ownership_fail(
                 f"{location}.evidence",
-                "parity requires a receipt:no-change: or render: reference",
+                "parity requires a receipt:no-change:, render: or deployment: reference",
             )
         if delegation and not any(item.startswith("sibling:") for item in evidence):
             _ownership_fail(

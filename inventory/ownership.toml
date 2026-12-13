@@ -25,6 +25,7 @@ evidence = [
   "deployment:stats/receiver@20261203T172744584958Z",
   "deployment:stats/receiver@20261203T172830757349Z",
   "deployment:stats/receiver@20261203T172837911502Z",
+  "deployment:stats/production@20261213T023742571175Z-2052fe86",
 ]
 
 [scopes.stuff]
@@ -44,11 +45,16 @@ production = true
 inventoried = true
 parity_verified = true
 delegation_integrated = true
-operation_exercised = false
+operation_exercised = true
 evidence = [
   "inventory:services/discover.toml",
-  "receipt:no-change:discover@20261201T000016628830Z",
+  "inventory:workloads/discover.toml",
   "sibling:discover/docs/delegation.md",
+  "deployment:discover/preview@20261213T013531195274Z-7cf2e58b",
+  "deployment:discover/preview@20261213T013550353705Z-8803dcfb",
+  "recovery:discover/preview@20261213T013558121803Z-76471fb5",
+  "recovery:discover/preview@20261213T013607252221Z-eea21d3b",
+  "deployment:discover/wine@20261213T023200225838Z-f2deb729",
 ]
 
 [scopes.usr]

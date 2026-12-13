@@ -49,7 +49,7 @@ class StatusTests(unittest.TestCase):
     def test_committed_ledger(self) -> None:
         inventory = Inventory.load(ROOT)
         self.assertGreaterEqual(len(inventory.resources), 41)
-        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 31)
+        self.assertEqual(len([item for item in inventory.resources.values() if item.legacy_writer]), 27)
         report = ledger(inventory)
         self.assertGreaterEqual(len(report.resources), 41)
         self.assertTrue(report.ok)
@@ -61,11 +61,11 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(states["edge"], "delegated")
         self.assertEqual(states["stats"], "exercised")
         self.assertEqual(states["stuff"], "delegated")
-        self.assertEqual(states["discover"], "delegated")
+        self.assertEqual(states["discover"], "exercised")
         self.assertEqual(states["usr"], "delegated")
         self.assertEqual(states["inventory"], "inventoried")
         for item in ownership.scopes:
-            self.assertEqual(item.operation_exercised, item.id == "stats")
+            self.assertEqual(item.operation_exercised, item.id in {"stats", "discover"})
             if item.id == "stats":
                 self.assertEqual(
                     [ref for ref in item.evidence if ref.startswith("deployment:")],
@@ -73,6 +73,7 @@ class StatusTests(unittest.TestCase):
                         "deployment:stats/receiver@20261203T172744584958Z",
                         "deployment:stats/receiver@20261203T172830757349Z",
                         "deployment:stats/receiver@20261203T172837911502Z",
+                        "deployment:stats/production@20261213T023742571175Z-2052fe86",
                     ],
                 )
         operation = ownership.operation("discover-iac-preview")
@@ -148,6 +149,21 @@ class StatusTests(unittest.TestCase):
         with self.assertRaises(OwnershipError) as caught:
             load_ownership(root, Inventory.load(root))
         self.assertIn("requires deployment: evidence", str(caught.exception))
+
+    def test_engine_deployments_establish_parity(self) -> None:
+        root = self.fixture_root()
+        deployed = (
+            '[\n  "inventory:services/core.toml",\n'
+            '  "sibling:stats/docs/delegation.md",\n'
+            '  "deployment:core/production@20261213T000000000000Z-00000000",\n]'
+        )
+        self.write_ownership(root, self.ownership_text(operation_exercised="true", evidence=deployed))
+        scope = next(item for item in load_ownership(root, Inventory.load(root)).scopes if item.id == "core")
+        self.assertEqual(scope.state, "exercised")
+        self.write_ownership(root, self.ownership_text(evidence=deployed.replace("deployment:", "docs:")))
+        with self.assertRaises(OwnershipError) as caught:
+            load_ownership(root, Inventory.load(root))
+        self.assertIn("parity requires", str(caught.exception))
 
     def test_ownership_rejects_inventory_scope_drift(self) -> None:
         root = self.fixture_root()
@@ -358,11 +374,11 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertGreaterEqual(data["resources"], 41)
-        self.assertEqual(data["legacy_writers"], 31)
+        self.assertEqual(data["legacy_writers"], 27)
         states = {item["id"]: item["state"] for item in data["ownership"]["scopes"]}
         self.assertEqual(states["edge"], "delegated")
         self.assertEqual(states["stats"], "exercised")
-        self.assertEqual(states["discover"], "delegated")
+        self.assertEqual(states["discover"], "exercised")
         self.assertEqual(states["usr"], "delegated")
         self.assertEqual(states["inventory"], "inventoried")
         operations = {
