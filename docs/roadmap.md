@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-2026-12-13: **XSH port (campaign below) is active.** The owner asked to port iac from Python to XSH. Slices land on `master` one command group at a time: `bin/iac` runs ported commands on the pinned XSH runtime and the rest on Python until XSH-7 removes Python. Landed: XSH-1 (`inventory`, `hosts`, help and usage on XSH; runtime pins; `make xsh-check` and `make parity`). Next: XSH-2. Blocked work outside the campaign is unchanged: IAC-2 (STUF-147), IAC-3 (owner's GitHub App files), hosted CI (GitHub billing, IAC-1).
+2026-12-13: **XSH port (campaign below) is active.** The owner asked to port iac from Python to XSH. Slices land on `master` one command group at a time: `bin/iac` runs ported commands on the pinned XSH runtime and the rest on Python until XSH-7 removes Python. Landed: XSH-1 (`inventory`, `hosts`, help and usage; runtime pins; `make xsh-check`, `make parity`), XSH-2 (`validate`, `artifacts`; workload records in `lib/records.xsh`), XSH-3 (`artifacts --verify`, `stats-guest`, `package`; `lib/transport.xsh`). In flight as lanes, each in `.work/wt/<name>` on its own branch pushed to origin: XSH-4 on `xsh4-lifecycle`, XSH-5 on `xsh5-scope`, and the workflow and prerequisites part of XSH-6 on `xsh6-workflow`; the parent reviews and integrates each. Next after XSH-5: the close audit and delegation part of XSH-6. Blocked work outside the campaign is unchanged: IAC-2 (STUF-147), IAC-3 (owner's GitHub App files), hosted CI (GitHub billing, IAC-1).
 
 LIFE (closed):
 
@@ -403,7 +403,7 @@ Port iac from Python to XSH without changing its command-line contract: every co
 - Runtime: XSH and xsht release `439ecf3d`, pinned per target in `bootstrap/xsh.lock` and `bootstrap/xsht.lock` and fetched and verified by `bootstrap/xsh-run` (from usr's bootstrap, sharing its digest-keyed cache). `bootstrap/pinned xsh|xsht` picks the target.
 - Layout: `bin/iac.xsh` is the entry; modules live in `lib/` (`xsht-config.ini` `module_path`); native tests in `tests/xsh/`.
 - Migration: `bin/iac` is a POSIX sh launcher that sends ported commands to XSH and the rest to Python. Each slice moves a command group, proves byte parity with `make parity` (`tests/parity.txt`), ports its tests to native XSH tests, and lands green. Python stays the reference until XSH-7 deletes it.
-- Parity exceptions, recorded as they arise: `--version` reads the revision from Git at run time instead of the generated `_version.py`; a TOML syntax error's detail text is XSH's.
+- Parity exceptions, recorded as they arise: `--version` reads the revision from Git at run time instead of the generated `_version.py`; a TOML or JSON syntax error's detail text is XSH's; unknown keys are reported in sorted order; `built_at` accepts the ISO forms the tooling writes rather than every form `datetime.fromisoformat` reads; `package` writes the same descriptor (files, modes, links, tree digest) but its tar bytes come from `archive.create`, so the archive digest of a tree differs from Python's while staying reproducible.
 - XSH defects met on the way are filed in laputa-systems/xsh and worked around in place (#191: a `is Map[Any]` type pattern keeps a TOML table's record form).
 
 ### Sequence
