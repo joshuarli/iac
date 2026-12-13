@@ -4,7 +4,7 @@
 selection, artifact selection and verification, installation, the atomic
 switch, service and container activation, readiness, retention, rollback,
 receipts and Stats deployment markers. One engine does this,
-`tools/iac/lifecycle.py`, on one contract, `tools/iac/deploy.py`.
+`lib/lifecycle.xsh`, on one contract, `lib/records.xsh`.
 Applications own their source, build, packaging, schemas, runtime contract and
 data migrations. A container application also supplies an activator that
 `iac` invokes; `iac` does not duplicate it.
@@ -307,10 +307,10 @@ Lisa's shared ingress has no Stats site.
 
 ## Proof
 
-`make check` runs the unit suite against fake targets: lifecycle
-(`tests/test_lifecycle.py`), containers (`tests/test_container.py`), the
-contract (`tests/test_deploy.py`), the operator surface
-(`tests/test_operate.py`, `tests/test_cli.py`). `make accept-life` runs the
+`make check` runs the XSH suite against fake targets: lifecycle
+(`tests/xsh/test-lifecycle.xsh`), containers (`tests/xsh/test-container.xsh`),
+the contract (`tests/xsh/test-workloads.xsh`) and the operator surface
+(`tests/xsh/test-operate.xsh`). `make accept-life` runs the
 engine against a disposable Alpine 3.21/OpenRC container and checks the atomic
 switch (the link is never missing), stale-process rollback, same-second
 controller exclusion, tampered-rollback refusal, crash settlement, a binary

@@ -7,10 +7,9 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 ## Prerequisites
 
 - The XSH runtime and `xsht`, pinned in `bootstrap/xsh.lock` and `bootstrap/xsht.lock`; `bootstrap/pinned xsh|xsht` fetches, verifies and runs them (curl and sha256sum needed once).
-- Python 3.12 or newer. The fleet's 3.15 (3.15.1) remains the production pin.
 - `jaq` 3.0 or newer on `PATH`; the fleet pins 3.2.0.
 
-`make check-prereqs` prints both versions and fails with one diagnostic naming the missing or unsupported tool.
+`make check-prereqs` prints the XSH runtime and `jaq` versions and fails with one diagnostic naming the missing or unsupported tool.
 
 ## Layout
 
@@ -26,18 +25,18 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
 - `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), and the campaign close report [docs/report.md](docs/report.md).
-- `bin/iac.xsh`, `lib/`: the XSH implementation; `bin/iac` runs the commands ported so far on it (see the XSH port campaign in the roadmap).
-- `tests/xsh/`: native XSH tests (`xsht test`).
-- `tools/iac/`: Python standard-library validator, observer and CLI.
-- `tools/iac/adapters/`: per-scope renderers and live byte checks.
-- `bin/iac`: operator entry point.
-- `tests/`: unit tests and fixtures.
+- `bin/iac.xsh`, `lib/`: the XSH implementation: validator, observer, ledger, lifecycle engine and CLI.
+- `lib/adapters/`: per-scope renderers and live byte checks.
+- `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
+- `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill on XSH, and `deploy-units.sh`.
+- `tests/xsh/`: native XSH tests (`xsht test`), with fake targets in `tests/support/`.
+- `tests/delegation/`: sibling delegation tests (`make delegation`); `tests/drills/`: the `make accept-life` drill; `tests/fixtures/`: fixtures.
 
 ## Commands
 
-- `make test` (or `make check`): validate the committed inventory and run the unit suite; never contacts a host.
+- `make test` (or `make check`): check prerequisites, run `make xsh-check` and validate the committed inventory; never contacts a host.
 - `make xsh-check`: `xsht check` and the native XSH tests (part of `make check`).
-- `make check-prereqs`: check the Python floor (3.12) and a supported `jaq` (3.0 or newer; pinned 3.2.0).
+- `make check-prereqs`: report the pinned XSH runtime and check for a supported `jaq` (3.0 or newer; pinned 3.2.0).
 - `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
 - `make accept-ledger`: observe, then check every live workload has one ledger entry.
@@ -79,8 +78,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - Desired state is committed under `inventory/`. Observations go to `.work/obs/`; receipts to `~/.local/state/iac/`. Neither observations nor receipts are committed.
 - Adoption is zero-diff. A plan that would change a production resource is a discrepancy to record, not to apply.
 - Secrets are references only: names, paths and modes. Values never enter the repository, a snapshot, a receipt, a log or a fixture.
-- `iac` owns the release lifecycle (install, atomic switch, restart, readiness, retention, rollback) through one engine, `tools/iac/lifecycle.py`. A container application supplies an activator that `iac` invokes; applications own their build, schemas, runtime contract and data migrations.
-- Python standard library only; no third-party runtime dependency. `make` targets are thin POSIX `sh`.
+- `iac` owns the release lifecycle (install, atomic switch, restart, readiness, retention, rollback) through one engine, `lib/lifecycle.xsh`. A container application supplies an activator that `iac` invokes; applications own their build, schemas, runtime contract and data migrations.
+- XSH on the pinned runtime and its standard library only; no third-party runtime dependency. `make` targets are thin POSIX `sh`.
 - Cross-repository comparisons use the revisions in `tests/fixtures/delegation/integration.toml`; a checkout at another revision fails instead of passing silently.
 - Scratch and worktrees live under `.work/`, never `/tmp`.
 - Commits are Conventional Commits. Code comments never cite the roadmap.

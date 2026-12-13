@@ -74,7 +74,7 @@ tailnet policy, setup Worker, Cloudflare routes/tunnels/buckets.
 
 ## Baseline (2026-12-12)
 
-- iac runtime: `tools/iac` 13,628 lines including adapters (discover 697,
+- iac runtime: `tools/iac` (since replaced by `lib/` on XSH) 13,628 lines including adapters (discover 697,
   stuff 702, stats 231, usr 112, edge 55); `ownership.py` 1,407,
   the recovery drill 2,463 (since removed), `close.py` 935, the cutover tool 984 (since removed).
 - App deploy/runtime lifecycle code: tansu deploy+Makefile 1,625; stats

@@ -7,13 +7,15 @@ campaign close report is [docs/report.md](docs/report.md).
 
 ## Prerequisites
 
-- Python 3.12 or newer. The fleet runs 3.15 (3.15.1), which stays the production
-  pin; the code keeps to the 3.12 floor.
+- The XSH runtime and `xsht`, pinned in `bootstrap/xsh.lock` and `bootstrap/xsht.lock`;
+  `sh bootstrap/pinned xsh|xsht` fetches, verifies and runs them (curl and sha256sum
+  needed once).
 - `jaq` 3.0 or newer on `PATH`; the fleet pins 3.2.0.
 
-`make check-prereqs` reports both versions and fails with one diagnostic naming the
-missing or unsupported tool. `make check` and `make accept-delegation` depend on it,
-so an absent `jaq` is one message rather than a broken suite.
+`make check-prereqs` reports the runtime and `jaq` versions and fails with one
+diagnostic naming the missing or unsupported tool. `make check` and
+`make accept-delegation` depend on it, so an absent `jaq` is one message rather
+than a broken suite.
 
 `make accept-delegation` compares the four sibling repositories at the revisions
 pinned in `tests/fixtures/delegation/integration.toml`. It requires a checkout per
@@ -21,8 +23,7 @@ scope: `IAC_SIBLING_STATS`, `IAC_SIBLING_STUFF`, `IAC_SIBLING_DISCOVER` and
 `IAC_SIBLING_USR` point at a checkout directly, and `IAC_SIBLINGS` (default
 `~/repos`) finds `<repository>/.work/wt/iac-13-<scope>`. `make accept-delegation`
 sets `IAC_REQUIRE_SIBLINGS=1`, so an absent checkout or a checkout at another
-revision fails. `make check` runs the same comparison when a checkout is present and
-prints why it skipped one when it is absent.
+revision fails. `make check` does not run the comparison.
 
 ## Layout
 
@@ -35,10 +36,11 @@ prints why it skipped one when it is absent.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
 - `units/`, `render/`: committed units and rendered configuration by scope.
-- `tools/iac/`: Python standard-library validator, observer, ledger and CLI.
-- `tools/iac/adapters/`: per-scope renderers and live byte checks.
-- `bin/iac`: operator entry point.
-- `tests/`: unit tests and fixtures.
+- `bin/iac.xsh`, `lib/`: the XSH implementation: validator, observer, ledger, lifecycle engine and CLI.
+- `lib/adapters/`: per-scope renderers and live byte checks.
+- `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
+- `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill, and `deploy-units.sh`.
+- `tests/`: XSH tests (`tests/xsh/`), delegation tests, the life drill and fixtures.
 
 ## Commands
 
@@ -89,12 +91,12 @@ bin/iac backup tansu --yes
 bin/iac restore tansu BACKUP_DIGEST --yes
 ```
 
-`make check` validates the committed inventory and runs the unit suite. It never contacts a host.
+`make check` runs `xsht check` and the XSH test suite and validates the committed inventory. It never contacts a host.
 
 `.github/workflows/check.yml` runs `make check`, `make accept-engine`, `make accept-close`
-and `make accept-delegation` on push and pull request with the installed Python floor
-and pin and the pinned `jaq`; it checks out the four sibling repositories at the
-revisions in `tests/fixtures/delegation/integration.toml`.
+and `make accept-delegation` on push and pull request with the pinned XSH runtime
+and `jaq`; it checks out the four sibling repositories at the revisions in
+`tests/fixtures/delegation/integration.toml`.
 
 `make accept-observe` reads the four managed hosts without changing them and writes
 schema-checked snapshots under `.work/obs/`; `bin/iac observe --check` validates them
