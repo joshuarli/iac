@@ -689,6 +689,9 @@ export type DrillReport = {container: Str, health: Map[Any]?, errors: List[Str]}
 
 ## The shell script that runs one replacement container of mode under name, waits for its health and removes both on exit.
 export pure drill_script(mode: Mode, nonce: Str) -> Result[Str, adapters.AdapterError] {
+  if !rx"^[0-9a-f]{12}$".matches(nonce) {
+    return Err(adapters.failed(f"{mode.container}: replacement drill nonce {check.quote(nonce)} is not 12 hex digits"))
+  }
   let container_name = f"discover-drill-{nonce}"
   let directory = f"/home/josh/.work/{container_name}"
   var variables = table_or_empty(check.optional(mode.descriptor, "vars"))

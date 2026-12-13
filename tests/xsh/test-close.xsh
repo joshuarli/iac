@@ -1,3 +1,4 @@
+use adapters
 use close
 use inventory
 use ownership
@@ -79,21 +80,21 @@ pure has_detail(findings: List[close.Finding], needle: Str) -> Bool {
 }
 
 # Renderer fixtures: a scope renders what fake/SCOPE.json lists, refuses with fake/SCOPE.error, or has no renderer.
-proc fake_render(scope: Str, root: Path, inv: inventory.Inventory) [env, fs, process, time, error] -> Result[List[close.Claim], Str] {
+proc fake_render(scope: Str, root: Path, inv: inventory.Inventory) [env, fs, process, time, error] -> Result[List[close.Claim], adapters.AdapterError] {
   let failure = fp"{root}/fake/{scope}.error"
   if failure.exists() ?? false {
-    return Err(failure.read_text() ?? "")
+    return Err(adapters.failed(failure.read_text() ?? ""))
   }
   let source = fp"{root}/fake/{scope}.json"
   guard let text = source.read_text() else {
-    return Err(f"{scope}: no renderer for this scope")
+    return Err(adapters.unrendered(scope))
   }
   match json.decode(text) {
     Ok(value) => match value.require(List[close.Claim]) {
       Ok(found) => Ok(found)
-      Err(error) => Err(error.message)
+      Err(error) => Err(adapters.failed(error.message))
     }
-    Err(error) => Err(error.message)
+    Err(error) => Err(adapters.failed(error.message))
   }
 }
 
@@ -540,7 +541,6 @@ test paths_shared_source_outside_scope_is_not_duplicate { |ctx|
 test paths_missing_renderer_is_skipped { |ctx|
   let root = test.temp_dir(ctx)?
   render_claims(root, "alpha", [claim("alpha", "/etc/one", "render/alpha/one", "a")])?
-  render_refusal(root, "beta", "beta: no renderer for this scope")?
   let found = paths_audit(root, ["alpha", "beta"])
   assert found.findings.is_empty()
   assert found.scopes == ["alpha"]
@@ -813,4 +813,14 @@ test audit_every_failure_kind_is_aggregated { |ctx|
   assert !report.findings.is_empty()
   let wanted = ["delegation", "duplicate-path", "entry-point", "ownership", "report", "review", "writer"]
   assert kinds(report.findings) == wanted
+}
+
+test parse_reads_the_four_options {
+  assert close.parse(["-h"]) == close.Help
+  assert close.parse(["--version"]) == close.Version
+  assert close.parse(["--json", "--root", "r", "--siblings="]) == close.Audit(close.Options(root: "r", siblings: "", json: true))
+  assert close.parse([]) == close.Audit(close.Options(root: null, siblings: null, json: false))
+  assert close.parse(["--root"]) == close.Usage("argument --root: expected one argument")
+  assert close.parse(["--siblings", "--json"]) == close.Usage("argument --siblings: expected one argument")
+  assert close.parse(["--bogus", "x"]) == close.Usage("unrecognized arguments: --bogus x")
 }

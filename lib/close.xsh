@@ -1,5 +1,6 @@
 ##! Static close audit: writers, ownership, cutover entry points, managed paths, the close report and sibling delegation docs.
 
+use adapters
 use inventory
 use ownership
 
@@ -55,25 +56,32 @@ export type Report = {
 export type Claim = {host: Str, path: Str, source: Str, sha256: Str}
 
 ## Render one scope's files, or the adapter's refusal message.
-export type Renderer = proc(scope: Str, root: Path, inv: inventory.Inventory) [env, fs, process, time, error] -> Result[List[Claim], Str]
+export type Renderer = proc(scope: Str, root: Path, inv: inventory.Inventory) [env, fs, process, time, error] -> Result[List[Claim], adapters.AdapterError]
+
+## How an entry point reaches iac: a script that packages and deploys a workload, a make target with the require-iac preflight, or a script that reads the inventory.
+export enum EntryKind {
+  Workload,
+  Make,
+  Script,
+}
 
 ## One sibling deploy command the audit reads: workload and script entries run iac, make entries the scope preflight.
-export type EntryPoint = {scope: Str, command: Str, kind: Str, path: Str, target: Str, via: Str}
+export type EntryPoint = {scope: Str, command: Str, kind: EntryKind, path: Str, target: Str, via: Str}
 
 ## The sibling deploy commands the close audit reads.
 export const ENTRY_POINTS = [
-  EntryPoint(scope: "stats", command: "make deploy-hosts", kind: "workload", path: "deploy/deploy-host.sh", target: "stats", via: "deploy-hosts"),
-  EntryPoint(scope: "stats", command: "make observer-deploy", kind: "workload", path: "deploy/observer/deploy.sh", target: "stats", via: "observer-deploy"),
-  EntryPoint(scope: "stats", command: "make recovery-deploy", kind: "workload", path: "deploy/native/recovery-deploy.sh", target: "stats", via: "recovery-deploy"),
-  EntryPoint(scope: "stuff", command: "make worker-deploy", kind: "make", path: "Makefile", target: "worker-deploy", via: ""),
-  EntryPoint(scope: "stuff", command: "make deploy", kind: "make", path: "Makefile", target: "deploy", via: ""),
-  EntryPoint(scope: "discover", command: "make cloud-deploy", kind: "workload", path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-deploy"),
-  EntryPoint(scope: "discover", command: "make cloud-preview", kind: "workload", path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-preview"),
-  EntryPoint(scope: "discover", command: "make deploy", kind: "workload", path: "deploy/workerd/deploy.sh", target: "discover", via: "deploy"),
-  EntryPoint(scope: "usr", command: "make -C tailscale apply", kind: "make", path: "tailscale/Makefile", target: "apply", via: ""),
-  EntryPoint(scope: "usr", command: "sh host/setup-deploy", kind: "script", path: "host/setup-deploy", target: "", via: ""),
-  EntryPoint(scope: "stats", command: "make stats-deploy", kind: "workload", path: "deploy/native/deploy.sh", target: "stats", via: "stats-deploy"),
-  EntryPoint(scope: "discover", command: "sh deploy/workerd/deploy.sh wine", kind: "workload", path: "deploy/workerd/deploy.sh", target: "discover", via: ""),
+  EntryPoint(scope: "stats", command: "make deploy-hosts", kind: Workload, path: "deploy/deploy-host.sh", target: "stats", via: "deploy-hosts"),
+  EntryPoint(scope: "stats", command: "make observer-deploy", kind: Workload, path: "deploy/observer/deploy.sh", target: "stats", via: "observer-deploy"),
+  EntryPoint(scope: "stats", command: "make recovery-deploy", kind: Workload, path: "deploy/native/recovery-deploy.sh", target: "stats", via: "recovery-deploy"),
+  EntryPoint(scope: "stuff", command: "make worker-deploy", kind: Make, path: "Makefile", target: "worker-deploy", via: ""),
+  EntryPoint(scope: "stuff", command: "make deploy", kind: Make, path: "Makefile", target: "deploy", via: ""),
+  EntryPoint(scope: "discover", command: "make cloud-deploy", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-deploy"),
+  EntryPoint(scope: "discover", command: "make cloud-preview", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-preview"),
+  EntryPoint(scope: "discover", command: "make deploy", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "deploy"),
+  EntryPoint(scope: "usr", command: "make -C tailscale apply", kind: Make, path: "tailscale/Makefile", target: "apply", via: ""),
+  EntryPoint(scope: "usr", command: "sh host/setup-deploy", kind: Script, path: "host/setup-deploy", target: "", via: ""),
+  EntryPoint(scope: "stats", command: "make stats-deploy", kind: Workload, path: "deploy/native/deploy.sh", target: "stats", via: "stats-deploy"),
+  EntryPoint(scope: "discover", command: "sh deploy/workerd/deploy.sh wine", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: ""),
 ]
 
 ## The sibling repository of each delegating scope.
@@ -524,13 +532,20 @@ export proc audit_entry_points(roots: List[Path], overrides: Map[Str]) [env, fs,
         }
       }
       var ok = false
-      if entry.kind == "workload" {
+      if entry.kind == Workload {
         ok = script_deploys(text, entry.target)
         if ok and entry.via != "" {
-          let makefile = fp"{worktree}/Makefile".read_text() ?? ""
-          ok = make_runs(makefile, entry.via, entry.path)
+          match fp"{worktree}/Makefile".read_text() {
+            Ok(makefile) => {
+              ok = make_runs(makefile, entry.via, entry.path)
+            }
+            Err(error) => {
+              findings += [finding("entry-point", entry.command, f"{worktree}/Makefile: {error.message}")]
+              continue
+            }
+          }
         }
-      } else if entry.kind == "script" {
+      } else if entry.kind == Script {
         ok = script_uses_iac(text, scope)
       } else {
         ok = make_uses_iac(text, entry.target)
@@ -573,12 +588,11 @@ export proc audit_paths(inv: inventory.Inventory, root: Path, render: Renderer) 
           claims += [Scoped(scope:, claim: item)]
         }
       }
-      Err(message) => {
-        if message == f"{scope}: no renderer for this scope" {
-          skipped += [scope]
-        } else {
-          findings += [finding("render", scope, message)]
-        }
+      Err(adapters.AdapterError.NoRenderer {..}) => {
+        skipped += [scope]
+      }
+      Err(failure) => {
+        findings += [finding("render", scope, failure.message)]
       }
     }
   }
@@ -734,8 +748,11 @@ proc listing(base: Path) [fs, error] -> Result[List[Walked]] {
 proc implementation_files(base: Path) [fs, error] -> Result[List[Path], CloseError] {
   let kind = match fs.stat(base) {
     Ok(found) => found.kind
-    Err(_) => {
-      return Ok([])
+    Err(failure) => {
+      if failure is NotFound {
+        return Ok([])
+      }
+      return Err(CloseError.Refused(message: f"{base}: {failure.message}"))
     }
   }
   if kind == "symlink" {
@@ -1057,7 +1074,13 @@ export proc command(argv: List[Str], home: Path, render: Renderer) [env, fs, io,
     }
   }
   if given.json {
-    print (json.encode(report_json(report), pretty: true) ?? "")
+    match json.encode(report_json(report), pretty: true) {
+      Ok(text) => print $text
+      Err(error) => {
+        eprint f"iac: {error.message}"
+        return 1
+      }
+    }
   } else {
     print (render_text(report))
   }

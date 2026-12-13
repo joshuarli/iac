@@ -40,11 +40,26 @@ proc main(...argv: List[Str]) [env, fs, io, process, time, error] {
       drilling = true
     } else if word == "--json" {
       json_output = true
-    } else if word == "--root" and index < argv.len() {
-      root = Path(argv[index]).resolve()?
-      index += 1
-    } else if word.starts_with("--root=") {
-      root = Path(word.byte_slice(7, length: word.byte_len() - 7)).resolve()?
+    } else if word == "--root" or word.starts_with("--root=") {
+      var given = ""
+      if word == "--root" {
+        if index >= argv.len() or argv[index].starts_with("-") {
+          eprint (HELP[0])
+          eprint "discover.xsh: error: argument --root: expected one argument"
+          exit 2
+        }
+        given = argv[index]
+        index += 1
+      } else {
+        given = word.byte_slice(7, length: word.byte_len() - 7)
+      }
+      root = match Path(given).resolve() {
+        Ok(found) => found
+        Err(error) => {
+          eprint f"iac: --root {given}: {error.message}"
+          exit 1
+        }
+      }
     } else {
       eprint (HELP[0])
       eprint f"discover.xsh: error: unrecognized arguments: {word}"

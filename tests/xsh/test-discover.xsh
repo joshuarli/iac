@@ -352,6 +352,7 @@ test drill_script_replaces_one_container_and_cleans_up {
   assert f"--mount type=bind,src={mode.release_path},dst=/app,readonly" in script
   assert f" {mode.image} /app/workerd serve" in script
   assert script.ends_with("printf '%s\\n' \"$body\"\n")
+  assert discover.drill_script(mode, "x\"; rm -rf /") is Err(_)
 }
 
 test drill_outcome_checks_health_and_release {
