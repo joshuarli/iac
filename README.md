@@ -85,6 +85,8 @@ bin/iac deploy tansu --artifact ../tansu/.work/release --yes
 bin/iac deploy discover:iac-preview --artifact .work/artifact
 bin/iac rollback tansu --yes
 bin/iac rollback tansu 0123456789ab --yes
+bin/iac backup tansu --yes
+bin/iac restore tansu BACKUP_DIGEST --yes
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -156,7 +158,10 @@ activation. Container environments invoke the application activator, then verify
 the selected image, user, mounts, loopback port and release-aware probe. A repeat
 that matches the installed state is a no-op that restarts and rewrites nothing.
 `rollback` reactivates the verified previous release, or the named release, from
-its recorded tree and configuration. Production targets require `--yes`.
+its recorded tree and configuration. `backup` runs the record's
+`[environments.backup]` export under the target lock and keeps a digest-verified
+copy locally; `restore` uploads a stored copy by digest, verifies it on the target,
+runs the restore and probes. Production targets require `--yes`.
 
 Each healthy activation queues a Stats deployment marker with its own id; an
 environment with `[environments.marker] service = NAME` posts it with the

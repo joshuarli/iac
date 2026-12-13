@@ -55,6 +55,8 @@ If this tool blocks the task, you may fix, test, open and merge a PR under Joshu
 standing instructions. Release only when needed to deliver the verified fix.
 Procedure: https://github.com/joshuarli/usr/blob/main/dotfiles/base/.agents/instructions/owned-tools.md"""
 
+OPERATIONS = frozenset({"deploy", "rollback", "backup", "restore", "status"})
+
 EXAMPLES = (
     "iac inventory",
     "iac hosts",
@@ -74,6 +76,8 @@ EXAMPLES = (
     "iac deploy discover:iac-preview --artifact .work/artifact",
     "iac rollback tansu --yes",
     "iac rollback tansu 589dbf20d3cb --yes",
+    "iac backup tansu --yes",
+    "iac restore tansu e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --yes",
     "iac project --scope usr",
     "iac project --scope usr --json",
     "iac project --scope usr --out .work/usr-projection.json",
@@ -112,16 +116,21 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "command",
-        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy", "rollback", "stats-deploy", "stats-guest"),
-        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
+        choices=("inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept", "recover", "deploy", "rollback", "backup", "restore", "stats-deploy", "stats-guest"),
+        help="inventory shows hosts and resources; hosts shows the tailnet map; validate checks them; observe snapshots live hosts; status reads the ledger and ownership records, or with WORKLOAD reports its live release, health, rollback target and pending markers; project writes a versioned usr projection; artifacts checks digests; plan and apply run a scope no-op; render and accept check a scope's committed bytes; recover runs the local recovery drill; deploy activates a workload's selected artifact (or --artifact DIR) and rolls back a failed activation; rollback reactivates the verified previous or named release; backup exports application state and keeps a verified local copy; restore uploads a stored backup by digest and restores it; an interrupted deploy or rollback keeps its journal and is settled by the next one; stats-deploy stages and activates a production Stats receiver release; stats-guest runs a command through the receiver SSH transport",
     )
     parser.add_argument(
         "target",
         nargs="?",
         metavar="WORKLOAD[:ENV]",
-        help="workload for deploy, rollback or status; ENV is needed only when the workload has several",
+        help="workload for deploy, rollback, backup, restore or status; ENV is needed only when the workload has several",
     )
-    parser.add_argument("release", nargs="?", metavar="RELEASE", help="release for rollback (default: the previous verified release)")
+    parser.add_argument(
+        "release",
+        nargs="?",
+        metavar="RELEASE|BACKUP",
+        help="release for rollback (default: the previous verified release), or the backup digest for restore",
+    )
     parser.add_argument("--root", help="repository root (default: this checkout)")
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
     parser.add_argument("--host", action="append", metavar="HOST", help="observe only this host (repeatable)")
@@ -135,7 +144,7 @@ def _parser() -> argparse.ArgumentParser:
         "--artifact",
         help="artifact directory or artifact.json to import and deploy instead of the committed selection; release tar for stats-deploy",
     )
-    parser.add_argument("--yes", action="store_true", help="confirm deploy or rollback of a production target")
+    parser.add_argument("--yes", action="store_true", help="confirm deploy, rollback, backup or restore of a production target")
     parser.add_argument("--activator", help="Stats application activation module for stats-deploy")
     parser.add_argument("--revision", help="full source Git hash for stats-deploy")
     parser.add_argument("--guest-command", help="command passed to the Stats guest shell by stats-guest")
@@ -497,6 +506,14 @@ def _run_operate(inventory: Inventory, root: Path, args: argparse.Namespace) -> 
             document = operate.status(root, inventory, args.target, state, transport=transport)
             print(json.dumps(document, indent=2, sort_keys=True) if args.json else operate.render_status(document))
             return 0
+        if args.command == "backup":
+            record = operate.backup(root, inventory, args.target, state, yes=args.yes, transport=transport)
+            print(json.dumps(record.to_json(), indent=2, sort_keys=True) if args.json else f"{record.target}: backup {record.digest} of {record.release} at {record.path}")
+            return 0
+        if args.command == "restore":
+            release = operate.restore(root, inventory, args.target, state, digest=args.release, yes=args.yes, transport=transport)
+            print(json.dumps({"target": args.target, "restored": args.release, "release": release}) if args.json else f"{args.target}: restored backup {args.release} under release {release}")
+            return 0
         if args.command == "deploy":
             artifact = None if args.artifact is None else _resolve_path(root, args.artifact)
             outcome = operate.deploy(root, inventory, args.target, state, artifact=artifact, yes=args.yes, transport=transport)
@@ -573,12 +590,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     if args.command not in {"deploy", "stats-deploy"} and args.artifact:
         parser.error("--artifact is only valid with deploy or stats-deploy")
-    if args.target and args.command not in {"deploy", "rollback", "status"}:
-        parser.error("WORKLOAD is only valid with deploy, rollback or status")
-    if args.release and args.command != "rollback":
-        parser.error("RELEASE is only valid with rollback")
-    if args.yes and args.command not in {"deploy", "rollback"}:
-        parser.error("--yes is only valid with deploy or rollback")
+    if args.target and args.command not in OPERATIONS:
+        parser.error("WORKLOAD is only valid with deploy, rollback, backup, restore or status")
+    if args.release and args.command not in {"rollback", "restore"}:
+        parser.error("RELEASE is only valid with rollback, and BACKUP with restore")
+    if args.yes and args.command not in OPERATIONS - {"status"}:
+        parser.error("--yes is only valid with deploy, rollback, backup or restore")
+    if args.command == "restore" and args.target and not args.release:
+        parser.error("restore needs WORKLOAD[:ENV] BACKUP")
     if args.command != "stats-deploy" and (args.activator or args.revision):
         parser.error("--activator and --revision are only valid with stats-deploy")
     if args.command != "stats-guest" and args.guest_command:
@@ -657,13 +676,13 @@ def main(argv: list[str] | None = None) -> int:
         elif not (args.artifact and args.activator and args.revision):
             parser.error("stats-deploy requires --artifact, --activator and --revision, or --check")
         return _stats_deploy(inventory, args)
-    if args.command in {"deploy", "rollback", "status"} and args.target:
+    if args.command in OPERATIONS and args.target:
         if args.host or args.out or args.obs or args.verify or args.scope or args.plan or args.work or args.evidence or args.offline or args.keep or args.require_real or args.check:
             parser.error(f"only WORKLOAD, --artifact, --yes, --state and --json are valid with {args.command} WORKLOAD")
         if args.artifact and args.command != "deploy":
             parser.error("--artifact is only valid with deploy")
         return _operate(inventory, root, args)
-    if args.command in {"deploy", "rollback"}:
+    if args.command in OPERATIONS - {"status"}:
         parser.error(f"{args.command} needs WORKLOAD[:ENV]")
     if args.command == "render":
         if args.host or args.check or args.verify or args.plan or args.state or args.obs or args.work or args.evidence or args.offline or args.keep or args.require_real:

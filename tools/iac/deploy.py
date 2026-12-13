@@ -31,8 +31,8 @@ CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
-WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker"}
-WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker"}
+WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker", "backup"}
+WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup"}
 SELECTED_KEYS = {"release", "sha256"}
 MARKER_KEYS = {"service"}
 WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config"}
@@ -52,7 +52,7 @@ PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 JSON_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 WORKLOAD_CONFIG_KEYS = {"path", "mode", "content"}
 WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout", "release_field"}
-SNAPSHOT_KEYS = {"command", "path", "expect", "timeout"}
+BACKUP_KEYS = {"path", "export", "restore", "timeout"}
 DESCRIPTOR_KEYS = {
     "schema",
     "workload",
@@ -522,10 +522,12 @@ class ConfigFile:
 
 
 @dataclass(frozen=True)
-class SnapshotSpec:
-    command: str
+class Backup:
+    """Application-state backup: `export` writes `path` on the target and `restore` reads it back."""
+
     path: str
-    expect: str
+    export: str
+    restore: str
     timeout: int
 
 
@@ -547,6 +549,7 @@ class Desired:
     retain: int
     selected: Selected | None = None
     marker_service: str | None = None
+    backup: Backup | None = None
 
     @property
     def kind(self) -> str:
@@ -571,6 +574,7 @@ class ContainerDesired:
     probe: Probe
     selected: Selected | None = None
     marker_service: str | None = None
+    backup: Backup | None = None
 
     @property
     def kind(self) -> str:
@@ -703,19 +707,22 @@ def _workload_config(raw: Any, location: str, source: str | Path) -> ConfigFile:
     return ConfigFile(path=path, content=content, mode=mode)
 
 
-def load_snapshot(raw: Any, source: str | Path = "snapshot") -> SnapshotSpec:
-    table = _table(raw, "snapshot", source)
-    _known(table, SNAPSHOT_KEYS, "snapshot", source)
-    for key in SNAPSHOT_KEYS:
-        _required(table, key, "snapshot", source)
-    command = _text(table["command"], "snapshot.command", source)
-    path = _text(table["path"], "snapshot.path", source)
-    if not path.startswith("/"):
-        _fail(source, "snapshot.path", "snapshot path must be absolute")
-    expect = _text(table["expect"], "snapshot.expect", source)
-    timeout = _integer(table["timeout"], "snapshot.timeout", source, minimum=1)
-    return SnapshotSpec(command=command, path=path, expect=expect, timeout=timeout)
-
+def _backup(raw: Any, location: str, source: str | Path) -> Backup | None:
+    if raw is None:
+        return None
+    table = _table(raw, location, source)
+    _known(table, BACKUP_KEYS, location, source)
+    for key in BACKUP_KEYS:
+        _required(table, key, location, source)
+    path = _text(table["path"], f"{location}.path", source)
+    if not path.startswith("/") or "'" in path or any(part in {"", ".", ".."} for part in path[1:].split("/")):
+        _fail(source, f"{location}.path", "expected an absolute path without quotes or empty, current or parent components")
+    return Backup(
+        path=path,
+        export=_text(table["export"], f"{location}.export", source),
+        restore=_text(table["restore"], f"{location}.restore", source),
+        timeout=_integer(table["timeout"], f"{location}.timeout", source, minimum=1),
+    )
 
 def _selected(raw: Any, location: str, source: str | Path) -> Selected | None:
     if raw is None:
@@ -797,6 +804,7 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         _required(record, key, location, path)
     selected = _selected(record.get("artifact"), f"{location}.artifact", path)
     marker_service = _marker_service(record.get("marker"), f"{location}.marker", path)
+    backup = _backup(record.get("backup"), f"{location}.backup", path)
     target = resolve_target(
         workload,
         _text(record["name"], f"{location}.name", path),
@@ -824,6 +832,7 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
             retain=_integer(record["retain"], f"{location}.retain", path, minimum=1),
             selected=selected,
             marker_service=marker_service,
+            backup=backup,
         )
         check_desired(desired, path)
         return desired
@@ -851,6 +860,7 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         probe=probe,
         selected=selected,
         marker_service=marker_service,
+        backup=backup,
     )
     check_container(desired, path)
     return desired

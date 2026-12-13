@@ -401,7 +401,7 @@ def workload_toml_text(document):
             for key, value in env.items():
                 if key in {
                     "name", "host", "disposable", "kind", "mode", "container", "health_host",
-                    "install_root", "staging_root", "port", "activator", "mounts", "probe",
+                    "install_root", "staging_root", "port", "activator", "mounts", "probe", "backup",
                 }:
                     continue
                 lines.append(f"{key} = {json.dumps(value)}")
@@ -411,6 +411,10 @@ def workload_toml_text(document):
         lines.append(f'timeout = {env["probe"]["timeout"]}')
         if "release_field" in env["probe"]:
             lines.append(f'release_field = {json.dumps(env["probe"]["release_field"])}')
+        if "backup" in env:
+            lines.append("[environments.backup]")
+            for key, value in env["backup"].items():
+                lines.append(f"{key} = {json.dumps(value)}")
         lines.append("")
     return "\n".join(lines)
 
@@ -570,6 +574,27 @@ class ContainerWorkloadTest(unittest.TestCase):
         document = container_workload_document()
         document["environments"][0]["probe"]["release_field"] = "not a key"
         self.load_error(document, "JSON key")
+
+    def test_backup_is_parsed(self):
+        document = container_workload_document()
+        document["environments"][0]["backup"] = {"path": "/state/backup.tar", "export": "make-backup", "restore": "load-backup", "timeout": 60}
+        desired = self.load(document)
+        self.assertEqual(desired.backup, deploy.Backup(path="/state/backup.tar", export="make-backup", restore="load-backup", timeout=60))
+
+    def test_malformed_backup_is_refused(self):
+        for change, fragment in (
+            ({"path": "state/backup.tar"}, "absolute path"),
+            ({"path": "/state/../backup.tar"}, "absolute path"),
+            ({"path": "/state/it's.tar"}, "absolute path"),
+            ({"timeout": 0}, "timeout"),
+            ({"extra": "x"}, "unknown key"),
+        ):
+            document = container_workload_document()
+            backup = {"path": "/state/backup.tar", "export": "make-backup", "restore": "load-backup", "timeout": 60}
+            backup.update(change)
+            document["environments"][0]["backup"] = backup
+            with self.subTest(change=change):
+                self.load_error(document, fragment)
 
     def test_environment_level_release_field_is_refused(self):
         document = container_workload_document()

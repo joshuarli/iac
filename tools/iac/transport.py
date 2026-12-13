@@ -210,6 +210,48 @@ class Transport:
             raise TransportError(host.id, f"command exited {completed.returncode}{suffix}")
         return CommandResult(stdout=completed.stdout, stderr=completed.stderr)
 
+    def download(
+        self, host: Host, source: str, destination: Path, *, timeout: int = COMMAND_TIMEOUT
+    ) -> None:
+        """Copy the target file `source` byte for byte to the local `destination`."""
+        if not source.startswith("/"):
+            raise TransportError(host.id, "download source must be absolute")
+        if host.transport == "local":
+            try:
+                shutil.copyfile(Path(source), destination)
+            except OSError as error:
+                raise TransportError(host.id, f"download failed: {error.strerror or error}") from error
+            return
+        if host.transport == "docker":
+            if host.container is None:
+                raise TransportError(host.id, "missing container name")
+            command = ["docker", "exec", host.container, "cat", "--", source]
+        else:
+            script = "cat -- " + shlex.quote(source)
+            if host.transport == "guest_ssh":
+                command = self.guest_command(host, script)
+            elif host.transport == "ssh":
+                command = self._ssh(host) + [self._elevated(host, script)]
+            elif host.transport == "ssh_config":
+                command = self._ssh_config(host) + [self._elevated(host, script)]
+            else:
+                raise TransportError(host.id, f"transport {host.transport!r} cannot download")
+        try:
+            with destination.open("wb") as stream:
+                completed = subprocess.run(command, stdout=stream, stderr=subprocess.PIPE, timeout=timeout, check=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileNotFoundError as error:
+            raise TransportError(host.id, f"missing command {error.filename!r}") from error
+        except subprocess.TimeoutExpired as error:
+            raise TransportError(host.id, f"timed out after {timeout}s") from error
+        except OSError as error:
+            raise TransportError(host.id, f"cannot write {destination}: {error.strerror or error}") from error
+        if completed.returncode != 0:
+            detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+            suffix = f": {detail[-1][:200]}" if detail else ""
+            raise TransportError(host.id, f"command exited {completed.returncode}{suffix}")
+
     def upload_command(self, host: Host, destination: str) -> list[str]:
         if not destination.startswith("/"):
             raise TransportError(host.id, "upload destination must be absolute")

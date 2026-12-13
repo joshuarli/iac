@@ -124,8 +124,16 @@ def build(work: Path, release: str, reports: str | None = None):
     return deploy.load_descriptor(path), archive
 
 
+BACKUP = deploy.Backup(
+    path="/var/lib/synth-backup.tar",
+    export="set -eu; tar -C /var/lib/synth -cf /var/lib/synth-backup.tar data",
+    restore="set -eu; rm -rf /var/lib/synth/data; tar -C /var/lib/synth -xf /var/lib/synth-backup.tar",
+    timeout=60,
+)
+
+
 def desired() -> deploy.Desired:
-    return deploy.Desired(target=TARGET, root=ROOT, services=("synth",), config=CONFIG, probe=PROBE, retain=3)
+    return deploy.Desired(target=TARGET, root=ROOT, services=("synth",), config=CONFIG, probe=PROBE, retain=3, backup=BACKUP)
 
 
 def plan(descriptor, transport: Transport, run: str | None = None) -> lifecycle.Plan:
@@ -237,6 +245,23 @@ def drill(work: Path, state: Path) -> None:
     check("next-run-settles-and-no-ops", settled.result, "no-op")
     check("current-after-settle", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
     check("lock-free-after-settle", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
+
+    target("mkdir -p /var/lib/synth/data && head -c 65536 /dev/urandom > /var/lib/synth/data/blob && printf v1 > /var/lib/synth/data/version")
+    seeded = target("sha256sum /var/lib/synth/data/blob | cut -d' ' -f1").strip()
+    saved = lifecycle.backup(
+        HOST, Transport({}), desired(), state, run=lifecycle.new_run(), observed=lifecycle.observe(HOST, Transport({}), ROOT, CONFIG)
+    )
+    check("backup-copy-matches-target", saved.digest, target("sha256sum < /var/lib/synth-backup.tar | cut -d' ' -f1").strip())
+    check("backup-release", saved.release, "b" * 12)
+    target("rm -rf /var/lib/synth/data /var/lib/synth-backup.tar && mkdir -p /var/lib/synth/data && printf lost > /var/lib/synth/data/version")
+    restored = lifecycle.restore(
+        HOST, Transport({}), desired(), state, run=lifecycle.new_run(),
+        observed=lifecycle.observe(HOST, Transport({}), ROOT, CONFIG), digest=saved.digest,
+    )
+    check("restore-under-release", restored, "b" * 12)
+    check("restored-version", target("cat /var/lib/synth/data/version").strip(), "v1")
+    check("restored-binary-blob", target("sha256sum /var/lib/synth/data/blob | cut -d' ' -f1").strip(), seeded)
+    check("lock-free-after-restore", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
 
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]
     check("markers-unique", len(ids), len(set(ids)))

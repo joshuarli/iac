@@ -181,6 +181,7 @@ def emitter(root: Path, desired: Desired | ContainerDesired) -> lifecycle.Emit |
                 if response.status not in {200, 201}:
                     raise RuntimeError(f"Stats answered {response.status}")
         except urllib.error.HTTPError as error:
+            error.close()
             if 400 <= error.code < 500 and error.code not in {408, 429}:
                 raise lifecycle.MarkerRejected(f"Stats refused the marker with {error.code}") from error
             raise RuntimeError(f"Stats answered {error.code}") from error
@@ -275,6 +276,38 @@ def rollback(
     return Outcome(receipt, (), ROLLED_BACK)
 
 
+def _observe(host: Any, transport: Transport, desired: Desired | ContainerDesired) -> lifecycle.Observed | lifecycle.ContainerObserved:
+    if isinstance(desired, ContainerDesired):
+        return lifecycle.observe_container(host, transport, desired.container)
+    return lifecycle.observe(host, transport, desired.root, desired.config)
+
+
+def backup(root: Path, inventory: Inventory, spec: str, state: Path, *, yes: bool, transport: Transport) -> lifecycle.BackupRecord:
+    desired = resolve(root, inventory, spec)
+    _confirm(desired, yes)
+    if desired.backup is None:
+        raise OperateError(f"{desired.target.label} declares no backup in inventory/workloads/{desired.target.workload}.toml")
+    host = inventory.hosts[desired.target.host]
+    life = _lifecycle_state(state)
+    lifecycle.settle(host, transport, desired, life)
+    return lifecycle.backup(host, transport, desired, life, run=lifecycle.new_run(), observed=_observe(host, transport, desired))
+
+
+def restore(
+    root: Path, inventory: Inventory, spec: str, state: Path, *, digest: str, yes: bool, transport: Transport
+) -> str:
+    desired = resolve(root, inventory, spec)
+    _confirm(desired, yes)
+    if desired.backup is None:
+        raise OperateError(f"{desired.target.label} declares no backup in inventory/workloads/{desired.target.workload}.toml")
+    host = inventory.hosts[desired.target.host]
+    life = _lifecycle_state(state)
+    lifecycle.settle(host, transport, desired, life)
+    return lifecycle.restore(
+        host, transport, desired, life, run=lifecycle.new_run(), observed=_observe(host, transport, desired), digest=digest
+    )
+
+
 def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transport: Transport) -> dict[str, Any]:
     """Live release and health, the local journal, activations, pending markers and retained releases."""
     desired = resolve(root, inventory, spec)
@@ -311,6 +344,7 @@ def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transpor
         "marker_service": desired.marker_service,
         "rollback_to": lifecycle.previous_release(store, live),
         "recorded_releases": retained,
+        "backups": lifecycle.backups(_lifecycle_state(state), desired.target.label)[-3:] if desired.backup else None,
     }
 
 
@@ -330,6 +364,12 @@ def render_status(document: dict[str, Any]) -> str:
     lines.append(f"  rollback  {document['rollback_to'] or 'no verified previous release'}")
     if document["marker_service"]:
         lines.append(f"  markers   {document['pending_markers']} pending for Stats service {document['marker_service']}")
+    if document.get("backups") is not None:
+        if document["backups"]:
+            for item in reversed(document["backups"]):
+                lines.append(f"  backup    {item['digest']} of {item['release']} ({item['run']})")
+        else:
+            lines.append("  backup    none taken")
     for item in reversed(document["activations"]):
         lines.append(f"  {item.get('id')}  {item.get('kind')} {item.get('result')} {item.get('release')} marker {item.get('marker')}")
     return "\n".join(lines)

@@ -96,6 +96,25 @@ class DeployGuardTest(unittest.TestCase):
         self.assertIn("not in the local store", str(context.exception))
 
 
+class BackupGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_backup_of_production_needs_yes_before_contact(self):
+        with self.assertRaises(operate.OperateError) as context:
+            operate.backup(ROOT, INVENTORY, "tansu", self.work, yes=False, transport=TransportGuard())
+        self.assertTrue(context.exception.usage)
+
+    def test_a_record_without_backup_is_refused_before_contact(self):
+        for call in (
+            lambda: operate.backup(ROOT, INVENTORY, "tansu", self.work, yes=True, transport=TransportGuard()),
+            lambda: operate.restore(ROOT, INVENTORY, "tansu", self.work, digest="e" * 64, yes=True, transport=TransportGuard()),
+        ):
+            with self.assertRaises(operate.OperateError) as context:
+                call()
+            self.assertIn("declares no backup", str(context.exception))
+
+
 class StoreTest(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))

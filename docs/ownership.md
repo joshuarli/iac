@@ -64,6 +64,7 @@ environment has:
 | `probe` | Readiness: `command`, `expect`, `timeout` and optional `release_field` |
 | `artifact` | Optional selection: `release` and archive `sha256` |
 | `marker` | Optional `service` that receives Stats deployment markers |
+| `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout` |
 
 A native environment adds `root` (the release tree root), `services`
 (OpenRC services restarted on activation), `retain` (releases kept) and
@@ -109,6 +110,8 @@ bin/iac deploy tansu --artifact ../tansu/.work/release --yes
 bin/iac deploy discover:iac-preview --artifact .work/artifact
 bin/iac rollback tansu --yes
 bin/iac rollback tansu 589dbf20d3cb --yes
+bin/iac backup tansu --yes
+bin/iac restore tansu BACKUP_DIGEST --yes
 ```
 
 `WORKLOAD[:ENV]` may omit the environment when the record has one.
@@ -156,6 +159,17 @@ this controller, re-verifies the retained tree on the target, and refuses
 when the record is missing or the tree was altered. A->B->A produces three
 activations with three distinct ids.
 
+`backup` takes the target lock, confirms the observed state, runs the
+record's `export` command (native services are stopped around it, so the
+export is consistent; a container's command must be safe while it runs),
+reads the file's digest on the target, downloads it byte for byte into
+`~/.local/state/iac/lifecycle/backups/<target>/<digest>` and checks the copy
+against that digest, then probes the live release. `restore DIGEST`
+re-verifies the local copy before any contact, uploads it, refuses a target
+copy whose digest differs, runs `restore` with services stopped and probes.
+Both release the lock on failure; a hard kill can leave services stopped and
+the lock held, which the next run reports instead of overriding.
+
 An interrupt (`SIGINT` or `SIGTERM`) stops the run and keeps its journal.
 The next deploy or rollback of that target settles it: a run that reached a
 healthy probe is completed, anything earlier is reverted from the journal.
@@ -201,14 +215,13 @@ contract (`tests/test_deploy.py`), the operator surface
 (`tests/test_operate.py`, `tests/test_cli.py`). `make accept-life` runs the
 engine against a disposable Alpine 3.21/OpenRC container and checks the atomic
 switch (the link is never missing), stale-process rollback, same-second
-controller exclusion, tampered-rollback refusal, crash settlement and
-distinct markers. It never contacts a managed host.
+controller exclusion, tampered-rollback refusal, crash settlement, a binary
+backup and restore, and distinct markers. It never contacts a managed host.
 
 ## Limits
 
-- No workload record declares application-state snapshots, so `iac` does not
-  yet back up or restore application data. `lifecycle.export_snapshot` and
-  `import_snapshot` exist without a command.
+- No workload record declares a `backup` yet; each needs the application's
+  export and restore commands and a window to prove them on the live target.
 - Nanoshop's `/healthz` reports its content revision, not the code release,
   so its probe cannot be release-aware until the application reports the code
   release.

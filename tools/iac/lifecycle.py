@@ -915,69 +915,159 @@ def rollback(
 
 
 def _target_digest(host: Host, transport: Transport, path: str) -> str:
-    out = _run(host, transport, f"set -eu\nsha256sum < {path} | cut -d' ' -f1\n").strip()
+    out = _run(host, transport, f"set -eu\nsha256sum < '{path}' | cut -d' ' -f1\n").strip()
     if not contract.SHA256.fullmatch(out):
-        _fail(host.id, f"snapshot {path!r} has no readable digest")
+        _fail(host.id, f"{path!r} has no readable digest")
     return out
 
 
-def _snapshot_id(plan: Plan, spec: contract.SnapshotSpec) -> str:
-    return f"{plan.target.label}#{spec.path.rsplit('/', 1)[-1]}"
+@dataclass(frozen=True)
+class BackupRecord:
+    target: str
+    run: str
+    digest: str
+    release: str
+    path: Path
+
+    def to_json(self) -> dict[str, Any]:
+        return {"target": self.target, "run": self.run, "digest": self.digest, "release": self.release, "path": str(self.path)}
 
 
-def _snapshot_command(host: Host, transport: Transport, plan: Plan, spec: contract.SnapshotSpec, what: str) -> None:
-    _services(host, transport, plan.services, "stop")
-    try:
-        out = transport.run(host, spec.command, timeout=spec.timeout).stdout
-    except TransportError as error:
-        raise LifecycleError(plan.target.label, f"{what} failed: {error}") from error
-    finally:
-        _services(host, transport, plan.services, "start")
-    if spec.expect not in out:
-        _fail(plan.target.label, f"{what} missed {spec.expect!r}")
+def _backup_dir(store: Store) -> Path:
+    return store.state_dir / "backups" / store.name
 
 
-def export_snapshot(
-    host: Host, transport: Transport, plan: Plan, spec: contract.SnapshotSpec, state_dir: Path
-) -> str:
-    _check_run(plan.run, plan.target.label)
-    store = Store(state_dir, plan.target.label)
-    _acquire(host, transport, plan.root, plan.run)
-    try:
-        found = _check_observed(host, transport, plan.root, plan.config, plan.observed, plan.target.label)
-        _snapshot_command(host, transport, plan, spec, "export")
-        digest = _target_digest(host, transport, spec.path)
-        _check_probe(host, transport, plan.probe, found.current, plan.target.label)
-        path = store.state_dir / "snapshots" / f"{store.name}.json"
-        document = _read_json(path)
-        document[_snapshot_id(plan, spec)] = {"path": spec.path, "digest": digest}
-        _write_json(path, document)
-        return digest
-    finally:
-        _release_lock(host, transport, plan.root, plan.run)
+def _file_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def import_snapshot(
+def _lock_root(desired: contract.Desired | contract.ContainerDesired) -> str:
+    return desired.install_root if isinstance(desired, contract.ContainerDesired) else desired.root
+
+
+def _held_release(
     host: Host,
     transport: Transport,
-    plan: Plan,
-    spec: contract.SnapshotSpec,
-    digest: str,
-    state_dir: Path,
-    source: Path | None = None,
+    desired: contract.Desired | contract.ContainerDesired,
+    observed: Observed | ContainerObserved,
+    label: str,
+) -> str:
+    """Under the target lock: confirm the observed state and return the live release."""
+    if isinstance(desired, contract.ContainerDesired):
+        facts = _container_facts(_container_inspect(host, transport, desired.container))
+        if facts is None or _observed_container(facts) != observed:
+            _fail(label, "observed state changed since the plan")
+        release = probe_release(host, transport, desired.probe)
+    else:
+        if not isinstance(observed, Observed):
+            _fail(label, "a native target needs a native observation")
+        release = _check_observed(host, transport, desired.root, desired.config, observed, label).current
+    if release is None:
+        _fail(label, "no live release to back up or restore")
+    return release
+
+
+def _with_services_stopped(
+    host: Host, transport: Transport, desired: contract.Desired | contract.ContainerDesired, command: str, timeout: int, label: str, what: str
 ) -> None:
-    _check_run(plan.run, plan.target.label)
-    _acquire(host, transport, plan.root, plan.run)
+    services = () if isinstance(desired, contract.ContainerDesired) else desired.services
+    _services(host, transport, services, "stop")
     try:
-        found = _check_observed(host, transport, plan.root, plan.config, plan.observed, plan.target.label)
-        if source is not None:
-            _feed(host, transport, state_dir, spec.path, source.read_bytes())
-        if _target_digest(host, transport, spec.path) != digest:
-            _fail(plan.target.label, "snapshot digest does not match the recorded export")
-        _snapshot_command(host, transport, plan, spec, "import")
-        _check_probe(host, transport, plan.probe, found.current, plan.target.label)
+        transport.run(host, command, timeout=timeout)
+    except TransportError as error:
+        raise LifecycleError(label, f"{what} failed: {error}") from error
     finally:
-        _release_lock(host, transport, plan.root, plan.run)
+        _services(host, transport, services, "start")
+
+
+def backup(
+    host: Host,
+    transport: Transport,
+    desired: contract.Desired | contract.ContainerDesired,
+    state_dir: Path,
+    *,
+    run: str,
+    observed: Observed | ContainerObserved,
+) -> BackupRecord:
+    """Export application state on the target and keep a digest-verified copy in the local store."""
+    label = desired.target.label
+    _check_run(run, label)
+    spec = desired.backup
+    if spec is None:
+        _fail(label, "the workload record declares no backup")
+    store = Store(state_dir, label)
+    root = _lock_root(desired)
+    _acquire(host, transport, root, run)
+    try:
+        release = _held_release(host, transport, desired, observed, label)
+        _with_services_stopped(host, transport, desired, spec.export, spec.timeout, label, "export")
+        digest = _target_digest(host, transport, spec.path)
+        directory = _backup_dir(store)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        partial = directory / f".{digest}.{secrets.token_hex(4)}"
+        try:
+            try:
+                transport.download(host, spec.path, partial, timeout=spec.timeout)
+            except TransportError as error:
+                raise LifecycleError(label, f"backup download failed: {error}") from error
+            if _file_digest(partial) != digest:
+                _fail(label, "the downloaded backup does not match the target digest")
+            partial.replace(directory / digest)
+        finally:
+            partial.unlink(missing_ok=True)
+        _check_probe(host, transport, desired.probe, release, label)
+        record = BackupRecord(target=label, run=run, digest=digest, release=release, path=directory / digest)
+        index = _read_json(directory.parent / f"{store.name}.json")
+        index.setdefault("backups", []).append({"run": run, "digest": digest, "release": release})
+        _write_json(directory.parent / f"{store.name}.json", index)
+        return record
+    finally:
+        _release_lock(host, transport, root, run)
+
+
+def backups(state_dir: Path, label: str) -> list[dict[str, Any]]:
+    store = Store(state_dir, label)
+    return list(_read_json(store.state_dir / "backups" / f"{store.name}.json").get("backups", []))
+
+
+def restore(
+    host: Host,
+    transport: Transport,
+    desired: contract.Desired | contract.ContainerDesired,
+    state_dir: Path,
+    *,
+    run: str,
+    observed: Observed | ContainerObserved,
+    digest: str,
+) -> str:
+    """Upload a stored backup, verify it on the target, restore it and probe the live release."""
+    label = desired.target.label
+    _check_run(run, label)
+    spec = desired.backup
+    if spec is None:
+        _fail(label, "the workload record declares no backup")
+    if not contract.SHA256.fullmatch(digest):
+        _fail(label, "a backup is named by its 64-hex digest")
+    store = Store(state_dir, label)
+    local = _backup_dir(store) / digest
+    if not local.is_file() or _file_digest(local) != digest:
+        _fail(label, f"backup {digest[:12]} is not in the local store or failed verification")
+    root = _lock_root(desired)
+    _acquire(host, transport, root, run)
+    try:
+        release = _held_release(host, transport, desired, observed, label)
+        try:
+            transport.upload(host, local, spec.path, timeout=spec.timeout)
+        except TransportError as error:
+            raise LifecycleError(label, f"backup upload failed: {error}") from error
+        if _target_digest(host, transport, spec.path) != digest:
+            _fail(label, "the uploaded backup does not match its digest")
+        _with_services_stopped(host, transport, desired, spec.restore, spec.timeout, label, "restore")
+        _check_probe(host, transport, desired.probe, release, label)
+        return release
+    finally:
+        _release_lock(host, transport, root, run)
 
 
 def _container_inspect(host: Host, transport: Transport, name: str) -> dict[str, Any] | None:

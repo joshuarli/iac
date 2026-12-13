@@ -18,6 +18,7 @@ from tools.iac.inventory import Inventory, InventoryError, toml_error
 
 ROOT = Path(__file__).resolve().parents[1]
 VALID = Path(__file__).resolve().parent / "fixtures" / "valid"
+BACKED_UP = lifecycle.BackupRecord(target="tansu:production@lisa", run="run-1", digest="e" * 64, release="d" * 12, path=Path("backup"))
 OPERATED = lifecycle.Receipt(
     target="tansu:production@lisa", run="run-1", release="d" * 12, result="deployed",
     previous=None, restarted=(), marker=None, errors=(),
@@ -306,12 +307,14 @@ class InventoryTests(unittest.TestCase):
                 with ExitStack() as stack:
                     stack.enter_context(redirect_stdout(out))
                     stack.enter_context(redirect_stderr(err))
-                    if args[0] in {"deploy", "rollback"} or (args[0] == "status" and len(args) > 1 and not args[1].startswith("-")):
+                    if args[0] in {"deploy", "rollback", "backup", "restore"} or (args[0] == "status" and len(args) > 1 and not args[1].startswith("-")):
                         outcome = operate.Outcome(OPERATED, (), frozenset({OPERATED.result}))
                         for name in ("deploy", "rollback"):
                             stack.enter_context(mock.patch.object(operate, name, return_value=outcome))
                         stack.enter_context(mock.patch.object(operate, "status", return_value={"target": "tansu"}))
                         stack.enter_context(mock.patch.object(operate, "render_status", return_value="tansu"))
+                        stack.enter_context(mock.patch.object(operate, "backup", return_value=BACKED_UP))
+                        stack.enter_context(mock.patch.object(operate, "restore", return_value="d" * 12))
                     code = main(args)
                 if strict_recovery:
                     self.assertEqual(code, 1, out.getvalue())

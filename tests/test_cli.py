@@ -87,6 +87,24 @@ class OperateSurfaceTest(unittest.TestCase):
         self.assertEqual(code, 130)
         self.assertIn("next deploy or rollback settles", interrupted.call_args.args[0])
 
+    def test_backup_and_restore_route_to_operate(self):
+        record = lifecycle.BackupRecord(target="tansu:production@lisa", run="run-1", digest="e" * 64, release="d" * 12, path=STATE / "b")
+        with mock.patch.object(cli.operate, "backup", return_value=record) as backup:
+            code, out, _ = run("backup", "tansu", "--yes")
+        self.assertEqual(code, 0)
+        self.assertTrue(backup.call_args.kwargs["yes"])
+        self.assertIn("e" * 64, out)
+        with mock.patch.object(cli.operate, "restore", return_value="d" * 12) as restore:
+            code, out, _ = run("restore", "tansu", "e" * 64, "--yes")
+        self.assertEqual(code, 0)
+        self.assertEqual(restore.call_args.kwargs["digest"], "e" * 64)
+        self.assertIn("restored backup", out)
+
+    def test_restore_needs_a_backup(self):
+        code, _, err = run("restore", "tansu", "--yes")
+        self.assertEqual(code, 2)
+        self.assertIn("BACKUP", err)
+
     def test_rollback_passes_the_named_release(self):
         with mock.patch.object(cli.operate, "rollback", return_value=operate.Outcome(receipt("rolled-back"), (), operate.ROLLED_BACK)) as rollback:
             code, _, _ = run("rollback", "tansu", "589dbf20d3cb", "--yes")
@@ -103,7 +121,7 @@ class OperateSurfaceTest(unittest.TestCase):
         self.assertEqual(json.loads(out), document)
 
     def test_deploy_and_rollback_need_a_target(self):
-        for command in ("deploy", "rollback"):
+        for command in ("deploy", "rollback", "backup", "restore"):
             code, _, err = run(command, "--yes")
             self.assertEqual(code, 2, command)
             self.assertIn("WORKLOAD", err)

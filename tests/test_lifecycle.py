@@ -138,8 +138,12 @@ class FakeTransport(Transport):
 
     def upload(self, host, source, destination, *, timeout=120):
         self.target.calls.append(f"upload {destination}")
-        self.target.blobs[destination] = source.read_bytes()
+        self.target.blobs[destination] = getattr(self.target, "upload_override", None) or source.read_bytes()
         return CommandResult(stdout="", stderr="")
+
+    def download(self, host, source, destination, *, timeout=120):
+        self.target.calls.append(f"download {source}")
+        destination.write_bytes(getattr(self.target, "download_override", None) or self.target.blobs[source])
 
     def handle(self, host, script):
         target = self.target
@@ -204,7 +208,7 @@ class FakeTransport(Transport):
                 raise TransportError(host.id, "command exited 4: " + "; ".join(problems))
             return "verified\n"
         if "sha256sum <" in script:
-            path = script.split("sha256sum <")[1].split()[0]
+            path = script.split("sha256sum <")[1].split()[0].strip("'")
             blob = target.blobs.get(path)
             if blob is not None:
                 return hashlib.sha256(blob).hexdigest() + "\n"
@@ -267,6 +271,7 @@ class FakeTransport(Transport):
             target.blobs["/var/lib/synth/auth.db"] = b"export-bytes"
             return "backup ok\n"
         if script == "import-auth":
+            target.restored = target.blobs["/var/lib/synth/auth.db"]
             return "restore ok\n"
         if "rc-service " in script and script.rstrip().endswith(" stop"):
             target.restarts.append("stop:" + script.split("rc-service ")[1].split()[0])
@@ -294,6 +299,9 @@ class FakeTransport(Transport):
                 raise TransportError(host.id, "command exited 1: probe refused")
             return target.probe_output
         raise TransportError(host.id, f"unexpected script: {script[:80]!r}")
+
+
+BACKUP = deploy.Backup(path="/var/lib/synth/auth.db", export="export-auth", restore="import-auth", timeout=5)
 
 
 def make_plan(release, run, descriptor, retain=2, probe=None):
@@ -833,55 +841,100 @@ class LifecycleTest(unittest.TestCase):
         retry = self.deploy(transport, replace(plan, run="run-2"), archive)
         self.assertEqual(retry.result, "deployed")
 
-    def snapshot_plan(self, transport, descriptor):
-        plan = make_plan(RELEASE, "run-s", descriptor)
-        return replace(plan, observed=observed(transport.target, plan.config))
+    def desired(self, backup=BACKUP):
+        plan = make_plan(RELEASE, "run-x", None)
+        return deploy.Desired(
+            target=plan.target, root=plan.root, services=plan.services, config=plan.config,
+            probe=plan.probe, retain=plan.retain, backup=backup,
+        )
 
-    def test_export_records_a_digest(self):
+    def backed_up(self, transport):
+        self.deployed(transport, RELEASE, "run-1")
+        desired = self.desired()
+        found = observed(transport.target, desired.config)
+        return desired, lifecycle.backup(self.host, transport, desired, self.state, run="run-b", observed=found)
+
+    def test_backup_stops_services_and_keeps_a_verified_copy(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        digest = lifecycle.export_snapshot(self.host, transport, self.snapshot_plan(transport, descriptor), spec, self.state)
-        self.assertEqual(digest, hashlib.sha256(b"export-bytes").hexdigest())
-        self.assertIn("stop:synth", target.restarts)
-        self.assertIn("start:synth", target.restarts)
+        _, record = self.backed_up(transport)
+        self.assertEqual(record.digest, hashlib.sha256(b"export-bytes").hexdigest())
+        self.assertEqual(record.release, RELEASE)
+        self.assertEqual(record.path.read_bytes(), b"export-bytes")
+        self.assertEqual(target.restarts[-2:], ["stop:synth", "start:synth"])
+        self.assertEqual(lifecycle.backups(self.state, record.target), [{"run": "run-b", "digest": record.digest, "release": RELEASE}])
+        self.assertIsNone(target.lock)
 
-    def test_import_rejects_a_substituted_snapshot(self):
+    def test_corrupt_download_keeps_nothing(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
-        plan = self.snapshot_plan(transport, descriptor)
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
-        target.blobs["/var/lib/synth/auth.db"] = b"tampered"
-        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
+        self.deployed(transport, RELEASE, "run-1")
+        target.download_override = b"truncated"
+        desired = self.desired()
         with self.assertRaises(lifecycle.LifecycleError) as context:
-            lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
+            lifecycle.backup(self.host, transport, desired, self.state, run="run-b", observed=observed(target, desired.config))
         self.assertIn("does not match", str(context.exception))
+        directory = self.state / "backups"
+        self.assertEqual([path for path in directory.rglob("*") if path.is_file()], [])
+        self.assertIsNone(target.lock)
 
-    def test_import_restores_and_probes(self):
+    def test_backup_refuses_a_changed_observation_before_stopping(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
-        plan = self.snapshot_plan(transport, descriptor)
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
-        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
-        lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
-        self.assertIn("import-auth", " ".join(target.calls))
-
-    def test_snapshot_rejects_a_changed_observation(self):
-        target = FakeTarget([file_entry()])
-        transport = FakeTransport(target)
-        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
-        plan = replace(self.snapshot_plan(transport, descriptor), observed=lifecycle.Observed(current=RELEASE2, configs=()))
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        self.deployed(transport, RELEASE, "run-1")
+        stale = lifecycle.Observed(current=RELEASE2, configs=())
         with self.assertRaises(lifecycle.LifecycleError) as context:
-            lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+            lifecycle.backup(self.host, transport, self.desired(), self.state, run="run-b", observed=stale)
         self.assertIn("observed state changed", str(context.exception))
         self.assertNotIn("stop:synth", target.restarts)
 
+    def test_restore_uploads_verifies_and_restores(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired, record = self.backed_up(transport)
+        target.blobs["/var/lib/synth/auth.db"] = b"lost"
+        release = lifecycle.restore(
+            self.host, transport, desired, self.state, run="run-r", observed=observed(target, desired.config), digest=record.digest
+        )
+        self.assertEqual(release, RELEASE)
+        self.assertEqual(target.restored, b"export-bytes")
+        self.assertEqual(target.restarts[-2:], ["stop:synth", "start:synth"])
+
+    def test_restore_refuses_a_tampered_local_copy_before_contact(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired, record = self.backed_up(transport)
+        record.path.write_bytes(b"tampered")
+        calls = len(target.calls)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.restore(
+                self.host, transport, desired, self.state, run="run-r", observed=observed(target, desired.config), digest=record.digest
+            )
+        self.assertIn("failed verification", str(context.exception))
+        self.assertEqual(len(target.calls), calls)
+
+    def test_restore_refuses_a_corrupt_upload_before_stopping(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        desired, record = self.backed_up(transport)
+        target.upload_override = b"corrupt"
+        stops = target.restarts.count("stop:synth")
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.restore(
+                self.host, transport, desired, self.state, run="run-r", observed=observed(target, desired.config), digest=record.digest
+            )
+        self.assertIn("does not match its digest", str(context.exception))
+        self.assertEqual(target.restarts.count("stop:synth"), stops)
+        self.assertFalse(hasattr(target, "restored"))
+        self.assertIsNone(target.lock)
+
+    def test_no_declared_backup_is_refused(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.backup(self.host, transport, self.desired(backup=None), self.state, run="run-b", observed=lifecycle.Observed(current=None, configs=()))
+        self.assertIn("declares no backup", str(context.exception))
+        self.assertEqual(target.calls, [])
 
 if __name__ == "__main__":
     unittest.main()
