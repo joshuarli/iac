@@ -177,6 +177,9 @@ class FakeContainerTransport(Transport):
                 target.container = None
                 raise TransportError(host.id, "command exited 1: candidate failed")
             raise AssertionError(target.activation)
+        if "if [ -d " in script and "/releases/" in script:
+            name = script.split("/releases/")[1].split()[0].rstrip("]").strip()
+            return "present\n" if name in target.retained else "absent\n"
         if "/releases\nrm -rf " in script and "\nmv " in script:
             target.retained.append(script.rsplit("/", 1)[1].strip())
             return ""
@@ -286,6 +289,49 @@ class ContainerDeployTest(unittest.TestCase):
         self.assertEqual(again.restarted, ())
         self.assertEqual(target.container["State"]["StartedAt"], started)
         self.assertEqual(target.activations, 2)
+
+    def test_redeploying_a_release_id_with_other_bytes_is_refused(self):
+        descriptor, archive = self.fixture()
+        plan = plan_for(descriptor)
+        target = self.target(plan)
+        transport = FakeContainerTransport(target)
+        self.assertEqual(self.deploy(transport, plan, archive).result, "deployed")
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        other, other_archive = descriptor_for(directory, RELEASE, [file_entry(digest="c" * 64)])
+        calls = len(target.calls)
+        receipt = self.deploy(transport, plan_for(other, run="run-2"), other_archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("already retained from a different tree, image or user", receipt.errors[0])
+        self.assertEqual(target.activations, 1)
+        self.assertFalse(any(call.startswith("upload") for call in target.calls[calls:]))
+        self.assertEqual(target.retained, [RELEASE])
+        record = lifecycle.Store(self.state, plan.target.label).release(RELEASE)
+        self.assertEqual(record["tree_sha256"], descriptor.tree_sha256)
+
+    def test_redeploying_a_release_id_with_another_image_is_refused(self):
+        descriptor, archive = self.fixture()
+        plan = plan_for(descriptor)
+        target = self.target(plan)
+        transport = FakeContainerTransport(target)
+        self.assertEqual(self.deploy(transport, plan, archive).result, "deployed")
+        rebuilt = replace(descriptor, image="registry.example.com/app@sha256:" + "f" * 64)
+        receipt = self.deploy(transport, plan_for(rebuilt, run="run-2"), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("already retained from a different tree, image or user", receipt.errors[0])
+        self.assertEqual(target.activations, 1)
+
+    def test_identical_redeploy_keeps_the_retained_stage(self):
+        descriptor, archive = self.fixture()
+        plan = plan_for(descriptor)
+        target = self.target(plan)
+        transport = FakeContainerTransport(target)
+        self.assertEqual(self.deploy(transport, plan, archive).result, "deployed")
+        target.activation = "noop"
+        calls = len(target.calls)
+        self.assertEqual(self.deploy(transport, plan_for(descriptor, run="run-2"), archive).result, "no-op")
+        self.assertFalse(any("\nmv " in call for call in target.calls[calls:]))
+        self.assertTrue(any(call == "set -eu\nrm -rf /home/josh/.cache/discover-iac-preview/run-2/stage\n" for call in target.calls[calls:]))
+        self.assertEqual(target.retained, [RELEASE])
 
     def test_failure_that_restores_the_previous_container(self):
         descriptor_a, archive_a = self.fixture(RELEASE)

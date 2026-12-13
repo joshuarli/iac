@@ -190,7 +190,10 @@ A container deploy stages the tree, resolves `{image_id}` on the target,
 invokes the activator, then verifies the running container's name, image,
 user, mounts and loopback port, and probes for the release. Verified stages
 are retained under `<staging_root>/releases/<release>` so a rollback can
-reinvoke the activator with the earlier stage and image.
+reinvoke the activator with the earlier stage and image. A release id names one
+tree, image and user here too: a deploy whose release is already retained with
+a different recorded tree, image or user fails before staging, and a
+byte-identical redeploy keeps the retained stage and discards its own.
 
 A failure after mutation reverts: the previous config bytes are restored, the
 previous release is reactivated and probed, and the result is `rolled-back`

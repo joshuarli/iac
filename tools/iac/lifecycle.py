@@ -1487,6 +1487,43 @@ def _container_revert(ctx: _Container, journal: dict[str, Any], before: dict[str
     return "rolled-back"
 
 
+def _refuse_container_rewrite(ctx: _Container, plan: ContainerPlan, manifest: str) -> None:
+    """A release id names one tree, image and user; refuse to replace a retained stage of that id with different ones."""
+    release = plan.descriptor.release
+    record = ctx.store.release(release)
+    if record is None or (
+        record.get("manifest") == manifest
+        and record.get("image") == plan.descriptor.image
+        and record.get("user") == plan.descriptor.user
+    ):
+        return
+    if _release_present(ctx.host, ctx.transport, ctx.staging_root, release):
+        _fail(
+            plan.target.label,
+            f"release {release} is already retained from a different tree, image or user (recorded tree "
+            f"{str(record.get('tree_sha256'))[:12]}, artifact tree {plan.descriptor.tree_sha256[:12]}); "
+            "build from a new revision instead of redeploying the same release id",
+        )
+
+
+def _retain_stage(ctx: _Container, release: str, stage: str, manifest: str) -> None:
+    """Keep the first verified stage of a release; a byte-identical redeploy discards its own stage instead."""
+    retained = _retained_stage(ctx, release)
+    if _release_present(ctx.host, ctx.transport, ctx.staging_root, release):
+        try:
+            _verify_tree(ctx.host, ctx.transport, manifest, retained, ctx.store.state_dir, ctx.store.label)
+        except LifecycleError:
+            pass
+        else:
+            _run(ctx.host, ctx.transport, f"set -eu\nrm -rf {stage}\n")
+            return
+    _run(
+        ctx.host,
+        ctx.transport,
+        f"set -eu\nmkdir -p {ctx.staging_root}/releases\nrm -rf {retained}\nmv {stage} {retained}\n",
+    )
+
+
 def _container_retain(ctx: _Container, keep: set[str]) -> None:
     root = f"{ctx.staging_root}/releases"
     out = _run(ctx.host, ctx.transport, f"set -eu\nls -1t {root} 2>/dev/null || true\n")
@@ -1628,6 +1665,7 @@ def deploy_container(
                 f"found {_observed_container(before).to_json()}",
             )
         journal = _mark(store, journal, "read", previous=_container_live_release(ctx, before), before=_observed_container(before).to_json())
+        _refuse_container_rewrite(ctx, plan, manifest)
         stage = f"{run_root}/stage"
         _run(host, transport, f"set -eu\nmkdir -p {plan.staging_root}\nrm -rf {run_root}\nmkdir -p {stage}\n")
         try:
@@ -1662,12 +1700,7 @@ def deploy_container(
             result = "deployed"
             journal = _mark(store, journal, "healthy", restarted=[plan.container])
             _activate_log(store, journal, release, "deploy", "deployed", marked=True)
-        retained = _retained_stage(ctx, release)
-        _run(
-            host,
-            transport,
-            f"set -eu\nmkdir -p {plan.staging_root}/releases\nrm -rf {retained}\nmv {stage} {retained}\n",
-        )
+        _retain_stage(ctx, release, stage, manifest)
         store.record_release(
             {
                 "schema": SCHEMA,
