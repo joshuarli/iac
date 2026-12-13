@@ -83,9 +83,12 @@ bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --check
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery
 bin/iac deploy --deployment discover/iac-preview --artifact .work/artifact --recovery --check
-bin/iac deploy --workload tansu --environment production --artifact .work/tansu/artifact.json --archive .work/tansu/release.tar.gz --allow-production
-bin/iac deploy --workload discover --environment iac-preview --artifact .work/discover/artifact.json --archive .work/discover/release.tar
-bin/iac rollback --workload tansu --environment production --release 0123456789ab --allow-production
+bin/iac status tansu
+bin/iac deploy tansu --yes
+bin/iac deploy tansu --artifact ../tansu/.work/release --yes
+bin/iac deploy discover:iac-preview --artifact .work/artifact
+bin/iac rollback tansu --yes
+bin/iac rollback tansu 0123456789ab --yes
 ```
 
 `make check` validates the committed inventory and runs the unit suite. It never contacts a host.
@@ -156,18 +159,31 @@ read from `bootstrap-token` beside `artifact.json` or `--token FILE`; it is neve
 printed or recorded. The effectful path and its receipt are documented in
 [docs/ownership.md](docs/ownership.md).
 
-`bin/iac deploy --workload WORKLOAD --environment ENVIRONMENT` uses the canonical
-workload contract: it binds the committed workload record to the schema-2 artifact,
-stages and tree-verifies the archive, holds a target lock and activates. Native
-environments render units and configuration, manage OpenRC services, probe, retain
-the newest releases and roll back a failed activation. Container environments invoke
-the application activator, then verify the selected image, user, mounts, loopback
-port and release-aware probe. A repeat that matches the installed state is a no-op
-that restarts and rewrites nothing; production targets require `--allow-production`.
+`bin/iac deploy WORKLOAD[:ENV]`, `bin/iac status WORKLOAD[:ENV]` and
+`bin/iac rollback WORKLOAD[:ENV] [RELEASE]` operate a workload from its committed
+record in `inventory/workloads/`. The environment may be omitted when the workload
+has one. `deploy` uses the artifact the record selects (`[environments.artifact]`,
+by release and archive digest) from the local content-addressed store, or imports
+the directory given by `--artifact` after verifying its descriptor and archive.
+The engine binds the observed live state, holds a target lock, stages and
+tree-verifies the archive, and activates. Native environments render units and
+configuration, switch the release link atomically, manage OpenRC services, probe
+for the expected release, retain the newest releases and roll back a failed
+activation. Container environments invoke the application activator, then verify
+the selected image, user, mounts, loopback port and release-aware probe. A repeat
+that matches the installed state is a no-op that restarts and rewrites nothing.
+`rollback` reactivates the verified previous release, or the named release, from
+its recorded tree and configuration. Production targets require `--yes`.
+
+Each healthy activation queues a Stats deployment marker with its own id; an
+environment with `[environments.marker] service = NAME` posts it with the
+credential in `~/.config/iac/stats/NAME-deploy.json`. A marker that cannot be
+posted stays pending and is retried, in order, by the next deploy or rollback;
+`status` reports pending markers. Marker delivery never blocks a deployment.
 
 ## Safety
 
 - Desired state is committed. Observations go to `.work/obs/`; receipts to `~/.local/state/iac/`.
 - Adoption is zero-diff. A plan that would change a production resource is a discrepancy to record, not to apply.
 - Secrets are references only: names, paths and modes. Values never enter the repository, a snapshot, a receipt, a log or a fixture.
-- `iac` selects and invokes an application's activation command. It never reimplements install, swap, drain, rollback or handoff.
+- `iac` owns the release lifecycle: install, atomic switch, service restart, readiness, retention and rollback. A container application supplies an activator that `iac` invokes; the application owns its build, schemas, runtime contract and data migrations.

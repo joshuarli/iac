@@ -1,0 +1,206 @@
+import hashlib
+import io
+import json
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tools.iac import deploy, lifecycle, operate
+from tools.iac.inventory import Inventory
+from tools.iac.transport import Transport
+
+ROOT = Path(__file__).resolve().parents[1]
+INVENTORY = Inventory.load(ROOT)
+RELEASE = "d" * 12
+
+
+def artifact(directory: Path, release=RELEASE, workload="tansu", environment="production", kind="native"):
+    content = b"#!/bin/sh\n"
+    archive = directory / "release.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo("tansu")
+        info.size = len(content)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(content))
+    raw = archive.read_bytes()
+    files = [{"path": "tansu", "mode": "0755", "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}]
+    from tools.iac.ownership import tree_sha256
+
+    tree = tree_sha256((deploy.DescriptorFile(path="tansu", mode="0755", sha256=files[0]["sha256"], bytes=len(content)),))
+    document = {
+        "schema": 2, "workload": workload, "environment": environment, "kind": kind,
+        "source_revision": release + "a" * 28, "release": release,
+        "archive": {"path": "release.tar.gz", "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
+        "tree_sha256": tree, "files": files, "entry": {"executable": "tansu"},
+        "values": {"vars": {}, "secrets": []}, "built_at": "2026-12-12T00:00:00Z",
+    }
+    (directory / "artifact.json").write_text(json.dumps(document))
+    return document
+
+
+class ResolveTest(unittest.TestCase):
+    def test_single_environment_needs_no_name(self):
+        desired = operate.resolve(ROOT, INVENTORY, "tansu")
+        self.assertEqual(desired.target.label, "tansu:production@lisa")
+
+    def test_several_environments_need_a_name(self):
+        with self.assertRaises(operate.OperateError) as context:
+            operate.resolve(ROOT, INVENTORY, "discover")
+        self.assertTrue(context.exception.usage)
+        self.assertIn("discover:preview", str(context.exception))
+        self.assertEqual(operate.resolve(ROOT, INVENTORY, "discover:preview").target.environment, "preview")
+
+    def test_malformed_target_is_usage(self):
+        with self.assertRaises(operate.OperateError) as context:
+            operate.resolve(ROOT, INVENTORY, "Tansu/prod")
+        self.assertTrue(context.exception.usage)
+
+    def test_unknown_workload_fails(self):
+        with self.assertRaises(operate.OperateError) as context:
+            operate.resolve(ROOT, INVENTORY, "nope")
+        self.assertFalse(context.exception.usage)
+
+
+class TransportGuard(Transport):
+    def __init__(self):
+        super().__init__({})
+
+    def run(self, host, script, *, timeout=120):
+        raise AssertionError("contacted the target")
+
+    def upload(self, host, source, destination, *, timeout=120):
+        raise AssertionError("contacted the target")
+
+
+class DeployGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_production_needs_yes_before_contact(self):
+        with self.assertRaises(operate.OperateError) as context:
+            operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=False, transport=TransportGuard())
+        self.assertTrue(context.exception.usage)
+        self.assertIn("--yes", str(context.exception))
+
+    def test_no_selection_and_no_artifact_is_usage(self):
+        with self.assertRaises(operate.OperateError) as context:
+            operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=True, transport=TransportGuard())
+        self.assertIn("no selected artifact", str(context.exception))
+
+    def test_selected_artifact_missing_from_the_store_fails_before_contact(self):
+        desired = operate.resolve(ROOT, INVENTORY, "tansu")
+        selected = deploy.Selected(release=RELEASE, sha256="a" * 64)
+        with mock.patch.object(operate, "resolve", return_value=type(desired)(**{**desired.__dict__, "selected": selected})):
+            with self.assertRaises(operate.OperateError) as context:
+                operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=True, transport=TransportGuard())
+        self.assertIn("not in the local store", str(context.exception))
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source = self.work / "source"
+        self.source.mkdir()
+        self.state = self.work / "state"
+
+    def test_import_verifies_and_stores_by_digest(self):
+        document = artifact(self.source)
+        stored = operate.import_artifact(self.state, self.source)
+        self.assertEqual(stored.release, RELEASE)
+        self.assertEqual(stored.descriptor_path.parent.name, document["archive"]["sha256"])
+        again = operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]))
+        self.assertEqual(again.archive_sha256, document["archive"]["sha256"])
+
+    def test_tampered_archive_is_refused(self):
+        artifact(self.source)
+        (self.source / "release.tar.gz").write_bytes(b"tampered")
+        with self.assertRaises(operate.OperateError) as context:
+            operate.import_artifact(self.state, self.source)
+        self.assertIn("failed verification", str(context.exception))
+        self.assertFalse((self.state / "artifacts").exists() and any((self.state / "artifacts").iterdir()))
+
+    def test_tampered_store_is_refused(self):
+        document = artifact(self.source)
+        stored = operate.import_artifact(self.state, self.source)
+        (stored.descriptor_path.parent / "release.tar.gz").write_bytes(b"tampered")
+        with self.assertRaises(operate.OperateError):
+            operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]))
+
+    def test_selection_release_must_match_the_stored_descriptor(self):
+        document = artifact(self.source)
+        operate.import_artifact(self.state, self.source)
+        with self.assertRaises(operate.OperateError) as context:
+            operate.stored_artifact(self.state, deploy.Selected(release="e" * 12, sha256=document["archive"]["sha256"]))
+        self.assertIn("does not match", str(context.exception))
+
+
+class Response:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class EmitterTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(operate, "CREDENTIALS", self.home))
+        desired = operate.resolve(ROOT, INVENTORY, "tansu")
+        self.desired = type(desired)(**{**desired.__dict__, "marker_service": "tansu"})
+        self.marker = lifecycle.Marker(id="production:lisa:run-1", version=RELEASE, message="iac deploy", at_ms=1700000000000)
+
+    def test_no_marker_service_means_no_emitter(self):
+        self.assertIsNone(operate.emitter(ROOT, operate.resolve(ROOT, INVENTORY, "tansu")))
+
+    def test_missing_credential_keeps_the_marker_pending(self):
+        emit = operate.emitter(ROOT, self.desired)
+        with self.assertRaises(RuntimeError) as context:
+            emit(self.marker)
+        self.assertIn("missing", str(context.exception))
+
+    def test_posts_the_activation_with_its_time_and_token(self):
+        (self.home / "tansu-deploy.json").write_text(json.dumps({"deployToken": "t0k", "hostIds": ["h1"]}))
+        emit = operate.emitter(ROOT, self.desired)
+        with mock.patch.object(operate.urllib.request, "urlopen", return_value=Response(201)) as opened:
+            emit(self.marker)
+        request = opened.call_args.args[0]
+        self.assertEqual(request.full_url, "http://threadripper.tailcf741.ts.net:18790/ingest/services/tansu/deployments")
+        self.assertEqual(request.get_header("Authorization"), "Bearer t0k")
+        body = json.loads(request.data)
+        self.assertEqual(body, {"markerId": "production:lisa:run-1", "version": RELEASE, "message": "iac deploy", "hostIds": ["h1"], "atMs": 1700000000000})
+
+    def test_conflict_keeps_the_marker_pending(self):
+        (self.home / "tansu-deploy.json").write_text(json.dumps({"deployToken": "t0k", "hostIds": ["h1"]}))
+        emit = operate.emitter(ROOT, self.desired)
+        error = operate.urllib.error.HTTPError("u", 409, "conflict", {}, None)
+        with mock.patch.object(operate.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(RuntimeError) as context:
+                emit(self.marker)
+        self.assertIn("409", str(context.exception))
+        self.assertNotIn("t0k", str(context.exception))
+
+
+class StatusTest(unittest.TestCase):
+    def test_render_shows_release_selection_rollback_and_markers(self):
+        text = operate.render_status(
+            {
+                "target": "tansu:production@lisa", "kind": "native", "production": True, "release": RELEASE,
+                "healthy": True, "health_error": None, "observed": {}, "selected": {"release": "e" * 12, "sha256": "a" * 64},
+                "in_progress": None, "activations": [{"id": "run-1", "kind": "deploy", "result": "deployed", "release": RELEASE, "marker": "pending"}],
+                "pending_markers": 1, "marker_service": "tansu", "rollback_to": None, "recorded_releases": [RELEASE],
+            }
+        )
+        self.assertIn("release   " + RELEASE + " (healthy)", text)
+        self.assertIn("selected  " + "e" * 12 + " (not running)", text)
+        self.assertIn("rollback  no verified previous release", text)
+        self.assertIn("1 pending for Stats service tansu", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

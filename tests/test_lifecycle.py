@@ -490,18 +490,18 @@ class LifecycleTest(unittest.TestCase):
         transport = FakeTransport(target)
         emitted = []
         plan = make_plan(RELEASE, "run-1", descriptor)
-        receipt = self.deploy(transport, plan, archive, emit=lambda i, v, m: emitted.append((i, v)))
+        receipt = self.deploy(transport, plan, archive, emit=lambda m: emitted.append((m.id, m.version)))
         self.assertEqual(receipt.result, "deployed")
         self.assertIsNone(receipt.previous)
         self.assertEqual(receipt.restarted, ("synth",))
         self.assertEqual(receipt.marker, "recorded")
         self.assertEqual(target.current, RELEASE)
         self.assertIsNone(target.lock)
-        again = self.deploy(transport, replace(plan, run="run-2"), archive, emit=lambda i, v, m: emitted.append((i, v)))
+        again = self.deploy(transport, replace(plan, run="run-2"), archive, emit=lambda m: emitted.append((m.id, m.version)))
         self.assertEqual(again.result, "no-op")
         self.assertEqual(again.restarted, ())
         self.assertIsNone(again.marker)
-        self.assertEqual(emitted, [("tansu:disposable@lisa#run-1", RELEASE)])
+        self.assertEqual(emitted, [("disposable:lisa:run-1", RELEASE)])
 
     def test_the_release_switch_is_atomic(self):
         target = FakeTarget([file_entry()])
@@ -744,8 +744,8 @@ class LifecycleTest(unittest.TestCase):
         transport = FakeTransport(target)
         emitted = []
 
-        def emit(ident, version, message):
-            emitted.append((ident, version, message))
+        def emit(marker):
+            emitted.append((marker.id, marker.version, marker.message))
 
         descriptor, archive = self.fixture(RELEASE)
         self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive, emit=emit)
@@ -755,7 +755,7 @@ class LifecycleTest(unittest.TestCase):
         receipt = self.rollback(transport, plan2, run="run-3", emit=emit)
         self.assertEqual(receipt.result, "rolled-back")
         self.assertEqual(
-            [(ident.split("#")[1], version) for ident, version, _ in emitted],
+            [(ident.rsplit(":", 1)[1], version) for ident, version, _ in emitted],
             [("run-1", RELEASE), ("run-2", RELEASE2), ("run-3", RELEASE)],
         )
         self.assertEqual(len({ident for ident, _, _ in emitted}), 3)
@@ -766,7 +766,7 @@ class LifecycleTest(unittest.TestCase):
         transport = FakeTransport(target)
         emitted = []
 
-        def outage(ident, version, message):
+        def outage(marker):
             raise RuntimeError("telemetry down")
 
         descriptor, archive = self.fixture(RELEASE)
@@ -778,10 +778,10 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(second.result, "deployed")
         self.assertEqual(second.marker, "pending")
         store = lifecycle.Store(self.state, "tansu:disposable@lisa")
-        counts = lifecycle.sync_markers(store, lambda i, v, m: emitted.append(i))
+        counts = lifecycle.sync_markers(store, lambda m: emitted.append(m.id))
         self.assertEqual(counts, {"recorded": 2, "pending": 0})
-        self.assertEqual([ident.split("#")[1] for ident in emitted], ["run-1", "run-2"])
-        self.assertEqual(lifecycle.sync_markers(store, lambda i, v, m: emitted.append(i)), {"recorded": 0, "pending": 0})
+        self.assertEqual([ident.rsplit(":", 1)[1] for ident in emitted], ["run-1", "run-2"])
+        self.assertEqual(lifecycle.sync_markers(store, lambda m: emitted.append(m.id)), {"recorded": 0, "pending": 0})
 
     def test_retention_keeps_the_newest_releases(self):
         target = FakeTarget([file_entry()])

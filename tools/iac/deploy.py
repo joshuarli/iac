@@ -32,7 +32,10 @@ CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
-WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe"}
+WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker"}
+WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker"}
+SELECTED_KEYS = {"release", "sha256"}
+MARKER_KEYS = {"service"}
 WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config"}
 WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
     "mode",
@@ -517,6 +520,14 @@ class SnapshotSpec:
 
 
 @dataclass(frozen=True)
+class Selected:
+    """The committed artifact choice for one environment: its release and archive digest."""
+
+    release: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class Desired:
     target: Target
     root: str
@@ -524,6 +535,8 @@ class Desired:
     config: tuple[ConfigFile, ...]
     probe: Probe | None
     retain: int
+    selected: Selected | None = None
+    marker_service: str | None = None
 
     @property
     def kind(self) -> str:
@@ -546,6 +559,8 @@ class ContainerDesired:
     activator: tuple[str, ...]
     mounts: tuple[str, ...]
     probe: Probe
+    selected: Selected | None = None
+    marker_service: str | None = None
 
     @property
     def kind(self) -> str:
@@ -692,7 +707,32 @@ def load_snapshot(raw: Any, source: str | Path = "snapshot") -> SnapshotSpec:
     return SnapshotSpec(command=command, path=path, expect=expect, timeout=timeout)
 
 
-def load_workload(root: Path, name: str, environment: str, inventory: Inventory) -> Desired | ContainerDesired:
+def _selected(raw: Any, location: str, source: str | Path) -> Selected | None:
+    if raw is None:
+        return None
+    table = _table(raw, location, source)
+    _known(table, SELECTED_KEYS, location, source)
+    release = _text(_required(table, "release", location, source), f"{location}.release", source)
+    digest = _text(_required(table, "sha256", location, source), f"{location}.sha256", source)
+    if not RELEASE.fullmatch(release):
+        _fail(source, f"{location}.release", "expected a 12-hex release")
+    if not SHA256.fullmatch(digest):
+        _fail(source, f"{location}.sha256", "expected the archive's 64-hex digest")
+    return Selected(release=release, sha256=digest)
+
+
+def _marker_service(raw: Any, location: str, source: str | Path) -> str | None:
+    if raw is None:
+        return None
+    table = _table(raw, location, source)
+    _known(table, MARKER_KEYS, location, source)
+    service = _text(_required(table, "service", location, source), f"{location}.service", source)
+    if not WORKLOAD.fullmatch(service):
+        _fail(source, f"{location}.service", "expected a lower-case Stats service name")
+    return service
+
+
+def _workload_document(root: Path, name: str) -> tuple[Path, dict[str, Any]]:
     path = root / "inventory" / "workloads" / f"{name}.toml"
     try:
         text = path.read_text(encoding="utf-8")
@@ -715,6 +755,18 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
     workload = _text(document["workload"], "workload", path)
     if workload != name:
         _fail(path, "workload", f"workload {workload!r} does not match file {name!r}")
+    return path, document
+
+
+def workload_environments(root: Path, name: str) -> tuple[str, ...]:
+    path, document = _workload_document(root, name)
+    environments = _array(document["environments"], "environments", path)
+    return tuple(str(raw.get("name")) for raw in environments if isinstance(raw, dict))
+
+
+def load_workload(root: Path, name: str, environment: str, inventory: Inventory) -> Desired | ContainerDesired:
+    path, document = _workload_document(root, name)
+    workload = name
     environments = _array(document["environments"], "environments", path)
     matches = [raw for raw in environments if isinstance(raw, dict) and raw.get("name") == environment]
     if len(matches) != 1:
@@ -731,8 +783,10 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
     else:
         _fail(path, f"{location}.kind", f"expected {NATIVE!r} or {CONTAINER!r}")
     _known(record, allowed, location, path)
-    for key in required:
+    for key in required - WORKLOAD_ENV_OPTIONAL_KEYS:
         _required(record, key, location, path)
+    selected = _selected(record.get("artifact"), f"{location}.artifact", path)
+    marker_service = _marker_service(record.get("marker"), f"{location}.marker", path)
     target = resolve_target(
         workload,
         _text(record["name"], f"{location}.name", path),
@@ -758,6 +812,8 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
             config=config,
             probe=probe,
             retain=_integer(record["retain"], f"{location}.retain", path, minimum=1),
+            selected=selected,
+            marker_service=marker_service,
         )
         check_desired(desired, path)
         return desired
@@ -783,6 +839,8 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         activator=_activator(record["activator"], f"{location}.activator", path),
         mounts=_mounts(record["mounts"], f"{location}.mounts", path),
         probe=probe,
+        selected=selected,
+        marker_service=marker_service,
     )
     check_container(desired, path)
     return desired

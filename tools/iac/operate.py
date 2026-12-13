@@ -1,0 +1,325 @@
+"""Operator lifecycle commands addressed by workload id: deploy, rollback and status."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import shutil
+import tomllib
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import deploy as contract
+from . import lifecycle
+from .deploy import ContainerDesired, DeployError, Descriptor, Desired
+from .inventory import Inventory
+from .transport import Transport
+
+TARGET = re.compile(r"^([a-z][a-z0-9-]*)(?::([a-z][a-z0-9-]*))?$")
+MARKER_TIMEOUT = 10
+CREDENTIALS = Path("~/.config/iac/stats")
+
+
+DEPLOYED = frozenset({"deployed", "no-op", "recovered"})
+ROLLED_BACK = frozenset({"rolled-back"})
+
+
+class OperateError(Exception):
+    """A refusal the operator can fix; usage marks a wrong invocation (exit 2)."""
+
+    def __init__(self, message: str, *, usage: bool = False) -> None:
+        self.usage = usage
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    receipt: lifecycle.Receipt
+    notes: tuple[str, ...]
+    succeeded: frozenset[str]
+
+    @property
+    def ok(self) -> bool:
+        return self.receipt.result in self.succeeded
+
+
+def resolve(root: Path, inventory: Inventory, spec: str) -> Desired | ContainerDesired:
+    match = TARGET.fullmatch(spec)
+    if match is None:
+        raise OperateError(f"{spec!r} is not WORKLOAD or WORKLOAD:ENVIRONMENT", usage=True)
+    workload, environment = match.group(1), match.group(2)
+    try:
+        if environment is None:
+            names = contract.workload_environments(root, workload)
+            if len(names) != 1:
+                choices = ", ".join(f"{workload}:{name}" for name in names)
+                raise OperateError(f"{workload} has several environments; name one of {choices}", usage=True)
+            environment = names[0]
+        return contract.load_workload(root, workload, environment, inventory)
+    except DeployError as error:
+        raise OperateError(str(error)) from error
+
+
+def _confirm(desired: Desired | ContainerDesired, yes: bool) -> None:
+    if not desired.target.disposable and not yes:
+        raise OperateError(f"{desired.target.label} is a production target; pass --yes to confirm", usage=True)
+
+
+def _store(state: Path) -> Path:
+    return state / "artifacts"
+
+
+def _archive_of(descriptor: Descriptor) -> Path:
+    return descriptor.descriptor_path.parent / descriptor.archive_path
+
+
+def _verify(descriptor: Descriptor, archive: Path) -> None:
+    data = archive.read_bytes()
+    try:
+        contract.verify_archive(descriptor, hashlib.sha256(data).hexdigest(), len(data))
+    except DeployError as error:
+        raise OperateError(f"artifact {descriptor.release} failed verification: {error}") from error
+
+
+def import_artifact(state: Path, path: Path) -> Descriptor:
+    """Copy a verified descriptor and archive into the content-addressed store; return the stored descriptor."""
+    descriptor_path = path / "artifact.json" if path.is_dir() else path
+    try:
+        source = contract.load_descriptor(descriptor_path)
+    except (DeployError, OSError) as error:
+        raise OperateError(str(error)) from error
+    _verify(source, _archive_of(source))
+    destination = _store(state) / source.archive_sha256
+    if not destination.is_dir():
+        staging = _store(state) / f".{source.archive_sha256}.{secrets.token_hex(4)}"
+        staging.mkdir(mode=0o700, parents=True)
+        try:
+            shutil.copyfile(descriptor_path, staging / "artifact.json")
+            shutil.copyfile(_archive_of(source), staging / source.archive_path)
+            staging.rename(destination)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+            if not destination.is_dir():
+                raise
+    return stored_artifact(state, contract.Selected(release=source.release, sha256=source.archive_sha256))
+
+
+def stored_artifact(state: Path, selected: contract.Selected) -> Descriptor:
+    path = _store(state) / selected.sha256 / "artifact.json"
+    if not path.is_file():
+        raise OperateError(
+            f"selected artifact {selected.release} ({selected.sha256[:12]}) is not in the local store; "
+            "import it with --artifact PATH"
+        )
+    try:
+        descriptor = contract.load_descriptor(path)
+    except DeployError as error:
+        raise OperateError(str(error)) from error
+    if descriptor.release != selected.release or descriptor.archive_sha256 != selected.sha256:
+        raise OperateError(f"stored artifact {selected.sha256[:12]} does not match the selected release {selected.release}")
+    _verify(descriptor, _archive_of(descriptor))
+    return descriptor
+
+
+def _stats_origin(root: Path) -> str:
+    path = root / "inventory" / "shared" / "stats.toml"
+    try:
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise OperateError(f"{path}: {error}") from error
+    origin = document.get("origin")
+    if not isinstance(origin, str) or not re.fullmatch(r"https?://[A-Za-z0-9.-]+(?::[0-9]+)?", origin):
+        raise OperateError(f"{path}: origin must be an http(s) origin")
+    return origin
+
+
+def credential_path(service: str) -> Path:
+    return CREDENTIALS.expanduser() / f"{service}-deploy.json"
+
+
+def emitter(root: Path, desired: Desired | ContainerDesired) -> lifecycle.Emit | None:
+    """Post markers to Stats with the service deploy credential; a failure leaves the marker pending."""
+    service = desired.marker_service
+    if service is None:
+        return None
+    origin = _stats_origin(root)
+
+    def emit(marker: lifecycle.Marker) -> None:
+        path = credential_path(service)
+        try:
+            credential = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as error:
+            raise RuntimeError(f"Stats deploy credential {path} is missing") from error
+        token = credential.get("deployToken") if isinstance(credential, dict) else None
+        hosts = credential.get("hostIds") if isinstance(credential, dict) else None
+        if not isinstance(token, str) or not isinstance(hosts, list) or not hosts:
+            raise RuntimeError(f"Stats deploy credential {path} has no deployToken and hostIds")
+        body = json.dumps(
+            {"markerId": marker.id, "version": marker.version, "message": marker.message, "hostIds": hosts, "atMs": marker.at_ms}
+        ).encode()
+        request = urllib.request.Request(
+            f"{origin}/ingest/services/{service}/deployments",
+            data=body,
+            method="POST",
+            headers={"authorization": f"Bearer {token}", "content-type": "application/json", "accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=MARKER_TIMEOUT) as response:
+                if response.status not in {200, 201}:
+                    raise RuntimeError(f"Stats answered {response.status}")
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(f"Stats answered {error.code}") from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise RuntimeError(f"Stats is unreachable: {error}") from error
+
+    return emit
+
+
+def _lifecycle_state(state: Path) -> Path:
+    return state / "lifecycle"
+
+
+def deploy(
+    root: Path,
+    inventory: Inventory,
+    spec: str,
+    state: Path,
+    *,
+    artifact: Path | None,
+    yes: bool,
+    transport: Transport,
+) -> Outcome:
+    desired = resolve(root, inventory, spec)
+    _confirm(desired, yes)
+    notes: list[str] = []
+    if artifact is not None:
+        descriptor = import_artifact(state, artifact)
+        selected = desired.selected
+        if selected is None or selected.sha256 != descriptor.archive_sha256:
+            notes.append(
+                f"{desired.target.label} deploys {descriptor.release} by explicit --artifact; record it in "
+                f"inventory/workloads/{desired.target.workload}.toml as "
+                f'artifact = {{ release = "{descriptor.release}", sha256 = "{descriptor.archive_sha256}" }}'
+            )
+    elif desired.selected is not None:
+        descriptor = stored_artifact(state, desired.selected)
+    else:
+        raise OperateError(f"{desired.target.label} has no selected artifact; pass --artifact PATH", usage=True)
+    host = inventory.hosts[desired.target.host]
+    life = _lifecycle_state(state)
+    emit = emitter(root, desired)
+    lifecycle.settle(host, transport, desired, life)
+    run = lifecycle.new_run()
+    archive = _archive_of(descriptor)
+    if isinstance(desired, ContainerDesired):
+        plan = lifecycle.ContainerPlan(
+            target=desired.target, descriptor=descriptor, run=run,
+            observed=lifecycle.observe_container(host, transport, desired.container),
+            mode=desired.mode, container=desired.container, port=desired.port, health_host=desired.health_host,
+            install_root=desired.install_root, staging_root=desired.staging_root, activator=desired.activator,
+            mounts=desired.mounts, probe=desired.probe,
+        )
+        receipt = lifecycle.deploy_container(host, transport, plan, archive, life, emit=emit)
+    else:
+        native = lifecycle.Plan(
+            target=desired.target, descriptor=descriptor, root=desired.root, run=run,
+            observed=lifecycle.observe(host, transport, desired.root, desired.config),
+            services=desired.services, config=desired.config, probe=desired.probe, retain=desired.retain,
+        )
+        receipt = lifecycle.deploy(host, transport, native, archive, life, emit=emit)
+    return Outcome(receipt, tuple(notes), DEPLOYED)
+
+
+def rollback(
+    root: Path,
+    inventory: Inventory,
+    spec: str,
+    state: Path,
+    *,
+    release: str | None,
+    yes: bool,
+    transport: Transport,
+) -> Outcome:
+    desired = resolve(root, inventory, spec)
+    _confirm(desired, yes)
+    host = inventory.hosts[desired.target.host]
+    life = _lifecycle_state(state)
+    emit = emitter(root, desired)
+    lifecycle.settle(host, transport, desired, life)
+    run = lifecycle.new_run()
+    if isinstance(desired, ContainerDesired):
+        receipt = lifecycle.rollback_container(
+            host, transport, desired, life, run=run,
+            observed=lifecycle.observe_container(host, transport, desired.container), release=release, emit=emit,
+        )
+    else:
+        receipt = lifecycle.rollback(
+            host, transport, desired, life, run=run,
+            observed=lifecycle.observe(host, transport, desired.root, desired.config), release=release, emit=emit,
+        )
+    return Outcome(receipt, (), ROLLED_BACK)
+
+
+def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transport: Transport) -> dict[str, Any]:
+    """Live release and health, the local journal, activations, pending markers and retained releases."""
+    desired = resolve(root, inventory, spec)
+    host = inventory.hosts[desired.target.host]
+    store = lifecycle.Store(_lifecycle_state(state), desired.target.label)
+    if isinstance(desired, ContainerDesired):
+        observed = lifecycle.observe_container(host, transport, desired.container).to_json()
+        live = lifecycle.probe_release(host, transport, desired.probe)
+    else:
+        found = lifecycle.observe(host, transport, desired.root, desired.config)
+        observed = found.to_json()
+        live = found.current
+    health = lifecycle.probe_error(host, transport, desired.probe, live)
+    activations = store.activations()
+    journal = store.journal()
+    retained = sorted(
+        path.stem for path in (store.state_dir / "releases" / store.name).glob("*.json")
+    ) if (store.state_dir / "releases" / store.name).is_dir() else []
+    selected = desired.selected
+    return {
+        "target": desired.target.label,
+        "kind": desired.kind,
+        "production": not desired.target.disposable,
+        "release": live,
+        "healthy": health is None,
+        "health_error": health,
+        "observed": observed,
+        "selected": None if selected is None else {"release": selected.release, "sha256": selected.sha256},
+        "in_progress": None
+        if journal.get("result") in lifecycle.SETTLED or not journal.get("run") or journal.get("schema") != lifecycle.SCHEMA
+        else {"run": journal["run"], "steps": journal.get("steps", [])},
+        "activations": activations[-5:],
+        "pending_markers": sum(1 for item in activations if item.get("marker") == "pending"),
+        "marker_service": desired.marker_service,
+        "rollback_to": lifecycle.previous_release(store, live),
+        "recorded_releases": retained,
+    }
+
+
+def render_status(document: dict[str, Any]) -> str:
+    lines = [
+        f"{document['target']} ({document['kind']}{', production' if document['production'] else ''})",
+        f"  release   {document['release'] or 'unknown'} ({'healthy' if document['healthy'] else 'unhealthy: ' + str(document['health_error'])})",
+    ]
+    selected = document["selected"]
+    if selected is not None:
+        state = "running" if selected["release"] == document["release"] else "not running"
+        lines.append(f"  selected  {selected['release']} ({state})")
+    else:
+        lines.append("  selected  none recorded")
+    if document["in_progress"]:
+        lines.append(f"  interrupted run {document['in_progress']['run']}: {', '.join(document['in_progress']['steps'])}")
+    lines.append(f"  rollback  {document['rollback_to'] or 'no verified previous release'}")
+    if document["marker_service"]:
+        lines.append(f"  markers   {document['pending_markers']} pending for Stats service {document['marker_service']}")
+    for item in reversed(document["activations"]):
+        lines.append(f"  {item.get('id')}  {item.get('kind')} {item.get('result')} {item.get('release')} marker {item.get('marker')}")
+    return "\n".join(lines)

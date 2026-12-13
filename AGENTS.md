@@ -2,7 +2,7 @@
 
 Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repository and the resume point.
 
-`iac` owns deployed infrastructure: hosts and VMs, service placement, environment values, shared ingress, selected artifacts, deployment and recovery orchestration. Application repositories own their software, build, schemas, runtime contract and atomic activation code.
+`iac` owns deployed infrastructure: hosts and VMs, service placement, environment values, shared ingress, selected artifacts, deployment and recovery orchestration. Application repositories own their software, build, schemas, runtime contract and, for containers, the activator `iac` invokes.
 
 ## Prerequisites
 
@@ -38,6 +38,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-inventory`: check the inventory scope's records and removal fixtures.
 - `make accept-artifacts`: verify every selected artifact digest on its host.
 - `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
+- `make accept-life`: run the lifecycle engine against a disposable local Alpine/OpenRC container: atomic switch, rollback, cross-controller exclusion, crash settlement and markers.
 - `make accept-drill`: run the local recovery drill; synthetic inputs are labeled.
 - `make accept-recovery`: run the drill with the real-input gate; synthetic or invalid inputs fail.
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
@@ -60,7 +61,10 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac apply --plan FILE`: apply an empty plan and write a no-change receipt.
 - `bin/iac render --scope SCOPE`: write a scope's rendered files under `.work/render/`.
 - `bin/iac accept --scope SCOPE`: refresh the scope's snapshots and verify its live bytes.
-- `bin/iac deploy --deployment ID --artifact PATH`: select and activate a disposable application artifact; add `--check` to verify only, and `--recovery` to prove recovery after installation (with `--check`, verify the latest receipt only). `--token FILE` names the bootstrap token; `--app-root` and `--recovery-command` select the application command.
+- `bin/iac status WORKLOAD[:ENV]`: live release and health, retained releases, the rollback target, recent activations and pending Stats markers.
+- `bin/iac deploy WORKLOAD[:ENV] [--artifact DIR] [--yes]`: deploy the selected artifact from the local store, or import and deploy `DIR`; production needs `--yes`.
+- `bin/iac rollback WORKLOAD[:ENV] [RELEASE] [--yes]`: reactivate the verified previous release, or the named one.
+- `bin/iac deploy --deployment ID --artifact PATH`: legacy disposable path, to be folded into the workload engine; select and activate a disposable application artifact; add `--check` to verify only, and `--recovery` to prove recovery after installation (with `--check`, verify the latest receipt only). `--token FILE` names the bootstrap token; `--app-root` and `--recovery-command` select the application command.
 - `bin/iac stats-deploy --check`: verify the production Stats receiver over the inventory-selected guest transport. Stats uses `stats-deploy` to submit a release archive and its activator.
 - `bin/iac stats-guest --guest-command COMMAND`: pass stdin and a shell command to the inventory-selected Stats guest.
 
@@ -69,7 +73,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - Desired state is committed under `inventory/`. Observations go to `.work/obs/`; receipts to `~/.local/state/iac/`. Neither observations nor receipts are committed.
 - Adoption is zero-diff. A plan that would change a production resource is a discrepancy to record, not to apply.
 - Secrets are references only: names, paths and modes. Values never enter the repository, a snapshot, a receipt, a log or a fixture.
-- `iac` selects and invokes an application's activation command. It never reimplements install, swap, drain, rollback or handoff.
+- `iac` owns the release lifecycle (install, atomic switch, restart, readiness, retention, rollback) through one engine, `tools/iac/lifecycle.py`. A container application supplies an activator that `iac` invokes; applications own their build, schemas, runtime contract and data migrations.
 - Python standard library only; no third-party runtime dependency. `make` targets are thin POSIX `sh`.
 - Cross-repository comparisons use the revisions in `tests/fixtures/delegation/integration.toml`; a checkout at another revision fails instead of passing silently.
 - Scratch and worktrees live under `.work/`, never `/tmp`.

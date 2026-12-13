@@ -450,12 +450,12 @@ class ContainerDeployTest(unittest.TestCase):
         emitted = []
         receipt = lifecycle.rollback_container(
             self.host, transport, desired, self.state, run="run-3", observed=plan.observed,
-            emit=lambda i, v, m: emitted.append((i, v)),
+            emit=lambda m: emitted.append((m.id, m.version)),
         )
         self.assertEqual(receipt.result, "rolled-back", receipt.errors)
         self.assertEqual(receipt.release, RELEASE)
         self.assertEqual(target.release, RELEASE)
-        self.assertEqual([ident.split("#")[1] for ident, _ in emitted], ["run-1", "run-2", "run-3"])
+        self.assertEqual([ident.rsplit(":", 1)[1] for ident, _ in emitted], ["run-1", "run-2", "run-3"])
 
     def test_changed_observation_fails_before_staging(self):
         descriptor, archive = self.fixture()

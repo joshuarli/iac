@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import shlex
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,9 +23,18 @@ RUN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 CONTAINER_TIMEOUT = 600
 RETAIN_CONTAINER = 2
 SETTLED = frozenset({"deployed", "no-op", "recovered", "rolled-back", "rollback-failed", "failed", "abandoned"})
-CHANGED = frozenset({"deployed", "rolled-back", "rollback-failed"})
 
-Emit = Callable[[str, str, str], None]
+
+
+@dataclass(frozen=True)
+class Marker:
+    id: str
+    version: str
+    message: str
+    at_ms: int
+
+
+Emit = Callable[[Marker], None]
 
 
 class LifecycleError(Exception):
@@ -206,12 +216,10 @@ def _settle(store: Store, journal: dict[str, Any], result: str) -> dict[str, Any
 def _finish(store: Store, journal: dict[str, Any], result: str, emit: Emit | None) -> Receipt:
     journal = _settle(store, journal, result)
     marker = None
-    if result in CHANGED and journal.get("activation"):
-        marker = "pending"
     if emit is not None:
         sync_markers(store, emit)
     for item in store.activations():
-        if item.get("id") == journal.get("run"):
+        if item.get("id") == journal.get("run") and item.get("marker") != "none":
             marker = item.get("marker")
     receipt = Receipt(
         target=store.label,
@@ -233,7 +241,10 @@ def _early(store: Store, run: str, release: str, message: str) -> Receipt:
     return receipt
 
 
-def _activate_log(store: Store, journal: dict[str, Any], release: str, kind: str, result: str) -> None:
+def _activate_log(
+    store: Store, journal: dict[str, Any], release: str, kind: str, result: str, *, marked: bool
+) -> None:
+    """Record what runs after this run; only a healthy activation queues a Stats marker."""
     items = [item for item in store.activations() if item.get("id") != journal["run"]]
     items.append(
         {
@@ -242,13 +253,20 @@ def _activate_log(store: Store, journal: dict[str, Any], release: str, kind: str
             "previous": journal.get("previous"),
             "kind": kind,
             "result": result,
-            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "marker": "pending",
+            "at_ms": time.time_ns() // 1_000_000,
+            "marker": "pending" if marked else "none",
         }
     )
     store.write_activations(items)
     journal["activation"] = journal["run"]
     store.write_journal(journal)
+
+
+def marker_id(label: str, run: str) -> str:
+    """Stats marker ids allow letters, digits and ._:-; one id per activation run."""
+    workload_environment, _, host = label.partition("@")
+    _, _, environment = workload_environment.partition(":")
+    return f"{environment}:{host}:{run}"[:128]
 
 
 def sync_markers(store: Store, emit: Emit) -> dict[str, int]:
@@ -261,10 +279,14 @@ def sync_markers(store: Store, emit: Emit) -> dict[str, int]:
         if blocked:
             counts["pending"] += 1
             continue
-        ident = f"{store.label}#{item['id']}"
-        message = f"{item.get('kind', 'deploy')} {item.get('result', '')}".strip()
+        marker = Marker(
+            id=marker_id(store.label, str(item["id"])),
+            version=str(item.get("release", "")),
+            message=f"iac {item.get('kind', 'deploy')} {item.get('release', '')}",
+            at_ms=int(item.get("at_ms", 0)),
+        )
         try:
-            emit(ident, str(item.get("release", "")), message)
+            emit(marker)
         except Exception as error:
             item["marker_error"] = str(error)[:200]
             counts["pending"] += 1
@@ -299,7 +321,9 @@ def _feed(host: Host, transport: Transport, state_dir: Path, dest: str, data: by
     uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = uploads / hashlib.sha256(data).hexdigest()
     if not tmp.exists():
-        tmp.write_bytes(data)
+        partial = uploads / f".{tmp.name}.{secrets.token_hex(4)}"
+        partial.write_bytes(data)
+        partial.replace(tmp)
     try:
         transport.upload(host, tmp, dest)
     except TransportError as error:
@@ -642,7 +666,9 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
     try:
         if previous is not None:
             record = store.release(previous)
-            if record is not None:
+            if record is None:
+                _error(store, journal, f"rollback: {previous} has no verified record; restored the bytes that were running")
+            else:
                 _verify_tree(
                     host, transport, record["manifest"], f"{ctx.root}/releases/{previous}", store.state_dir, store.label
                 )
@@ -678,11 +704,11 @@ def _settle_interrupted(ctx: _Native) -> None:
         if "healthy" in steps:
             result = "deployed" if journal.get("kind") == "deploy" else "rolled-back"
             if not journal.get("activation"):
-                _activate_log(store, journal, journal.get("release", ""), journal.get("kind", "deploy"), result)
+                _activate_log(store, journal, journal.get("release", ""), journal.get("kind", "deploy"), result, marked=True)
         elif mutated:
             result = _revert(ctx, journal)
             if result != "rollback-failed" and journal.get("kind") in {"deploy", "rollback"}:
-                _activate_log(store, journal, journal.get("previous") or "", journal["kind"], result)
+                _activate_log(store, journal, journal.get("previous") or "", journal["kind"], result, marked=False)
         else:
             result = "abandoned"
         _error(store, journal, f"interrupted run settled as {result}")
@@ -733,10 +759,10 @@ def _apply(
         _error(store, journal, error.message)
         result = _revert(ctx, journal)
         if result != "failed" or journal.get("previous") is not None:
-            _activate_log(store, journal, journal.get("previous") or "", kind, result)
+            _activate_log(store, journal, journal.get("previous") or "", kind, result, marked=False)
         return result
     journal = _mark(store, journal, "healthy")
-    _activate_log(store, journal, release, kind, "deployed" if kind == "deploy" else "rolled-back")
+    _activate_log(store, journal, release, kind, "deployed" if kind == "deploy" else "rolled-back", marked=True)
     return "deployed" if kind == "deploy" else "rolled-back"
 
 
@@ -1130,7 +1156,7 @@ def _container_retain(ctx: _Container, keep: set[str]) -> None:
 
 
 def probe_release(host: Host, transport: Transport, probe: Probe) -> str | None:
-    """Read the release a running workload reports through its probe, when the probe names one."""
+    """Read the release a running workload reports through its probe; None when it names none or cannot be read."""
     if probe.release_field is None:
         return None
     try:
@@ -1156,7 +1182,8 @@ def _container_ctx(host: Host, transport: Transport, store: Store, plan: Contain
     return _Container(
         host=host, transport=transport, store=store, target=plan.target, mode=plan.mode, container=plan.container,
         port=plan.port, install_root=plan.install_root, staging_root=plan.staging_root, activator=plan.activator,
-        mounts=plan.mounts, probe=plan.probe, retain=getattr(plan, "retain", RETAIN_CONTAINER),
+        mounts=plan.mounts, probe=plan.probe,
+        retain=plan.retain if isinstance(plan, ContainerPlan) else RETAIN_CONTAINER,
     )
 
 
@@ -1191,10 +1218,24 @@ def _container_settle(ctx: _Container) -> None:
     journal = store.journal()
     if journal.get("schema") != SCHEMA or journal.get("result") in SETTLED or not journal.get("run"):
         return
-    _acquire(ctx.host, ctx.transport, ctx.install_root, journal["run"])
-    _error(store, journal, "interrupted run abandoned; the next run re-observes the container")
-    _settle(store, journal, "abandoned")
-    _release_lock(ctx.host, ctx.transport, ctx.install_root, journal["run"])
+    run = journal["run"]
+    _acquire(ctx.host, ctx.transport, ctx.install_root, run)
+    try:
+        steps = journal.get("steps", [])
+        if "healthy" in steps:
+            result = "deployed" if journal.get("kind") == "deploy" else "rolled-back"
+        elif "mutating" in steps:
+            before = journal.get("before") or {}
+            facts = {"id": before.get("id"), "running": True} if before.get("id") else None
+            result = _container_revert(ctx, journal, facts)
+        else:
+            result = "abandoned"
+        _error(store, journal, f"interrupted run settled as {result}")
+        _settle(store, journal, result)
+        if result == "rollback-failed":
+            _fail(store.label, f"interrupted run {run} could not be rolled back; inspect the target")
+    finally:
+        _release_lock(ctx.host, ctx.transport, ctx.install_root, run)
 
 
 def deploy_container(
@@ -1264,7 +1305,7 @@ def deploy_container(
             _error(store, journal, problem)
             result = _container_revert(ctx, journal, before)
             if result != "failed":
-                _activate_log(store, journal, journal.get("previous") or "", "deploy", result)
+                _activate_log(store, journal, journal.get("previous") or "", "deploy", result, marked=False)
             return _finish(store, journal, result, emit)
         after = journal.get("after") or {}
         if before is not None and after.get("id") == before["id"] and after.get("started_at") == before["started_at"]:
@@ -1272,7 +1313,7 @@ def deploy_container(
         else:
             result = "deployed"
             journal = _mark(store, journal, "healthy", restarted=[plan.container])
-            _activate_log(store, journal, release, "deploy", "deployed")
+            _activate_log(store, journal, release, "deploy", "deployed", marked=True)
         retained = _retained_stage(ctx, release)
         _run(
             host,
@@ -1329,6 +1370,8 @@ def rollback_container(
         if record is None or record.get("kind") != contract.CONTAINER:
             _fail(label, f"release {release} has no verified record from an earlier deploy")
         _container_settle(ctx)
+        if probe_release(host, transport, desired.probe) is None:
+            _fail(label, "cannot read the running release from the probe; a rollback needs it to revert")
         _acquire(host, transport, desired.install_root, run)
     except LifecycleError as error:
         return _early(store, run, release or "", error.message)
@@ -1349,10 +1392,10 @@ def rollback_container(
         if problem is not None:
             _error(store, journal, problem)
             result = _container_revert(ctx, journal, before)
-            _activate_log(store, journal, journal.get("previous") or "", "rollback", result)
+            _activate_log(store, journal, journal.get("previous") or "", "rollback", result, marked=False)
             return _finish(store, journal, result, emit)
         journal = _mark(store, journal, "healthy", restarted=[desired.container])
-        _activate_log(store, journal, release, "rollback", "rolled-back")
+        _activate_log(store, journal, release, "rollback", "rolled-back", marked=True)
         return _finish(store, journal, "rolled-back", emit)
     except LifecycleError as error:
         _error(store, journal, error.message)

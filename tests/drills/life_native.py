@@ -153,8 +153,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=Path.cwd() / ".work") as directory:
         work = Path(directory)
         state = work / "state"
-        start()
         try:
+            start()
             drill(work, state)
         finally:
             docker("rm", "-f", CONTAINER, check=False)
@@ -164,8 +164,8 @@ def main() -> None:
 def drill(work: Path, state: Path) -> None:
     emitted: list[tuple[str, str, str]] = []
 
-    def emit(ident: str, version: str, message: str) -> None:
-        emitted.append((ident, version, message))
+    def emit(marker: lifecycle.Marker) -> None:
+        emitted.append((marker.id, marker.version, marker.message))
 
     a = build(work, "a" * 12)
     b = build(work, "b" * 12)
@@ -189,6 +189,7 @@ def drill(work: Path, state: Path) -> None:
     moment = datetime.now(timezone.utc)
     runs = [lifecycle.new_run(moment), lifecycle.new_run(moment)]
     results: list[str] = [""] * 2
+    failures: list[BaseException] = []
     gate = threading.Barrier(2)
 
     def controller(index: int) -> None:
@@ -196,15 +197,19 @@ def drill(work: Path, state: Path) -> None:
         observed = lifecycle.observe(HOST, transport, ROOT, CONFIG)
         gate.wait()
         own = work / f"controller-{index}"
-        results[index] = lifecycle.deploy(
-            HOST, transport, replace(plan(a[0], transport, runs[index]), observed=observed), a[1], own
-        ).result
+        try:
+            results[index] = lifecycle.deploy(
+                HOST, transport, replace(plan(a[0], transport, runs[index]), observed=observed), a[1], own
+            ).result
+        except BaseException as error:
+            failures.append(error)
 
     threads = [threading.Thread(target=controller, args=(index,)) for index in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    check("controllers-raised-nothing", failures, [])
     check("same-second-runs-differ", runs[0] != runs[1] and runs[0][:22] == runs[1][:22], True)
     check("one-controller-wins", sorted(results), ["deployed", "failed"])
     check("lock-released", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
@@ -234,7 +239,7 @@ def drill(work: Path, state: Path) -> None:
     check("current-after-settle", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
     check("lock-free-after-settle", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
 
-    ids = [ident.split("#", 1)[1] for ident, _, _ in emitted]
+    ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]
     check("markers-unique", len(ids), len(set(ids)))
     check("markers-in-order", [version for _, version, _ in emitted][:3], ["a" * 12, "b" * 12, "b" * 12])
 
