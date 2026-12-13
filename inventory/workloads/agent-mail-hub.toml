@@ -33,17 +33,29 @@ depend() {
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
 while :; do
-  if /sbin/rc-service agent-mail-hub status >/dev/null 2>&1; then
-    if python3 -c 'import socket; s=socket.create_connection(("100.68.104.43",47832),2); s.close()' 2>/dev/null; then
-      printf 'listening\n'
-      exit 0
-    fi
+  if /sbin/rc-service agent-mail-hub status >/dev/null 2>&1 && python3 - <<'PROBE'
+import json
+import urllib.error
+import urllib.request
+
+try:
+    urllib.request.urlopen("http://100.68.104.43:47832/", timeout=2)
+except urllib.error.HTTPError as error:
+    if error.code == 401 and json.loads(error.read()) == {"error": "unauthorized"}:
+        raise SystemExit(0)
+except (OSError, ValueError):
+    pass
+raise SystemExit(1)
+PROBE
+  then
+    printf 'answering\n'
+    exit 0
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    printf 'hub did not listen\n'
+    printf 'hub did not answer\n'
     exit 1
   fi
   sleep 1
 done'''
-expect = "listening"
+expect = "answering"
 timeout = 75
