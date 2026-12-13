@@ -23,6 +23,7 @@ SCHEMA = 2
 RUN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 CONTAINER_TIMEOUT = 600
 RETAIN_CONTAINER = 2
+PROBE_RETRY_SECONDS = 2
 SETTLED = frozenset({"deployed", "no-op", "recovered", "rolled-back", "rollback-failed", "failed", "abandoned"})
 
 
@@ -601,6 +602,17 @@ def _check_probe(host: Host, transport: Transport, probe: Probe | None, release:
         _fail(label, problem)
 
 
+def _await_probe(host: Host, transport: Transport, probe: Probe | None, release: str, label: str) -> None:
+    """Probe until healthy or until the probe's timeout has passed; a restarted service may take a while to answer."""
+    if probe is None:
+        return
+    deadline = time.monotonic() + probe.timeout
+    while (problem := probe_error(host, transport, probe, release)) is not None:
+        if time.monotonic() >= deadline:
+            _fail(label, problem)
+        time.sleep(PROBE_RETRY_SECONDS)
+
+
 def _record_order(host: Host, transport: Transport, root: str, release: str) -> None:
     _run(
         host,
@@ -1035,7 +1047,7 @@ def backup(
             partial.replace(directory / digest)
         finally:
             partial.unlink(missing_ok=True)
-        _check_probe(host, transport, desired.probe, release, label)
+        _await_probe(host, transport, desired.probe, release, label)
         record = BackupRecord(target=label, run=run, digest=digest, release=release, path=directory / digest)
         index = _read_json(directory.parent / f"{store.name}.json")
         index.setdefault("backups", []).append({"run": run, "digest": digest, "release": release})
@@ -1091,7 +1103,7 @@ def restore(
             _command(host, transport, spec.restore, spec.timeout, label, "restore")
 
         _with_services_stopped(host, transport, desired, put_back)
-        _check_probe(host, transport, desired.probe, release, label)
+        _await_probe(host, transport, desired.probe, release, label)
         return release
     finally:
         _release_lock(host, transport, root, run)

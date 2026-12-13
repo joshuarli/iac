@@ -24,7 +24,7 @@ mounts = [
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
-timeout = 30
+timeout = 120
 
 [[environments]]
 name = "preview"
@@ -50,7 +50,7 @@ mounts = [
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
-timeout = 30
+timeout = 120
 
 [environments.backup]
 path = "/var/lib/discover-workerd/preview-backup.tar"
@@ -94,7 +94,7 @@ mounts = [
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
-timeout = 30
+timeout = 120
 
 [environments.backup]
 path = "/var/lib/discover-workerd/production-backup.tar"
@@ -137,7 +137,7 @@ mounts = [
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
-timeout = 30
+timeout = 120
 
 [environments.backup]
 path = "/var/lib/discover-workerd/wine-backup.tar"

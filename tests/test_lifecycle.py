@@ -5,6 +5,7 @@ import shlex
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -105,6 +106,7 @@ class FakeTarget:
         self.lock = None
         self.probe_output = "ok release\n"
         self.probe_down = False
+        self.slow_probes = 0
         self.fail_restart = set()
         self.order: list[str] = []
         self.file_text: dict[str, tuple[str, str]] = {}
@@ -304,6 +306,9 @@ class FakeTransport(Transport):
             reported = target.reported or target.current
             return json.dumps({"ok": True, "release": reported}, separators=(",", ":")) + "\n"
         if script == "probe-service":
+            if target.slow_probes:
+                target.slow_probes -= 1
+                raise TransportError(host.id, "command exited 56: connection reset")
             if target.probe_output is None or target.probe_down:
                 raise TransportError(host.id, "command exited 1: probe refused")
             if target.healthy is not None and target.current != target.healthy:
@@ -884,6 +889,16 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(target.restarts[-2:], ["stop:synth", "start:synth"])
         self.assertEqual(lifecycle.backups(self.state, record.target), [{"run": "run-b", "digest": record.digest, "release": RELEASE}])
         self.assertIsNone(target.lock)
+
+    def test_backup_waits_for_a_slow_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        target.slow_probes = 3
+        desired = self.desired()
+        with mock.patch.object(lifecycle, "PROBE_RETRY_SECONDS", 0):
+            record = lifecycle.backup(self.host, transport, desired, self.state, run="run-b", observed=observed(target, desired.config))
+        self.assertEqual((record.release, target.slow_probes), (RELEASE, 0))
 
     def test_corrupt_download_keeps_nothing(self):
         target = FakeTarget([file_entry()])
