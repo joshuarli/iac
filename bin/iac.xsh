@@ -4,6 +4,8 @@ use options
 use artifacts
 use inventory
 use ownership
+use stats
+use transport
 
 const VERSION = "0.1.0"
 
@@ -119,7 +121,7 @@ pure check_pad(text: Str, width: Int) -> Str {
   out
 }
 
-proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> Int {
+proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, error] -> Int {
   let early = options.early(parsed)
   if early != null {
     return usage(early)
@@ -162,7 +164,7 @@ proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> I
     if !parsed.host.is_empty() or parsed.out != null or parsed.obs != null or parsed.check or parsed.scope != null or parsed.plan != null or parsed.state != null {
       return usage("only --json and --verify are valid with artifacts")
     }
-    let report = artifacts.Report(artifacts: selected, errors: [])
+    let report = if parsed.verify { artifacts.verify(selected, loaded.hosts) } else { artifacts.Report(artifacts: selected, errors: []) }
     if parsed.json {
       print (json.encode(artifacts.report_json(report), pretty: true)?)
     } else {
@@ -172,6 +174,12 @@ proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> I
       }
     }
     return if report.errors.is_empty() { 0 } else { 1 }
+  }
+  if parsed.command == "stats-guest" {
+    if parsed.guest_command == null or parsed.json or !parsed.host.is_empty() or parsed.out != null or parsed.obs != null or parsed.check or parsed.verify or parsed.scope != null or parsed.plan != null or parsed.state != null {
+      return usage("stats-guest requires --guest-command and accepts --root")
+    }
+    return stats_guest(loaded, parsed.guest_command ?? "")
   }
   let late = options.late(parsed)
   if late != null {
@@ -199,6 +207,25 @@ proc run_command(parsed: options.Args, root: Path) [fs, io, process, error] -> I
   1
 }
 
+# Run a shell command on the Stats receiver guest with this process's stdin and stdout, exiting with its status.
+proc stats_guest(loaded: inventory.Inventory, script: Str) [env, process, io, error] -> Int {
+  guard let host = stats.receiver(loaded) else { |refusal|
+    eprint f"iac: {refusal}"
+    return 1
+  }
+  guard let argv = transport.guest_command(loaded.hosts, host, script) else { |error|
+    eprint f"iac: {error.message}"
+    return 1
+  }
+  match process.run(process.command_argv(argv[0], argv)) {
+    Ok(status) => if status.signaled() { 128 + (status.signal_number() ?? 0) } else { status.exit_code() ?? 1 }
+    Err(error) => {
+      eprint f"iac: {error.message}"
+      1
+    }
+  }
+}
+
 # The resolved path, or for a path that does not exist the absolute normalized one, as Python's Path.resolve gives.
 proc absolute(given: Path) [fs, error] -> Result[Path] {
   match given.resolve() {
@@ -207,7 +234,7 @@ proc absolute(given: Path) [fs, error] -> Result[Path] {
   }
 }
 
-proc main(...argv: List[Str]) [fs, io, process, error] {
+proc main(...argv: List[Str]) [env, fs, io, process, time, error] {
   let home = process.script_path()?.resolve()?.parent().parent()
   match options.parse(argv) {
     options.Help => {

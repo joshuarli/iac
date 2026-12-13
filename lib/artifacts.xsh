@@ -2,6 +2,7 @@
 
 use check
 use inventory
+use transport
 
 const SHA256 = rx"^[0-9a-f]{64}$"
 const ARTIFACT_ID = rx"^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
@@ -155,4 +156,55 @@ export pure render_text(report: Report) -> Str {
   }
   lines += ["", f"artifacts: {report.artifacts.len()}"]
   lines.join("\n")
+}
+
+# The shell command that prints an artifact's digest lines on its host.
+pure digest_command(artifact: Artifact) -> Str {
+  let quoted = transport.quote(artifact.path)
+  if artifact.kind == "file" {
+    return f"sha256sum {quoted}"
+  }
+  "cd " + quoted + " && find . -type f -exec sha256sum {} \\;"
+}
+
+## The digest of a tree: its sha256sum lines sorted, one per line.
+export pure tree_digest(lines: List[Str]) -> Str {
+  var canonical = ""
+  for line in lines |> sort() {
+    canonical += line + "\n"
+  }
+  hash.sha256(bytes.from_text(canonical)).hex()
+}
+
+## Hash each artifact on its host and report every mismatch or failure.
+export proc verify(selected: List[Artifact], hosts: Map[inventory.Host]) [env, fs, process, time, error] -> Report {
+  var errors: List[Str] = []
+  for artifact in selected {
+    guard let host = hosts.get(artifact.host) else {
+      errors += [f"{artifact.id}: unknown host {artifact.host}"]
+      continue
+    }
+    let result = match transport.command(hosts, host, digest_command(artifact)) {
+      Ok(found) => found
+      Err(error) => {
+        errors += [f"{artifact.id}: {error.message}"]
+        continue
+      }
+    }
+    let lines = [line for line in result.stdout.lines() if line != ""]
+    let actual = if artifact.kind == "file" {
+      let fields = if lines.is_empty() { [] } else { lines[0].words() }
+      if fields.is_empty() { "" } else { fields[0] }
+    } else {
+      tree_digest(lines)
+    }
+    if !SHA256.matches(actual) {
+      errors += [f"{artifact.id}: verifier returned no digest"]
+      continue
+    }
+    if actual != artifact.sha256 {
+      errors += [f"{artifact.id}: expected {artifact.sha256}, observed {actual}"]
+    }
+  }
+  Report(artifacts: selected, errors:)
 }

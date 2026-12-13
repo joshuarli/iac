@@ -21,3 +21,7 @@ artifacts
 artifacts --json
 artifacts --check
 artifacts --json --scope edge
+stats-guest
+stats-guest --guest-command hostname --json
+stats-guest --guest-command hostname --verify
+inventory --guest-command hostname

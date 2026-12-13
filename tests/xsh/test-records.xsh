@@ -136,3 +136,27 @@ test ownership_rules { |ctx|
   }
   assert ownership_refusal(root, ownership_text({operation_exercised: "true", evidence: deployed}))? == ""
 }
+
+test verify_hashes_on_the_host { |ctx|
+  let dir = test.temp_dir(ctx)?
+  fp"{dir}/tree/sub".mkdir(parents: true)?
+  fp"{dir}/tree/a".write("alpha\n")?
+  fp"{dir}/tree/sub/b".write("beta\n")?
+  fp"{dir}/file".write("alpha\n")?
+  let loaded = inventory.load(fs.cwd()?)?
+  let lisa = loaded.hosts.get("lisa")?
+  let local: inventory.Host = {...lisa, transport: "local", ssh: null, elevate: "none"}
+  let hosts: Map[inventory.Host] = {lisa: local}
+  let alpha = hash.sha256(bytes.from_text("alpha\n")).hex()
+  let beta = hash.sha256(bytes.from_text("beta\n")).hex()
+  let tree = artifacts.tree_digest([f"{beta}  ./sub/b", f"{alpha}  ./a"])
+  let base = artifacts.Artifact(
+    id: "x/file", owner: "x", kind: "file", host: "lisa", name: "file", path: f"{dir}/file", sha256: alpha,
+    source_revision: "unknown", provenance: "observed", state: "unverified", evidence: "e",
+  )
+  let good = artifacts.verify([base, {...base, id: "x/tree", kind: "tree", path: f"{dir}/tree", sha256: tree}], hosts)
+  assert good.errors.is_empty(), good.errors.join("; ")
+  let bad = artifacts.verify([{...base, sha256: beta}, {...base, id: "x/gone", path: f"{dir}/missing"}], hosts)
+  assert bad.errors[0] == f"x/file: expected {beta}, observed {alpha}"
+  assert bad.errors[1].starts_with("x/gone: lisa: command exited 1: ")
+}
