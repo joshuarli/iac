@@ -20,7 +20,7 @@ call `iac package` to turn a built tree into an artifact.
 ## Repositories and resources migrated
 
 The inventory holds
-6 hosts, 6 scopes, 44 resources and 9 workloads with 25 environments:
+6 hosts, 6 scopes, 42 resources and 9 workloads with 25 environments:
 
 | Workload | Environments | Kind | Deployed by |
 | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ reviewed tree.
 
 ## Remaining blockers
 
-Nine resources keep a `legacy_writer`. `make accept-close` fails if a writer is
+Seven resources keep a `legacy_writer`. `make accept-close` fails if a writer is
 dropped before its scope is exercised, and it fails if a writer lacks its removal
 item.
 
@@ -85,14 +85,14 @@ item.
 | --- | --- | --- |
 | Stuff native publisher and readers A and B (3) | Stuff `make worker-deploy` | STUF-147 (the header rename) is owned by another session; the native release has to follow it |
 | edge Caddy and identity, units and containers (4) | `stuff:deploy/native/edge` | The same STUF-147 change: Stuff `main` renames the Caddy headers and moves identity to `:3`, while live runs `:1` |
-| Lisa `stuff-store` and its container (2) | `stuff:deploy/native` | They look orphaned since the store moved to the guest. Retiring them is the owner's decision |
 
 Also outside the engine:
 - The m1-max agentctl node runs under launchd outside the inventory. It moves by
   hand, as `docs/operations.md` in agentctl describes.
 - The replica-sync scripts in `/opt/stuff-native/replica-sync` stay
   hand-installed until Stuff `main` matches live.
-- Provider (Cloudflare) ownership is still open.
+- Cloudflare stays read-only by the owner's decision (IAC-4). Lisa's orphaned
+  `stuff-store` and its container were retired on 2026-12-13.
 - The smolrunners pilot has a record (`smolrunners:pilot`), a stored artifact
   and a prepared Threadripper (runtime and Debian image). Its coordinator cannot
   start until the owner provisions the GitHub App configuration and key.
@@ -186,8 +186,8 @@ converting the engine's result strings to an enum, because those strings are
 the receipt format. The agentctl node record change after it (the launcher runs from the
 release, and the probe binds to the new process and hub generation) is a
 record-only change, verified by running the new probe against the live node and
-by a deploy through the engine. The smolrunners record that followed adds no engine code. The implementation digest
-`30334ca1da48421922c820138c0ba4a81053850cee9bf1b91b71a11e0b7ad0ad` covers `.github`, `Makefile`, `inventory`, `render`,
+by a deploy through the engine. The smolrunners record that followed adds no engine code. Retiring Lisa's `stuff-store` removed its ledger entries and rendered unit, and changed no engine code. The implementation digest
+`5bfe6a7573d25b43093e5578e7300496674c87e67742a03f060cef3d299ab2b6` covers `.github`, `Makefile`, `inventory`, `render`,
 `tests`, `tools` and `units`. The review reran no host effects: the
 receipts are the live evidence, and `make accept-life` reran on the fixed
 engine.
