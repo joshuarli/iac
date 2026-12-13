@@ -7,8 +7,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import tarfile
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,6 +32,10 @@ def _entries(tree: Path) -> list[tuple[str, Path, os.stat_result]]:
             path = Path(directory) / name
             info = path.lstat()
             relative = path.relative_to(tree).as_posix()
+            try:
+                relative.encode()
+            except UnicodeEncodeError:
+                raise PackageError(f"{path!r}: file names must be UTF-8") from None
             if stat.S_ISDIR(info.st_mode):
                 continue
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
@@ -127,12 +133,18 @@ def package(
         "built_at": (built_at or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     out.mkdir(parents=True, exist_ok=True)
-    atomic_bytes(out, name, data)
-    atomic_bytes(out, "artifact.json", (json.dumps(document, indent=2, sort_keys=True) + "\n").encode())
+    staging = Path(tempfile.mkdtemp(prefix=".package-", dir=out))
     try:
-        descriptor = contract.load_descriptor(out / "artifact.json")
-        contract.bind(descriptor, target)
-        contract.verify_archive(descriptor, hashlib.sha256(data).hexdigest(), len(data))
-    except contract.DeployError as error:
-        raise PackageError(str(error)) from error
-    return descriptor
+        atomic_bytes(staging, name, data)
+        atomic_bytes(staging, "artifact.json", (json.dumps(document, indent=2, sort_keys=True) + "\n").encode())
+        try:
+            descriptor = contract.load_descriptor(staging / "artifact.json")
+            contract.bind(descriptor, target)
+            contract.verify_archive(descriptor, hashlib.sha256(data).hexdigest(), len(data))
+        except contract.DeployError as error:
+            raise PackageError(str(error)) from error
+        os.replace(staging / name, out / name)
+        os.replace(staging / "artifact.json", out / "artifact.json")
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return contract.load_descriptor(out / "artifact.json")

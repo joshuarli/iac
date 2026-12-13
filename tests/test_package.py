@@ -51,6 +51,15 @@ class PackageTest(unittest.TestCase):
         archive = (self.work / "out" / loaded.archive_path).read_bytes()
         self.assertEqual(hashlib.sha256(archive).hexdigest(), loaded.archive_sha256)
 
+    def test_a_refused_package_leaves_the_previous_artifact(self) -> None:
+        out = self.work / "out"
+        package(NATIVE, self.tree, out, revision=REVISION, executable="bin/tansu", built_at=WHEN)
+        before = {path.name: path.read_bytes() for path in out.iterdir()}
+        (self.tree / "README").write_text("changed\n")
+        with self.assertRaises(PackageError):
+            package(NATIVE, self.tree, out, revision=REVISION, executable="bin/tansu", variables=("lower=1",))
+        self.assertEqual({path.name: path.read_bytes() for path in out.iterdir()}, before)
+
     def test_the_archive_is_reproducible(self) -> None:
         first = package(NATIVE, self.tree, self.work / "a", revision=REVISION, executable="bin/tansu", built_at=WHEN)
         (self.tree / "README").touch()
