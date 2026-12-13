@@ -103,3 +103,17 @@ apply --plan $work/plans/identity-schema.json
 apply --plan $work/plans/identity-parts.json
 apply --plan $work/plans/identity-missing.json
 apply --plan $work
+accept
+accept --scope
+accept --scope nope
+accept --scope edge --host lisa
+accept --scope edge --out x
+accept --scope edge --check
+accept --scope edge --verify
+accept --scope edge --plan x
+accept --scope edge --state x
+accept --scope usr
+accept --scope usr --json
+accept --scope usr --obs /nonexistent
+accept --scope usr --obs $work
+accept --scope usr --root $work/fixture

@@ -1,6 +1,7 @@
 ##! iac: deployed infrastructure inventory and operations.
 
 use options
+use accept
 use artifacts
 use inventory
 use observe
@@ -162,6 +163,13 @@ proc run_command(parsed: options.Args, root: Path, home: Path) [env, fs, io, pro
       return usage(refusal ?? "")
     }
     return report.emit(planning.apply_command(loaded, root, home, revision(home), parsed))
+  }
+  if parsed.command == "accept" {
+    let refusal = accept.misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(accept.command(loaded, root, home, revision(home), parsed))
   }
   if parsed.command == "status" {
     if parsed.target != null {

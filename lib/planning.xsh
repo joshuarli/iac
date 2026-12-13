@@ -28,8 +28,8 @@ export pure apply_misuse(parsed: options.Args) -> Str? {
   null
 }
 
-# The snapshot directory, below .work/ of the checkout.
-proc observation_directory(root: Path, value: Str?) [fs, error] -> Result[Path, Error] {
+## The snapshot directory a command reads or writes, below .work/ of the checkout.
+export proc observation_directory(root: Path, value: Str?) [fs, error] -> Result[Path, Error] {
   let requested = if flags.given(value) { fp"{value ?? ""}" } else { fp".work/obs" }
   let absolute = if requested.display().starts_with("/") { requested } else { fp"{root}/{requested}" }
   observe.work_directory(root, absolute)
@@ -51,8 +51,8 @@ proc state_directory(value: Str?) [env, fs, error] -> Result[Path, Error] {
   Ok(fp"{home}/.local/state/iac")
 }
 
-# What identities are computed from for one run of a command.
-proc inputs_for(loaded: inventory.Inventory, directory: Path, home: Path, revision: Str) [time] -> identity.Inputs {
+## What identities are computed from for one run of a command.
+export proc inputs_for(loaded: inventory.Inventory, directory: Path, home: Path, revision: Str) [time] -> identity.Inputs {
   identity.Inputs(
     loaded:,
     observations: directory,

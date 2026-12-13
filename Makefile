@@ -60,7 +60,7 @@ render:
 	sh bin/iac render --scope $(SCOPE)
 
 accept-scope: version
-	$(PY) -m tools.iac accept --scope $(SCOPE)
+	sh bin/iac accept --scope $(SCOPE)
 
 accept-life: version
 	mkdir -p "$(CURDIR)/.work"
