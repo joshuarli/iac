@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-2026-12-13: **XSH port (campaign below) is active.** The owner asked to port iac from Python to XSH. Slices land on `master` one command group at a time: `bin/iac` runs ported commands on the pinned XSH runtime and the rest on Python until XSH-7 removes Python. Landed: XSH-1 (`inventory`, `hosts`, help and usage; runtime pins; `make xsh-check`, `make parity`), XSH-2 (`validate`, `artifacts`; workload records in `lib/records.xsh`), XSH-3 (`artifacts --verify`, `stats-guest`, `package`; `lib/transport.xsh`). In flight as lanes, each in `.work/wt/<name>` on its own branch pushed to origin: XSH-4 on `xsh4-lifecycle`, XSH-5 on `xsh5-scope`, and the workflow and prerequisites part of XSH-6 on `xsh6-workflow`; the parent reviews and integrates each. Next after XSH-5: the close audit and delegation part of XSH-6. Blocked work outside the campaign is unchanged: IAC-2 (STUF-147), IAC-3 (owner's GitHub App files), hosted CI (GitHub billing, IAC-1).
+2026-12-13: **XSH port (campaign below) is done.** iac is XSH-only: `bin/iac` always runs `bin/iac.xsh` on the pinned runtime, `make check` runs `check-prereqs`, `xsh-check` (423 native tests) and `iac validate`, and `git ls-files '*.py'` is empty. Every slice XSH-1..7 is on `master` (last: `6a6f835`). One acceptance item stays open: `make accept-close` reports exactly one finding, "the reviewed implementation digest does not match the current tree", because the close review in `docs/report.md` covers the Python tree; it clears when an ultrareview pass of the XSH tree is recorded there with its revision, date, verdict and the implementation digest of the reviewed tree (`close.implementation_digest` in `lib/close.xsh`); the owner runs the review. Blocked work outside the campaign is unchanged: IAC-2 (STUF-147), IAC-3 (owner's GitHub App files), hosted CI (GitHub billing, IAC-1; `check.yml` now runs the XSH workflow steps and its job is named `gate`, so a branch-protection rule naming the old `gate (Python …)` check needs updating).
 
 LIFE (closed):
 
@@ -398,13 +398,16 @@ The owner requested fleet-wide consolidation, not a production outage, credentia
 
 Port iac from Python to XSH without changing its command-line contract: every command, flag, output, exit status, receipt, state file and target script stays as it is, so the siblings that call `bin/iac package` and `bin/iac deploy` need no change. When the campaign closes, no Python remains in iac and `make check` runs only XSH.
 
+Done on 2026-12-13. Runtime: 15,122 lines of XSH (`bin/iac.xsh`, `lib/`, `tools/*.xsh`) against 10,378 lines of Python before; tests: 10,873 lines. Before deletion, parity held on 170 command lines and 19 workflow cases, `make accept-life` passed on both engines, and a run crashed by either engine was settled by the other (`rolled-back`, lock free). Remaining: the close review record (see **Status**).
+
 ### Decisions
 
 - Runtime: XSH and xsht release `439ecf3d`, pinned per target in `bootstrap/xsh.lock` and `bootstrap/xsht.lock` and fetched and verified by `bootstrap/xsh-run` (from usr's bootstrap, sharing its digest-keyed cache). `bootstrap/pinned xsh|xsht` picks the target.
 - Layout: `bin/iac.xsh` is the entry; modules live in `lib/` (`xsht-config.ini` `module_path`); native tests in `tests/xsh/`.
 - Migration: `bin/iac` is a POSIX sh launcher that sends ported commands to XSH and the rest to Python. Each slice moves a command group, proves byte parity with `make parity` (`tests/parity.txt`), ports its tests to native XSH tests, and lands green. Python stays the reference until XSH-7 deletes it.
 - Parity exceptions, recorded as they arise: `--version` reads the revision from Git at run time instead of the generated `_version.py`; a TOML or JSON syntax error's detail text is XSH's; unknown keys are reported in sorted order; `built_at` accepts the ISO forms the tooling writes rather than every form `datetime.fromisoformat` reads; `package` writes the same descriptor (files, modes, links, tree digest) but its tar bytes come from `archive.create`, so the archive digest of a tree differs from Python's while staying reproducible.
-- XSH defects met on the way are filed in laputa-systems/xsh and worked around in place (#191: a `is Map[Any]` type pattern keeps a TOML table's record form).
+- Further accepted differences from the Python behaviour: run ids end in `000` microseconds (the XSH clock has millisecond precision); SIGTERM during an operation exits 130 rather than 143; abbreviated long options are not accepted; plans record `tools_sha256` over the XSH sources, so plans written by Python are stale; some OS, network, JSON and TOML error texts are XSH's; Discover's Ctrl-C notice before the drill's remote trap is gone.
+- XSH defects met on the way are filed in laputa-systems/xsh and worked around in place: #191 (a `is Map[Any]` type pattern keeps a TOML table's record form), #194 (a script cannot `use` a module of its own name; entry scripts use `use lib.NAME` with `.` on `module_path`), #212 (`time.now` milliseconds against `time.format` nanoseconds), #213 (a held `fs.lock` is only a generic error; the lock code matches its text).
 
 ### Sequence
 
@@ -418,7 +421,7 @@ Port iac from Python to XSH without changing its command-line contract: every co
 | XSH-6 | Close audit, delegation, workflow, prerequisites, Discover drill, `deploy-units` | `lib/{close,workflow,prereqs}.xsh`, `tools/deploy-units.sh` | `make accept-close`, `make accept-delegation` |
 | XSH-7 | Delete Python; docs | `tools/iac/`, `tests/*.py`, docs | `make check` with no Python; `git ls-files '*.py'` is empty |
 
-XSH-5 and XSH-6 own files disjoint from XSH-3 and XSH-4 once XSH-2 lands, so they may run in parallel lanes.
+All seven slices landed: XSH-1 `1559a35` and earlier, XSH-2 `440e178`, XSH-3 `3f190a9`/`0e0adbc`, XSH-4 merge `9262cab`, XSH-5 merge `e487151`, XSH-6 `e89dfd9` (workflow, prerequisites), `3479a31`/`68f5784` (close audit), `09cf2f9` (delegation, `deploy-units` tests), `7d401d1` (Discover drill), XSH-7 `0dbfe73`..`6a6f835`.
 
 ## Later
 
