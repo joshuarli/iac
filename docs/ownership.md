@@ -122,7 +122,8 @@ with `--executable` (native) or `--image` and `--user` (container), plus any
 sorted, owned by root, dated zero and gzip-stamped zero, so the same tree and
 revision give the same digest. Package refuses special files, setuid bits, links
 that leave the tree, a kind that contradicts the workload record, and a
-secret-looking variable value; it re-reads what it wrote through the descriptor
+variable whose name looks like a secret (the check reads names only; values are
+never inspected, so a secret must be declared with `--secret NAME`); it re-reads what it wrote through the descriptor
 parser before returning.
 
 `iac deploy WORKLOAD --artifact DIR` verifies the descriptor and archive
