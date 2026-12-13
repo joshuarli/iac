@@ -184,8 +184,11 @@ The standards gate's scout review of the whole campaign diff then added
 `f2f5b95`: entry-point kinds became an enum, the import cleanup no longer
 races, and `deploy-units` reports an interrupt. It deferred one finding,
 converting the engine's result strings to an enum, because those strings are
-the receipt format. The implementation digest
-`bf066e041624fbba85b90f4a4f594801a020adedab2f5d99e5d8ee6ad3f031ed` covers `.github`, `Makefile`, `inventory`, `render`,
+the receipt format. The agentctl node record change after it (the launcher runs from the
+release, and the probe binds to the new process and hub generation) is a
+record-only change, verified by running the new probe against the live node and
+by a deploy through the engine. The implementation digest
+`d64de96e0d16287be7e5532ba608f4e8a3f1fc8a2ea4bda2106b84a1b2885696` covers `.github`, `Makefile`, `inventory`, `render`,
 `tests`, `tools` and `units`. The review reran no host effects: the
 receipts are the live evidence, and `make accept-life` reran on the fixed
 engine.
