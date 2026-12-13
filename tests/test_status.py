@@ -12,7 +12,6 @@ from unittest.mock import patch
 from tools.iac.inventory import Inventory, InventoryError
 from tools.iac.observe import write
 from tools.iac.status import (
-    EPHEMERAL_BUILD_EXEMPTIONS,
     OwnershipError,
     inspect,
     ledger,
@@ -240,36 +239,72 @@ class StatusTests(unittest.TestCase):
             **self.container("alpha-build"),
             "mounts": [{"source": "/home/josh/worktree", "destination": "/work", "rw": True}],
         }
-        with patch.dict(EPHEMERAL_BUILD_EXEMPTIONS, {("alpha", "alpha-build"): "declared test build"}):
-            write(
-                root,
-                observations,
-                snapshot(
-                    "alpha",
-                    ["sshd", "alpha-agent"],
-                    [build, buildkit, declared, self.container("alpha-example")],
-                ),
-            )
-            write(root, observations, snapshot("beta", ["sshd"]))
-            report = inspect(inventory, observations)
-            self.assertFalse(report.ok)
-            self.assertIn("container 'build' has no ledger entry", " ".join(report.errors))
-            reasons = {exclusion.container: exclusion.reason for exclusion in report.exclusions}
-            self.assertIn("buildx_buildkit_test0", reasons)
-            self.assertEqual(reasons["alpha-build"], "declared test build")
-            text = report.render_text()
-            self.assertIn("excluded buildx_buildkit_test0 on alpha", text)
-            self.assertIn("declared test build", text)
-            self.assertEqual(
-                {item["container"] for item in report.to_json()["exclusions"]},
-                {"buildx_buildkit_test0", "alpha-build"},
-            )
+        (root / "inventory" / "transient.toml").write_text(
+            "schema = 1\n\n[[classes]]\n"
+            'id = "agent-builds"\nhosts = ["alpha"]\nnames = ["alpha-build", "buildx_buildkit_*"]\n'
+            "docker_generated_names = true\n"
+            'owner = "agent sessions"\nreason = "short-lived build containers"\n',
+            encoding="utf-8",
+        )
+        inventory = Inventory.load(root)
+        generated = {**self.container("gentle_emeagwali"), "ports": []}
+        serving = {**self.container("alpha-build"), "name": "buildx_buildkit_serving", "ports": ["0.0.0.0:80->80/tcp"]}
+        write(
+            root,
+            observations,
+            snapshot(
+                "alpha",
+                ["sshd", "alpha-agent"],
+                [build, buildkit, declared, generated, serving, self.container("alpha-example")],
+            ),
+        )
+        write(root, observations, snapshot("beta", ["sshd"]))
+        report = inspect(inventory, observations)
+        self.assertFalse(report.ok)
+        errors = " ".join(report.errors)
+        self.assertIn("container 'build' has no ledger entry", errors)
+        self.assertIn("container 'buildx_buildkit_serving' has no ledger entry", errors)
+        reasons = {exclusion.container: exclusion.reason for exclusion in report.exclusions}
+        self.assertEqual(set(reasons), {"buildx_buildkit_test0", "alpha-build", "gentle_emeagwali"})
+        self.assertEqual(reasons["alpha-build"], "transient agent-builds (agent sessions): short-lived build containers")
+        text = report.render_text()
+        self.assertIn("excluded buildx_buildkit_test0 on alpha", text)
+        self.assertEqual(
+            {item["container"] for item in report.to_json()["exclusions"]},
+            {"buildx_buildkit_test0", "alpha-build", "gentle_emeagwali"},
+        )
 
-            extra = snapshot("alpha", ["sshd", "alpha-agent", "alpha-extra"], [buildkit, declared])
-            write(root, observations, extra)
-            report = inspect(inventory, observations)
-            self.assertFalse(report.ok)
-            self.assertIn("alpha-extra", " ".join(report.errors))
+        extra = snapshot("alpha", ["sshd", "alpha-agent", "alpha-extra"], [buildkit, declared])
+        write(root, observations, extra)
+        report = inspect(inventory, observations)
+        self.assertFalse(report.ok)
+        self.assertIn("alpha-extra", " ".join(report.errors))
+
+    def test_malformed_transient_classes_are_errors(self) -> None:
+        root = self.fixture_root()
+        observations = root / ".work" / "obs"
+        for text in (
+            "schema = 2\nclasses = []\n",
+            'schema = 1\n[[classes]]\nid = "x"\nhosts = ["nowhere"]\nnames = ["a-*"]\ndocker_generated_names = false\nowner = "o"\nreason = "r"\n',
+            'schema = 1\n[[classes]]\nid = "x"\nhosts = ["alpha"]\nnames = ["*"]\ndocker_generated_names = false\nowner = "o"\nreason = "r"\n',
+        ):
+            with self.subTest(text=text):
+                (root / "inventory" / "transient.toml").write_text(text, encoding="utf-8")
+                inventory = Inventory.load(root)
+                write(root, observations, snapshot("alpha", ["sshd", "alpha-agent"], [self.container("alpha-example")]))
+                write(root, observations, snapshot("beta", ["sshd"]))
+                report = inspect(inventory, observations)
+                self.assertFalse(report.ok)
+                self.assertIn("inventory/transient.toml", " ".join(report.errors))
+
+    def test_workload_containers_count_as_recorded(self) -> None:
+        inventory = Inventory.load(ROOT)
+        observations = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        preview = {**self.container("discover-iac-preview-workerd"), "ports": ["127.0.0.1:18466->8080/tcp"]}
+        write(ROOT, observations, snapshot("lisa", ["sshd"], [preview]))
+        report = inspect(inventory, observations)
+        self.assertNotIn("discover-iac-preview-workerd", " ".join(report.errors))
+        self.assertEqual(report.exclusions, ())
 
     def test_unrecorded_container(self) -> None:
         root = self.fixture_root()
@@ -351,6 +386,11 @@ class StatusTests(unittest.TestCase):
     def test_status_check_prints_exclusions(self) -> None:
         root = self.fixture_root()
         observations = root / ".work" / "obs"
+        (root / "inventory" / "transient.toml").write_text(
+            'schema = 1\n[[classes]]\nid = "buildx"\nhosts = ["alpha"]\nnames = ["buildx_buildkit_*"]\n'
+            'docker_generated_names = false\nowner = "docker buildx"\nreason = "builder state container"\n',
+            encoding="utf-8",
+        )
         buildkit = {
             "name": "buildx_buildkit_test0",
             "image": "moby/buildkit@sha256:" + "c" * 64,
@@ -371,7 +411,7 @@ class StatusTests(unittest.TestCase):
         result = self.run_cli(root, "status", "--check", "--obs", str(observations))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "excluded buildx_buildkit_test0 on alpha: docker buildx builder name and moby/buildkit image",
+            "excluded buildx_buildkit_test0 on alpha: transient buildx (docker buildx): builder state container",
             result.stdout,
         )
         result = self.run_cli(root, "status", "--check", "--obs", str(observations), "--json")
@@ -383,7 +423,7 @@ class StatusTests(unittest.TestCase):
                 {
                     "host": "alpha",
                     "container": "buildx_buildkit_test0",
-                    "reason": "docker buildx builder name and moby/buildkit image",
+                    "reason": "transient buildx (docker buildx): builder state container",
                 }
             ],
         )

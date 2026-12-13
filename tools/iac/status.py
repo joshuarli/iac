@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import fnmatch
 import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .deploy import ContainerDesired, DeployError, load_workload, workload_environments
 from .inventory import Inventory, Resource
 from .observe import ObservationError, read
 
@@ -480,21 +482,81 @@ def _evidence(resource: Resource) -> tuple[str, str, str]:
     return parts[1], parts[2], parts[3]
 
 
-EPHEMERAL_BUILD_EXEMPTIONS: dict[tuple[str, str], str] = {
-    ("threadripper", "buildx_buildkit_ctrs-build0"): "declared ctrs buildx builder",
-    ("lisa", "discover-iac-preview-workerd"): "disposable deployment target",
-}
+TRANSIENT = "inventory/transient.toml"
+TRANSIENT_KEYS = {"schema", "classes"}
+TRANSIENT_CLASS_KEYS = {"id", "hosts", "names", "docker_generated_names", "owner", "reason"}
+DOCKER_GENERATED = re.compile(r"^[a-z]+_[a-z]+[0-9]*$")
 
 
-def _is_ephemeral_build(host: str, container: dict[str, object]) -> str | None:
-    name = str(container.get("name", ""))
-    image = str(container.get("image", ""))
-    declared = EPHEMERAL_BUILD_EXEMPTIONS.get((host, name))
-    if declared is not None:
-        return declared
-    if name.startswith("buildx_buildkit_") and "moby/buildkit" in image:
-        return "docker buildx builder name and moby/buildkit image"
-    return None
+@dataclass(frozen=True)
+class TransientClass:
+    """Unrecorded containers that are known to be short-lived builds or probes, never deployed workloads."""
+
+    id: str
+    hosts: tuple[str, ...]
+    names: tuple[str, ...]
+    docker_generated_names: bool
+    owner: str
+    reason: str
+
+    def matches(self, host: str, container: dict[str, object]) -> bool:
+        if host not in self.hosts or container.get("ports"):
+            return False
+        name = str(container.get("name", ""))
+        if self.docker_generated_names and DOCKER_GENERATED.fullmatch(name):
+            return True
+        return any(fnmatch.fnmatchcase(name, pattern) for pattern in self.names)
+
+
+def load_transient(root: Path, inventory: Inventory) -> tuple[TransientClass, ...]:
+    path = root / TRANSIENT
+    try:
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise ObservationError(TRANSIENT, "document", str(error)) from error
+
+    def fail(location: str, message: str) -> None:
+        raise ObservationError(TRANSIENT, location, message)
+
+    if set(document) - TRANSIENT_KEYS or document.get("schema") != 1 or not isinstance(document.get("classes"), list):
+        fail("document", "expected schema = 1 and a [[classes]] array")
+    classes: list[TransientClass] = []
+    for index, raw in enumerate(document["classes"]):
+        location = f"classes[{index}]"
+        if not isinstance(raw, dict) or set(raw) != TRANSIENT_CLASS_KEYS:
+            fail(location, f"expected exactly the keys {', '.join(sorted(TRANSIENT_CLASS_KEYS))}")
+        hosts, names = raw["hosts"], raw["names"]
+        if not isinstance(hosts, list) or not hosts or any(host not in inventory.hosts for host in hosts):
+            fail(f"{location}.hosts", "expected inventory host ids")
+        if not isinstance(names, list) or any(not isinstance(item, str) or not item.strip("*?") for item in names):
+            fail(f"{location}.names", "expected name globs with a literal part")
+        if not isinstance(raw["docker_generated_names"], bool):
+            fail(f"{location}.docker_generated_names", "expected a boolean")
+        for key in ("id", "owner", "reason"):
+            if not isinstance(raw[key], str) or not raw[key].strip():
+                fail(f"{location}.{key}", "expected a non-empty string")
+        classes.append(
+            TransientClass(
+                id=raw["id"], hosts=tuple(hosts), names=tuple(names),
+                docker_generated_names=raw["docker_generated_names"], owner=raw["owner"], reason=raw["reason"],
+            )
+        )
+    return tuple(classes)
+
+
+def _workload_containers(root: Path, inventory: Inventory, errors: list[str]) -> set[tuple[str, str, str]]:
+    owned: set[tuple[str, str, str]] = set()
+    for path in sorted((root / "inventory" / "workloads").glob("*.toml")):
+        try:
+            for environment in workload_environments(root, path.stem):
+                desired = load_workload(root, path.stem, environment, inventory)
+                if isinstance(desired, ContainerDesired):
+                    owned.add((desired.target.host, "container", desired.container))
+        except DeployError as error:
+            errors.append(str(error))
+    return owned
 
 
 def ledger(inventory: Inventory, ownership: Ownership | None = None) -> Report:
@@ -518,7 +580,12 @@ def inspect(
     exclusions: list[Exclusion] = []
     resources = tuple(inventory.resources[name] for name in sorted(inventory.resources))
     legacy = tuple(resource for resource in resources if resource.legacy_writer)
-    recorded: set[tuple[str, str, str]] = set()
+    recorded: set[tuple[str, str, str]] = _workload_containers(inventory.root, inventory, errors)
+    try:
+        transient = load_transient(inventory.root, inventory)
+    except ObservationError as error:
+        errors.append(str(error))
+        transient = ()
     for resource in resources:
         try:
             host, kind, name = _evidence(resource)
@@ -576,9 +643,11 @@ def inspect(
             container_name = str(container["name"])
             if (host, "container", container_name) in recorded:
                 continue
-            reason = _is_ephemeral_build(host, container)
-            if reason is not None:
-                exclusions.append(Exclusion(host=host, container=container_name, reason=reason))
+            matched = next((item for item in transient if item.matches(host, container)), None)
+            if matched is not None:
+                exclusions.append(
+                    Exclusion(host=host, container=container_name, reason=f"transient {matched.id} ({matched.owner}): {matched.reason}")
+                )
                 continue
             errors.append(f"{host}: container {container_name!r} has no ledger entry")
 
