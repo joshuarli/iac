@@ -479,3 +479,56 @@ export pure transport_detail(host: Host) -> Str {
     else => host.transport
   }
 }
+
+pure optional_field(document: Map[Any], key: Str, value: Str?) -> Map[Any] {
+  var out = document
+  if value != null {
+    out[key] = value
+  }
+  out
+}
+
+## A host as the JSON object the inventory command and identity digests use.
+export pure host_json(host: Host) -> Map[Any] {
+  var document: Map[Any] = {
+    id: host.id,
+    kind: host.kind,
+    managed: host.managed,
+    transport: host.transport,
+    init: host.init,
+    elevate: host.elevate,
+    tailnet: host.tailnet,
+    placement: host.placement,
+    provisioner_profile: host.provisioner_profile,
+    provisioner_revision: host.provisioner_revision,
+    ssh: host.ssh,
+    ssh_config: host.ssh_config,
+    ssh_host: host.ssh_host,
+    port: host.port,
+    key_reference: host.key_reference,
+    known_hosts_reference: host.known_hosts_reference,
+    host_key_alias: host.host_key_alias,
+    runner: host.runner,
+    jump: host.jump,
+  }
+  optional_field(document, "container", host.container)
+}
+
+## A resource as the JSON object the inventory command and identity digests use.
+export pure resource_json(resource: Resource) -> Map[Any] {
+  let document: Map[Any] = {
+    id: resource.id,
+    scope: resource.scope,
+    kind: resource.kind,
+    host: resource.host,
+    name: resource.name,
+    owner: resource.owner,
+    writer: resource.writer,
+    legacy_writer: resource.legacy_writer,
+    removal_item: resource.removal_item,
+    state: resource.state,
+    apply: resource.apply,
+    evidence: resource.evidence,
+  }
+  optional_field(document, "protocol", resource.protocol)
+}

@@ -20,7 +20,7 @@ export proc render(scope: Str, root: Path, loaded: inventory.Inventory) [fs, err
     "stats" => stats.render(root, loaded)
     "stuff" => stuff.render(root, loaded)
     "usr" => usr.render(root, loaded)
-    else => Err(adapters.failed(f"{scope}: no renderer for this scope"))
+    else => Err(adapters.unrendered(scope))
   }
 }
 

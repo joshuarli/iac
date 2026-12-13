@@ -5,6 +5,7 @@ use artifacts
 use inventory
 use observe
 use ownership
+use planning
 use rendering
 use report
 use stats
@@ -28,63 +29,12 @@ proc usage(message: Str) [io] -> Int {
   2
 }
 
-pure optional_field(document: Map[Any], key: Str, value: Str?) -> Map[Any] {
-  var out = document
-  if value != null {
-    out[key] = value
-  }
-  out
-}
-
-pure host_json(host: inventory.Host) -> Map[Any] {
-  var document: Map[Any] = {
-    id: host.id,
-    kind: host.kind,
-    managed: host.managed,
-    transport: host.transport,
-    init: host.init,
-    elevate: host.elevate,
-    tailnet: host.tailnet,
-    placement: host.placement,
-    provisioner_profile: host.provisioner_profile,
-    provisioner_revision: host.provisioner_revision,
-    ssh: host.ssh,
-    ssh_config: host.ssh_config,
-    ssh_host: host.ssh_host,
-    port: host.port,
-    key_reference: host.key_reference,
-    known_hosts_reference: host.known_hosts_reference,
-    host_key_alias: host.host_key_alias,
-    runner: host.runner,
-    jump: host.jump,
-  }
-  optional_field(document, "container", host.container)
-}
-
-pure resource_json(resource: inventory.Resource) -> Map[Any] {
-  let document: Map[Any] = {
-    id: resource.id,
-    scope: resource.scope,
-    kind: resource.kind,
-    host: resource.host,
-    name: resource.name,
-    owner: resource.owner,
-    writer: resource.writer,
-    legacy_writer: resource.legacy_writer,
-    removal_item: resource.removal_item,
-    state: resource.state,
-    apply: resource.apply,
-    evidence: resource.evidence,
-  }
-  optional_field(document, "protocol", resource.protocol)
-}
-
 pure inventory_json(loaded: inventory.Inventory) -> Map[Any] {
   {
     schema: inventory.SCHEMA,
-    hosts: [host_json(host) for host in loaded.hosts.values()],
+    hosts: [inventory.host_json(host) for host in loaded.hosts.values()],
     scopes: [scope for scope in loaded.scopes.values()],
-    resources: [resource_json(resource) for resource in loaded.resources.values()],
+    resources: [inventory.resource_json(resource) for resource in loaded.resources.values()],
   }
 }
 
@@ -125,7 +75,7 @@ pure check_pad(text: Str, width: Int) -> Str {
   out
 }
 
-proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, error] -> Int {
+proc run_command(parsed: options.Args, root: Path, home: Path) [env, fs, io, process, time, error] -> Int {
   let early = options.early(parsed)
   if early != null {
     return usage(early)
@@ -198,6 +148,20 @@ proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, 
       return usage(refusal ?? "")
     }
     return report.emit(rendering.command(loaded, root, parsed))
+  }
+  if parsed.command == "plan" {
+    let refusal = planning.plan_misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(planning.plan_command(loaded, root, home, revision(home), parsed))
+  }
+  if parsed.command == "apply" {
+    let refusal = planning.apply_misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(planning.apply_command(loaded, root, home, revision(home), parsed))
   }
   if parsed.command == "status" {
     if parsed.target != null {
@@ -277,7 +241,7 @@ proc main(...argv: List[Str]) [env, fs, io, process, time, error] {
     options.Usage(message) => exit usage(message)
     options.Run(parsed) => {
       let root = if parsed.root != null { absolute(fp"{parsed.root}")? } else { home }
-      exit run_command(parsed, root)
+      exit run_command(parsed, root, home)
     }
   }
 }

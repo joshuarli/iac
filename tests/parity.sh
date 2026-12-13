@@ -15,6 +15,17 @@ for host in alpha beta; do
     cp "$root/tests/fixtures/obs/$host.json" "$fixture/.work/obs/$host.json"
     sed "s/2026-11-30T00:00:00Z/$now/" "$root/tests/fixtures/obs/$host.json" >"$fixture/.work/fresh/$host.json"
 done
+# Plan files that apply must refuse, each in its own way.
+plans=$work/plans
+mkdir -p "$plans"
+printf '[]\n' >"$plans/array.json"
+printf '{"schema": 1}\n' >"$plans/schema.json"
+printf '{"schema": 2, "scope": 1, "revision": "x"}\n' >"$plans/scope.json"
+printf '{"schema": 2, "scope": "core", "revision": "x", "resources": {}, "changes": []}\n' >"$plans/resources.json"
+printf '{"schema": 2, "scope": "core", "revision": "x", "resources": [], "changes": []}\n' >"$plans/identity.json"
+printf '{"schema": 2, "scope": "core", "revision": "x", "resources": [], "changes": [], "identity": {"schema": 2}}\n' >"$plans/identity-schema.json"
+printf '{"schema": 2, "scope": "core", "revision": "x", "resources": [], "changes": [], "identity": {"schema": 1}}\n' >"$plans/identity-parts.json"
+printf '{"schema": 2, "scope": "core", "revision": "x", "resources": [], "changes": [], "identity": {"schema": 1, "implementation": {}, "desired": {}, "freshness": {}}}\n' >"$plans/identity-missing.json"
 failed=0
 count=0
 while IFS= read -r line || [ -n "$line" ]; do

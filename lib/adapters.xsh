@@ -5,7 +5,7 @@ use inventory
 use transport
 
 ## A scope adapter's refusal, with the message the operator reads.
-export error AdapterError = Failed(message: Str)
+export error AdapterError = Failed(message: Str) | NoRenderer(message: Str)
 
 ## One file a scope renders: where it goes on a host, where it comes from, and its bytes.
 export type RenderedFile = {
@@ -21,6 +21,11 @@ export type RenderedFile = {
 ## The adapter error with a message.
 export pure failed(message: Str) -> AdapterError {
   AdapterError.Failed(message)
+}
+
+## The adapter error for a scope that has no renderer.
+export pure unrendered(scope: Str) -> AdapterError {
+  AdapterError.NoRenderer(f"{scope}: no renderer for this scope")
 }
 
 ## The SHA-256 of a rendered file's bytes, in hex.

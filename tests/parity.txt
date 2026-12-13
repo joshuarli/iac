@@ -73,3 +73,33 @@ render --scope stats --out $work/render/stats --json
 render --scope stuff --out $work/render/stuff
 render --scope usr --out $work/render/usr
 render --scope usr --out $work/render/usr --json
+plan
+plan --scope
+plan --scope core --host alpha
+plan --scope core --check
+plan --scope core --verify
+plan --scope core --plan x
+plan --scope core --state x
+plan --scope nope --root $work/fixture --obs $work/fixture/.work/fresh
+plan --scope core --root $work/fixture --obs $work/fixture/.work/fresh --out $work/fixture/.work/plans
+plan --scope core --root $work/fixture --obs $work/fixture/.work/missing
+plan --scope core --root $work/fixture --obs /nonexistent
+plan --scope core --root $work/fixture --obs $work/fixture/.work/fresh --out ../x
+plan --scope core --root $work/fixture --obs $work/fixture/.work/fresh --out /nonexistent/x
+apply
+apply --plan
+apply --plan x --scope core
+apply --plan x --out y
+apply --plan x --host alpha
+apply --plan x --check
+apply --plan x --verify
+apply --plan $work/missing.json
+apply --plan $work/plans/array.json
+apply --plan $work/plans/schema.json
+apply --plan $work/plans/scope.json
+apply --plan $work/plans/resources.json
+apply --plan $work/plans/identity.json
+apply --plan $work/plans/identity-schema.json
+apply --plan $work/plans/identity-parts.json
+apply --plan $work/plans/identity-missing.json
+apply --plan $work
