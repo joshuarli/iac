@@ -129,3 +129,11 @@ test refusals { |ctx|
   assert refusal(package.package({...base, tree: empty})) == f"{empty}: the release tree is empty"
   assert refusal(package.package({...base, tree: fp"{dir}/nothing"})) == f"{dir}/nothing: the release tree must be a directory"
 }
+
+test an_unstamped_package_records_the_current_time { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let before = run.capture --text date -u +%Y-%m-%dT%H:%M:%SZ
+  let made = package.package({...request(native(), tree(dir)?, fp"{dir}/out"), built_at: null})?
+  let after = run.capture --text date -u +%Y-%m-%dT%H:%M:%SZ
+  assert before.stdout.trim() <= made.built_at and made.built_at <= after.stdout.trim(), made.built_at
+}
