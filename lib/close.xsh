@@ -26,7 +26,6 @@ const IMPLEMENTATION_DIGEST = rx"(?i)implementation\s+digest\s+`?([0-9a-f]{64})`
 const COMMITTED = ["render", "units"]
 ## The top-level paths whose bytes the close review covers.
 export const IMPLEMENTATION = [".github", "Makefile", "bin", "bootstrap", "inventory", "lib", "render", "tests", "tools", "units"]
-const GENERATED = ["_version.py"]
 
 ## A path or condition the close audit refuses to read.
 export error CloseError = Refused(message: Str)
@@ -753,14 +752,10 @@ proc implementation_files(base: Path) [fs, error] -> Result[List[Path], CloseErr
   }
   var files: List[Path] = []
   for item in walked {
-    let parts = item.path.relative_to(base).display().split("/")
-    if "__pycache__" in parts {
-      continue
-    }
     if item.kind == "symlink" {
       return Err(CloseError.Refused(message: f"{item.path}: implementation tree contains a symlink"))
     }
-    if item.kind == "file" and parts[parts.len() - 1] not in GENERATED {
+    if item.kind == "file" {
       files += [item.path]
     }
   }

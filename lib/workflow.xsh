@@ -6,8 +6,8 @@ use check
 export const SCOPES = ["stats", "stuff", "discover", "usr"]
 ## Where the pinned jaq releases are published.
 export const JAQ_RELEASES = "https://github.com/laputa-systems/jaq/releases/download"
-## The usage line, as the Python module prints it.
-export const USAGE = "usage: python -m tools.iac.workflow jaq|siblings|versions"
+## The usage line of tools/workflow.xsh.
+export const USAGE = "usage: tools/workflow.xsh jaq|siblings|versions"
 
 const REVISION = rx"^[0-9a-f]{40}$"
 
@@ -422,10 +422,10 @@ proc tool_output(words: List[Str]) [process, error] -> Result[Str, WorkflowError
   git_output([], words)
 }
 
-## The lines the versions step prints: interpreter, jaq, the checked-out revision and the machine.
-export proc report_versions(python: Str, machine: Str) [process, error] -> Result[List[Str], WorkflowError] {
-  let interpreter = tool_output([python, "-c", "import platform; print(platform.python_version())"])?.trim()
+## The lines the versions step prints: the pinned XSH runtime, jaq, the checked-out revision and the machine.
+export proc report_versions(machine: Str) [process, error] -> Result[List[Str], WorkflowError] {
+  let runtime = tool_output(["sh", "bootstrap/pinned", "xsh", "--version"])?.trim()
   let jaq = tool_output(["jaq", "--version"])?.trim()
   let revision = tool_output(["git", "rev-parse", "HEAD"])?.trim()
-  Ok([f"python: {interpreter}", f"jaq: {jaq}", f"git: {revision}", f"machine: {machine}"])
+  Ok([f"xsh: {runtime}", f"jaq: {jaq}", f"git: {revision}", f"machine: {machine}"])
 }

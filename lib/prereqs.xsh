@@ -1,9 +1,7 @@
-##! The toolchain floors the gates need: a Python interpreter and jaq.
+##! The toolchain the gates need: the pinned XSH runtime and a jaq at or above its floor.
 
 use check
 
-## The oldest supported Python, as version parts.
-export const PYTHON_MIN = [3, 12]
 ## The oldest supported jaq, as version parts.
 export const JAQ_MIN = [3, 0, 0]
 ## The jaq release the fleet pins.
@@ -52,14 +50,6 @@ export pure at_least(have: List[Int], need: List[Int]) -> Bool {
   true
 }
 
-## Fail unless the Python version meets the floor.
-export pure check_python(version: List[Int]) -> Result[Unit, PrereqError] {
-  if !at_least(version, PYTHON_MIN) {
-    return Err(fail(f"Python {dotted(version)} is not supported; Python {dotted(PYTHON_MIN)} or newer is required"))
-  }
-  Ok()
-}
-
 ## Fail unless the jaq version meets the floor.
 export pure check_jaq(version: List[Int]) -> Result[Unit, PrereqError] {
   if !at_least(version, JAQ_MIN) {
@@ -98,24 +88,22 @@ export proc jaq_version() [process, error] -> Result[Str, PrereqError] {
   Ok(text.byte_slice(4, length: text.byte_len() - 4))
 }
 
-## The version of a Python interpreter, from its three leading parts.
-export proc python_version(python: Str) [process, error] -> Result[List[Int], PrereqError] {
-  let argv = [python, "-c", "import sys; print('.'.join(map(str, sys.version_info[:3])))"]
-  let result = try run.capture --text @argv
+## The version line of the XSH runtime the checkout pins, as its --version prints it.
+export proc runtime_version() [process, error] -> Result[Str, PrereqError] {
+  let result = try run.capture --text sh bootstrap/pinned xsh --version
   guard let seen = result else { |problem|
-    return Err(fail(f"cannot run {python}: {problem.message}"))
+    return Err(fail(f"cannot run xsh --version: {problem.message}"))
   }
   if !seen.status.ok {
-    return Err(fail(f"cannot run {python}: {seen.stderr.trim()}"))
+    return Err(fail(f"cannot run xsh --version: {seen.stderr.trim()}"))
   }
-  parse_version(seen.stdout)
+  Ok(seen.stdout.trim())
 }
 
-## Check both floors and return the line the gate prints.
-export proc report(python: Str) [process, error] -> Result[Str, PrereqError] {
-  let version = python_version(python)?
-  check_python(version)?
+## Check the jaq floor and return the line the gate prints: the XSH runtime and jaq versions.
+export proc report() [process, error] -> Result[Str, PrereqError] {
+  let runtime = runtime_version()?
   let installed = jaq_version()?
   check_jaq(parse_version(installed)?)?
-  Ok(f"check-prereqs: Python {dotted(version)}, jaq {installed}")
+  Ok(f"check-prereqs: {runtime}, jaq {installed}")
 }

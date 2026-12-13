@@ -77,13 +77,6 @@ test at_least_pads_short_versions {
   assert prereqs.at_least([3, 13], [3, 12])
 }
 
-test python_floor {
-  assert message_of(prereqs.check_python([3, 12, 0])) == ""
-  let refused = message_of(prereqs.check_python([3, 11, 9]))
-  assert "3.12" in refused
-  assert refused == "Python 3.11.9 is not supported; Python 3.12 or newer is required"
-}
-
 test jaq_floor {
   assert message_of(prereqs.check_jaq([3, 0, 0])) == ""
   assert message_of(prereqs.check_jaq([3, 2, 0])) == ""

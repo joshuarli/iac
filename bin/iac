@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run iac: the commands ported to XSH on the pinned runtime, the rest on the Python implementation.
+# Run iac on the pinned XSH runtime of the checkout this script, or a symlink to it, lives in.
 set -eu
 self=$0
 while [ -L "$self" ]; do
@@ -10,14 +10,4 @@ while [ -L "$self" ]; do
     esac
 done
 root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
-ported=no
-case "${1:-}" in
-    inventory|hosts|validate|artifacts|stats-guest|package|observe|render|plan|apply|accept|project|status|deploy|rollback|settle|backup|restore) ported=yes ;;
-esac
-if [ "$ported" = yes ]; then
-    exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"
-fi
-PYTHONPATH=$root${PYTHONPATH:+:$PYTHONPATH}
-PYTHONDONTWRITEBYTECODE=1
-export PYTHONPATH PYTHONDONTWRITEBYTECODE
-exec python3 -m tools.iac "$@"
+exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"

@@ -48,9 +48,8 @@ proc siblings(environment: Map[Str]) [fs, process, error] -> Result[Unit, workfl
   Ok()
 }
 
-proc versions() [env, process, error] -> Result[Unit, workflow.WorkflowError] {
-  let python = env.get("PYTHON") ?? "python3"
-  for line in workflow.report_versions(python, machine())? {
+proc versions() [process, error] -> Result[Unit, workflow.WorkflowError] {
+  for line in workflow.report_versions(machine())? {
     print $line
   }
   Ok()

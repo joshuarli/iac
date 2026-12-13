@@ -24,36 +24,27 @@ env:
 
 jobs:
   gate:
-    name: gate (Python ${{ matrix.python }})
+    name: gate
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
     env:
       IAC_HOSTED_PUBLIC_ONLY: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.12", "3.15.1"]
     steps:
       - name: Check out iac
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install Python ${{ matrix.python }}
-        uses: actions/setup-python@v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-
       - name: Install jaq ${{ env.JAQ_VERSION }}
-        run: python -m tools.iac.workflow jaq
+        run: sh bootstrap/pinned xsh tools/workflow.xsh -- jaq
 
       - name: Check out the pinned public sibling revisions
-        run: python -m tools.iac.workflow siblings
+        run: sh bootstrap/pinned xsh tools/workflow.xsh -- siblings
 
-      - name: Report interpreter and tool versions
-        run: python -m tools.iac.workflow versions
+      - name: Report runtime and tool versions
+        run: sh bootstrap/pinned xsh tools/workflow.xsh -- versions
 
       - name: make check
         run: make check
@@ -66,30 +57,3 @@ jobs:
 
       - name: make accept-delegation
         run: make accept-delegation
-
-  test:
-    name: test (owned CPython)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - name: Check out iac
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install the pinned owned CPython
-        uses: laputa-systems/buildlib/setup@v0.15.0
-        with:
-          tools: cpython
-          lock: .github/tools.lock.json
-
-      - name: Install jaq ${{ env.JAQ_VERSION }}
-        run: python3 -m tools.iac.workflow jaq
-
-      - name: Report interpreter and tool versions
-        run: python3 -m tools.iac.workflow versions
-
-      - name: make test
-        run: make test
