@@ -483,13 +483,33 @@ def _stage(host: Host, transport: Transport, plan: Plan, archive: Path, state_di
     _verify_tree(host, transport, manifest_text(plan.descriptor.files), f"{stage}/tree", state_dir, label)
 
 
+def _release_present(host: Host, transport: Transport, root: str, release: str) -> bool:
+    target = f"{root}/releases/{release}"
+    return _run(host, transport, f"set -eu\nif [ -d {target} ]; then printf present; else printf absent; fi\n").strip() == "present"
+
+
+def _refuse_rewrite(host: Host, transport: Transport, plan: Plan, store: Store) -> None:
+    """A release id names one set of bytes; refuse to replace the retained tree of that id with different ones."""
+    release = plan.descriptor.release
+    record = store.release(release)
+    if record is None or record.get("manifest") == manifest_text(plan.descriptor.files):
+        return
+    if _release_present(host, transport, plan.root, release):
+        _fail(
+            plan.target.label,
+            f"release {release} is already installed from different bytes (recorded tree "
+            f"{str(record.get('tree_sha256'))[:12]}, artifact tree {plan.descriptor.tree_sha256[:12]}); "
+            "build from a new revision instead of redeploying the same release id",
+        )
+
+
 def _install_tree(host: Host, transport: Transport, plan: Plan, state_dir: Path) -> bool:
     root = plan.root
     release = plan.descriptor.release
     manifest = manifest_text(plan.descriptor.files)
     target = f"{root}/releases/{release}"
     label = plan.target.label
-    if _run(host, transport, f"set -eu\nif [ -d {target} ]; then printf present; else printf absent; fi\n").strip() == "present":
+    if _release_present(host, transport, root, release):
         try:
             _verify_tree(host, transport, manifest, target, state_dir, label)
             return False
@@ -887,6 +907,7 @@ def deploy(
         digests = dict(found.configs)
         current = found.current
         journal = _mark(store, journal, "read", previous=current)
+        _refuse_rewrite(host, transport, plan, store)
         _stage(host, transport, plan, archive, state_dir)
         journal = _mark(store, journal, "staged")
         reinstalled = _install_tree(host, transport, plan, state_dir)

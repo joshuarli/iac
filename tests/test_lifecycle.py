@@ -581,6 +581,27 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(again.result, "deployed")
         self.assertEqual(target.release_extractions, [RELEASE, RELEASE])
 
+    def test_redeploying_a_release_id_with_different_bytes_is_refused(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        store = lifecycle.Store(self.state, "tansu:disposable@lisa")
+        recorded = store.release(RELEASE)
+        changed = [file_entry(digest="c" * 64)]
+        descriptor, archive = self.fixture(RELEASE, files=changed)
+        target.descriptor_files = changed
+        calls = len(target.calls)
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-2", descriptor), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertTrue(any("new revision" in error for error in receipt.errors), receipt.errors)
+        self.assertEqual(target.release_extractions, [RELEASE])
+        self.assertEqual(target.releases[RELEASE], [file_entry()])
+        self.assertEqual(target.current, RELEASE)
+        self.assertEqual(store.release(RELEASE), recorded)
+        self.assertFalse(any("rm -rf /opt/synth/releases/" in call for call in target.calls[calls:]))
+        self.assertFalse(any(call.startswith("upload") for call in target.calls[calls:]))
+        self.assertIsNone(target.lock)
+
     def test_upgrade_rolls_back_on_failed_health(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)

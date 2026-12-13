@@ -167,7 +167,11 @@ config file after journaling its previous bytes, switches `current`
 atomically (`ln -s` to a run-specific name, then `mv -T`), restarts the
 services and probes for the new release. A matching release and config is a
 no-op that restarts nothing; an unchanged release whose probe fails is
-restarted and reported `recovered`. Retention keeps the newest `retain`
+restarted and reported `recovered`. A release id names one set of bytes: when
+the engine's record of `releases/<release>` holds a different manifest than the
+artifact and that directory exists, the deploy fails before staging and tells
+the operator to build from a new revision. A retained directory whose bytes
+match the record is verified and reused, or re-extracted if it was altered. Retention keeps the newest `retain`
 releases, always including the current and previous ones; only releases the
 engine recorded in `releases/order` are pruned, and any other directory under
 `releases/` (a legacy install) is left untouched.
