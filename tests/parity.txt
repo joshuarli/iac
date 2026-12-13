@@ -25,3 +25,10 @@ stats-guest
 stats-guest --guest-command hostname --json
 stats-guest --guest-command hostname --verify
 inventory --guest-command hostname
+package
+package Bad --tree t --out o --revision r
+package tansu --tree t --out o --revision r --executable x
+package stuff:vm-watchdog --tree /nonexistent --out .work/tmp/parity-package --revision abc --executable x
+package stuff:vm-watchdog --tree /nonexistent --out .work/tmp/parity-package --revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --executable x
+package stuff:vm-watchdog --tree /nonexistent --out .work/tmp/parity-package --revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --image debian@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee --user 0:0
+package stuff:vm-watchdog --tree t --out o --revision r --yes

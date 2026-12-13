@@ -3,7 +3,10 @@
 use options
 use artifacts
 use inventory
+use operate
 use ownership
+use package
+use records
 use stats
 use transport
 
@@ -181,6 +184,12 @@ proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, 
     }
     return stats_guest(loaded, parsed.guest_command ?? "")
   }
+  if parsed.command == "package" {
+    if !parsed.host.is_empty() or parsed.obs != null or parsed.verify or parsed.scope != null or parsed.plan != null or parsed.check or parsed.state != null or parsed.artifact != null or parsed.yes {
+      return usage("only WORKLOAD, --tree, --out, --revision, --executable, --image, --user, --var, --secret and --json are valid with package")
+    }
+    return package_command(loaded, root, parsed)
+  }
   let late = options.late(parsed)
   if late != null {
     return usage(late)
@@ -205,6 +214,65 @@ proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, 
   }
   eprint f"iac: {parsed.command} is not available in this implementation"
   1
+}
+
+# Print an operator refusal: a usage refusal exits 2, any other 1.
+proc refuse(error: operate.OperateError) [io] -> Int {
+  match error {
+    operate.OperateError.Refused {usage, message} => {
+      if usage {
+        eprint f"iac: error: {message}"
+        return 2
+      }
+      eprint f"iac: {message}"
+      1
+    }
+  }
+}
+
+# A local path argument with ~ expanded, relative to the working directory as Python's Path.expanduser leaves it.
+proc local_path(value: Str) [env] -> Path {
+  Path(transport.expand(value, env.get("HOME") ?? ""))
+}
+
+# Package a release tree for a workload environment.
+proc package_command(loaded: inventory.Inventory, root: Path, parsed: options.Args) [env, fs, io, time, error] -> Int {
+  guard let workload = operate.resolve(root, loaded, parsed.target ?? "") else { |error|
+    return refuse(error)
+  }
+  let request = package.Request(
+    workload:,
+    tree: local_path(parsed.tree ?? ""),
+    out: local_path(parsed.out ?? ""),
+    revision: parsed.revision ?? "",
+    executable: parsed.executable,
+    image: parsed.image,
+    user: parsed.user,
+    variables: parsed.var,
+    secrets: parsed.secret,
+    built_at: null,
+  )
+  guard let descriptor = package.package(request) else { |error|
+    eprint f"iac: {error.message}"
+    return 1
+  }
+  if parsed.json {
+    let document: Map[Any] = {
+      schema: records.SCHEMA,
+      workload: descriptor.workload,
+      environment: descriptor.environment,
+      kind: descriptor.kind,
+      source_revision: descriptor.source_revision,
+      release: descriptor.release,
+      archive_sha256: descriptor.archive_sha256,
+      descriptor: descriptor.descriptor_path,
+    }
+    print (json.encode(document, pretty: true) ?? "")
+  } else {
+    let short = descriptor.archive_sha256.byte_slice(0, length: 12)
+    print f"{records.descriptor_label(descriptor)}: {descriptor.descriptor_path} ({short}, {descriptor.files.len()} files)"
+  }
+  0
 }
 
 # Run a shell command on the Stats receiver guest with this process's stdin and stdout, exiting with its status.

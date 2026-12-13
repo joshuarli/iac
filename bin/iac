@@ -12,7 +12,7 @@ done
 root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
 ported=no
 case "${1:-}" in
-    inventory|hosts|validate|artifacts|stats-guest) ported=yes ;;
+    inventory|hosts|validate|artifacts|stats-guest|package) ported=yes ;;
 esac
 if [ "$ported" = yes ]; then
     exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"
