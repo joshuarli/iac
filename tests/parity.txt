@@ -117,3 +117,17 @@ accept --scope usr --json
 accept --scope usr --obs /nonexistent
 accept --scope usr --obs $work
 accept --scope usr --root $work/fixture
+project
+project --scope
+project --scope edge
+project --scope usr --host lisa
+project --scope usr --obs x
+project --scope usr --check
+project --scope usr --verify
+project --scope usr --plan x
+project --scope usr --state x
+project --scope usr
+project --scope usr --json
+project --scope usr --out $work/projection/usr.json
+project --scope usr --out $work/projection/usr.json --json
+project --scope usr --root tests/fixtures/valid

@@ -35,7 +35,7 @@ names_workload() {
 }
 ported=no
 case "${1:-}" in
-    inventory|hosts|validate|artifacts|stats-guest|observe|render|plan|apply|accept) ported=yes ;;
+    inventory|hosts|validate|artifacts|stats-guest|observe|render|plan|apply|accept|project) ported=yes ;;
     status) if ! names_workload "$@"; then ported=yes; fi ;;
 esac
 if [ "$ported" = yes ]; then

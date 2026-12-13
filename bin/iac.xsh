@@ -7,6 +7,7 @@ use inventory
 use observe
 use ownership
 use planning
+use projection
 use rendering
 use report
 use stats
@@ -163,6 +164,13 @@ proc run_command(parsed: options.Args, root: Path, home: Path) [env, fs, io, pro
       return usage(refusal ?? "")
     }
     return report.emit(planning.apply_command(loaded, root, home, revision(home), parsed))
+  }
+  if parsed.command == "project" {
+    let refusal = projection.misuse(parsed)
+    if refusal != null {
+      return usage(refusal ?? "")
+    }
+    return report.emit(projection.command(loaded, root, parsed, owned))
   }
   if parsed.command == "accept" {
     let refusal = accept.misuse(parsed)
