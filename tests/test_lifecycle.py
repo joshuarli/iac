@@ -892,7 +892,7 @@ class LifecycleTest(unittest.TestCase):
         transport = FakeTransport(target)
         self.deployed(transport, RELEASE, "run-1")
         descriptor2, archive2 = self.fixture(RELEASE2)
-        target.crash_on = "ls -1td"
+        target.crash_on = "cat /opt/synth/releases/order"
         with self.assertRaises(Crash):
             self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2)
         target.dead = False
@@ -1066,6 +1066,15 @@ class LifecycleTest(unittest.TestCase):
         for index, release in enumerate(["b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12], start=1):
             self.deployed(transport, release, f"run-{index}", retain=3)
         self.assertEqual(sorted(target.releases), ["d" * 12, "e" * 12, "f" * 12])
+
+    def test_retention_leaves_unrecorded_release_directories(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        target.releases["legacy-install"] = [file_entry()]
+        for index, release in enumerate(["b" * 12, "c" * 12, "d" * 12, "e" * 12], start=1):
+            self.deployed(transport, release, f"run-{index}", retain=2)
+        self.assertEqual(sorted(target.releases), ["d" * 12, "e" * 12, "legacy-install"])
+        self.assertEqual(target.order, ["b" * 12, "c" * 12, "d" * 12, "e" * 12])
 
     def test_retention_keeps_current_and_previous(self):
         target = FakeTarget([file_entry()])

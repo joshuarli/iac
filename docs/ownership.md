@@ -159,7 +159,9 @@ atomically (`ln -s` to a run-specific name, then `mv -T`), restarts the
 services and probes for the new release. A matching release and config is a
 no-op that restarts nothing; an unchanged release whose probe fails is
 restarted and reported `recovered`. Retention keeps the newest `retain`
-releases, always including the current and previous ones.
+releases, always including the current and previous ones; only releases the
+engine recorded in `releases/order` are pruned, and any other directory under
+`releases/` (a legacy install) is left untouched.
 
 A container deploy stages the tree, resolves `{image_id}` on the target,
 invokes the activator, then verifies the running container's name, image,

@@ -644,13 +644,6 @@ def _record_order(host: Host, transport: Transport, root: str, release: str) -> 
 def _prune(host: Host, transport: Transport, root: str, retain: int, keep: set[str]) -> None:
     recorded = _run(host, transport, f"set -eu\ncat {root}/releases/order 2>/dev/null || true\n")
     ordered = [line.strip() for line in recorded.splitlines() if line.strip()]
-    disk = _run(host, transport, f"set -eu\nls -1td {root}/releases/*/ 2>/dev/null || true\n")
-    on_disk = [
-        line.strip().removesuffix("/").rsplit("/", 1)[-1]
-        for line in disk.splitlines()
-        if line.strip().removesuffix("/").rsplit("/", 1)[-1] not in {"", "*"}
-    ]
-    ordered = [name for name in reversed(on_disk) if name not in ordered] + ordered
     kept = set(keep)
     for release in reversed(ordered):
         if len(kept) >= retain or release in kept:
