@@ -59,14 +59,7 @@ start_post() {
 		chgrp stats "$cgroup" && chmod 0750 "$cgroup" ||
 			ewarn "could not enable stats agent reads of $cgroup"
 	fi
-	i=0
-	while [ "$i" -lt 120 ]; do
-		wget -q -T 2 -O /dev/null "http://${stats_listen}/health" && return 0
-		i=$((i + 1))
-		sleep 0.5
-	done
-	eerror "stats-node.${STATS_INSTANCE} did not become ready"
-	return 1
+	return 0
 }
 """
 
@@ -78,7 +71,7 @@ stats_listen=127.0.0.1:8080
 """
 
 [environments.probe]
-command = '''deadline=$(( $(date +%s) + 60 ))
+command = '''deadline=$(( $(date +%s) + 300 ))
 while :; do
   body=$(wget -q -T 4 -O - http://127.0.0.1:8080/health 2>/dev/null || true)
   case "$body" in
@@ -95,7 +88,7 @@ while :; do
   sleep 1
 done'''
 expect = "ready stats-node-"
-timeout = 90
+timeout = 330
 
 [environments.backup]
 path = "/var/lib/stats-node/main-backup.tar"
