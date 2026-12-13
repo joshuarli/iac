@@ -151,7 +151,7 @@ scopes without an override.
 `bin/iac rollback WORKLOAD[:ENV] [RELEASE]` operate a workload from its committed
 record in `inventory/workloads/`. The environment may be omitted when the workload
 has one. `deploy` uses the artifact the record selects (`[environments.artifact]`,
-by release and archive digest) from the local content-addressed store, or imports
+by release, archive digest and `artifact.json` digest) from the local content-addressed store, or imports
 the directory given by `--artifact` after verifying its descriptor and archive.
 The engine binds the observed live state, holds a target lock, stages and
 tree-verifies the archive, and activates. Native environments render units and

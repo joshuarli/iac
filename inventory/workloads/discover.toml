@@ -30,7 +30,7 @@ timeout = 120
 name = "preview"
 host = "lisa"
 disposable = false
-artifact = { release = "49e06adfb352", sha256 = "71b8151fbf6d528d8331d750ccde2b8bbf7117a4ddcc4b479956a54d2b239718" }
+artifact = { release = "49e06adfb352", sha256 = "71b8151fbf6d528d8331d750ccde2b8bbf7117a4ddcc4b479956a54d2b239718", descriptor = "431977d511bee7eed09c88f68e124376c942ef5d64536a70c76d856c725a4c27" }
 kind = "container"
 mode = "preview"
 container = "discover-preview-workerd"
@@ -79,7 +79,7 @@ host = "lisa"
 disposable = false
 kind = "container"
 mode = "production"
-artifact = { release = "474aa21f680b", sha256 = "a7696d38ceb6b9ccd85a6b9d31a322a1a9708f079f9229ce43100116419f208c" }
+artifact = { release = "474aa21f680b", sha256 = "a7696d38ceb6b9ccd85a6b9d31a322a1a9708f079f9229ce43100116419f208c", descriptor = "8a5b08fdd26948ee8b938087ddbb48a4f024a5f10985204a475017999947f5c9" }
 container = "discover-production-workerd"
 port = 18462
 health_host = "hq.17166969.xyz"
@@ -124,7 +124,7 @@ timeout = 300
 name = "wine"
 host = "lisa"
 disposable = false
-artifact = { release = "49e06adfb352", sha256 = "282110cfaf4576cced96ca4d1b48ccdede4e05effd7c3619bfa25760a50ff5d8" }
+artifact = { release = "49e06adfb352", sha256 = "282110cfaf4576cced96ca4d1b48ccdede4e05effd7c3619bfa25760a50ff5d8", descriptor = "adb6f141bbf48ee069b84b36d0279c39e9672adca65c6dc5205df2e3cf340015" }
 kind = "container"
 mode = "wine"
 container = "discover-wine-workerd"

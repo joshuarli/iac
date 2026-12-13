@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/smolrunners"
 services = ["smolrunners"]
 retain = 3
-artifact = { release = "3c65c9f214b5", sha256 = "ba765deb1a9307b78ae38b032f5eb2fce3c58862cc74647c99f7f913daf7c28b" }
+artifact = { release = "3c65c9f214b5", sha256 = "ba765deb1a9307b78ae38b032f5eb2fce3c58862cc74647c99f7f913daf7c28b", descriptor = "7eae0e34921036988aeb46417a215673df11292a12f1579e1de0eb6fcabd5f65" }
 
 [[environments.config]]
 path = "/etc/init.d/smolrunners"

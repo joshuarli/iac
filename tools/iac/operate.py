@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import contextlib
+import dataclasses
 import json
 import re
 import secrets
@@ -85,6 +86,17 @@ def _archive_of(descriptor: Descriptor) -> Path:
     return descriptor.descriptor_path.parent / descriptor.archive_path
 
 
+def descriptor_sha256(descriptor: Descriptor) -> str:
+    return hashlib.sha256(descriptor.descriptor_path.read_bytes()).hexdigest()
+
+
+def selection_line(descriptor: Descriptor) -> str:
+    return (
+        f'artifact = {{ release = "{descriptor.release}", sha256 = "{descriptor.archive_sha256}", '
+        f'descriptor = "{descriptor_sha256(descriptor)}" }}'
+    )
+
+
 def _verify(descriptor: Descriptor, archive: Path) -> None:
     data = archive.read_bytes()
     try:
@@ -101,12 +113,17 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
     except (DeployError, OSError) as error:
         raise OperateError(str(error)) from error
     _verify(source, _archive_of(source))
-    selected = contract.Selected(release=source.release, sha256=source.archive_sha256)
+    selected = contract.Selected(
+        release=source.release, sha256=source.archive_sha256, descriptor=descriptor_sha256(source)
+    )
     destination = _entry(state, source.archive_sha256, source.workload, source.environment)
     if destination.is_dir():
         try:
-            stored = stored_artifact(state, selected, source.workload, source.environment)
-        except OperateError:
+            existing = hashlib.sha256((destination / "artifact.json").read_bytes()).hexdigest()
+            stored = stored_artifact(
+                state, dataclasses.replace(selected, descriptor=existing), source.workload, source.environment
+            )
+        except (OperateError, OSError):
             shutil.rmtree(destination)
         else:
             return _refresh_descriptor(state, stored, source, descriptor_path, selected)
@@ -167,6 +184,12 @@ def stored_artifact(state: Path, selected: contract.Selected, workload: str, env
         raise OperateError(str(error)) from error
     if descriptor.release != selected.release or descriptor.archive_sha256 != selected.sha256:
         raise OperateError(f"stored artifact {selected.sha256[:12]} does not match the selected release {selected.release}")
+    if descriptor_sha256(descriptor) != selected.descriptor:
+        raise OperateError(
+            f"the stored descriptor of {workload}:{environment} {selected.release} ({descriptor_sha256(descriptor)[:12]}) "
+            f"is not the selected descriptor {selected.descriptor[:12]}; import the selected artifact with --artifact PATH "
+            "or commit the new selection"
+        )
     _verify(descriptor, _archive_of(descriptor))
     return descriptor
 
@@ -248,11 +271,12 @@ def deploy(
     if artifact is not None:
         descriptor = import_artifact(state, artifact)
         selected = desired.selected
-        if selected is None or selected.sha256 != descriptor.archive_sha256:
+        if selected is None or (selected.sha256, selected.descriptor) != (
+            descriptor.archive_sha256, descriptor_sha256(descriptor)
+        ):
             notes.append(
                 f"{desired.target.label} deploys {descriptor.release} by explicit --artifact; record it in "
-                f"inventory/workloads/{desired.target.workload}.toml as "
-                f'artifact = {{ release = "{descriptor.release}", sha256 = "{descriptor.archive_sha256}" }}'
+                f"inventory/workloads/{desired.target.workload}.toml as {selection_line(descriptor)}"
             )
     elif desired.selected is not None:
         descriptor = stored_artifact(state, desired.selected, desired.target.workload, desired.target.environment)
@@ -387,7 +411,7 @@ def status(root: Path, inventory: Inventory, spec: str, state: Path, *, transpor
         "healthy": health is None,
         "health_error": health,
         "observed": observed,
-        "selected": None if selected is None else {"release": selected.release, "sha256": selected.sha256},
+        "selected": None if selected is None else {"release": selected.release, "sha256": selected.sha256, "descriptor": selected.descriptor},
         "in_progress": None
         if journal.get("result") in lifecycle.SETTLED or not journal.get("run") or journal.get("schema") != lifecycle.SCHEMA
         else {"run": journal["run"], "steps": journal.get("steps", [])},

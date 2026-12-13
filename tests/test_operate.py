@@ -95,7 +95,7 @@ class DeployGuardTest(unittest.TestCase):
 
     def test_selected_artifact_missing_from_the_store_fails_before_contact(self):
         desired = operate.resolve(ROOT, INVENTORY, "tansu")
-        selected = deploy.Selected(release=RELEASE, sha256="a" * 64)
+        selected = deploy.Selected(release=RELEASE, sha256="a" * 64, descriptor="b" * 64)
         with mock.patch.object(operate, "resolve", return_value=type(desired)(**{**desired.__dict__, "selected": selected})):
             with self.assertRaises(operate.OperateError) as context:
                 operate.deploy(ROOT, INVENTORY, "tansu", self.work, artifact=None, yes=True, transport=TransportGuard())
@@ -153,12 +153,16 @@ class StoreTest(unittest.TestCase):
         self.source.mkdir()
         self.state = self.work / "state"
 
+    def selected(self, directory, document):
+        digest = hashlib.sha256((directory / "artifact.json").read_bytes()).hexdigest()
+        return deploy.Selected(release=document["release"], sha256=document["archive"]["sha256"], descriptor=digest)
+
     def test_import_verifies_and_stores_by_digest(self):
         document = artifact(self.source)
         stored = operate.import_artifact(self.state, self.source)
         self.assertEqual(stored.release, RELEASE)
         self.assertEqual(stored.descriptor_path.parent.parent.name, document["archive"]["sha256"])
-        again = operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]), "tansu", "production")
+        again = operate.stored_artifact(self.state, self.selected(self.source, document), "tansu", "production")
         self.assertEqual(again.archive_sha256, document["archive"]["sha256"])
 
     def test_one_archive_keeps_a_descriptor_per_environment(self):
@@ -170,13 +174,14 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(first["archive"]["sha256"], second["archive"]["sha256"])
         operate.import_artifact(self.state, lisa)
         operate.import_artifact(self.state, threadripper)
-        selected = deploy.Selected(release=RELEASE, sha256=first["archive"]["sha256"])
-        for environment in ("agent-lisa", "agent-threadripper"):
+        for environment, directory, document in (("agent-lisa", lisa, first), ("agent-threadripper", threadripper, second)):
             with self.subTest(environment):
-                stored = operate.stored_artifact(self.state, selected, "stats", environment)
+                stored = operate.stored_artifact(self.state, self.selected(directory, document), "stats", environment)
                 self.assertEqual(stored.environment, environment)
         with self.assertRaises(operate.OperateError):
-            operate.stored_artifact(self.state, selected, "stats", "agent-stuff-primary")
+            operate.stored_artifact(self.state, self.selected(lisa, first), "stats", "agent-stuff-primary")
+        with self.assertRaisesRegex(operate.OperateError, "not the selected descriptor"):
+            operate.stored_artifact(self.state, self.selected(lisa, first), "stats", "agent-threadripper")
 
     def test_reimport_replaces_a_corrupt_store_entry(self):
         document = artifact(self.source)
@@ -188,6 +193,7 @@ class StoreTest(unittest.TestCase):
 
     def test_reimport_with_a_changed_descriptor_replaces_the_stored_one(self):
         document = artifact(self.source)
+        old = self.selected(self.source, document)
         first = operate.import_artifact(self.state, self.source)
         self.assertEqual(first.built_at, "2026-12-12T00:00:00Z")
         changed = json.loads((self.source / "artifact.json").read_text())
@@ -205,7 +211,9 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), before)
         self.assertIn("replaced the stored descriptor", errors.getvalue())
         self.assertEqual(sorted(path.name for path in again.descriptor_path.parent.iterdir()), ["artifact.json", "release.tar.gz"])
-        selected = deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"])
+        with self.assertRaisesRegex(operate.OperateError, "not the selected descriptor"):
+            operate.stored_artifact(self.state, old, "tansu", "production")
+        selected = self.selected(self.source, changed)
         self.assertEqual(operate.stored_artifact(self.state, selected, "tansu", "production").built_at, "2026-12-13T00:00:00Z")
 
     def test_reimport_of_an_identical_descriptor_keeps_the_store_and_stays_quiet(self):
@@ -239,13 +247,15 @@ class StoreTest(unittest.TestCase):
         stored = operate.import_artifact(self.state, self.source)
         (stored.descriptor_path.parent / "release.tar.gz").write_bytes(b"tampered")
         with self.assertRaises(operate.OperateError):
-            operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]), "tansu", "production")
+            operate.stored_artifact(self.state, self.selected(self.source, document), "tansu", "production")
 
     def test_selection_release_must_match_the_stored_descriptor(self):
         document = artifact(self.source)
         operate.import_artifact(self.state, self.source)
         with self.assertRaises(operate.OperateError) as context:
-            operate.stored_artifact(self.state, deploy.Selected(release="e" * 12, sha256=document["archive"]["sha256"]), "tansu", "production")
+            operate.stored_artifact(
+                self.state, dataclasses.replace(self.selected(self.source, document), release="e" * 12), "tansu", "production"
+            )
         self.assertIn("does not match", str(context.exception))
 
 

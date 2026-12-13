@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/stats-node"
 services = ["stats-node.main"]
 retain = 3
-artifact = { release = "3121f2890777", sha256 = "3414e9b7f796df0134eac8c5b8db60d86d794b3e6fb91fde80b19a5392a96967" }
+artifact = { release = "3121f2890777", sha256 = "3414e9b7f796df0134eac8c5b8db60d86d794b3e6fb91fde80b19a5392a96967", descriptor = "5602bdef6e24511432d6d0714b42be38418e3779e7c10c2bcfc612ce012883fa" }
 
 [[environments.config]]
 path = "/etc/init.d/stats-node.main"
@@ -113,7 +113,7 @@ kind = "native"
 root = "/opt/stats-agent"
 services = ["stats"]
 retain = 3
-artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2", descriptor = "c8a87356002371fd17547a30bfb50ea30c58d6b711a69571451a8b37a9b2dde3" }
 
 [[environments.config]]
 path = "/etc/init.d/stats"
@@ -190,7 +190,7 @@ kind = "native"
 root = "/opt/stats-agent"
 services = ["stats"]
 retain = 3
-artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2", descriptor = "5ada5a1b2e5e9e30a53a91d5407e61eca7782ac513d7f486a5aa6fc2b890f6ee" }
 
 [[environments.config]]
 path = "/etc/init.d/stats"
@@ -267,7 +267,7 @@ kind = "native"
 root = "/opt/stats-agent"
 services = ["stats"]
 retain = 3
-artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2", descriptor = "bdf22ea87532d0821225af577dfd3d429e7481e6e5aa065aa8f268b964391641" }
 
 [[environments.config]]
 path = "/etc/init.d/stats"
@@ -344,7 +344,7 @@ kind = "native"
 root = "/opt/stats-agent"
 services = ["stats"]
 retain = 3
-artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2" }
+artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2", descriptor = "6c2e3cfdf5c3315fac53c806744bee0c50afeaf44a4d27129fed7690d55ded18" }
 
 [[environments.config]]
 path = "/etc/init.d/stats"
@@ -421,7 +421,7 @@ kind = "native"
 root = "/opt/stats-observer"
 services = ["stats-observer"]
 retain = 3
-artifact = { release = "101c68b995ba", sha256 = "45f4320709089f735af04e22a1a50fe9d892e8243ccfb9006b84be78a8bc5618" }
+artifact = { release = "101c68b995ba", sha256 = "45f4320709089f735af04e22a1a50fe9d892e8243ccfb9006b84be78a8bc5618", descriptor = "54cc11b15bb9f2d2c504656b75c8394c756856985653cbe6f8060448fd173d04" }
 
 [[environments.config]]
 path = "/etc/init.d/stats-observer"
@@ -484,7 +484,7 @@ kind = "native"
 root = "/opt/stats-recovery"
 services = ["stats-recovery-vm-watchdog"]
 retain = 3
-artifact = { release = "be8185602f54", sha256 = "678d582fdc8ac9c721905a2a38a2387abae20e41a6c3286fc4531bd7b342d1b6" }
+artifact = { release = "be8185602f54", sha256 = "678d582fdc8ac9c721905a2a38a2387abae20e41a6c3286fc4531bd7b342d1b6", descriptor = "b2592661eee30ef1fdb519b275c765d726a187e1f4b34a3b5d2ab9dc1c678f6c" }
 
 [[environments.config]]
 path = "/etc/init.d/stats-recovery-vm"

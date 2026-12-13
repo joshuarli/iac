@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/stuff-tunnels"
 services = ["stuff-store-tunnel", "stuff-reader-tunnel"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "404d7d6dad72f983a59bec8b3967a66fd1142aab57c9ad7253a5c5a51887f902" }
 restart_on_release = false
 
 [[environments.config]]
@@ -95,7 +95,7 @@ kind = "native"
 root = "/opt/stuff-replica-sync"
 services = ["stuff-replica-sync"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "1ea55f3baeee31406aaf8c797a3747ab1fe49a90a30f136e2abb684007ae5505" }
 restart_on_release = false
 
 [[environments.config]]
@@ -162,7 +162,7 @@ kind = "native"
 root = "/opt/stuff-store"
 services = ["stuff-store"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "3952036c6754372f5e0ab1c6b7a6a2dd9310ee598246d8cfaf8fd6365ab2f16e" }
 restart_on_release = false
 
 [[environments.config]]
@@ -265,7 +265,7 @@ kind = "native"
 root = "/opt/stuff-vm"
 services = ["stuff-primary-vm"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376" }
+artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "9fdda4c2729b5ef287834d1ec8ae2b88a18fdbb43f533a82337e419a69d979aa" }
 restart_on_release = false
 
 [[environments.config]]
@@ -397,7 +397,7 @@ kind = "native"
 root = "/opt/stuff-vm-watchdog"
 services = ["stuff-primary-vm-watchdog"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "4bdf7e19560483f0521bf2e5c1596ede2bf04b8e41df946aeba2f30cb5f11d14" }
+artifact = { release = "11d416e253f5", sha256 = "4bdf7e19560483f0521bf2e5c1596ede2bf04b8e41df946aeba2f30cb5f11d14", descriptor = "1b2bc83de705c2d0293b975ef178fc53d7c51eec36e674c6f72594bbc903bd86" }
 
 [[environments.config]]
 path = "/etc/init.d/stuff-primary-vm-watchdog"

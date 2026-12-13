@@ -8,7 +8,7 @@ disposable = false
 kind = "container"
 mode = "native"
 container = "nanoshop-native"
-artifact = { release = "59e87fb2b4e3", sha256 = "1cca7584fd5cf470424763f90aa57c6b08d8baf341d48fb9d4dbbecc9ad4fefe" }
+artifact = { release = "59e87fb2b4e3", sha256 = "1cca7584fd5cf470424763f90aa57c6b08d8baf341d48fb9d4dbbecc9ad4fefe", descriptor = "8dd086ea551c74fc48339243a1b0f2bb4130e490b399f053b9b0e2cefb16670e" }
 port = 18464
 health_host = "shop.17166969.xyz"
 install_root = "/var/lib/iac/nanoshop-native"

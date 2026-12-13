@@ -63,7 +63,7 @@ environment has:
 | `disposable` | `true` only for a throwaway target; production is never disposable |
 | `kind` | `native` or `container` |
 | `probe` | Readiness: `command`, `expect`, `timeout` and optional `release_field` |
-| `artifact` | Optional selection: `release` and archive `sha256` |
+| `artifact` | Optional selection: `release`, archive `sha256` and `descriptor`, the SHA-256 of `artifact.json` |
 | `marker` | Optional `service` that receives Stats deployment markers |
 | `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout`, and an optional `settle` run only after the restored release passes its probe |
 
@@ -133,7 +133,10 @@ files and an atomic rename. Importing an archive whose digest is already stored
 keeps the stored archive and, when the descriptor differs (a rebuilt image
 digest, say), atomically replaces the stored descriptor and says so on stderr.
 Without `--artifact`, deploy uses the record's
-`[environments.artifact]` selection from that store and re-verifies it. A
+`[environments.artifact]` selection from that store and re-verifies it,
+including the descriptor digest: the image, user, values and files a deploy
+acts on are bound by the selection, so a re-imported descriptor for the same
+archive is refused until the selection names it. A
 deploy of an artifact other than the committed selection succeeds and prints
 a note to commit the selection.
 

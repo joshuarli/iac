@@ -34,7 +34,7 @@ TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
 WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker", "backup"}
 WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup", "restart", "restart_on_release"}
-SELECTED_KEYS = {"release", "sha256"}
+SELECTED_KEYS = {"release", "sha256", "descriptor"}
 MARKER_KEYS = {"service"}
 WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config", "restart", "restart_on_release"}
 WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
@@ -549,10 +549,11 @@ class Restart:
 
 @dataclass(frozen=True)
 class Selected:
-    """The committed artifact choice for one environment: its release and archive digest."""
+    """The committed artifact choice for one environment: its release, archive digest and descriptor digest."""
 
     release: str
     sha256: str
+    descriptor: str
 
 
 @dataclass(frozen=True)
@@ -782,11 +783,14 @@ def _selected(raw: Any, location: str, source: str | Path) -> Selected | None:
     _known(table, SELECTED_KEYS, location, source)
     release = _text(_required(table, "release", location, source), f"{location}.release", source)
     digest = _text(_required(table, "sha256", location, source), f"{location}.sha256", source)
+    descriptor = _text(_required(table, "descriptor", location, source), f"{location}.descriptor", source)
     if not RELEASE.fullmatch(release):
         _fail(source, f"{location}.release", "expected a 12-hex release")
     if not SHA256.fullmatch(digest):
         _fail(source, f"{location}.sha256", "expected the archive's 64-hex digest")
-    return Selected(release=release, sha256=digest)
+    if not SHA256.fullmatch(descriptor):
+        _fail(source, f"{location}.descriptor", "expected the 64-hex digest of artifact.json")
+    return Selected(release=release, sha256=digest, descriptor=descriptor)
 
 
 def _marker_service(raw: Any, location: str, source: str | Path) -> str | None:
