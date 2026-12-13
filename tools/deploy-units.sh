@@ -25,10 +25,13 @@ trap 'interrupt INT' INT
 trap 'interrupt TERM' TERM
 
 tree=$stage/tree
-mkdir -p "$tree"
 payload=trees/$workload/$environment
-if [ -d "$payload" ]; then
-  cp -R "$payload/." "$tree/"
+if [ "$(git cat-file -t "$revision:$payload" 2>/dev/null || true)" = tree ]; then
+  git archive --format=tar -o "$stage/payload.tar" "$revision" "$payload"
+  tar -xf "$stage/payload.tar" -C "$stage"
+  mv "$stage/$payload" "$tree"
+else
+  mkdir -p "$tree"
 fi
 printf '%s\n' "$revision" > "$tree/REVISION"
 if [ -f "$tree/$environment" ] && [ -x "$tree/$environment" ]; then
