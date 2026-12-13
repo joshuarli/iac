@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import json
 import re
 import secrets
@@ -122,7 +123,8 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
                 raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-        if not any(destination.parent.iterdir()):
+        with contextlib.suppress(OSError):
+            # rmdir removes the digest directory only while it is empty, so a concurrent import keeps it.
             destination.parent.rmdir()
     return stored_artifact(state, selected, source.workload, source.environment)
 

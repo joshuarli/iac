@@ -8,6 +8,7 @@ import re
 import stat
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -62,6 +63,12 @@ class CloseError(Exception):
     pass
 
 
+class EntryKind(Enum):
+    WORKLOAD = "workload"
+    SCRIPT = "script"
+    MAKE = "make"
+
+
 @dataclass(frozen=True)
 class EntryPoint:
     """A sibling deploy command the close audit reads.
@@ -73,25 +80,25 @@ class EntryPoint:
 
     scope: str
     command: str
-    kind: str
+    kind: EntryKind
     path: str
     target: str = ""
     via: str = ""
 
 
 ENTRY_POINTS = (
-    EntryPoint("stats", "make deploy-hosts", "workload", "deploy/deploy-host.sh", "stats", "deploy-hosts"),
-    EntryPoint("stats", "make observer-deploy", "workload", "deploy/observer/deploy.sh", "stats", "observer-deploy"),
-    EntryPoint("stats", "make recovery-deploy", "workload", "deploy/native/recovery-deploy.sh", "stats", "recovery-deploy"),
-    EntryPoint("stuff", "make worker-deploy", "make", "Makefile", "worker-deploy"),
-    EntryPoint("stuff", "make deploy", "make", "Makefile", "deploy"),
-    EntryPoint("discover", "make cloud-deploy", "workload", "deploy/workerd/deploy.sh", "discover", "cloud-deploy"),
-    EntryPoint("discover", "make cloud-preview", "workload", "deploy/workerd/deploy.sh", "discover", "cloud-preview"),
-    EntryPoint("discover", "make deploy", "workload", "deploy/workerd/deploy.sh", "discover", "deploy"),
-    EntryPoint("usr", "make -C tailscale apply", "make", "tailscale/Makefile", "apply"),
-    EntryPoint("usr", "sh host/setup-deploy", "script", "host/setup-deploy"),
-    EntryPoint("stats", "make stats-deploy", "workload", "deploy/native/deploy.sh", "stats", "stats-deploy"),
-    EntryPoint("discover", "sh deploy/workerd/deploy.sh wine", "workload", "deploy/workerd/deploy.sh", "discover"),
+    EntryPoint("stats", "make deploy-hosts", EntryKind.WORKLOAD, "deploy/deploy-host.sh", "stats", "deploy-hosts"),
+    EntryPoint("stats", "make observer-deploy", EntryKind.WORKLOAD, "deploy/observer/deploy.sh", "stats", "observer-deploy"),
+    EntryPoint("stats", "make recovery-deploy", EntryKind.WORKLOAD, "deploy/native/recovery-deploy.sh", "stats", "recovery-deploy"),
+    EntryPoint("stuff", "make worker-deploy", EntryKind.MAKE, "Makefile", "worker-deploy"),
+    EntryPoint("stuff", "make deploy", EntryKind.MAKE, "Makefile", "deploy"),
+    EntryPoint("discover", "make cloud-deploy", EntryKind.WORKLOAD, "deploy/workerd/deploy.sh", "discover", "cloud-deploy"),
+    EntryPoint("discover", "make cloud-preview", EntryKind.WORKLOAD, "deploy/workerd/deploy.sh", "discover", "cloud-preview"),
+    EntryPoint("discover", "make deploy", EntryKind.WORKLOAD, "deploy/workerd/deploy.sh", "discover", "deploy"),
+    EntryPoint("usr", "make -C tailscale apply", EntryKind.MAKE, "tailscale/Makefile", "apply"),
+    EntryPoint("usr", "sh host/setup-deploy", EntryKind.SCRIPT, "host/setup-deploy"),
+    EntryPoint("stats", "make stats-deploy", EntryKind.WORKLOAD, "deploy/native/deploy.sh", "stats", "stats-deploy"),
+    EntryPoint("discover", "sh deploy/workerd/deploy.sh wine", EntryKind.WORKLOAD, "deploy/workerd/deploy.sh", "discover"),
 )
 
 IMPLEMENTATION = (
@@ -494,7 +501,7 @@ def audit_entry_points(
                     )
                 )
                 continue
-            if entry.kind == "workload":
+            if entry.kind is EntryKind.WORKLOAD:
                 ok = _script_deploys(text, entry.target)
                 if ok and entry.via:
                     try:
@@ -502,7 +509,7 @@ def audit_entry_points(
                     except (OSError, UnicodeDecodeError):
                         makefile = ""
                     ok = _make_runs(makefile, entry.via, entry.path)
-            elif entry.kind == "script":
+            elif entry.kind is EntryKind.SCRIPT:
                 ok = _script_uses_iac(text, scope)
             else:
                 ok = _make_uses_iac(text, entry.target)

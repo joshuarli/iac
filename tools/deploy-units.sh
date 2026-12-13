@@ -15,14 +15,20 @@ status=$(git status --porcelain --untracked-files=no)
 test -z "$status" || { echo 'Commit tracked changes before deploying units.' >&2; exit 1; }
 revision=$(git rev-parse HEAD)
 
-mkdir -p "$root/.work/tmp"
-stage=$(mktemp -d "$root/.work/tmp/units.XXXXXX")
-cleanup() { rm -rf "$stage"; }
-interrupt() { cleanup; trap - "$1"; kill -s "$1" "$$"; }
+stage=
+cleanup() { if [ -n "$stage" ]; then rm -rf "$stage"; fi; }
+interrupt() {
+  cleanup
+  echo "deploy-units: interrupted by SIG$1; rerunning is safe, and the engine settles an unfinished run before the next one" >&2
+  trap - "$1"
+  kill -s "$1" "$$"
+}
 trap cleanup EXIT
 trap 'interrupt HUP' HUP
 trap 'interrupt INT' INT
 trap 'interrupt TERM' TERM
+mkdir -p "$root/.work/tmp"
+stage=$(mktemp -d "$root/.work/tmp/units.XXXXXX")
 
 tree=$stage/tree
 payload=trees/$workload/$environment
