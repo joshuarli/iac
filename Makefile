@@ -4,7 +4,7 @@ TMPDIR := $(CURDIR)/.work/tmp
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: check-prereqs check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close version
+.PHONY: deploy-units check-prereqs check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close version
 
 version:
 	printf 'REVISION = "%s"\n' "$$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" > tools/iac/_version.py
@@ -80,6 +80,10 @@ close:
 	IAC_SIBLINGS="$(IAC_SIBLINGS)" $(PY) -m tools.iac.close
 
 accept-close: version close
+
+deploy-units:
+	@test -n '$(TARGET)' || { echo 'usage: make deploy-units TARGET=WORKLOAD:ENVIRONMENT' >&2; exit 2; }
+	sh tools/deploy-units.sh '$(TARGET)'
 
 .PHONY: clean
 clean:

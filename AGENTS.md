@@ -19,6 +19,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `inventory/artifacts/`: selected artifact digests and source revisions.
 - `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
 - `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, plus the disposable operation record.
+- `trees/`: release payloads iac owns, one directory per `WORKLOAD/ENVIRONMENT`.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
 - `units/`: committed service units grouped by scope.
@@ -42,6 +43,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-life`: run the lifecycle engine against a disposable local Alpine/OpenRC container: atomic switch, rollback, cross-controller exclusion, crash settlement and markers.
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
 - `make discover-drill`: run the effectful Discover replacement drill on Lisa; creates and removes one container and directory.
+- `make deploy-units TARGET=WORKLOAD:ENV`: package the record's payload from `trees/WORKLOAD/ENV` (or a marker) at the committed revision and deploy it; for environments whose bytes iac itself owns.
 - `make accept-close`: static close audit of writers, managed paths, ownership records, deploy entry points, sibling docs and the report; never contacts a host.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
