@@ -683,3 +683,93 @@ export proc verify(loaded: inventory.Inventory, reach: adapters.Runner) [env, fs
   errors += schedule(loaded, host, reach, contract)
   Ok(errors)
 }
+
+## The outcome of the replacement drill: the container it targets, the health it reported and its errors.
+export type DrillReport = {container: Str, health: Map[Any]?, errors: List[Str]}
+
+## The shell script that runs one replacement container of mode under name, waits for its health and removes both on exit.
+export pure drill_script(mode: Mode, nonce: Str) -> Result[Str, adapters.AdapterError] {
+  let container_name = f"discover-drill-{nonce}"
+  let directory = f"/home/josh/.work/{container_name}"
+  var variables = table_or_empty(check.optional(mode.descriptor, "vars"))
+  let hq = check.python_str(check.optional(variables, "HQ_HOST"))
+  variables["SPACE_NAME"] = f"replacement-workerd-drill-{nonce}"
+  var descriptor = mode.descriptor
+  descriptor["vars"] = variables
+  guard let document = pyjson.compact(descriptor) else { |error|
+    return Err(adapters.failed(f"{mode.container}: replacement drill descriptor: {error.message}"))
+  }
+  let header = transport.quote(f"Host: {hq}")
+  let inspect = "'{{(index (index .NetworkSettings.Ports \"8080/tcp\") 0).HostPort}}'"
+  let lines = [
+    "set -eu",
+    f"name={transport.quote(container_name)}",
+    f"dir={transport.quote(directory)}",
+    "cleanup() { docker rm -f \"$name\" >/dev/null 2>&1 || true; rm -rf \"$dir\"; }",
+    "interrupt() { cleanup; trap - \"$1\"; kill -s \"$1\" \"$$\"; }",
+    "trap cleanup EXIT",
+    "trap 'interrupt HUP' HUP",
+    "trap 'interrupt INT' INT",
+    "trap 'interrupt TERM' TERM",
+    "mkdir -p \"$dir\"",
+    "cat > \"$dir/wrangler.json\" <<'IAC_DISCOVER'",
+    document,
+    "IAC_DISCOVER",
+    "chmod 644 \"$dir/wrangler.json\"",
+    f"docker run -d --name \"$name\" --label \"iac.discover.drill={nonce}\" --read-only --cap-drop ALL --security-opt no-new-privileges --user {transport.quote(mode.user)} --tmpfs /tmp:rw,noexec,nosuid,nodev --tmpfs /state:rw,uid=65532,gid=65532 --publish 127.0.0.1::8080 --mount type=bind,src={transport.quote(mode.release_path)},dst=/app,readonly --mount type=bind,src=\"$dir/wrangler.json\",dst=/app/wrangler.json,readonly --mount type=bind,src={CA_CERTIFICATE},dst={CA_CERTIFICATE},readonly {transport.quote(mode.image)} /app/workerd serve --experimental --data-dir /state -s http=0.0.0.0:8080 /app/wrangler.json >/dev/null",
+    "port=$(docker inspect --format " + inspect + " \"$name\")",
+    "attempt=0",
+    "body=",
+    "while [ \"$attempt\" -lt 30 ]; do",
+    f"  body=$(curl -fsS --max-time 2 -H {header} \"http://127.0.0.1:$port/healthz\" 2>/dev/null) && break",
+    "  attempt=$((attempt + 1))",
+    "  sleep 0.5",
+    "done",
+    "if [ -z \"$body\" ]; then",
+    "  docker logs \"$name\" >&2 || true",
+    "  exit 1",
+    "fi",
+    "printf '%s\\n' \"$body\"",
+  ]
+  Ok(lines.join("\n") + "\n")
+}
+
+## Read a drill's health output against the mode it replaced.
+export pure drill_outcome(mode: Mode, stdout: Str) -> DrillReport {
+  guard let document = json.decode(stdout) else {
+    return DrillReport(container: mode.container, health: null, errors: [f"{mode.container}: replacement drill returned invalid JSON"])
+  }
+  match document {
+    reported_raw is Map[Any] => {
+      let reported = tables.tabled(reported_raw)
+      if check.optional(reported, "ok") != true {
+        return DrillReport(container: mode.container, health: reported, errors: [f"{mode.container}: replacement drill ok {shown(reported, "ok")}, expected True"])
+      }
+      if check.optional(reported, "release") != mode.release {
+        return DrillReport(container: mode.container, health: reported, errors: [f"{mode.container}: replacement drill release {shown(reported, "release")}, expected {check.quote(mode.release)}"])
+      }
+      DrillReport(container: mode.container, health: reported, errors: [])
+    }
+    else => DrillReport(container: mode.container, health: null, errors: [f"{mode.container}: replacement drill is not an object"])
+  }
+}
+
+## Run the effectful replacement drill for one mode on lisa: one container and one directory, both removed on exit.
+export proc drill(loaded: inventory.Inventory, reach: adapters.Runner, nonce: Str, mode_name = "wine") [env, fs, process, time, error] -> DrillReport {
+  guard let contract = load_contract(loaded.root) else { |error|
+    return DrillReport(container: mode_name, health: null, errors: [error.message])
+  }
+  guard let host = loaded.hosts.get(HOST) else {
+    return DrillReport(container: mode_name, health: null, errors: [f"{HOST}: host is not in the inventory"])
+  }
+  guard let mode = contract.modes.get(mode_name) else {
+    return DrillReport(container: mode_name, health: null, errors: [f"{mode_name}: no such discover mode"])
+  }
+  guard let script = drill_script(mode, nonce) else { |error|
+    return DrillReport(container: mode.container, health: null, errors: [error.message])
+  }
+  guard let result = reach(loaded.hosts, host, script) else { |error|
+    return DrillReport(container: mode.container, health: null, errors: [f"{mode.container}: replacement drill failed ({error.message})"])
+  }
+  drill_outcome(mode, result.stdout)
+}

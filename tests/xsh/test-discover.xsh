@@ -333,3 +333,43 @@ test read_only_verify_does_not_drill {
 test unknown_scope_boundaries {
   assert dispatch.verifies("discover")
 }
+
+proc answers_drill(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  if !("docker run -d --name" in script and "trap cleanup EXIT" in script) {
+    return Err(transport.failed(host.id, "not a drill script"))
+  }
+  Ok(transport.CommandResult(stdout: "{\"ok\": true, \"release\": \"000000000000\"}\n", stderr: ""))
+}
+
+test drill_script_replaces_one_container_and_cleans_up {
+  let mode = mode_of(contract()?, "wine")?
+  let script = discover.drill_script(mode, "abcdef123456")?
+  assert script.starts_with("set -eu\nname=discover-drill-abcdef123456\ndir=/home/josh/.work/discover-drill-abcdef123456\n")
+  assert "trap cleanup EXIT" in script
+  assert "\"SPACE_NAME\":\"replacement-workerd-drill-abcdef123456\"" in script
+  assert "--label \"iac.discover.drill=abcdef123456\"" in script
+  assert "--publish 127.0.0.1::8080" in script
+  assert f"--mount type=bind,src={mode.release_path},dst=/app,readonly" in script
+  assert f" {mode.image} /app/workerd serve" in script
+  assert script.ends_with("printf '%s\\n' \"$body\"\n")
+}
+
+test drill_outcome_checks_health_and_release {
+  let mode = mode_of(contract()?, "wine")?
+  assert discover.drill_outcome(mode, "nope").errors == [f"{mode.container}: replacement drill returned invalid JSON"]
+  assert discover.drill_outcome(mode, "[]").errors == [f"{mode.container}: replacement drill is not an object"]
+  assert discover.drill_outcome(mode, "{\"ok\": false}").errors == [f"{mode.container}: replacement drill ok False, expected True"]
+  let healthy = discover.drill_outcome(mode, f"{{\"ok\": true, \"release\": \"{mode.release}\"}}")
+  assert healthy.errors == []
+  assert healthy.health != null
+}
+
+test drill_reports_transport_failure_and_release_drift {
+  let loaded = inventory.load(fs.cwd()?)?
+  let mode = mode_of(contract()?, "wine")?
+  let refused = discover.drill(loaded, refuses_drill, "abcdef123456")
+  assert refused.errors == [f"{mode.container}: replacement drill failed (lisa: a drill ran during read-only verify)"], refused.errors.join(" | ")
+  let drifted = discover.drill(loaded, answers_drill, "abcdef123456")
+  assert drifted.errors == [f"{mode.container}: replacement drill release '000000000000', expected '{mode.release}'"], drifted.errors.join(" | ")
+  assert discover.drill(loaded, answers_drill, "abcdef123456", mode_name: "nope").errors == ["nope: no such discover mode"]
+}

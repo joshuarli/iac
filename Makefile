@@ -67,7 +67,7 @@ accept-life: version
 	$(PY) -m tests.drills.life_native
 
 discover-drill: version
-	$(PY) -m tools.iac.adapters.discover --drill
+	sh bootstrap/pinned xsh tools/discover.xsh -- --drill
 
 accept-ledger: version
 	mkdir -p "$(CURDIR)/.work/obs"
