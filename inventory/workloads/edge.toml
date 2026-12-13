@@ -150,6 +150,11 @@ stop_post() {
 }
 '''
 
+[[environments.secret]]
+path = "/etc/stuff-native/tunnel.env"
+owner = "root:root"
+mode = "0600"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/usr/sbin:/usr/bin:/bin

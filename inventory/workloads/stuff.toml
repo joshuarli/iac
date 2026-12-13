@@ -130,6 +130,11 @@ start_pre() {
 }
 '''
 
+[[environments.secret]]
+path = "/etc/stuff-native/replica-sync.env"
+owner = "root:root"
+mode = "0600"
+
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/usr/sbin:/usr/bin:/bin
@@ -232,6 +237,11 @@ stop_post() {
 	docker rm -f stuff-store >/dev/null 2>&1 || true
 }
 '''
+
+[[environments.secret]]
+path = "/etc/stuff-native/store.env"
+owner = "root:root"
+mode = "0600"
 
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 60 ))
