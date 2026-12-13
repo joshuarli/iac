@@ -9,7 +9,7 @@ schema = 1
 
 [[classes]]
 id = "buildx"
-hosts = ["threadripper"]
+hosts = ["lisa", "threadripper"]
 names = ["buildx_buildkit_*"]
 docker_generated_names = false
 owner = "docker buildx"
