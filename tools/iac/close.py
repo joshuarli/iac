@@ -308,7 +308,7 @@ def audit_cutover(root: Path) -> tuple[Finding, ...]:
     rows = _table_rows(text)
     findings: list[Finding] = []
     for entry in ENTRY_POINTS:
-        row = next((item for item in rows if entry.command in item[1]), None)
+        row = next((item for item in rows if f"`{entry.command}`" in item[1]), None)
         if row is None:
             findings.append(
                 Finding("entry-point", entry.command, f"not listed in {CUTOVER}")
