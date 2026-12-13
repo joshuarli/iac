@@ -75,6 +75,10 @@ def _store(state: Path) -> Path:
     return state / "artifacts"
 
 
+def _entry(state: Path, sha256: str, workload: str, environment: str) -> Path:
+    return _store(state) / sha256 / f"{workload}.{environment}"
+
+
 def _archive_of(descriptor: Descriptor) -> Path:
     return descriptor.descriptor_path.parent / descriptor.archive_path
 
@@ -96,13 +100,14 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
         raise OperateError(str(error)) from error
     _verify(source, _archive_of(source))
     selected = contract.Selected(release=source.release, sha256=source.archive_sha256)
-    destination = _store(state) / source.archive_sha256
+    destination = _entry(state, source.archive_sha256, source.workload, source.environment)
     if destination.is_dir():
         try:
-            return stored_artifact(state, selected)
+            return stored_artifact(state, selected, source.workload, source.environment)
         except OperateError:
             shutil.rmtree(destination)
-    staging = _store(state) / f".{source.archive_sha256}.{secrets.token_hex(4)}"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging = destination.parent / f".{destination.name}.{secrets.token_hex(4)}"
     try:
         atomic_bytes(staging, "artifact.json", descriptor_path.read_bytes())
         archive = staging / source.archive_path
@@ -114,11 +119,18 @@ def import_artifact(state: Path, path: Path) -> Descriptor:
                 raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return stored_artifact(state, selected)
+        if not any(destination.parent.iterdir()):
+            destination.parent.rmdir()
+    return stored_artifact(state, selected, source.workload, source.environment)
 
 
-def stored_artifact(state: Path, selected: contract.Selected) -> Descriptor:
-    path = _store(state) / selected.sha256 / "artifact.json"
+def stored_artifact(state: Path, selected: contract.Selected, workload: str, environment: str) -> Descriptor:
+    """Return the stored descriptor of an archive packaged for workload:environment.
+
+    The same archive bytes can be packaged for several environments, so each
+    environment keeps its own descriptor under the archive digest.
+    """
+    path = _entry(state, selected.sha256, workload, environment) / "artifact.json"
     if not path.is_file():
         raise OperateError(
             f"selected artifact {selected.release} ({selected.sha256[:12]}) is not in the local store; "
@@ -218,7 +230,7 @@ def deploy(
                 f'artifact = {{ release = "{descriptor.release}", sha256 = "{descriptor.archive_sha256}" }}'
             )
     elif desired.selected is not None:
-        descriptor = stored_artifact(state, desired.selected)
+        descriptor = stored_artifact(state, desired.selected, desired.target.workload, desired.target.environment)
     else:
         raise OperateError(f"{desired.target.label} has no selected artifact; pass --artifact PATH", usage=True)
     host = inventory.hosts[desired.target.host]

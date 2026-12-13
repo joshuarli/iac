@@ -136,9 +136,26 @@ class StoreTest(unittest.TestCase):
         document = artifact(self.source)
         stored = operate.import_artifact(self.state, self.source)
         self.assertEqual(stored.release, RELEASE)
-        self.assertEqual(stored.descriptor_path.parent.name, document["archive"]["sha256"])
-        again = operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]))
+        self.assertEqual(stored.descriptor_path.parent.parent.name, document["archive"]["sha256"])
+        again = operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]), "tansu", "production")
         self.assertEqual(again.archive_sha256, document["archive"]["sha256"])
+
+    def test_one_archive_keeps_a_descriptor_per_environment(self):
+        lisa, threadripper = self.work / "lisa", self.work / "threadripper"
+        lisa.mkdir()
+        threadripper.mkdir()
+        first = artifact(lisa, workload="stats", environment="agent-lisa")
+        second = artifact(threadripper, workload="stats", environment="agent-threadripper")
+        self.assertEqual(first["archive"]["sha256"], second["archive"]["sha256"])
+        operate.import_artifact(self.state, lisa)
+        operate.import_artifact(self.state, threadripper)
+        selected = deploy.Selected(release=RELEASE, sha256=first["archive"]["sha256"])
+        for environment in ("agent-lisa", "agent-threadripper"):
+            with self.subTest(environment):
+                stored = operate.stored_artifact(self.state, selected, "stats", environment)
+                self.assertEqual(stored.environment, environment)
+        with self.assertRaises(operate.OperateError):
+            operate.stored_artifact(self.state, selected, "stats", "agent-stuff-primary")
 
     def test_reimport_replaces_a_corrupt_store_entry(self):
         document = artifact(self.source)
@@ -169,13 +186,13 @@ class StoreTest(unittest.TestCase):
         stored = operate.import_artifact(self.state, self.source)
         (stored.descriptor_path.parent / "release.tar.gz").write_bytes(b"tampered")
         with self.assertRaises(operate.OperateError):
-            operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]))
+            operate.stored_artifact(self.state, deploy.Selected(release=RELEASE, sha256=document["archive"]["sha256"]), "tansu", "production")
 
     def test_selection_release_must_match_the_stored_descriptor(self):
         document = artifact(self.source)
         operate.import_artifact(self.state, self.source)
         with self.assertRaises(operate.OperateError) as context:
-            operate.stored_artifact(self.state, deploy.Selected(release="e" * 12, sha256=document["archive"]["sha256"]))
+            operate.stored_artifact(self.state, deploy.Selected(release="e" * 12, sha256=document["archive"]["sha256"]), "tansu", "production")
         self.assertIn("does not match", str(context.exception))
 
 
