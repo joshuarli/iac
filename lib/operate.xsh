@@ -94,7 +94,7 @@ pure failed(error: lifecycle.LifecycleError) -> OperateError {
   refused(message_of(error))
 }
 
-# Python's OSError text for a host error on a path: "[Errno 2] No such file or directory: 'PATH'".
+# A host error on a path as "[Errno N] STRERROR: 'PATH'", such as "[Errno 2] No such file or directory: 'PATH'".
 pure os_message(message: Str, where: Str) -> Str {
   let marker = " (os error "
   guard let at = message.find(marker) else {
@@ -327,7 +327,7 @@ export proc credential_path(service: Str) [env] -> Path {
   fp"{env.get("HOME") ?? ""}/.config/iac/stats/{service}-deploy.json"
 }
 
-# Python's default json.dumps text of a decoded value: ", " and ": " separators and ASCII escapes.
+# JSON text of a decoded value with ", " and ": " separators and every character outside printable ASCII escaped as \uXXXX.
 pure python_json(value: Any) -> Str {
   let table = lifecycle.table_of(value)
   if table != null {

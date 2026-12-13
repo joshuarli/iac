@@ -1,4 +1,4 @@
-##! The `iac` command line: one parser with global options, checked per command as argparse did.
+##! The `iac` command line: one parser of global options, each checked against the command it is given with.
 
 ## Every command `iac` accepts, in help order.
 export const COMMANDS = [
@@ -285,7 +285,7 @@ pure check_quote(text: Str) -> Str {
   "'" + text + "'"
 }
 
-## The checks argparse's caller made before loading the inventory: the first violated rule, or null.
+## The option checks made before the inventory loads: the first violated rule, or null.
 export pure early(args: Args) -> Str? {
   let package_only = args.tree != null or args.executable != null or args.image != null or args.user != null or !args.var.is_empty() or !args.secret.is_empty()
   if args.command != "deploy" and args.artifact != null {

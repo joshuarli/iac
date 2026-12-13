@@ -23,7 +23,7 @@ pure argv_error(result: Result[List[Str], transport.TransportError]) -> Str {
   }
 }
 
-test quoting_matches_python {
+test shell_words_are_quoted_only_when_needed {
   assert transport.quote("") == "''"
   assert transport.quote("abc/def-1.2:x@y%z+w=v,u") == "abc/def-1.2:x@y%z+w=v,u"
   assert transport.quote("a b'c") == "'a b'\"'\"'c'"

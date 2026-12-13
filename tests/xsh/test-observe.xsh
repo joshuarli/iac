@@ -186,7 +186,7 @@ test write_stays_under_work { |ctx|
   assert observe.work_directory(root, fp"{root}/.work")? == fp"{root}/.work".resolve()?
 }
 
-test summaries_keep_python_key_order {
+test summaries_keep_their_field_order {
   let snapshot = observe.read(fp"{VALID}")?
   let body = observe.summaries_json([observe.summary(snapshot)])?
   assert body == "{\n  \"ok\": true,\n  \"snapshots\": [\n    {\n      \"host\": \"alpha\",\n      \"services\": 1,\n      \"files\": 1,\n      \"secret_files\": 1,\n      \"containers\": 1\n    }\n  ]\n}"

@@ -1,4 +1,4 @@
-##! JSON text as Python's `json.dumps` writes it: sorted keys and ASCII only.
+##! JSON text as iac writes it to files and output: sorted keys and ASCII only, other characters escaped as \uXXXX.
 
 const HEX = "0123456789abcdef"
 const NON_ASCII = rx"[^\x00-\x7f]+"
@@ -44,7 +44,7 @@ pure escape_run(chunk: Str) -> Str {
   out
 }
 
-## Escape every non-ASCII character of encoded JSON text, as Python's default `ensure_ascii` does.
+## Escape every non-ASCII character of encoded JSON text as \uXXXX, with a surrogate pair above U+FFFF.
 export pure ascii(text: Str) -> Str {
   var out = ""
   var from = 0
@@ -55,12 +55,12 @@ export pure ascii(text: Str) -> Str {
   out + text.byte_slice(from, length: text.byte_len() - from)
 }
 
-## Indented JSON with sorted keys, equal to `json.dumps(value, indent=2, sort_keys=True)`.
+## JSON indented by two spaces per level, with sorted keys.
 export pure pretty(value: Any) -> Result[Str, Error] {
   Ok(ascii(json.encode(value, pretty: true)?))
 }
 
-## Compact JSON with sorted keys, equal to `json.dumps(value, sort_keys=True, separators=(",", ":"))`.
+## JSON on one line with sorted keys and no space after "," or ":".
 export pure compact(value: Any) -> Result[Str, Error] {
   Ok(ascii(json.encode(value)?))
 }

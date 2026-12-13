@@ -20,7 +20,7 @@ export pure failed(host: Str, detail: Str) -> TransportError {
   TransportError.Failed(host:, detail:, message: f"{host}: {detail}")
 }
 
-## Quote one shell word as Python's shlex.quote does.
+## Quote one shell word for sh: '' when empty, unchanged when every character is safe, otherwise single-quoted with each ' written as '"'"'.
 export pure quote(word: Str) -> Str {
   if word == "" {
     return "''"
@@ -31,7 +31,7 @@ export pure quote(word: Str) -> Str {
   "'" + word.replace("'", with: "'\"'\"'") + "'"
 }
 
-## Join shell words as Python's shlex.join does.
+## Join shell words, each quoted, with single spaces.
 export pure join(words: List[Str]) -> Str {
   [quote(word) for word in words].join(" ")
 }

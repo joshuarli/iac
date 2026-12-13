@@ -249,7 +249,7 @@ proc refuse(error: operate.OperateError) [io] -> Int {
   }
 }
 
-# A local path argument with ~ expanded, relative to the working directory as Python's Path.expanduser leaves it.
+# A local path argument with a leading ~ expanded; a relative path stays relative to the working directory.
 proc local_path(value: Str) [env] -> Path {
   Path(transport.expand(value, env.get("HOME") ?? ""))
 }
@@ -321,7 +321,7 @@ pure interrupted_message(command: Str) -> Str {
   f"iac: {command} interrupted"
 }
 
-# Indented sorted JSON with ASCII escapes, as Python's json.dumps(indent=2, sort_keys=True) prints.
+# JSON indented by two spaces with sorted keys, every character outside printable ASCII escaped as \uXXXX.
 pure dumps(document: Any) -> Str {
   lifecycle.ascii(json.encode(document, pretty: true) ?? "")
 }
@@ -454,7 +454,7 @@ proc stats_guest(loaded: inventory.Inventory, script: Str) [env, process, io, er
   }
 }
 
-# The resolved path, or for a path that does not exist the absolute normalized one, as Python's Path.resolve gives.
+# The path with symbolic links resolved, or for a path that does not exist, its absolute lexically normalized form.
 proc absolute(given: Path) [fs, error] -> Result[Path] {
   match given.resolve() {
     Ok(found) => Ok(found)

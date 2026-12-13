@@ -8,14 +8,14 @@ export pure invalid(file: Str, location: Str, detail: Str) -> RecordError {
   RecordError.Invalid(file:, location:, detail:, message: f"{file}: {location}: {detail}")
 }
 
-## Render a string as Python's repr would, for messages that quote a value.
+## Quote a string for a message: in single quotes, or in double quotes when it holds a ' and no ", escaping backslashes, newlines, tabs, carriage returns and a single quote inside single quotes.
 export pure quote(text: Str) -> Str {
   let double = "'" in text and "\"" not in text
   let escaped = text.replace("\\", with: "\\\\").replace("\n", with: "\\n").replace("\t", with: "\\t").replace("\r", with: "\\r")
   if double { f"\"{escaped}\"" } else { "'" + escaped.replace("'", with: "\\'") + "'" }
 }
 
-## Pad text on the right to a width, as Python's format spec `<N` does.
+## Pad text on the right with spaces to a width in characters; longer text is unchanged.
 export pure pad(text: Str, width: Int) -> Str {
   var out = text
   var count = text.count_chars()
@@ -114,7 +114,7 @@ export pure schema(data: Map[Any], allowed: List[Str], file: Str, version = 1) -
   Ok()
 }
 
-## The strerror part of a host error, as Python reports it: "Is a directory" from "PATH: Is a directory (os error 21)".
+## The strerror part of a host error: "Is a directory" from "PATH: Is a directory (os error 21)".
 export pure os_detail(message: Str) -> Str {
   var detail = message
   let colon = detail.find(": ")
@@ -155,7 +155,7 @@ export proc read_toml(source: Path, file: Str) [fs, error] -> Result[Map[Any], R
   Ok(table(data, file, "document")?)
 }
 
-## Python's repr of a decoded scalar, for messages that quote a value.
+## A decoded scalar as messages show it: a quoted string, True or False, an integer, None for null, anything else as JSON.
 export pure repr(value: Any) -> Str {
   match value {
     text is Str => quote(text)
@@ -165,7 +165,7 @@ export pure repr(value: Any) -> Str {
   }
 }
 
-## Python's str of a decoded scalar.
+## A decoded scalar as text: a string unquoted, anything else as repr shows it.
 export pure python_str(value: Any) -> Str {
   match value {
     text is Str => text

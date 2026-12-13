@@ -33,7 +33,7 @@ export pure sha256(item: RenderedFile) -> Str {
   hash.sha256(item.content).hex()
 }
 
-## A file mode in octal digits without a prefix, as Python's `format(mode, "o")`.
+## A file mode in octal digits without a prefix or leading zeros.
 export pure octal(mode: Int) -> Str {
   if mode == 0 {
     return "0"

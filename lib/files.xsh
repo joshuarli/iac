@@ -1,4 +1,4 @@
-##! Path resolution and file writes with the semantics the Python tools gave them.
+##! Path resolution, private directories and atomic file writes.
 
 const HEX = "0123456789abcdef"
 
@@ -11,7 +11,7 @@ pure hex(data: Bytes) -> Str {
   out
 }
 
-## Resolve a path through symbolic links as far as it exists and append the rest lexically, as Python's `Path.resolve` does.
+## Resolve a path through symbolic links as far as it exists and append the rest lexically.
 export proc resolve(given: Path) [fs, error] -> Result[Path, Error] {
   var current = if given.display().starts_with("/") { given.normalize() } else { fp"{fs.cwd()?}/{given}".normalize() }
   var tail: List[Str] = []

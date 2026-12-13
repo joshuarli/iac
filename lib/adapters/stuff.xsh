@@ -261,7 +261,7 @@ export proc load_cloudflare(root: Path) [fs, error] -> Result[Cloudflare, adapte
   ))
 }
 
-# Python's truth value of a decoded JSON value.
+# Whether a decoded JSON value counts as set: false for null, false, 0 and an empty string, list or object.
 pure truthy(value: Any) -> Bool {
   match value {
     flag is Bool => flag
@@ -276,7 +276,7 @@ pure truthy(value: Any) -> Bool {
   }
 }
 
-# The Python str of a value that may be absent: the default stands for a missing key.
+# A key's value as check.python_str writes it, or "" when the key is absent.
 pure shown(table: Map[Any], key: Str) -> Str {
   if !check.has(table, key) {
     return ""
@@ -318,7 +318,7 @@ proc document(live: Live, url: Str) [net, error] -> Result[Map[Any], adapters.Ad
   document_of(text(live, url)?, url)
 }
 
-## Percent-encode text as Python's urllib.parse.quote does, keeping the characters of safe.
+## Percent-encode the UTF-8 bytes of text, keeping ASCII letters, digits, "-._~" and the characters of safe.
 export pure quote(text: Str, safe: Str) -> Str {
   let kept = [byte for byte in bytes.from_text(safe)]
   var out = ""
@@ -365,7 +365,7 @@ pure resolved(text: Str) -> Str {
   kept.join("/")
 }
 
-## Resolve a reference against a base URL, as urllib.parse.urljoin does for the links a simple page holds.
+## Resolve a link of a simple index page against its URL: an absolute URL as given, a //host or /path reference on the base's scheme or origin, a relative one against the base's directory.
 export pure urljoin(base: Str, reference: Str) -> Str {
   if reference == "" {
     return base

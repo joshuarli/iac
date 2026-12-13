@@ -98,7 +98,7 @@ test unknown_machine_fails {
   assert refused == "no pinned jaq asset for riscv64"
 }
 
-test path_spelling_follows_python {
+test paths_normalize_lexically {
   assert workflow.py_path("/a//b/./c/") == "/a/b/c"
   assert workflow.py_path("//a") == "//a"
   assert workflow.py_path("///a") == "/a"
@@ -113,7 +113,7 @@ test path_spelling_follows_python {
   assert workflow.py_parent("jaq") == "."
 }
 
-test python_error_spelling {
+test error_texts_name_errno_and_command {
   assert workflow.os_message("/x/env", "/x/env: No such file or directory (os error 2)") == "[Errno 2] No such file or directory: '/x/env'"
   assert workflow.launch_message("git", "executable not found: \"git\"") == "[Errno 2] No such file or directory: 'git'"
   assert workflow.tuple_repr(["jaq", "--version"]) == "('jaq', '--version')"

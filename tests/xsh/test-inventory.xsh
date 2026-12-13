@@ -103,7 +103,7 @@ test unreadable_inventory_files { |ctx|
   assert refusal(root)? == "inventory/hosts.toml: file: not UTF-8"
 }
 
-test values_are_quoted_as_python_repr_quotes_them {
+test values_are_single_quoted_unless_they_hold_a_single_quote {
   assert check.quote("plain") == "'plain'"
   assert check.quote("it's") == "\"it's\""
   assert check.quote("a\nb") == "'a\\nb'"

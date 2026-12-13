@@ -35,7 +35,7 @@ pure fail(message: Str) -> WorkflowError {
   WorkflowError.Failed(message:)
 }
 
-## A host error as Python's OSError reports it: "[Errno N] strerror: 'path'".
+## A host error on a file as "[Errno N] STRERROR: 'FILE'".
 export pure os_message(file: Str, problem: Str) -> Str {
   let marker = problem.find(" (os error ")
   if marker == null {
@@ -52,7 +52,7 @@ pure os_error(file: Str, problem: Str) -> WorkflowError {
   fail(os_message(file, problem))
 }
 
-## The OSError text for a program that cannot be started.
+## The error text for a program that cannot be started: "[Errno 2] No such file or directory: 'PROGRAM'" when it is not found.
 export pure launch_message(program: Str, problem: Str) -> Str {
   if problem.starts_with("executable not found") {
     return f"[Errno 2] No such file or directory: {check.quote(program)}"
@@ -60,7 +60,7 @@ export pure launch_message(program: Str, problem: Str) -> Str {
   problem
 }
 
-## A command list as Python's repr prints a tuple of strings.
+## A command list as a tuple of quoted words: ('jaq', '--version'), or ('jaq',) for one word.
 export pure tuple_repr(words: List[Str]) -> Str {
   let quoted = [check.quote(word) for word in words]
   if quoted.len() == 1 {
@@ -69,7 +69,7 @@ export pure tuple_repr(words: List[Str]) -> Str {
   "(" + quoted.join(", ") + ")"
 }
 
-## Normalize a path lexically as Python's PurePath does: no empty or "." components, no trailing slash.
+## Normalize a path lexically: no empty or "." components and no trailing slash; "" becomes ".", and a leading "//" is kept while three or more slashes become one.
 export pure py_path(text: Str) -> Str {
   if text == "" {
     return "."
@@ -87,7 +87,7 @@ export pure py_path(text: Str) -> Str {
   prefix + body
 }
 
-## Join a relative path to a base as Python's Path / does; an absolute path replaces the base.
+## Join a relative path to a base and normalize the result; an absolute path replaces the base.
 export pure py_join(base: Str, rest: Str) -> Str {
   if rest.starts_with("/") {
     return py_path(rest)
@@ -95,7 +95,7 @@ export pure py_join(base: Str, rest: Str) -> Str {
   py_path(base + "/" + rest)
 }
 
-## The lexical parent of a path as Python's Path.parent gives it.
+## The lexical parent of a normalized path: "." for a bare name and "/" for a top-level entry.
 export pure py_parent(text: Str) -> Str {
   let clean = py_path(text)
   var last = -1
@@ -377,7 +377,7 @@ export proc load_contract(source: Str) [fs, error] -> Result[List[Contract], Wor
   Ok(contracts)
 }
 
-# Python 3.15 prints a CalledProcessError command without the quotes earlier versions add.
+# Run a command and return its output; a failure reads "Command (WORDS) returned non-zero exit status N."
 proc git_output(git: List[Str], words: List[Str]) [process, error] -> Result[Str, WorkflowError] {
   let argv = git + words
   let seen = match try run.capture --text @argv {

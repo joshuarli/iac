@@ -86,7 +86,7 @@ test descriptors_load { |ctx|
   assert link.len() == 1 and link[0].link == "tansu" and link[0].mode == "0777" and link[0].bytes == 5
 }
 
-test tree_digest_matches_python {
+test tree_digest_matches_the_recorded_digest {
   let files = [records.DescriptorFile(path: "tansu", mode: "0755", sha256: DIGEST, bytes: 8, link: null)]
   assert records.tree_sha256(files) == ONE_FILE_TREE
 }

@@ -1,4 +1,4 @@
-##! Shell-style name patterns, as Python's `fnmatch.fnmatchcase` reads them: `*`, `?` and `[...]`.
+##! Shell-style name patterns: `*`, `?`, `[...]` and `[!...]`; a `[` without a closing `]` matches itself.
 
 const OPEN = 91
 const CLOSE = 93

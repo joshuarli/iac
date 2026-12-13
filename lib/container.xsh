@@ -49,7 +49,7 @@ export type Context = {
   retain: Int,
 }
 
-## Python's repr of a container observation.
+## A container observation as messages show it: {'id': 'ID', 'started_at': 'TIME', 'image_id': 'IMAGE'}, with None for an absent value.
 export pure observed_repr(observed: Observed) -> Str {
   f"{{'id': {optional_repr(observed.id)}, 'started_at': {optional_repr(observed.started_at)}, 'image_id': {optional_repr(observed.image_id)}}}"
 }
@@ -86,7 +86,7 @@ export proc inspect(link: lifecycle.Link, host: inventory.Host, name: Str) [env,
   Ok(found)
 }
 
-# Python's str(value or ""): the text of a truthy value, or "".
+# The text of a value that counts as set (lifecycle.truthy), or "".
 pure text_or_blank(value: Any) -> Str {
   if lifecycle.truthy(value) {
     return check.python_str(value)

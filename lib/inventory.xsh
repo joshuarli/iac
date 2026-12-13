@@ -91,7 +91,7 @@ pure transport_required(transport: Str) -> List[Str] {
   [field for field in transport_fields(transport) if field != "jump"]
 }
 
-## Whether text is a dotted-quad IPv4 address as Python's ipaddress accepts it.
+## Whether text is a dotted-quad IPv4 address: four decimal octets of at most 255, none with a leading zero.
 export pure ipv4(text: Str) -> Bool {
   let parts = text.split(".")
   if parts.len() != 4 {

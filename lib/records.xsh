@@ -373,7 +373,7 @@ pure owner_executable(mode: Str) -> Bool {
   mode.byte_slice(1, length: 1) in ["1", "3", "5", "7"]
 }
 
-# Whether text is an ISO 8601 timestamp of the forms Python's datetime.fromisoformat reads.
+# Whether text is an ISO 8601 date, optionally with a time and UTC offset, whose date and time fields are in range.
 proc iso_timestamp(value: Str) [time] -> Bool {
   if !ISO_TIME.matches(value) {
     return false

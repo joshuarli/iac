@@ -1,4 +1,4 @@
-##! The text Python's repr gives a decoded JSON value, for messages that quote what a host reported.
+##! Decoded JSON values as messages quote what a host reported.
 
 use check
 use tables

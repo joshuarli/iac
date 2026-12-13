@@ -50,7 +50,7 @@ export proc render(root: Path, loaded: inventory.Inventory) [fs, error] -> Resul
   Ok(rendered)
 }
 
-# The text of a value as Python's str of a KeyError names a missing key.
+# A missing key as an error names it: the key in single quotes.
 pure missing(key: Str) -> Str {
   check.quote(key)
 }

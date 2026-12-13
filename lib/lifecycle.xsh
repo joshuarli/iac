@@ -184,7 +184,7 @@ pure unstep(step: Step) -> Result[Str, LifecycleError] {
   Err(failed)
 }
 
-## Python's repr of an observation, for messages that show one.
+## An observation as messages show it: {'current': 'RELEASE', 'configs': {'PATH': 'DIGEST'}}, with None for no current release.
 export pure observed_repr(observed: Observed) -> Str {
   let configs = [f"{check.quote(item.path)}: {check.quote(item.digest)}" for item in observed.configs].join(", ")
   f"{{'current': {optional_repr(observed.current)}, 'configs': {{{configs}}}}}"
@@ -231,7 +231,7 @@ export proc token(count: Int) [fs, error] -> Result[Str, LifecycleError] {
   Ok([HEX[octet / 16] + HEX[octet % 16] for octet in raw].join(""))
 }
 
-## The text before the first separator, or all of it, as Python's str.partition.
+## The text before the first separator, or all of it when the separator is absent.
 export pure before(text: Str, separator: Str) -> Str {
   guard let at = text.find(separator) else {
     return text
@@ -239,7 +239,7 @@ export pure before(text: Str, separator: Str) -> Str {
   text.byte_slice(0, length: at)
 }
 
-## The text after the first separator, or "", as Python's str.partition.
+## The text after the first separator, or "" when the separator is absent.
 export pure after(text: Str, separator: Str) -> Str {
   guard let at = text.find(separator) else {
     return ""
@@ -248,7 +248,7 @@ export pure after(text: Str, separator: Str) -> Str {
   text.byte_slice(start, length: text.byte_len() - start)
 }
 
-## Everything before the last slash, as Python's rsplit("/", 1)[0].
+## Everything before the last slash, or the whole text when it has none.
 export pure dirname(where: Str) -> Str {
   let parts = where.split("/")
   if parts.len() < 2 {
@@ -257,7 +257,6 @@ export pure dirname(where: Str) -> Str {
   parts[..parts.len() - 1].join("/")
 }
 
-# Pad on the left with zeros, as Python's rjust(width, "0").
 pure zero_pad(text: Str, width: Int) -> Str {
   var out = text
   while out.count_chars() < width {
@@ -319,12 +318,12 @@ export pure field_text(document: Map[Any], key: Str) -> Str? {
   text_of(field(document, key))
 }
 
-## Python's str of each item of a JSON list.
+## Each item of a JSON list as text, as check.python_str writes it.
 export pure strings(value: Any) -> List[Str] {
   [check.python_str(item) for item in items(value)]
 }
 
-## Python truthiness of a JSON value.
+## Whether a JSON value counts as set: false for null, false, 0 and an empty string, list or object.
 export pure truthy(value: Any) -> Bool {
   if value == null {
     return false
@@ -366,7 +365,7 @@ pure hex4(number: Int) -> Str {
   HEX[number / 4096 % 16] + HEX[number / 256 % 16] + HEX[number / 16 % 16] + HEX[number % 16]
 }
 
-## Escape every scalar outside printable ASCII as Python's json.dumps does by default.
+## Escape every scalar of encoded JSON outside printable ASCII as \uXXXX, with a surrogate pair above U+FFFF.
 export pure ascii(encoded: Str) -> Str {
   if encoded.byte_len() == encoded.count_chars() and "\u{7f}" not in encoded {
     return encoded
@@ -480,7 +479,7 @@ export pure int_of(value: Any) -> Int {
   }
 }
 
-## Python's str of a key of a JSON object, or "" when the key is absent.
+## A key of a JSON object as check.python_str writes it, or "" when the key is absent.
 export pure text_or_empty(document: Map[Any], key: Str) -> Str {
   if check.has(document, key) {
     return check.python_str(field(document, key))
@@ -1153,7 +1152,7 @@ export proc verify_tree(link: Link, host: inventory.Host, manifest: Str, tree: S
   Ok()
 }
 
-## Python's int() of a stripped decimal, as a size read from a target.
+## A size read from a target: the decimal integer its trimmed text holds.
 export pure parse_size(text: Str, label: Str, what: Str) -> Result[Int, LifecycleError] {
   match text.trim().parse_int() {
     Ok(number) => Ok(number)
@@ -1590,7 +1589,7 @@ pure record_config(record: Map[Any]) -> List[records.ConfigFile] {
   [records.ConfigFile(path: field_text(item, "path") ?? "", content: field_text(item, "content") ?? "", mode: field_text(item, "mode") ?? "") for item in tables(field(record, "config"))]
 }
 
-## The detail of a record error, as Python's DeployError.message.
+## The detail of a record error, without its file and location.
 export pure record_detail(error: check.RecordError) -> Str {
   match error {
     check.RecordError.Invalid {detail, ..} => detail

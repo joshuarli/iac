@@ -98,7 +98,7 @@ pure unique(findings: List[Finding]) -> List[Finding] {
   ordered
 }
 
-## The JSON form of a report, as the Python close audit writes it.
+## The JSON form of a report.
 export pure report_json(report: Report) -> Map[Any] {
   {
     schema: SCHEMA,
@@ -641,7 +641,7 @@ pure sections(text: Str) -> Map[Str] {
   found
 }
 
-# Python keeps sections in document order; the first match wins, so order matters for a phrase that names several.
+# The first heading in document order that contains the phrase wins; "review" matches only a heading named exactly that.
 pure section(text: Str, phrase: Str) -> Str? {
   var order: List[Str] = []
   for line in text.lines() {
@@ -935,7 +935,7 @@ export enum Request {
   Audit(Options),
 }
 
-## Parse the close audit's arguments as argparse does for its four options.
+## Parse the close audit's arguments: -h or --help, --version, --json, and --root and --siblings as a separate or =VALUE argument.
 export pure parse(argv: List[Str]) -> Request {
   var root: Str? = null
   var siblings: Str? = null
