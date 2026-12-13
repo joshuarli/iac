@@ -9,6 +9,7 @@ kind = "native"
 root = "/opt/tansu"
 services = ["tansu", "tansu-http-redirect"]
 retain = 5
+artifact = { release = "448545ccf0df", sha256 = "c19a469be7732c8dc2ccfb86dcfe2e34de2a214b51c05177ecca55485ce9233c" }
 
 [[environments.config]]
 path = "/etc/init.d/tansu"
