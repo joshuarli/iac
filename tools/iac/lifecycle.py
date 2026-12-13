@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import re
+import secrets
 import shlex
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -16,7 +17,14 @@ from .inventory import Host
 from .plan import atomic_json
 from .transport import Transport, TransportError
 
-SCHEMA = 1
+SCHEMA = 2
+RUN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+CONTAINER_TIMEOUT = 600
+RETAIN_CONTAINER = 2
+SETTLED = frozenset({"deployed", "no-op", "recovered", "rolled-back", "rollback-failed", "failed", "abandoned"})
+CHANGED = frozenset({"deployed", "rolled-back", "rollback-failed"})
+
+Emit = Callable[[str, str, str], None]
 
 
 class LifecycleError(Exception):
@@ -30,19 +38,46 @@ def _fail(location: str, message: str) -> None:
     raise LifecycleError(location, message)
 
 
+def new_run(now: datetime | None = None) -> str:
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return f"{moment:%Y%m%dT%H%M%S%fZ}-{secrets.token_hex(4)}"
+
+
+def _check_run(run: str, label: str) -> None:
+    if not RUN.fullmatch(run):
+        _fail(label, f"run {run!r} is not a safe run identity")
+
+
+@dataclass(frozen=True)
+class Observed:
+    current: str | None
+    configs: tuple[tuple[str, str], ...]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"current": self.current, "configs": dict(self.configs)}
+
+
+@dataclass(frozen=True)
+class ContainerObserved:
+    id: str | None
+    started_at: str | None
+    image_id: str | None
+
+    def to_json(self) -> dict[str, Any]:
+        return {"id": self.id, "started_at": self.started_at, "image_id": self.image_id}
+
+
 @dataclass(frozen=True)
 class Plan:
     target: Target
     descriptor: Descriptor
     root: str
     run: str
+    observed: Observed
     services: tuple[str, ...] = ()
     config: tuple[ConfigFile, ...] = ()
     probe: Probe | None = None
-    mark_version: str | None = None
     retain: int = 2
-    observed_at: str = ""
-    max_age: int = 300
 
 
 @dataclass(frozen=True)
@@ -50,6 +85,7 @@ class ContainerPlan:
     target: Target
     descriptor: Descriptor
     run: str
+    observed: ContainerObserved
     mode: str
     container: str
     port: int
@@ -59,17 +95,13 @@ class ContainerPlan:
     activator: tuple[str, ...]
     mounts: tuple[str, ...]
     probe: Probe
-    release_field: str | None = None
-    observed_at: str = ""
-    max_age: int = 300
-
-
-CONTAINER_TIMEOUT = 600
+    retain: int = RETAIN_CONTAINER
 
 
 @dataclass(frozen=True)
 class Receipt:
     target: str
+    run: str
     release: str
     result: str
     previous: str | None
@@ -81,6 +113,7 @@ class Receipt:
         return {
             "schema": SCHEMA,
             "target": self.target,
+            "run": self.run,
             "release": self.release,
             "result": self.result,
             "previous": self.previous,
@@ -90,39 +123,7 @@ class Receipt:
         }
 
 
-def _label(plan: Plan) -> str:
-    return plan.target.label
-
-
-def _check_root(plan: Plan) -> None:
-    try:
-        check_desired(
-            contract.Desired(
-                target=plan.target,
-                root=plan.root,
-                services=plan.services,
-                config=plan.config,
-                probe=plan.probe,
-                retain=plan.retain,
-            ),
-            _label(plan),
-        )
-    except DeployError as error:
-        _fail(_label(plan), error.message)
-    if not plan.run or "/" in plan.run:
-        _fail(_label(plan), "run must be a non-empty single path component")
-
-
-def _journal_key(state_dir: Path, label: str, run: str) -> Path:
-    name = label.replace(":", "_").replace("@", "_")
-    return state_dir / f"{name}.json"
-
-
-def _journal_path(state_dir: Path, plan: Plan) -> Path:
-    return _journal_key(state_dir, plan.target.label, plan.run)
-
-
-def _read_journal(path: Path) -> dict[str, Any]:
+def _read_json(path: Path) -> dict[str, Any]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -132,11 +133,158 @@ def _read_journal(path: Path) -> dict[str, Any]:
     return document if isinstance(document, dict) else {}
 
 
-def _write_journal(path: Path, document: dict[str, Any]) -> None:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+def _write_json(path: Path, document: dict[str, Any]) -> None:
+    atomic_json(path.parent, path.name, document)
+
+
+class Store:
+    """Controller-local lifecycle state for one target."""
+
+    def __init__(self, state_dir: Path, label: str) -> None:
+        self.state_dir = state_dir
+        self.label = label
+        self.name = label.replace(":", "_").replace("@", "_").replace("/", "_")
+
+    @property
+    def journal_path(self) -> Path:
+        return self.state_dir / f"{self.name}.json"
+
+    def journal(self) -> dict[str, Any]:
+        return _read_json(self.journal_path)
+
+    def write_journal(self, journal: dict[str, Any]) -> None:
+        _write_json(self.journal_path, journal)
+
+    def release_path(self, release: str) -> Path:
+        return self.state_dir / "releases" / self.name / f"{release}.json"
+
+    def release(self, release: str) -> dict[str, Any] | None:
+        if not contract.RELEASE.fullmatch(release):
+            return None
+        record = _read_json(self.release_path(release))
+        return record if record.get("release") == release else None
+
+    def record_release(self, record: dict[str, Any]) -> None:
+        _write_json(self.release_path(record["release"]), record)
+
+    @property
+    def activations_path(self) -> Path:
+        return self.state_dir / "activations" / f"{self.name}.json"
+
+    def activations(self) -> list[dict[str, Any]]:
+        items = _read_json(self.activations_path).get("activations", [])
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+    def write_activations(self, items: list[dict[str, Any]]) -> None:
+        _write_json(self.activations_path, {"schema": SCHEMA, "activations": items})
+
+    def receipt(self, receipt: Receipt) -> None:
+        run = receipt.run if RUN.fullmatch(receipt.run) else f"rejected-{secrets.token_hex(4)}"
+        atomic_json(self.state_dir, f"{self.name}.{run}.receipt", receipt.to_json())
+
+
+def _mark(store: Store, journal: dict[str, Any], step: str, **facts: Any) -> dict[str, Any]:
+    steps = journal.setdefault("steps", [])
+    if step not in steps:
+        steps.append(step)
+    journal.update(facts)
+    store.write_journal(journal)
+    return journal
+
+
+def _error(store: Store, journal: dict[str, Any], message: str) -> None:
+    journal.setdefault("errors", []).append(message)
+    store.write_journal(journal)
+
+
+def _settle(store: Store, journal: dict[str, Any], result: str) -> dict[str, Any]:
+    journal["result"] = result
+    store.write_journal(journal)
+    return journal
+
+
+def _finish(store: Store, journal: dict[str, Any], result: str, emit: Emit | None) -> Receipt:
+    journal = _settle(store, journal, result)
+    marker = None
+    if result in CHANGED and journal.get("activation"):
+        marker = "pending"
+    if emit is not None:
+        sync_markers(store, emit)
+    for item in store.activations():
+        if item.get("id") == journal.get("run"):
+            marker = item.get("marker")
+    receipt = Receipt(
+        target=store.label,
+        run=journal["run"],
+        release=journal.get("release", ""),
+        result=result,
+        previous=journal.get("previous"),
+        restarted=tuple(journal.get("restarted", [])),
+        marker=marker,
+        errors=tuple(journal.get("errors", [])),
+    )
+    store.receipt(receipt)
+    return receipt
+
+
+def _early(store: Store, run: str, release: str, message: str) -> Receipt:
+    receipt = Receipt(store.label, run, release, "failed", None, (), None, (message,))
+    store.receipt(receipt)
+    return receipt
+
+
+def _activate_log(store: Store, journal: dict[str, Any], release: str, kind: str, result: str) -> None:
+    items = [item for item in store.activations() if item.get("id") != journal["run"]]
+    items.append(
+        {
+            "id": journal["run"],
+            "release": release,
+            "previous": journal.get("previous"),
+            "kind": kind,
+            "result": result,
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "marker": "pending",
+        }
+    )
+    store.write_activations(items)
+    journal["activation"] = journal["run"]
+    store.write_journal(journal)
+
+
+def sync_markers(store: Store, emit: Emit) -> dict[str, int]:
+    items = store.activations()
+    counts = {"recorded": 0, "pending": 0}
+    blocked = False
+    for item in items:
+        if item.get("marker") != "pending":
+            continue
+        if blocked:
+            counts["pending"] += 1
+            continue
+        ident = f"{store.label}#{item['id']}"
+        message = f"{item.get('kind', 'deploy')} {item.get('result', '')}".strip()
+        try:
+            emit(ident, str(item.get("release", "")), message)
+        except Exception as error:
+            item["marker_error"] = str(error)[:200]
+            counts["pending"] += 1
+            blocked = True
+            continue
+        item["marker"] = "recorded"
+        item.pop("marker_error", None)
+        counts["recorded"] += 1
+    store.write_activations(items)
+    return counts
+
+
+def previous_release(store: Store, current: str | None) -> str | None:
+    for item in reversed(store.activations()):
+        if item.get("release") != current:
+            continue
+        previous = item.get("previous")
+        if isinstance(previous, str) and previous != current and store.release(previous):
+            return previous
+    return None
 
 
 def _run(host: Host, transport: Transport, script: str) -> str:
@@ -149,7 +297,7 @@ def _run(host: Host, transport: Transport, script: str) -> str:
 def _feed(host: Host, transport: Transport, state_dir: Path, dest: str, data: bytes) -> None:
     uploads = state_dir / "uploads"
     uploads.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = uploads / hashlib.sha256(data).hexdigest()[:16]
+    tmp = uploads / hashlib.sha256(data).hexdigest()
     if not tmp.exists():
         tmp.write_bytes(data)
     try:
@@ -178,7 +326,7 @@ def _acquire(host: Host, transport: Transport, root: str, run: str) -> None:
         raise LifecycleError(root, str(error)) from error
 
 
-def _release(host: Host, transport: Transport, root: str, run: str) -> None:
+def _release_lock(host: Host, transport: Transport, root: str, run: str) -> None:
     script = (
         "set -eu\n"
         f"holder=$(cat {root}/deploy/lock/run 2>/dev/null || printf unknown)\n"
@@ -199,8 +347,8 @@ def _read_current(
         f"if [ -L {root}/current ]; then readlink {root}/current; else printf missing; fi\n"
         f"printf '\\n'\n"
         f"for path in {wants}; do\n"
-        "  if [ -f \"$path\" ]; then sha256sum < \"$path\" | cut -d' ' -f1; else printf missing; fi\n"
-        "  printf ' %s\\n' \"$path\"\n"
+        "  if [ -f \"$path\" ]; then digest=$(sha256sum < \"$path\" | cut -d' ' -f1); else digest=missing; fi\n"
+        "  printf '%s %s\\n' \"$digest\" \"$path\"\n"
         "done\n"
     )
     out = _run(host, transport, script).splitlines()
@@ -211,13 +359,31 @@ def _read_current(
     digests: dict[str, str] = {}
     for line in out[1:]:
         digest, _, path = line.partition(" ")
-        digests[path.strip()] = digest.strip()
+        if path.strip():
+            digests[path.strip()] = digest.strip()
     return current, digests
 
 
-def _manifest(plan: Plan) -> str:
+def observe(host: Host, transport: Transport, root: str, config: tuple[ConfigFile, ...]) -> Observed:
+    current, digests = _read_current(host, transport, root, config)
+    return Observed(
+        current=current,
+        configs=tuple(sorted((entry.path, digests.get(entry.path, "missing")) for entry in config)),
+    )
+
+
+def _check_observed(
+    host: Host, transport: Transport, root: str, config: tuple[ConfigFile, ...], planned: Observed, label: str
+) -> Observed:
+    now = observe(host, transport, root, config)
+    if now != planned:
+        _fail(label, f"observed state changed since the plan: planned {planned.to_json()}, found {now.to_json()}")
+    return now
+
+
+def manifest_text(files: tuple[contract.DescriptorFile, ...]) -> str:
     lines = []
-    for item in sorted(plan.descriptor.files, key=lambda item: item.path):
+    for item in sorted(files, key=lambda item: item.path):
         if item.link is not None:
             lines.append(f"l {item.link} {item.path}\n")
         else:
@@ -225,8 +391,8 @@ def _manifest(plan: Plan) -> str:
     return "".join(lines)
 
 
-def _verify_tree(host: Host, transport: Transport, plan: Plan, tree: str, state_dir: Path) -> None:
-    _feed(host, transport, state_dir, f"{tree}.manifest", _manifest(plan).encode())
+def _verify_tree(host: Host, transport: Transport, manifest: str, tree: str, state_dir: Path, label: str) -> None:
+    _feed(host, transport, state_dir, f"{tree}.manifest", manifest.encode())
     script = (
         "set -eu\n"
         "fail=0\n"
@@ -250,46 +416,44 @@ def _verify_tree(host: Host, transport: Transport, plan: Plan, tree: str, state_
         'if [ "$fail" != 0 ]; then exit 4; fi\n'
         "printf verified\n"
     )
-    out = _run(host, transport, script).strip()
+    try:
+        out = _run(host, transport, script).strip()
+    except LifecycleError as error:
+        raise LifecycleError(label, f"tree {tree} failed verification: {error.message}") from error
     if out != "verified":
-        _fail(_label(plan), f"installed tree failed verification: {out}")
+        _fail(label, f"tree {tree} failed verification: {out}")
 
 
 def _stage(host: Host, transport: Transport, plan: Plan, archive: Path, state_dir: Path) -> None:
-    root = plan.root
-    stage = f"{root}/staging/{plan.run}"
+    stage = f"{plan.root}/staging/{plan.run}"
+    label = plan.target.label
     _run(host, transport, f"set -eu\nmkdir -p {stage}\n")
     try:
         transport.upload(host, archive, f"{stage}/archive.tar.gz")
     except TransportError as error:
-        raise LifecycleError(_label(plan), f"archive upload failed: {error}") from error
-    digest = _run(
-        host, transport, f"set -eu\nsha256sum < {stage}/archive.tar.gz | cut -d' ' -f1\n"
-    ).strip()
+        raise LifecycleError(label, f"archive upload failed: {error}") from error
+    digest = _run(host, transport, f"set -eu\nsha256sum < {stage}/archive.tar.gz | cut -d' ' -f1\n").strip()
     try:
         staged_bytes = int(_run(host, transport, f"set -eu\nwc -c < {stage}/archive.tar.gz\n").strip())
     except ValueError as error:
-        raise LifecycleError(_label(plan), f"staged archive has no readable size: {error}") from error
+        raise LifecycleError(label, f"staged archive has no readable size: {error}") from error
     try:
         contract.verify_archive(plan.descriptor, digest, staged_bytes)
     except DeployError as error:
-        raise LifecycleError(_label(plan), f"staged archive failed verification: {error}") from error
+        raise LifecycleError(label, f"staged archive failed verification: {error}") from error
     _run(host, transport, f"set -eu\nrm -rf {stage}/tree\nmkdir -p {stage}/tree\ntar -xzf {stage}/archive.tar.gz -C {stage}/tree\n")
-    _verify_tree(host, transport, plan, f"{stage}/tree", state_dir)
+    _verify_tree(host, transport, manifest_text(plan.descriptor.files), f"{stage}/tree", state_dir, label)
 
 
 def _install_tree(host: Host, transport: Transport, plan: Plan, state_dir: Path) -> bool:
     root = plan.root
     release = plan.descriptor.release
-    stage = f"{root}/staging/{plan.run}"
+    manifest = manifest_text(plan.descriptor.files)
     target = f"{root}/releases/{release}"
-    script = (
-        "set -eu\n"
-        f"if [ -d {target} ]; then printf present; else printf absent; fi\n"
-    )
-    if _run(host, transport, script).strip() == "present":
+    label = plan.target.label
+    if _run(host, transport, f"set -eu\nif [ -d {target} ]; then printf present; else printf absent; fi\n").strip() == "present":
         try:
-            _verify_tree(host, transport, plan, target, state_dir)
+            _verify_tree(host, transport, manifest, target, state_dir, label)
             return False
         except LifecycleError:
             pass
@@ -297,13 +461,13 @@ def _install_tree(host: Host, transport: Transport, plan: Plan, state_dir: Path)
         host,
         transport,
         f"set -eu\nrm -rf {target}\nmkdir -p {target}\n"
-        f"tar -xzf {stage}/archive.tar.gz -C {target}\n",
+        f"tar -xzf {root}/staging/{plan.run}/archive.tar.gz -C {target}\n",
     )
-    _verify_tree(host, transport, plan, target, state_dir)
+    _verify_tree(host, transport, manifest, target, state_dir, label)
     return True
 
 
-def _read_config(host: Host, transport: Transport, path: str) -> tuple[str, str] | None:
+def _read_config(host: Host, transport: Transport, path: str) -> dict[str, str] | None:
     out = _run(
         host,
         transport,
@@ -312,217 +476,100 @@ def _read_config(host: Host, transport: Transport, path: str) -> tuple[str, str]
     if out == "missing":
         return None
     mode, _, content = out.partition("\n")
-    return mode.strip(), content
+    return {"mode": mode.strip().rjust(4, "0"), "content": content}
 
 
-def _write_config(
-    host: Host, transport: Transport, plan: Plan, entry: ConfigFile, state_dir: Path
-) -> tuple[bool, tuple[str, str] | None]:
-    want = hashlib.sha256(entry.content.encode()).hexdigest()
-    current = _run(
-        host,
-        transport,
-        f"set -eu\nif [ -f {entry.path} ]; then sha256sum < {entry.path} | cut -d' ' -f1; else printf missing; fi\n",
-    ).strip()
-    if current == want:
-        return False, None
-    previous = _read_config(host, transport, entry.path)
-    _feed(host, transport, state_dir, f"{entry.path}.new", entry.content.encode())
-    _run(
-        host,
-        transport,
-        f"set -eu\nchmod {entry.mode} {entry.path}.new\nmv -f {entry.path}.new {entry.path}\n",
-    )
-    return True, previous
+def _put_config(host: Host, transport: Transport, state_dir: Path, path: str, mode: str, content: str) -> None:
+    _feed(host, transport, state_dir, f"{path}.new", content.encode())
+    _run(host, transport, f"set -eu\nchmod {mode} {path}.new\nmv -f {path}.new {path}\n")
 
 
 def _configure(
-    host: Host, transport: Transport, plan: Plan, state_dir: Path
-) -> tuple[tuple[str, ...], dict[str, Any]]:
-    changed: list[str] = []
-    backup: dict[str, Any] = {}
-    for entry in plan.config:
-        updated, previous = _write_config(host, transport, plan, entry, state_dir)
-        if updated:
-            changed.append(entry.path)
-            backup[entry.path] = None if previous is None else {"mode": previous[0], "content": previous[1]}
-    return tuple(changed), backup
-
-
-def _restore_config(
     host: Host,
     transport: Transport,
-    state_dir: Path,
-    path: str,
-    saved: Any,
-) -> None:
-    if saved is None:
-        _run(host, transport, f"set -eu\nrm -f {path}\n")
+    store: Store,
+    journal: dict[str, Any],
+    config: tuple[ConfigFile, ...],
+    found: dict[str, str],
+) -> list[str]:
+    changed: list[str] = []
+    backup = journal.setdefault("config_backup", {})
+    for entry in config:
+        if found.get(entry.path) == hashlib.sha256(entry.content.encode()).hexdigest():
+            continue
+        if entry.path not in backup:
+            backup[entry.path] = _read_config(host, transport, entry.path)
+            store.write_journal(journal)
+        _put_config(host, transport, store.state_dir, entry.path, entry.mode, entry.content)
+        changed.append(entry.path)
+    return changed
+
+
+def _restore_config(host: Host, transport: Transport, state_dir: Path, backup: dict[str, Any]) -> None:
+    for path, saved in reversed(list(backup.items())):
+        if saved is None:
+            _run(host, transport, f"set -eu\nrm -f {path}\n")
+            continue
+        if not isinstance(saved, dict) or not isinstance(saved.get("content"), str):
+            _fail(path, "config backup is not a table")
+        _put_config(host, transport, state_dir, path, str(saved.get("mode", "0644")), saved["content"])
+
+
+def _switch(host: Host, transport: Transport, root: str, run: str, release: str | None) -> None:
+    if release is None:
+        _run(host, transport, f"set -eu\nif [ -L {root}/current ]; then rm -f {root}/current; fi\n")
         return
-    if not isinstance(saved, dict):
-        _fail(path, "config backup is not a table")
-    _feed(host, transport, state_dir, f"{path}.new", saved["content"].encode())
-    _run(
-        host,
-        transport,
-        f"set -eu\nchmod {saved['mode']} {path}.new\nmv -f {path}.new {path}\n",
-    )
-
-
-def _relink(host: Host, transport: Transport, plan: Plan) -> tuple[bool, str | None]:
-    root = plan.root
-    release = plan.descriptor.release
-    out = _run(
-        host,
-        transport,
-        f"set -eu\nif [ -L {root}/current ]; then readlink {root}/current; else printf missing; fi\n",
-    ).strip()
-    if out == f"releases/{release}":
-        return False, release
-    previous = out.removeprefix("releases/") if out.startswith("releases/") else None
     _run(
         host,
         transport,
         "set -eu\n"
         f"if [ -e {root}/current ] && [ ! -L {root}/current ]; then exit 5; fi\n"
-        f"rm -f {root}/current\n"
-        f"ln -s releases/{release} {root}/current\n",
+        f"rm -f {root}/current.{run}\n"
+        f"ln -s releases/{release} {root}/current.{run}\n"
+        f"mv -T {root}/current.{run} {root}/current\n",
     )
-    return True, previous
 
 
-def _enable(host: Host, transport: Transport, plan: Plan) -> tuple[str, ...]:
-    enabled: list[str] = []
-    for service in plan.services:
-        _run(host, transport, f"set -eu\nrc-update add {service} default\n")
-        enabled.append(service)
-    return tuple(enabled)
+def _services(host: Host, transport: Transport, services: tuple[str, ...], action: str) -> list[str]:
+    done: list[str] = []
+    for service in services:
+        if action == "enable":
+            _run(host, transport, f"set -eu\nrc-update add {service} default\n")
+        else:
+            _run(host, transport, f"set -eu\nrc-service {service} {action}\n")
+        done.append(service)
+    return done
 
 
-def _restart(host: Host, transport: Transport, plan: Plan) -> tuple[str, ...]:
-    restarted: list[str] = []
-    for service in plan.services:
-        _run(host, transport, f"set -eu\nrc-service {service} restart\n")
-        restarted.append(service)
-    return tuple(restarted)
-
-
-def _stop(host: Host, transport: Transport, plan: Plan) -> None:
-    for service in plan.services:
-        _run(host, transport, f"set -eu\nrc-service {service} stop\n")
-
-
-def _start(host: Host, transport: Transport, plan: Plan) -> None:
-    for service in plan.services:
-        _run(host, transport, f"set -eu\nrc-service {service} start\n")
-
-
-def _target_digest(host: Host, transport: Transport, path: str) -> str:
-    out = _run(host, transport, f"set -eu\nsha256sum < {path} | cut -d' ' -f1\n").strip()
-    if not contract.SHA256.fullmatch(out):
-        _fail(host.id, f"snapshot {path!r} has no readable digest")
-    return out
-
-
-def _fresh(plan: Plan, now: datetime | None) -> None:
-    moment = now or datetime.now(timezone.utc)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    stale = contract.observation_errors(plan.observed_at, moment, plan.max_age)
-    if stale:
-        _fail(_label(plan), f"stale observation: {stale[0]}")
-
-
-def _snapshot_id(plan: Plan, spec: contract.SnapshotSpec) -> str:
-    return f"{_label(plan)}#{spec.path.rsplit('/', 1)[-1]}"
-
-
-def export_snapshot(
-    host: Host,
-    transport: Transport,
-    plan: Plan,
-    spec: contract.SnapshotSpec,
-    state_dir: Path,
-    now: datetime | None = None,
-) -> str:
-    _check_root(plan)
-    _fresh(plan, now)
-    _acquire(host, transport, plan.root, plan.run)
-    try:
-        _stop(host, transport, plan)
-        try:
-            out = transport.run(host, spec.command, timeout=spec.timeout).stdout
-        except TransportError as error:
-            raise LifecycleError(_label(plan), f"export failed: {error}") from error
-        finally:
-            _start(host, transport, plan)
-        if spec.expect not in out:
-            _fail(_label(plan), f"export missed {spec.expect!r}")
-        digest = _target_digest(host, transport, spec.path)
-        _check_probe(host, transport, plan.probe, _label(plan))
-        path = _journal_path(state_dir, plan)
-        journal = _read_journal(path)
-        snapshots = journal.get("snapshots", {})
-        if not isinstance(snapshots, dict):
-            snapshots = {}
-        snapshots[_snapshot_id(plan, spec)] = {"path": spec.path, "digest": digest}
-        journal["snapshots"] = snapshots
-        _write_journal(path, journal)
-        return digest
-    finally:
-        _release(host, transport, plan.root, plan.run)
-
-
-def import_snapshot(
-    host: Host,
-    transport: Transport,
-    plan: Plan,
-    spec: contract.SnapshotSpec,
-    digest: str,
-    state_dir: Path,
-    source: Path | None = None,
-    now: datetime | None = None,
-) -> None:
-    _check_root(plan)
-    _fresh(plan, now)
-    _acquire(host, transport, plan.root, plan.run)
-    try:
-        if source is not None:
-            _feed(host, transport, state_dir, spec.path, source.read_bytes())
-        if _target_digest(host, transport, spec.path) != digest:
-            _fail(_label(plan), "snapshot digest does not match the recorded export")
-        _stop(host, transport, plan)
-        try:
-            out = transport.run(host, spec.command, timeout=spec.timeout).stdout
-        except TransportError as error:
-            raise LifecycleError(_label(plan), f"import failed: {error}") from error
-        finally:
-            _start(host, transport, plan)
-        if spec.expect not in out:
-            _fail(_label(plan), f"import missed {spec.expect!r}")
-        _check_probe(host, transport, plan.probe, _label(plan))
-        path = _journal_path(state_dir, plan)
-        journal = _read_journal(path)
-        journal["restored"] = _snapshot_id(plan, spec)
-        _write_journal(path, journal)
-    finally:
-        _release(host, transport, plan.root, plan.run)
-
-
-def _check_probe(host: Host, transport: Transport, probe: Probe | None, label: str) -> None:
+def probe_error(host: Host, transport: Transport, probe: Probe | None, release: str | None) -> str | None:
     if probe is None:
-        return
+        return None
+    command = probe.command.replace("{release}", release or "")
     try:
-        out = transport.run(host, probe.command, timeout=probe.timeout).stdout
+        out = transport.run(host, command, timeout=probe.timeout).stdout
     except TransportError as error:
-        raise LifecycleError(label, f"readiness probe failed: {error}") from error
+        return f"readiness probe failed: {error}"
     if probe.expect not in out:
-        raise LifecycleError(label, f"readiness probe missed {probe.expect!r}")
+        return f"readiness probe missed {probe.expect!r}"
+    if probe.release_field is not None:
+        lines = [line for line in out.splitlines() if line.strip()]
+        try:
+            document = json.loads(lines[-1]) if lines else None
+        except json.JSONDecodeError:
+            return f"readiness probe is not JSON; cannot read {probe.release_field!r}"
+        if not isinstance(document, dict) or document.get(probe.release_field) != release:
+            found = document.get(probe.release_field) if isinstance(document, dict) else None
+            return f"readiness probe {probe.release_field!r} is {found!r}, not release {release}"
+    return None
 
 
-def _record_order(host: Host, transport: Transport, plan: Plan) -> None:
-    root = plan.root
-    release = plan.descriptor.release
+def _check_probe(host: Host, transport: Transport, probe: Probe | None, release: str | None, label: str) -> None:
+    problem = probe_error(host, transport, probe, release)
+    if problem is not None:
+        _fail(label, problem)
+
+
+def _record_order(host: Host, transport: Transport, root: str, release: str) -> None:
     _run(
         host,
         transport,
@@ -535,8 +582,7 @@ def _record_order(host: Host, transport: Transport, plan: Plan) -> None:
     )
 
 
-def _prune(host: Host, transport: Transport, plan: Plan, current: str) -> None:
-    root = plan.root
+def _prune(host: Host, transport: Transport, root: str, retain: int, keep: set[str]) -> None:
     recorded = _run(host, transport, f"set -eu\ncat {root}/releases/order 2>/dev/null || true\n")
     ordered = [line.strip() for line in recorded.splitlines() if line.strip()]
     disk = _run(host, transport, f"set -eu\nls -1td {root}/releases/*/ 2>/dev/null || true\n")
@@ -545,149 +591,153 @@ def _prune(host: Host, transport: Transport, plan: Plan, current: str) -> None:
         for line in disk.splitlines()
         if line.strip().removesuffix("/").rsplit("/", 1)[-1] not in {"", "*"}
     ]
-    legacy = [name for name in reversed(on_disk) if name not in ordered]
-    ordered = legacy + ordered
-    keep = {current}
+    ordered = [name for name in reversed(on_disk) if name not in ordered] + ordered
+    kept = set(keep)
     for release in reversed(ordered):
-        if len(keep) >= plan.retain or release in keep:
+        if len(kept) >= retain or release in kept:
             continue
-        keep.add(release)
+        kept.add(release)
     for release in ordered:
-        if release not in keep:
+        if release not in kept:
             _run(host, transport, f"set -eu\nrm -rf {root}/releases/{release} {root}/releases/{release}.manifest\n")
 
 
-def _marker_key(state_dir: Path, label: str) -> Path:
-    name = label.replace(":", "_").replace("@", "_")
-    return state_dir / "markers" / f"{name}.json"
-
-
-def read_marker(state_dir: Path, label: str) -> dict[str, Any]:
-    marker = _read_journal(_marker_key(state_dir, label)).get("marker", {})
-    return marker if isinstance(marker, dict) else {}
-
-
-def sync_markers(
-    state_dir: Path,
-    label: str,
-    version: str,
-    emit: Callable[[str, str, str], None],
-    message: str = "",
-) -> str:
-    path = _marker_key(state_dir, label)
-    journal = _read_journal(path)
-    marker = journal.get("marker", {})
-    if not isinstance(marker, dict):
-        marker = {}
-    ident = f"{label}#{version}"
-    if marker.get("id") == ident and marker.get("status") == "recorded":
-        return "recorded"
-    try:
-        emit(ident, version, message)
-    except Exception as error:
-        journal["marker"] = {"id": ident, "status": "pending", "error": str(error)[:200]}
-        _write_journal(path, journal)
-        return "pending"
-    journal["marker"] = {"id": ident, "status": "recorded"}
-    _write_journal(path, journal)
-    return "recorded"
-
-
-def _load_plan(
-    plan: Plan, archive: Path, state_dir: Path, now: datetime | None
-) -> tuple[Path, dict[str, Any]]:
-    try:
-        contract.bind(plan.descriptor, plan.target)
-    except DeployError as error:
-        _fail(_label(plan), error.message)
-    _check_root(plan)
-    if plan.descriptor.kind != contract.NATIVE:
-        _fail(_label(plan), f"kind {plan.descriptor.kind!r} needs a container backend")
-    moment = now or datetime.now(timezone.utc)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    stale = contract.observation_errors(plan.observed_at, moment, plan.max_age)
-    if stale:
-        _fail(_label(plan), f"stale observation: {stale[0]}")
-    try:
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    except OSError as error:
-        _fail(_label(plan), f"cannot read the archive: {error.strerror or error}")
-    try:
-        contract.verify_archive(plan.descriptor, digest, archive.stat().st_size)
-    except DeployError as error:
-        _fail(_label(plan), f"selected archive failed verification: {error}")
-    path = _journal_path(state_dir, plan)
-    journal = _read_journal(path)
-    if journal.get("run") not in (None, plan.run):
-        journal = {}
-    journal["run"] = plan.run
-    return path, journal
-
-
-def _mark(path: Path, journal: dict[str, Any], step: str, **facts: Any) -> dict[str, Any]:
-    steps = journal.get("steps", [])
-    if not isinstance(steps, list):
-        steps = []
-    if step not in steps:
-        steps.append(step)
-    journal["steps"] = steps
-    journal.update(facts)
-    _write_journal(path, journal)
-    return journal
-
-
-def _receipt(state_dir: Path, plan: Plan, result: str, journal: dict[str, Any]) -> Receipt:
-    receipt = Receipt(
-        target=plan.target.label,
-        release=plan.descriptor.release,
-        result=result,
-        previous=journal.get("previous"),
-        restarted=tuple(journal.get("restarted", [])),
-        marker=(journal.get("marker") or {}).get("status"),
-        errors=tuple(journal.get("errors", [])),
+def _native_record(store: Store, release: str, source_revision: str, tree: str, manifest: str, config: tuple[ConfigFile, ...]) -> None:
+    store.record_release(
+        {
+            "schema": SCHEMA,
+            "kind": contract.NATIVE,
+            "release": release,
+            "source_revision": source_revision,
+            "tree_sha256": tree,
+            "manifest": manifest,
+            "config": [{"path": entry.path, "mode": entry.mode, "content": entry.content} for entry in config],
+        }
     )
-    name = _journal_path(state_dir, plan).stem + f".{plan.run}.receipt"
-    atomic_json(state_dir, name, receipt.to_json())
-    return receipt
 
 
-def _rollback_to(
-    host: Host,
-    transport: Transport,
-    root: str,
-    services: tuple[str, ...],
-    release: str,
-    journal: dict[str, Any],
-    restore: dict[str, Any] | None,
-    state_dir: Path,
+def _record_config(record: dict[str, Any]) -> tuple[ConfigFile, ...]:
+    return tuple(
+        ConfigFile(path=item["path"], content=item["content"], mode=item["mode"])
+        for item in record.get("config", [])
+    )
+
+
+@dataclass(frozen=True)
+class _Native:
+    host: Host
+    transport: Transport
+    store: Store
+    root: str
+    services: tuple[str, ...]
+    probe: Probe | None
+    retain: int
+
+
+def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
+    """Return the target to the release and config it had before this run mutated it."""
+    host, transport, store = ctx.host, ctx.transport, ctx.store
+    previous = journal.get("previous")
+    journal = _mark(store, journal, "reverting")
+    try:
+        if previous is not None:
+            record = store.release(previous)
+            if record is not None:
+                _verify_tree(
+                    host, transport, record["manifest"], f"{ctx.root}/releases/{previous}", store.state_dir, store.label
+                )
+        _restore_config(host, transport, store.state_dir, journal.get("config_backup") or {})
+        _switch(host, transport, ctx.root, journal["run"], previous)
+        if previous is None:
+            _services(host, transport, ctx.services, "stop")
+            _mark(store, journal, "reverted")
+            return "failed"
+        restarted = journal.setdefault("restarted", [])
+        for service in _services(host, transport, ctx.services, "restart"):
+            if service not in restarted:
+                restarted.append(service)
+        _check_probe(host, transport, ctx.probe, previous, store.label)
+    except LifecycleError as error:
+        _error(store, journal, f"rollback: {error.message}")
+        return "rollback-failed"
+    _mark(store, journal, "reverted")
+    return "rolled-back"
+
+
+def _settle_interrupted(ctx: _Native) -> None:
+    """Finish a run this controller left unsettled before a new run starts."""
+    store = ctx.store
+    journal = store.journal()
+    if journal.get("schema") != SCHEMA or journal.get("result") in SETTLED or not journal.get("run"):
+        return
+    run = journal["run"]
+    _acquire(ctx.host, ctx.transport, ctx.root, run)
+    try:
+        steps = journal.get("steps", [])
+        mutated = "mutating" in steps
+        if "healthy" in steps:
+            result = "deployed" if journal.get("kind") == "deploy" else "rolled-back"
+            if not journal.get("activation"):
+                _activate_log(store, journal, journal.get("release", ""), journal.get("kind", "deploy"), result)
+        elif mutated:
+            result = _revert(ctx, journal)
+            if result != "rollback-failed" and journal.get("kind") in {"deploy", "rollback"}:
+                _activate_log(store, journal, journal.get("previous") or "", journal["kind"], result)
+        else:
+            result = "abandoned"
+        _error(store, journal, f"interrupted run settled as {result}")
+        store.receipt(
+            Receipt(
+                store.label, run, journal.get("release", ""), result, journal.get("previous"),
+                tuple(journal.get("restarted", [])), None, tuple(journal.get("errors", [])),
+            )
+        )
+        _settle(store, journal, result)
+        if result == "rollback-failed":
+            _fail(store.label, f"interrupted run {run} could not be rolled back; inspect the target")
+    finally:
+        _release_lock(ctx.host, ctx.transport, ctx.root, run)
+
+
+def settle(
+    host: Host, transport: Transport, desired: contract.Desired | contract.ContainerDesired, state_dir: Path
 ) -> None:
-    present = _run(host, transport, f"set -eu\nif [ -d {root}/releases/{release} ]; then printf present; else printf absent; fi\n").strip()
-    if present != "present":
-        _fail(root, f"rollback release {release} is not retained")
-    _run(
-        host,
-        transport,
-        "set -eu\n"
-        f"if [ -e {root}/current ] && [ ! -L {root}/current ]; then exit 5; fi\n"
-        f"rm -f {root}/current\n"
-        f"ln -s releases/{release} {root}/current\n",
-    )
-    journal["previous"] = release
-    if restore:
-        for path, saved in restore.items():
-            _restore_config(host, transport, state_dir, path, saved)
-        journal["config_restored"] = sorted(restore)
-    restarted = list(journal.get("restarted", []))
-    for service in services:
-        _run(host, transport, f"set -eu\nrc-service {service} restart\n")
-        if service not in restarted:
-            restarted.append(service)
-    journal["restarted"] = restarted
+    """Settle a run this controller left interrupted, so the next plan observes the settled target."""
+    store = Store(state_dir, desired.target.label)
+    if isinstance(desired, contract.ContainerDesired):
+        _container_settle(_container_ctx(host, transport, store, desired))
+        return
+    _settle_interrupted(_Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain))
 
 
-def _desired_digests(plan: Plan) -> dict[str, str]:
-    return {entry.path: hashlib.sha256(entry.content.encode()).hexdigest() for entry in plan.config}
+def _apply(
+    ctx: _Native,
+    journal: dict[str, Any],
+    release: str,
+    config: tuple[ConfigFile, ...],
+    found: dict[str, str],
+    kind: str,
+) -> str:
+    """Mutate the target to release and config; revert on any failure after the first write."""
+    host, transport, store = ctx.host, ctx.transport, ctx.store
+    journal = _mark(store, journal, "mutating")
+    try:
+        changed = _configure(host, transport, store, journal, config, found)
+        journal = _mark(store, journal, "configured", configs_changed=changed)
+        _switch(host, transport, ctx.root, journal["run"], release)
+        journal = _mark(store, journal, "activated")
+        journal = _mark(store, journal, "enabled", enabled=_services(host, transport, ctx.services, "enable"))
+        journal = _mark(store, journal, "restarted", restarted=_services(host, transport, ctx.services, "restart"))
+        _check_probe(host, transport, ctx.probe, release, store.label)
+    except LifecycleError as error:
+        _error(store, journal, error.message)
+        result = _revert(ctx, journal)
+        if result != "failed" or journal.get("previous") is not None:
+            _activate_log(store, journal, journal.get("previous") or "", kind, result)
+        return result
+    journal = _mark(store, journal, "healthy")
+    _activate_log(store, journal, release, kind, "deployed" if kind == "deploy" else "rolled-back")
+    return "deployed" if kind == "deploy" else "rolled-back"
 
 
 def deploy(
@@ -696,222 +746,205 @@ def deploy(
     plan: Plan,
     archive: Path,
     state_dir: Path,
-    emit: Callable[[str, str, str], None] | None = None,
-    now: datetime | None = None,
+    emit: Emit | None = None,
 ) -> Receipt:
+    label = plan.target.label
+    store = Store(state_dir, label)
+    release = plan.descriptor.release
     try:
-        journal_path, journal = _load_plan(plan, archive, state_dir, now)
+        _check_run(plan.run, label)
+        try:
+            contract.bind(plan.descriptor, plan.target)
+            check_desired(
+                contract.Desired(
+                    target=plan.target, root=plan.root, services=plan.services, config=plan.config,
+                    probe=plan.probe, retain=plan.retain,
+                ),
+                label,
+            )
+        except DeployError as error:
+            _fail(label, error.message)
+        if plan.descriptor.kind != contract.NATIVE:
+            _fail(label, f"kind {plan.descriptor.kind!r} needs a container backend")
+        try:
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        except OSError as error:
+            _fail(label, f"cannot read the archive: {error.strerror or error}")
+        try:
+            contract.verify_archive(plan.descriptor, digest, archive.stat().st_size)
+        except DeployError as error:
+            _fail(label, f"selected archive failed verification: {error}")
     except LifecycleError as error:
-        journal = {"run": plan.run, "steps": [], "errors": [error.message]}
-        return _receipt(state_dir, plan, "failed", journal)
-    steps = journal.get("steps", [])
-    if not isinstance(steps, list):
-        steps = []
+        return _early(store, plan.run, release, error.message)
+    ctx = _Native(host, transport, store, plan.root, plan.services, plan.probe, plan.retain)
+    try:
+        _settle_interrupted(ctx)
+    except LifecycleError as error:
+        return _early(store, plan.run, release, error.message)
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": []}
     try:
         _acquire(host, transport, plan.root, plan.run)
-        journal = _mark(journal_path, journal, "locked")
-        current, digests = _read_current(host, transport, plan.root, plan.config)
-        journal = _mark(journal_path, journal, "read", previous=current)
-        release = plan.descriptor.release
-        changed = [path for path, want in _desired_digests(plan).items() if digests.get(path) != want]
-        if "staged" not in steps:
-            _stage(host, transport, plan, archive, state_dir)
-        journal = _mark(journal_path, journal, "staged")
-        if "installed" not in steps:
-            reinstalled = _install_tree(host, transport, plan, state_dir)
-        else:
-            reinstalled = False
-        _record_order(host, transport, plan)
-        journal = _mark(journal_path, journal, "installed")
-        if "configured" not in steps:
-            changed, backup = _configure(host, transport, plan, state_dir)
-            journal = _mark(
-                journal_path, journal, "configured", configs_changed=changed, config_backup=backup
-            )
-        else:
-            backup = journal.get("config_backup", {})
-            if not isinstance(backup, dict):
-                backup = {}
-        if "activated" not in steps:
-            relinked, previous = _relink(host, transport, plan)
-            journal = _mark(journal_path, journal, "activated", previous=previous)
-        else:
-            relinked = journal.get("previous") != release or current != release
-            previous = journal.get("previous")
-        if not relinked and not changed and not reinstalled and current == release:
-            try:
-                _check_probe(host, transport, plan.probe, plan.target.label)
-            except LifecycleError:
-                try:
-                    restarted = _restart(host, transport, plan)
-                    journal = _mark(journal_path, journal, "restarted", restarted=list(restarted))
-                    _check_probe(host, transport, plan.probe, plan.target.label)
-                except LifecycleError as error:
-                    journal = _mark(journal_path, journal, "failed", errors=[error.message])
-                    return _receipt(state_dir, plan, "failed", journal)
-                journal = _mark(journal_path, journal, "recovered")
-                marker = None
-                if emit is not None and plan.mark_version:
-                    marker = sync_markers(state_dir, plan.target.label, plan.mark_version, emit)
-                journal = _mark(journal_path, journal, "marked", marker=read_marker(state_dir, plan.target.label))
-                return _receipt(state_dir, plan, "recovered", journal)
-            journal = _mark(journal_path, journal, "no-op")
-            if emit is not None and plan.mark_version:
-                sync_markers(state_dir, plan.target.label, plan.mark_version, emit)
-            journal = _mark(journal_path, journal, "marked", marker=read_marker(state_dir, plan.target.label))
-            return _receipt(state_dir, plan, "no-op", journal)
-        try:
-            enabled = _enable(host, transport, plan)
-            journal = _mark(journal_path, journal, "enabled", enabled=list(enabled))
-            restarted = _restart(host, transport, plan)
-            journal = _mark(journal_path, journal, "restarted", restarted=list(restarted))
-            _check_probe(host, transport, plan.probe, plan.target.label)
-        except LifecycleError as error:
-            journal = _mark(journal_path, journal, "probe-failed", errors=[error.message])
-            if previous is not None:
-                try:
-                    _rollback_to(
-                        host, transport, plan.root, plan.services, previous, journal,
-                        backup, state_dir,
-                    )
-                    _check_probe(host, transport, plan.probe, plan.target.label)
-                except LifecycleError as rollback_error:
-                    journal = _mark(
-                        journal_path, journal, "rollback-failed", errors=[rollback_error.message]
-                    )
-                    return _receipt(state_dir, plan, "rollback-failed", journal)
-                journal = _mark(journal_path, journal, "rolled-back")
-                return _receipt(state_dir, plan, "rolled-back", journal)
-            journal = _mark(journal_path, journal, "failed")
-            return _receipt(state_dir, plan, "failed", journal)
-        journal = _mark(journal_path, journal, "healthy")
-        _prune(host, transport, plan, release)
-        _run(host, transport, f"set -eu\nrm -rf {plan.root}/staging/{plan.run}\n")
-        journal = _mark(journal_path, journal, "pruned")
-        if emit is not None and plan.mark_version:
-            sync_markers(state_dir, plan.target.label, plan.mark_version, emit)
-        journal = _read_journal(journal_path)
-        journal = _mark(journal_path, journal, "marked", marker=read_marker(state_dir, plan.target.label))
-        return _receipt(state_dir, plan, "deployed", journal)
     except LifecycleError as error:
-        errors = journal.get("errors", [])
-        if not isinstance(errors, list):
-            errors = []
-        errors.append(error.message)
-        journal = _mark(journal_path, journal, "failed", errors=errors)
-        return _receipt(state_dir, plan, "failed", journal)
+        return _early(store, plan.run, release, error.message)
+    try:
+        journal = _mark(store, journal, "locked")
+        found = _check_observed(host, transport, plan.root, plan.config, plan.observed, label)
+        digests = dict(found.configs)
+        current = found.current
+        journal = _mark(store, journal, "read", previous=current)
+        _stage(host, transport, plan, archive, state_dir)
+        journal = _mark(store, journal, "staged")
+        reinstalled = _install_tree(host, transport, plan, state_dir)
+        _record_order(host, transport, plan.root, release)
+        manifest = manifest_text(plan.descriptor.files)
+        _native_record(store, release, plan.descriptor.source_revision, plan.descriptor.tree_sha256, manifest, plan.config)
+        journal = _mark(store, journal, "installed")
+        unchanged = all(
+            digests.get(entry.path) == hashlib.sha256(entry.content.encode()).hexdigest()
+            for entry in plan.config
+        )
+        if current == release and unchanged and not reinstalled:
+            result = "no-op"
+            if probe_error(host, transport, plan.probe, release) is not None:
+                journal = _mark(store, journal, "restarted", restarted=_services(host, transport, plan.services, "restart"))
+                _check_probe(host, transport, plan.probe, release, label)
+                result = "recovered"
+            _run(host, transport, f"set -eu\nrm -rf {plan.root}/staging/{plan.run}\n")
+            journal = _mark(store, journal, result)
+            return _finish(store, journal, result, emit)
+        result = _apply(ctx, journal, release, plan.config, digests, "deploy")
+        if result == "deployed":
+            keep = {release} | ({current} if current else set())
+            _prune(host, transport, plan.root, plan.retain, keep)
+            _run(host, transport, f"set -eu\nrm -rf {plan.root}/staging/{plan.run}\n")
+            journal = _mark(store, journal, "pruned")
+        return _finish(store, journal, result, emit)
+    except LifecycleError as error:
+        _error(store, journal, error.message)
+        return _finish(store, journal, "failed", emit)
     finally:
-        _release(host, transport, plan.root, plan.run)
-
-
-def _rollback_receipt(
-    state_dir: Path, desired: contract.Desired, release: str, result: str, journal: dict[str, Any]
-) -> Receipt:
-    receipt = Receipt(
-        target=desired.target.label,
-        release=release,
-        result=result,
-        previous=journal.get("previous"),
-        restarted=tuple(journal.get("restarted", [])),
-        marker=None,
-        errors=tuple(journal.get("errors", [])),
-    )
-    name = _journal_key(state_dir, desired.target.label, journal.get("run", "run")).stem + ".receipt"
-    atomic_json(state_dir, name, receipt.to_json())
-    return receipt
+        _release_lock(host, transport, plan.root, plan.run)
 
 
 def rollback(
     host: Host,
     transport: Transport,
     desired: contract.Desired,
-    release: str,
     state_dir: Path,
     *,
     run: str,
-    observed_at: str = "",
-    max_age: int = 300,
-    now: datetime | None = None,
+    observed: Observed,
+    release: str | None = None,
+    emit: Emit | None = None,
 ) -> Receipt:
     label = desired.target.label
+    store = Store(state_dir, label)
     try:
-        check_desired(desired, label)
-    except DeployError as error:
-        return _rollback_receipt(state_dir, desired, release, "failed", {"run": run, "errors": [error.message]})
-    if not run or "/" in run:
-        return _rollback_receipt(state_dir, desired, release, "failed", {"run": run, "errors": ["run must be a non-empty single path component"]})
-    moment = now or datetime.now(timezone.utc)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    stale = contract.observation_errors(observed_at, moment, max_age)
-    if stale:
-        return _rollback_receipt(
-            state_dir, desired, release, "failed", {"run": run, "errors": [f"stale observation: {stale[0]}"]}
-        )
-    journal_path = _journal_key(state_dir, label, run)
-    journal = _read_journal(journal_path)
-    if journal.get("run") not in (None, run):
-        journal = {}
-    journal["run"] = run
-    try:
-        _acquire(host, transport, desired.root, run)
+        _check_run(run, label)
         try:
-            restore = journal.get("config_backup")
-            if not isinstance(restore, dict):
-                restore = None
-            _rollback_to(
-                host, transport, desired.root, desired.services, release, journal, restore, state_dir,
-            )
-            _check_probe(host, transport, desired.probe, label)
-        except LifecycleError as error:
-            errors = journal.get("errors", [])
-            if not isinstance(errors, list):
-                errors = []
-            errors.append(error.message)
-            journal = _mark(journal_path, journal, "rollback-failed", errors=errors)
-            return _rollback_receipt(state_dir, desired, release, "rollback-failed", journal)
-        journal = _mark(journal_path, journal, "rolled-back")
-        return _rollback_receipt(state_dir, desired, release, "rolled-back", journal)
+            check_desired(desired, label)
+        except DeployError as error:
+            _fail(label, error.message)
+        if release is None:
+            release = previous_release(store, observed.current)
+            if release is None:
+                _fail(label, "no verified previous release is recorded; name the release to roll back to")
+        record = store.release(release)
+        if record is None:
+            _fail(label, f"release {release} has no verified record from an earlier deploy")
     except LifecycleError as error:
-        journal = _mark(journal_path, journal, "failed", errors=[error.message])
-        return _rollback_receipt(state_dir, desired, release, "failed", journal)
+        return _early(store, run, release or "", error.message)
+    ctx = _Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain)
+    try:
+        _settle_interrupted(ctx)
+        _acquire(host, transport, desired.root, run)
+    except LifecycleError as error:
+        return _early(store, run, release, error.message)
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": []}
+    try:
+        journal = _mark(store, journal, "locked")
+        config = _record_config(record)
+        paths = tuple(sorted({entry.path for entry in config} | {entry.path for entry in desired.config}))
+        found = _check_observed(host, transport, desired.root, desired.config, observed, label)
+        _, digests = _read_current(host, transport, desired.root, tuple(ConfigFile(path=p, content="") for p in paths))
+        journal = _mark(store, journal, "read", previous=found.current)
+        if found.current == release:
+            _fail(label, f"release {release} is already current")
+        _verify_tree(host, transport, record["manifest"], f"{desired.root}/releases/{release}", state_dir, label)
+        journal = _mark(store, journal, "verified")
+        result = _apply(ctx, journal, release, config, digests, "rollback")
+        return _finish(store, journal, result, emit)
+    except LifecycleError as error:
+        _error(store, journal, error.message)
+        return _finish(store, journal, "failed", emit)
     finally:
-        _release(host, transport, desired.root, run)
+        _release_lock(host, transport, desired.root, run)
 
 
-def _container_desired(plan: ContainerPlan) -> contract.ContainerDesired:
-    return contract.ContainerDesired(
-        target=plan.target,
-        mode=plan.mode,
-        container=plan.container,
-        port=plan.port,
-        health_host=plan.health_host,
-        install_root=plan.install_root,
-        staging_root=plan.staging_root,
-        activator=plan.activator,
-        mounts=plan.mounts,
-        probe=plan.probe,
-        release_field=plan.release_field,
-    )
+def _target_digest(host: Host, transport: Transport, path: str) -> str:
+    out = _run(host, transport, f"set -eu\nsha256sum < {path} | cut -d' ' -f1\n").strip()
+    if not contract.SHA256.fullmatch(out):
+        _fail(host.id, f"snapshot {path!r} has no readable digest")
+    return out
 
 
-def _check_container_plan(plan: ContainerPlan) -> None:
+def _snapshot_id(plan: Plan, spec: contract.SnapshotSpec) -> str:
+    return f"{plan.target.label}#{spec.path.rsplit('/', 1)[-1]}"
+
+
+def _snapshot_command(host: Host, transport: Transport, plan: Plan, spec: contract.SnapshotSpec, what: str) -> None:
+    _services(host, transport, plan.services, "stop")
     try:
-        contract.bind(plan.descriptor, plan.target)
-    except DeployError as error:
-        _fail(_label(plan), error.message)
-    if plan.descriptor.kind != contract.CONTAINER:
-        _fail(_label(plan), f"kind {plan.descriptor.kind!r} is not a container artifact")
+        out = transport.run(host, spec.command, timeout=spec.timeout).stdout
+    except TransportError as error:
+        raise LifecycleError(plan.target.label, f"{what} failed: {error}") from error
+    finally:
+        _services(host, transport, plan.services, "start")
+    if spec.expect not in out:
+        _fail(plan.target.label, f"{what} missed {spec.expect!r}")
+
+
+def export_snapshot(
+    host: Host, transport: Transport, plan: Plan, spec: contract.SnapshotSpec, state_dir: Path
+) -> str:
+    _check_run(plan.run, plan.target.label)
+    store = Store(state_dir, plan.target.label)
+    _acquire(host, transport, plan.root, plan.run)
     try:
-        contract.check_container(_container_desired(plan), _label(plan))
-    except DeployError as error:
-        _fail(_label(plan), error.message)
-    if not plan.run or "/" in plan.run:
-        _fail(_label(plan), "run must be a non-empty single path component")
-    for index, item in enumerate(plan.activator):
-        for name in contract.PLACEHOLDER.findall(item):
-            if name not in contract.ACTIVATOR_VALUES:
-                _fail(_label(plan), f"activator[{index}] has an unknown placeholder {{{name}}}")
+        found = _check_observed(host, transport, plan.root, plan.config, plan.observed, plan.target.label)
+        _snapshot_command(host, transport, plan, spec, "export")
+        digest = _target_digest(host, transport, spec.path)
+        _check_probe(host, transport, plan.probe, found.current, plan.target.label)
+        path = store.state_dir / "snapshots" / f"{store.name}.json"
+        document = _read_json(path)
+        document[_snapshot_id(plan, spec)] = {"path": spec.path, "digest": digest}
+        _write_json(path, document)
+        return digest
+    finally:
+        _release_lock(host, transport, plan.root, plan.run)
+
+
+def import_snapshot(
+    host: Host,
+    transport: Transport,
+    plan: Plan,
+    spec: contract.SnapshotSpec,
+    digest: str,
+    state_dir: Path,
+    source: Path | None = None,
+) -> None:
+    _check_run(plan.run, plan.target.label)
+    _acquire(host, transport, plan.root, plan.run)
+    try:
+        found = _check_observed(host, transport, plan.root, plan.config, plan.observed, plan.target.label)
+        if source is not None:
+            _feed(host, transport, state_dir, spec.path, source.read_bytes())
+        if _target_digest(host, transport, spec.path) != digest:
+            _fail(plan.target.label, "snapshot digest does not match the recorded export")
+        _snapshot_command(host, transport, plan, spec, "import")
+        _check_probe(host, transport, plan.probe, found.current, plan.target.label)
+    finally:
+        _release_lock(host, transport, plan.root, plan.run)
 
 
 def _container_inspect(host: Host, transport: Transport, name: str) -> dict[str, Any] | None:
@@ -958,6 +991,16 @@ def _container_facts(document: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _observed_container(facts: dict[str, Any] | None) -> ContainerObserved:
+    if facts is None:
+        return ContainerObserved(id=None, started_at=None, image_id=None)
+    return ContainerObserved(id=facts["id"], started_at=facts["started_at"], image_id=facts["image_id"])
+
+
+def observe_container(host: Host, transport: Transport, name: str) -> ContainerObserved:
+    return _observed_container(_container_facts(_container_inspect(host, transport, name)))
+
+
 def _container_image_id(host: Host, transport: Transport, image: str) -> str | None:
     out = _run(
         host,
@@ -968,23 +1011,36 @@ def _container_image_id(host: Host, transport: Transport, image: str) -> str | N
     return None if out == "absent" or not out else out
 
 
-def _container_problems(
-    plan: ContainerPlan, facts: dict[str, Any] | None, image_id: str | None
-) -> list[str]:
+@dataclass(frozen=True)
+class _Container:
+    host: Host
+    transport: Transport
+    store: Store
+    target: Target
+    mode: str
+    container: str
+    port: int
+    install_root: str
+    staging_root: str
+    activator: tuple[str, ...]
+    mounts: tuple[str, ...]
+    probe: Probe
+    retain: int
+
+
+def _container_problems(ctx: _Container, facts: dict[str, Any] | None, image_id: str, user: str | None) -> list[str]:
     if facts is None:
         return ["container is absent"]
     problems: list[str] = []
     if not facts["running"]:
         problems.append("container is not running")
-    if facts["name"] != plan.container:
+    if facts["name"] != ctx.container:
         problems.append(f"container name is {facts['name']!r}")
-    if image_id is None:
-        problems.append(f"selected image {plan.descriptor.image} is absent on the target")
-    elif facts["image_id"] != image_id:
+    if facts["image_id"] != image_id:
         problems.append("container image does not match the descriptor")
-    if facts["user"] != plan.descriptor.user:
+    if facts["user"] != user:
         problems.append(f"container user is {facts['user']!r}")
-    for destination in plan.mounts:
+    for destination in ctx.mounts:
         if destination not in facts["mounts"]:
             problems.append(f"mount {destination} is absent")
     published = False
@@ -994,83 +1050,151 @@ def _container_problems(
         for binding in bindings:
             if not isinstance(binding, dict):
                 continue
-            if binding.get("HostPort") == str(plan.port) and binding.get("HostIp") in {"127.0.0.1", "::1"}:
+            if binding.get("HostPort") == str(ctx.port) and binding.get("HostIp") in {"127.0.0.1", "::1"}:
                 published = True
     if not published:
-        problems.append(f"loopback port {plan.port} is not published")
+        problems.append(f"loopback port {ctx.port} is not published")
     return problems
 
 
-def _container_probe(plan: ContainerPlan, host: Host, transport: Transport) -> str | None:
+def _container_argv(ctx: _Container, release: str, stage: str, image: str, image_id: str) -> list[str]:
+    values = {"mode": ctx.mode, "release": release, "stage": stage, "image": image, "image_id": image_id}
+    return [contract.PLACEHOLDER.sub(lambda match: values[match.group(1)], item) for item in ctx.activator]
+
+
+def _retained_stage(ctx: _Container, release: str) -> str:
+    return f"{ctx.staging_root}/releases/{release}"
+
+
+def _activate_container(
+    ctx: _Container, journal: dict[str, Any], release: str, stage: str, image: str, user: str | None
+) -> str | None:
+    """Run the activator for release; return a problem, or None when the container is verified healthy."""
+    image_id = _container_image_id(ctx.host, ctx.transport, image)
+    if image_id is None:
+        return f"selected image {image} is absent on the target"
     try:
-        out = transport.run(host, plan.probe.command, timeout=plan.probe.timeout).stdout
+        ctx.transport.run(
+            ctx.host, shlex.join(_container_argv(ctx, release, stage, image, image_id)), timeout=CONTAINER_TIMEOUT
+        )
     except TransportError as error:
-        return f"readiness probe failed: {error}"
-    if plan.probe.expect not in out:
-        return f"readiness probe missed {plan.probe.expect!r}"
-    if plan.release_field is not None:
-        try:
-            document = json.loads(out.strip())
-        except json.JSONDecodeError:
-            return f"readiness probe is not JSON; cannot read {plan.release_field!r}"
-        if not isinstance(document, dict) or document.get(plan.release_field) != plan.descriptor.release:
-            return f"readiness probe {plan.release_field!r} does not match release {plan.descriptor.release}"
-    return None
+        return f"activation failed: {error}"
+    facts = _container_facts(_container_inspect(ctx.host, ctx.transport, ctx.container))
+    problems = _container_problems(ctx, facts, image_id, user)
+    problem = probe_error(ctx.host, ctx.transport, ctx.probe, release)
+    if problem is not None:
+        problems.append(problem)
+    journal["after"] = _observed_container(facts).to_json()
+    return "; ".join(problems) if problems else None
 
 
-def _container_argv(plan: ContainerPlan, image_id: str) -> list[str]:
-    stage = f"{plan.staging_root}/{plan.run}/stage"
-    values = {
-        "mode": plan.mode,
-        "release": plan.descriptor.release,
-        "stage": stage,
-        "image": plan.descriptor.image,
-        "image_id": image_id,
-    }
-    return [
-        contract.PLACEHOLDER.sub(lambda match: values[match.group(1)], item)
-        for item in plan.activator
-    ]
-
-
-def _stage_container(
-    host: Host, transport: Transport, plan: ContainerPlan, archive: Path, state_dir: Path
-) -> str:
-    run_root = f"{plan.staging_root}/{plan.run}"
-    stage = f"{run_root}/stage"
-    _run(host, transport, f"set -eu\nmkdir -p {plan.staging_root}\nrm -rf {run_root}\nmkdir -p {stage}\n")
+def _container_revert(ctx: _Container, journal: dict[str, Any], before: dict[str, Any] | None) -> str:
+    store = ctx.store
+    previous = journal.get("previous")
+    after = _container_facts(_container_inspect(ctx.host, ctx.transport, ctx.container))
+    if before is not None and after is not None and after["id"] == before["id"] and after["running"]:
+        if previous is None or probe_error(ctx.host, ctx.transport, ctx.probe, previous) is None:
+            _mark(store, journal, "reverted")
+            return "rolled-back"
+    record = store.release(previous) if previous else None
+    if record is None:
+        _error(store, journal, "rollback: no verified record of the previous release is retained")
+        return "rollback-failed" if before is not None else "failed"
+    _mark(store, journal, "reverting")
+    stage = _retained_stage(ctx, previous)
     try:
-        transport.upload(host, archive, f"{run_root}/archive")
-    except TransportError as error:
-        raise LifecycleError(_label(plan), f"archive upload failed: {error}") from error
-    digest = _run(host, transport, f"set -eu\nsha256sum < {run_root}/archive | cut -d' ' -f1\n").strip()
-    try:
-        staged_bytes = int(_run(host, transport, f"set -eu\nwc -c < {run_root}/archive\n").strip())
-    except ValueError as error:
-        raise LifecycleError(_label(plan), f"staged archive has no readable size: {error}") from error
-    try:
-        contract.verify_archive(plan.descriptor, digest, staged_bytes)
-    except DeployError as error:
-        raise LifecycleError(_label(plan), f"staged archive failed verification: {error}") from error
-    _run(host, transport, f"set -eu\ntar -xf {run_root}/archive -C {stage}\n")
-    _verify_tree(host, transport, plan, stage, state_dir)
-    return run_root
-
-
-def _container_failed(
-    before: dict[str, Any] | None, after: dict[str, Any] | None
-) -> str:
-    if before is None:
-        return "failed"
-    if after is None:
+        _verify_tree(ctx.host, ctx.transport, record["manifest"], stage, store.state_dir, store.label)
+    except LifecycleError as error:
+        _error(store, journal, f"rollback: {error.message}")
         return "rollback-failed"
-    if (
-        after["id"] == before["id"]
-        and after["running"] == before["running"]
-        and after["mounts"] == before["mounts"]
-    ):
-        return "rolled-back"
-    return "rollback-failed"
+    problem = _activate_container(ctx, journal, previous, stage, record["image"], record.get("user"))
+    if problem is not None:
+        _error(store, journal, f"rollback: {problem}")
+        return "rollback-failed"
+    _mark(store, journal, "reverted", restarted=[ctx.container])
+    return "rolled-back"
+
+
+def _container_retain(ctx: _Container, keep: set[str]) -> None:
+    root = f"{ctx.staging_root}/releases"
+    out = _run(ctx.host, ctx.transport, f"set -eu\nls -1t {root} 2>/dev/null || true\n")
+    names = [line.strip() for line in out.splitlines() if contract.RELEASE.fullmatch(line.strip())]
+    kept = set(keep)
+    for name in names:
+        if len(kept) >= ctx.retain or name in kept:
+            continue
+        kept.add(name)
+    for name in names:
+        if name not in kept:
+            _run(ctx.host, ctx.transport, f"set -eu\nrm -rf {root}/{name} {root}/{name}.manifest\n")
+
+
+def probe_release(host: Host, transport: Transport, probe: Probe) -> str | None:
+    """Read the release a running workload reports through its probe, when the probe names one."""
+    if probe.release_field is None:
+        return None
+    try:
+        out = transport.run(host, probe.command.replace("{release}", ""), timeout=probe.timeout).stdout
+    except TransportError:
+        return None
+    lines = [line for line in out.splitlines() if line.strip()]
+    try:
+        document = json.loads(lines[-1]) if lines else None
+    except json.JSONDecodeError:
+        return None
+    value = document.get(probe.release_field) if isinstance(document, dict) else None
+    return value if isinstance(value, str) and contract.RELEASE.fullmatch(value) else None
+
+
+def _container_live_release(ctx: _Container, facts: dict[str, Any] | None) -> str | None:
+    if facts is None:
+        return None
+    return probe_release(ctx.host, ctx.transport, ctx.probe)
+
+
+def _container_ctx(host: Host, transport: Transport, store: Store, plan: ContainerPlan | contract.ContainerDesired) -> _Container:
+    return _Container(
+        host=host, transport=transport, store=store, target=plan.target, mode=plan.mode, container=plan.container,
+        port=plan.port, install_root=plan.install_root, staging_root=plan.staging_root, activator=plan.activator,
+        mounts=plan.mounts, probe=plan.probe, retain=getattr(plan, "retain", RETAIN_CONTAINER),
+    )
+
+
+def _check_container_plan(plan: ContainerPlan) -> None:
+    label = plan.target.label
+    _check_run(plan.run, label)
+    try:
+        contract.bind(plan.descriptor, plan.target)
+    except DeployError as error:
+        _fail(label, error.message)
+    if plan.descriptor.kind != contract.CONTAINER:
+        _fail(label, f"kind {plan.descriptor.kind!r} is not a container artifact")
+    try:
+        contract.check_container(
+            contract.ContainerDesired(
+                target=plan.target, mode=plan.mode, container=plan.container, port=plan.port,
+                health_host=plan.health_host, install_root=plan.install_root, staging_root=plan.staging_root,
+                activator=plan.activator, mounts=plan.mounts, probe=plan.probe,
+            ),
+            label,
+        )
+    except DeployError as error:
+        _fail(label, error.message)
+    for index, item in enumerate(plan.activator):
+        for name in contract.PLACEHOLDER.findall(item):
+            if name not in contract.ACTIVATOR_VALUES:
+                _fail(label, f"activator[{index}] has an unknown placeholder {{{name}}}")
+
+
+def _container_settle(ctx: _Container) -> None:
+    store = ctx.store
+    journal = store.journal()
+    if journal.get("schema") != SCHEMA or journal.get("result") in SETTLED or not journal.get("run"):
+        return
+    _acquire(ctx.host, ctx.transport, ctx.install_root, journal["run"])
+    _error(store, journal, "interrupted run abandoned; the next run re-observes the container")
+    _settle(store, journal, "abandoned")
+    _release_lock(ctx.host, ctx.transport, ctx.install_root, journal["run"])
 
 
 def deploy_container(
@@ -1079,75 +1203,159 @@ def deploy_container(
     plan: ContainerPlan,
     archive: Path,
     state_dir: Path,
-    now: datetime | None = None,
+    emit: Emit | None = None,
 ) -> Receipt:
+    label = plan.target.label
+    store = Store(state_dir, label)
+    release = plan.descriptor.release
     try:
         _check_container_plan(plan)
-        _fresh(plan, now)
         try:
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         except OSError as error:
-            _fail(_label(plan), f"cannot read the archive: {error.strerror or error}")
+            _fail(label, f"cannot read the archive: {error.strerror or error}")
         try:
             contract.verify_archive(plan.descriptor, digest, archive.stat().st_size)
         except DeployError as error:
-            _fail(_label(plan), f"selected archive failed verification: {error}")
+            _fail(label, f"selected archive failed verification: {error}")
     except LifecycleError as error:
-        journal = {"run": plan.run, "steps": [], "errors": [error.message]}
-        return _receipt(state_dir, plan, "failed", journal)
-
-    journal_path = _journal_path(state_dir, plan)
-    journal = _read_journal(journal_path)
-    if journal.get("run") not in (None, plan.run):
-        journal = {}
-    journal["run"] = plan.run
-    run_root = f"{plan.staging_root}/{plan.run}"
+        return _early(store, plan.run, release, error.message)
+    ctx = _container_ctx(host, transport, store, plan)
     try:
+        _container_settle(ctx)
         _acquire(host, transport, plan.install_root, plan.run)
-        journal = _mark(journal_path, journal, "locked")
-        before = _container_facts(_container_inspect(host, transport, plan.container))
-        journal = _mark(journal_path, journal, "read")
-        _stage_container(host, transport, plan, archive, state_dir)
-        journal = _mark(journal_path, journal, "staged")
-        image_id = _container_image_id(host, transport, plan.descriptor.image)
-        if image_id is None:
-            _fail(_label(plan), f"selected image {plan.descriptor.image} is absent on the target")
-        try:
-            transport.run(host, shlex.join(_container_argv(plan, image_id)), timeout=CONTAINER_TIMEOUT)
-        except TransportError as error:
-            after = _container_facts(_container_inspect(host, transport, plan.container))
-            result = _container_failed(before, after)
-            journal = _mark(journal_path, journal, "activation-failed", errors=[str(error)])
-            return _receipt(state_dir, plan, result, journal)
-        after = _container_facts(_container_inspect(host, transport, plan.container))
-        problems = _container_problems(plan, after, image_id)
-        probe_error = _container_probe(plan, host, transport)
-        if probe_error is not None:
-            problems.append(probe_error)
-        if problems:
-            journal = _mark(journal_path, journal, "failed", errors=problems)
-            return _receipt(state_dir, plan, "failed", journal)
-        unchanged = (
-            before is not None
-            and after is not None
-            and before["id"] == after["id"]
-            and before["started_at"] == after["started_at"]
-        )
-        if unchanged:
-            journal = _mark(journal_path, journal, "no-op")
-            return _receipt(state_dir, plan, "no-op", journal)
-        journal = _mark(journal_path, journal, "deployed", restarted=[plan.container])
-        return _receipt(state_dir, plan, "deployed", journal)
     except LifecycleError as error:
-        errors = journal.get("errors", [])
-        if not isinstance(errors, list):
-            errors = []
-        errors.append(error.message)
-        journal = _mark(journal_path, journal, "failed", errors=errors)
-        return _receipt(state_dir, plan, "failed", journal)
+        return _early(store, plan.run, release, error.message)
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": plan.run, "kind": "deploy", "release": release, "steps": []}
+    run_root = f"{plan.staging_root}/{plan.run}"
+    manifest = manifest_text(plan.descriptor.files)
+    try:
+        journal = _mark(store, journal, "locked")
+        before = _container_facts(_container_inspect(host, transport, plan.container))
+        if _observed_container(before) != plan.observed:
+            _fail(
+                label,
+                f"observed state changed since the plan: planned {plan.observed.to_json()}, "
+                f"found {_observed_container(before).to_json()}",
+            )
+        journal = _mark(store, journal, "read", previous=_container_live_release(ctx, before), before=_observed_container(before).to_json())
+        stage = f"{run_root}/stage"
+        _run(host, transport, f"set -eu\nmkdir -p {plan.staging_root}\nrm -rf {run_root}\nmkdir -p {stage}\n")
+        try:
+            transport.upload(host, archive, f"{run_root}/archive")
+        except TransportError as error:
+            raise LifecycleError(label, f"archive upload failed: {error}") from error
+        staged = _run(host, transport, f"set -eu\nsha256sum < {run_root}/archive | cut -d' ' -f1\n").strip()
+        try:
+            staged_bytes = int(_run(host, transport, f"set -eu\nwc -c < {run_root}/archive\n").strip())
+            contract.verify_archive(plan.descriptor, staged, staged_bytes)
+        except ValueError as error:
+            raise LifecycleError(label, f"staged archive has no readable size: {error}") from error
+        except DeployError as error:
+            raise LifecycleError(label, f"staged archive failed verification: {error}") from error
+        _run(host, transport, f"set -eu\ntar -xf {run_root}/archive -C {stage}\n")
+        _verify_tree(host, transport, manifest, stage, state_dir, label)
+        if _container_image_id(host, transport, plan.descriptor.image) is None:
+            _fail(label, f"selected image {plan.descriptor.image} is absent on the target")
+        journal = _mark(store, journal, "staged")
+        journal = _mark(store, journal, "mutating")
+        problem = _activate_container(ctx, journal, release, stage, plan.descriptor.image, plan.descriptor.user)
+        if problem is not None:
+            _error(store, journal, problem)
+            result = _container_revert(ctx, journal, before)
+            if result != "failed":
+                _activate_log(store, journal, journal.get("previous") or "", "deploy", result)
+            return _finish(store, journal, result, emit)
+        after = journal.get("after") or {}
+        if before is not None and after.get("id") == before["id"] and after.get("started_at") == before["started_at"]:
+            result = "no-op"
+        else:
+            result = "deployed"
+            journal = _mark(store, journal, "healthy", restarted=[plan.container])
+            _activate_log(store, journal, release, "deploy", "deployed")
+        retained = _retained_stage(ctx, release)
+        _run(
+            host,
+            transport,
+            f"set -eu\nmkdir -p {plan.staging_root}/releases\nrm -rf {retained}\nmv {stage} {retained}\n",
+        )
+        store.record_release(
+            {
+                "schema": SCHEMA,
+                "kind": contract.CONTAINER,
+                "release": release,
+                "source_revision": plan.descriptor.source_revision,
+                "tree_sha256": plan.descriptor.tree_sha256,
+                "manifest": manifest,
+                "image": plan.descriptor.image,
+                "user": plan.descriptor.user,
+            }
+        )
+        _container_retain(ctx, {release} | ({journal["previous"]} if journal.get("previous") else set()))
+        journal = _mark(store, journal, result)
+        return _finish(store, journal, result, emit)
+    except LifecycleError as error:
+        _error(store, journal, error.message)
+        return _finish(store, journal, "failed", emit)
     finally:
         try:
             _run(host, transport, f"set -eu\nrm -rf {run_root}\n")
         except LifecycleError:
             pass
-        _release(host, transport, plan.install_root, plan.run)
+        _release_lock(host, transport, plan.install_root, plan.run)
+
+
+def rollback_container(
+    host: Host,
+    transport: Transport,
+    desired: contract.ContainerDesired,
+    state_dir: Path,
+    *,
+    run: str,
+    observed: ContainerObserved,
+    release: str | None = None,
+    emit: Emit | None = None,
+) -> Receipt:
+    label = desired.target.label
+    store = Store(state_dir, label)
+    ctx = _container_ctx(host, transport, store, desired)
+    try:
+        _check_run(run, label)
+        if release is None:
+            release = previous_release(store, probe_release(host, transport, desired.probe))
+            if release is None:
+                _fail(label, "no verified previous release is recorded; name the release to roll back to")
+        record = store.release(release)
+        if record is None or record.get("kind") != contract.CONTAINER:
+            _fail(label, f"release {release} has no verified record from an earlier deploy")
+        _container_settle(ctx)
+        _acquire(host, transport, desired.install_root, run)
+    except LifecycleError as error:
+        return _early(store, run, release or "", error.message)
+    journal: dict[str, Any] = {"schema": SCHEMA, "run": run, "kind": "rollback", "release": release, "steps": []}
+    try:
+        journal = _mark(store, journal, "locked")
+        before = _container_facts(_container_inspect(host, transport, desired.container))
+        if _observed_container(before) != observed:
+            _fail(label, f"observed state changed since the plan: planned {observed.to_json()}, found {_observed_container(before).to_json()}")
+        journal = _mark(store, journal, "read", previous=_container_live_release(ctx, before))
+        if journal.get("previous") == release:
+            _fail(label, f"release {release} is already current")
+        stage = _retained_stage(ctx, release)
+        _verify_tree(host, transport, record["manifest"], stage, state_dir, label)
+        journal = _mark(store, journal, "verified")
+        journal = _mark(store, journal, "mutating")
+        problem = _activate_container(ctx, journal, release, stage, record["image"], record.get("user"))
+        if problem is not None:
+            _error(store, journal, problem)
+            result = _container_revert(ctx, journal, before)
+            _activate_log(store, journal, journal.get("previous") or "", "rollback", result)
+            return _finish(store, journal, result, emit)
+        journal = _mark(store, journal, "healthy", restarted=[desired.container])
+        _activate_log(store, journal, release, "rollback", "rolled-back")
+        return _finish(store, journal, "rolled-back", emit)
+    except LifecycleError as error:
+        _error(store, journal, error.message)
+        return _finish(store, journal, "failed", emit)
+    finally:
+        _release_lock(host, transport, desired.install_root, run)

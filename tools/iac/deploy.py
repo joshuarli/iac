@@ -5,11 +5,10 @@ import json
 import re
 import tomllib
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .identity import freshness_errors
 from .inventory import Inventory
 from .ownership import tree_sha256
 
@@ -44,15 +43,13 @@ WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
     "staging_root",
     "activator",
     "mounts",
-    "release_field",
 }
-CONTAINER_REQUIRED_KEYS = WORKLOAD_ENV_CONTAINER_KEYS - {"release_field"}
 ACTIVATOR_VALUES = {"mode", "release", "stage", "image", "image_id"}
-PROBE_VALUES = {"port", "health_host"}
+PROBE_VALUES = {"port", "health_host", "release"}
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 JSON_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 WORKLOAD_CONFIG_KEYS = {"path", "mode", "content"}
-WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout"}
+WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout", "release_field"}
 SNAPSHOT_KEYS = {"command", "path", "expect", "timeout"}
 DESCRIPTOR_KEYS = {
     "schema",
@@ -501,6 +498,7 @@ class Probe:
     command: str
     expect: str
     timeout: int
+    release_field: str | None = None
 
 
 @dataclass(frozen=True)
@@ -548,7 +546,6 @@ class ContainerDesired:
     activator: tuple[str, ...]
     mounts: tuple[str, ...]
     probe: Probe
-    release_field: str | None
 
     @property
     def kind(self) -> str:
@@ -616,8 +613,6 @@ def check_container(desired: ContainerDesired, source: str | Path = "workload") 
     _absolute(desired.staging_root, "staging_root", source, below=True)
     for mount in desired.mounts:
         _absolute(mount, "mounts", source)
-    if desired.release_field is not None and not JSON_KEY.fullmatch(desired.release_field):
-        _fail(source, "release_field", "release field must be a JSON key")
 
 
 def check_desired(desired: Desired, source: str | Path = "workload") -> None:
@@ -651,14 +646,19 @@ def _workload_probe(
 ) -> Probe:
     table = _table(raw, location, source)
     _known(table, WORKLOAD_PROBE_KEYS, location, source)
-    for key in WORKLOAD_PROBE_KEYS:
+    for key in WORKLOAD_PROBE_KEYS - {"release_field"}:
         _required(table, key, location, source)
     command = _text(table["command"], f"{location}.command", source)
     if placeholders is not None:
         command = _placeholders(command, placeholders, f"{location}.command", source)
     expect = _text(table["expect"], f"{location}.expect", source)
     timeout = _integer(table["timeout"], f"{location}.timeout", source, minimum=1)
-    return Probe(command=command, expect=expect, timeout=timeout)
+    release_field = table.get("release_field")
+    if release_field is not None:
+        release_field = _text(release_field, f"{location}.release_field", source)
+        if not JSON_KEY.fullmatch(release_field):
+            _fail(source, f"{location}.release_field", "release field must be a JSON key")
+    return Probe(command=command, expect=expect, timeout=timeout, release_field=release_field)
 
 
 def _workload_config(raw: Any, location: str, source: str | Path) -> ConfigFile:
@@ -727,7 +727,7 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         required = WORKLOAD_ENV_NATIVE_KEYS
     elif kind == CONTAINER:
         allowed = WORKLOAD_ENV_CONTAINER_KEYS
-        required = CONTAINER_REQUIRED_KEYS
+        required = WORKLOAD_ENV_CONTAINER_KEYS
     else:
         _fail(path, f"{location}.kind", f"expected {NATIVE!r} or {CONTAINER!r}")
     _known(record, allowed, location, path)
@@ -770,8 +770,8 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         command=probe.command.replace("{port}", str(port)).replace("{health_host}", health_host),
         expect=probe.expect,
         timeout=probe.timeout,
+        release_field=probe.release_field,
     )
-    release_field = record.get("release_field")
     desired = ContainerDesired(
         target=target,
         mode=_text(record["mode"], f"{location}.mode", path),
@@ -783,9 +783,6 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
         activator=_activator(record["activator"], f"{location}.activator", path),
         mounts=_mounts(record["mounts"], f"{location}.mounts", path),
         probe=probe,
-        release_field=None
-        if release_field is None
-        else _text(release_field, f"{location}.release_field", path),
     )
     check_container(desired, path)
     return desired
@@ -797,12 +794,6 @@ def verify_archive(descriptor: Descriptor, digest: str, nbytes: int) -> None:
     if nbytes != descriptor.archive_bytes:
         _fail(descriptor.descriptor_path, "archive.bytes", "archive size does not match the descriptor")
 
-
-def observation_errors(observed_at: str, now: datetime, max_age: int) -> tuple[str, ...]:
-    document = {"observed_at": observed_at}
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    return freshness_errors(document, now, max_age)
 
 
 def read_toml_target(path: str | Path, inventory: Inventory) -> Target:

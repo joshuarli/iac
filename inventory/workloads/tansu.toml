@@ -108,21 +108,22 @@ TANSU_HOME=/var/lib/tansu
 """
 
 [environments.probe]
-command = '''deadline=$(( $(date +%s) + 60 ))
+command = '''deadline=$(( $(date +%s) + 120 ))
 PATH=/sbin:/usr/sbin:/usr/bin:/bin
 export PATH
 while :; do
   if /sbin/rc-service tansu status >/dev/null 2>&1 && /sbin/rc-service tansu-http-redirect status >/dev/null 2>&1; then
-    body=$(wget -qO- --header="Host: tansu.17166969.xyz" http://127.0.0.1:3001/healthz 2>/dev/null || true)
+    body=$(wget -qO- --header="Host: tansu.17166969.xyz" http://127.0.0.1:3001/api/v2/health 2>/dev/null || true)
     case "$body" in
-      *'"status":"ok"'*) printf '%s\n' "$body"; exit 0 ;;
+      *'"ok":true'*'"release":"{release}"'*|*'"release":"{release}"'*'"ok":true'*) printf '%s\n' "$body"; exit 0 ;;
     esac
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    printf 'tansu did not become healthy\n'
+    printf 'tansu release {release} did not become healthy\n'
     exit 1
   fi
-  sleep 1
+  sleep 2
 done'''
-expect = '"status":"ok"'
-timeout = 75
+expect = '"ok":true'
+release_field = "release"
+timeout = 150

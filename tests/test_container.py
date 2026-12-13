@@ -4,7 +4,7 @@ import json
 import tarfile
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from dataclasses import replace
 from pathlib import Path
 
 from tools.iac import deploy, lifecycle
@@ -80,6 +80,10 @@ class FakeContainerTarget:
         self.plan = None
         self.after = None
         self.image_present = True
+        self.release = None
+        self.probe_override = None
+        self.retained = []
+        self.fail_activation_for: set[str] = set()
 
     def image_id(self):
         return "sha256:" + IMAGE.partition("@sha256:")[2]
@@ -153,8 +157,11 @@ class FakeContainerTransport(Transport):
             return f"{len(target.blobs[path])}\n"
         if "activate.mjs" in script:
             target.activations += 1
+            release = script.split()[3]
+            if release in target.fail_activation_for:
+                raise TransportError(host.id, "command exited 1: activator refused")
             if target.activation == "deploy":
-                target.make(target.plan.descriptor.release, "02")
+                target.make(release, f"{target.activations + 1:02d}")
                 return ""
             if target.activation == "noop":
                 return ""
@@ -164,25 +171,36 @@ class FakeContainerTransport(Transport):
                 target.container = None
                 raise TransportError(host.id, "command exited 1: candidate failed")
             raise AssertionError(target.activation)
+        if "/releases\nrm -rf " in script and "\nmv " in script:
+            target.retained.append(script.rsplit("/", 1)[1].strip())
+            return ""
+        if "ls -1t " in script:
+            return "\n".join(reversed(target.retained)) + "\n"
+        if script.startswith("set -eu\nrm -rf ") and "/releases/" in script:
+            name = script.split("/releases/")[1].split()[0]
+            target.retained = [item for item in target.retained if item != name]
+            return ""
         if script.startswith("set -eu\nrm -rf "):
             return ""
         if script.startswith("set -eu\nmkdir -p "):
             return ""
         if "curl -fsS" in script:
-            if target.probe_output is None:
+            if target.probe_override is not None:
+                return target.probe_override + "\n"
+            if target.probe_output is None or target.container is None:
                 raise TransportError(host.id, "command exited 1: probe refused")
-            return target.probe_output + "\n"
+            return json.dumps({"ok": True, "release": target.release}, separators=(",", ":")) + "\n"
         raise TransportError(host.id, f"unexpected script: {script[:100]!r}")
 
 
 def plan_for(descriptor, run="run-1", **overrides):
     inventory = Inventory.load(ROOT)
     target = deploy.resolve_target("discover", "iac-preview", "lisa", True, inventory)
-    moment = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     values = dict(
         target=target,
         descriptor=descriptor,
         run=run,
+        observed=lifecycle.ContainerObserved(id=None, started_at=None, image_id=None),
         mode="iac-preview",
         container="discover-iac-preview-workerd",
         port=18466,
@@ -195,9 +213,8 @@ def plan_for(descriptor, run="run-1", **overrides):
             command="curl -fsS -H 'Host: hq-iac-preview.17166969.xyz' http://127.0.0.1:18466/healthz",
             expect='"ok":true',
             timeout=10,
+            release_field="release",
         ),
-        release_field="release",
-        observed_at=moment,
     )
     values.update(overrides)
     return lifecycle.ContainerPlan(**values)
@@ -222,14 +239,27 @@ class ContainerDeployTest(unittest.TestCase):
     def target(self, plan):
         target = FakeContainerTarget()
         target.plan = plan
-        target.probe_output = json.dumps({"ok": True, "release": plan.descriptor.release}, separators=(",", ":"))
+        target.probe_output = "live"
         return target
+
+    def bind(self, transport, plan):
+        container = transport.target.container
+        if container is None:
+            observed = lifecycle.ContainerObserved(id=None, started_at=None, image_id=None)
+        else:
+            observed = lifecycle.ContainerObserved(
+                id=container["Id"], started_at=container["State"]["StartedAt"], image_id=container["Image"]
+            )
+        return replace(plan, observed=observed)
+
+    def deploy(self, transport, plan, archive, emit=None):
+        return lifecycle.deploy_container(self.host, transport, self.bind(transport, plan), archive, self.state, emit=emit)
 
     def test_first_deploy(self):
         descriptor, archive = self.fixture()
         plan = plan_for(descriptor)
         target = self.target(plan)
-        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        receipt = self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertEqual(receipt.result, "deployed")
         self.assertEqual(receipt.restarted, ("discover-iac-preview-workerd",))
         self.assertEqual(target.container["Config"]["User"], USER)
@@ -241,11 +271,11 @@ class ContainerDeployTest(unittest.TestCase):
         plan = plan_for(descriptor)
         target = self.target(plan)
         transport = FakeContainerTransport(target)
-        first = lifecycle.deploy_container(self.host, transport, plan, archive, self.state)
+        first = self.deploy(transport, plan, archive)
         self.assertEqual(first.result, "deployed")
         started = target.container["State"]["StartedAt"]
         target.activation = "noop"
-        again = lifecycle.deploy_container(self.host, transport, plan_for(descriptor, run="run-2"), archive, self.state)
+        again = self.deploy(transport, plan_for(descriptor, run="run-2"), archive)
         self.assertEqual(again.result, "no-op")
         self.assertEqual(again.restarted, ())
         self.assertEqual(target.container["State"]["StartedAt"], started)
@@ -256,12 +286,11 @@ class ContainerDeployTest(unittest.TestCase):
         plan_a = plan_for(descriptor_a)
         target = self.target(plan_a)
         transport = FakeContainerTransport(target)
-        lifecycle.deploy_container(self.host, transport, plan_a, archive_a, self.state)
+        self.deploy(transport, plan_a, archive_a)
         before = target.container["Id"]
         descriptor_b, archive_b = self.fixture(RELEASE2)
         target.activation = "fail-restore"
-        receipt = lifecycle.deploy_container(
-            self.host, transport, plan_for(descriptor_b, run="run-2"), archive_b, self.state
+        receipt = self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b, self.state
         )
         self.assertEqual(receipt.result, "rolled-back")
         self.assertEqual(target.container["Id"], before)
@@ -271,11 +300,10 @@ class ContainerDeployTest(unittest.TestCase):
         plan_a = plan_for(descriptor_a)
         target = self.target(plan_a)
         transport = FakeContainerTransport(target)
-        lifecycle.deploy_container(self.host, transport, plan_a, archive_a, self.state)
+        self.deploy(transport, plan_a, archive_a)
         descriptor_b, archive_b = self.fixture(RELEASE2)
         target.activation = "fail-lost"
-        receipt = lifecycle.deploy_container(
-            self.host, transport, plan_for(descriptor_b, run="run-2"), archive_b, self.state
+        receipt = self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b, self.state
         )
         self.assertEqual(receipt.result, "rollback-failed")
         self.assertIsNone(target.container)
@@ -292,7 +320,7 @@ class ContainerDeployTest(unittest.TestCase):
             target.container["Image"] = "sha256:" + "c" * 64
 
         target.make = make
-        receipt = lifecycle.deploy_container(self.host, transport, plan, archive, self.state)
+        receipt = self.deploy(transport, plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertTrue(any("image" in error for error in receipt.errors))
 
@@ -308,7 +336,7 @@ class ContainerDeployTest(unittest.TestCase):
             target.container["Mounts"] = [item for item in target.container["Mounts"] if item["Destination"] != "/state"]
 
         target.make = make
-        receipt = lifecycle.deploy_container(self.host, transport, plan, archive, self.state)
+        receipt = self.deploy(transport, plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertTrue(any("/state" in error for error in receipt.errors))
 
@@ -316,17 +344,17 @@ class ContainerDeployTest(unittest.TestCase):
         descriptor, archive = self.fixture()
         plan = plan_for(descriptor)
         target = self.target(plan)
-        target.probe_output = json.dumps({"ok": True, "release": RELEASE2}, separators=(",", ":"))
-        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        target.probe_override = json.dumps({"ok": True, "release": RELEASE2}, separators=(",", ":"))
+        receipt = self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertEqual(receipt.result, "failed")
-        self.assertTrue(any("does not match release" in error for error in receipt.errors))
+        self.assertTrue(any(f"not release {RELEASE}" in error for error in receipt.errors))
 
     def test_missing_image_fails_before_activation(self):
         descriptor, archive = self.fixture()
         plan = plan_for(descriptor)
         target = self.target(plan)
         target.image_present = False
-        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        receipt = self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertTrue(any("absent" in error for error in receipt.errors))
         self.assertEqual(target.activations, 0)
@@ -338,7 +366,7 @@ class ContainerDeployTest(unittest.TestCase):
             activator=("sh", "{stage}/activate.sh", "{release}", "{image_id}"),
         )
         target = self.target(plan)
-        lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertTrue(any(script.startswith("sh ") and target.image_id() in script for script in target.calls))
 
     def test_corrupted_tree_fails_before_activation(self):
@@ -346,7 +374,7 @@ class ContainerDeployTest(unittest.TestCase):
         plan = plan_for(descriptor)
         target = self.target(plan)
         target.corrupt_tree = True
-        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        receipt = self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertEqual(target.activations, 0)
 
@@ -355,7 +383,7 @@ class ContainerDeployTest(unittest.TestCase):
         plan = plan_for(descriptor)
         target = self.target(plan)
         target.lock = "other-run"
-        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        receipt = self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertIn("held by another run", receipt.errors[0])
 
@@ -364,10 +392,93 @@ class ContainerDeployTest(unittest.TestCase):
         descriptor, archive = descriptor_for(directory, RELEASE, [file_entry()], environment="production")
         plan = plan_for(descriptor)
         target = self.target(plan)
-        receipt = lifecycle.deploy_container(self.host, FakeContainerTransport(target), plan, archive, self.state)
+        receipt = self.deploy(FakeContainerTransport(target), plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertIn("does not match", receipt.errors[0])
         self.assertEqual(target.calls, [])
+
+    def test_failed_verification_reactivates_the_previous_release(self):
+        descriptor_a, archive_a = self.fixture(RELEASE)
+        target = self.target(plan_for(descriptor_a))
+        transport = FakeContainerTransport(target)
+        self.assertEqual(self.deploy(transport, plan_for(descriptor_a), archive_a).result, "deployed")
+        descriptor_b, archive_b = self.fixture(RELEASE2)
+        original = target.make
+
+        def make(release, serial):
+            original(release, serial)
+            if release == RELEASE2:
+                target.container["Mounts"] = []
+
+        target.make = make
+        receipt = self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b)
+        self.assertEqual(receipt.result, "rolled-back", receipt.errors)
+        self.assertEqual(receipt.previous, RELEASE)
+        self.assertEqual(target.release, RELEASE)
+        self.assertTrue(any("mount /state is absent" in error for error in receipt.errors))
+
+    def test_failed_verification_without_a_record_reports_rollback_failed(self):
+        descriptor_a, archive_a = self.fixture(RELEASE)
+        target = self.target(plan_for(descriptor_a))
+        target.make(RELEASE, "01")
+        transport = FakeContainerTransport(target)
+        descriptor_b, archive_b = self.fixture(RELEASE2)
+        original = target.make
+
+        def make(release, serial):
+            original(release, serial)
+            target.container["Mounts"] = []
+
+        target.make = make
+        receipt = self.deploy(transport, plan_for(descriptor_b), archive_b)
+        self.assertEqual(receipt.result, "rollback-failed")
+        self.assertTrue(any("no verified record" in error for error in receipt.errors))
+
+    def test_explicit_rollback_reactivates_a_retained_release(self):
+        descriptor_a, archive_a = self.fixture(RELEASE)
+        target = self.target(plan_for(descriptor_a))
+        transport = FakeContainerTransport(target)
+        self.deploy(transport, plan_for(descriptor_a), archive_a)
+        descriptor_b, archive_b = self.fixture(RELEASE2)
+        self.assertEqual(self.deploy(transport, plan_for(descriptor_b, run="run-2"), archive_b).result, "deployed")
+        plan = self.bind(transport, plan_for(descriptor_b, run="run-3"))
+        desired = deploy.ContainerDesired(
+            target=plan.target, mode=plan.mode, container=plan.container, port=plan.port,
+            health_host=plan.health_host, install_root=plan.install_root, staging_root=plan.staging_root,
+            activator=plan.activator, mounts=plan.mounts, probe=plan.probe,
+        )
+        emitted = []
+        receipt = lifecycle.rollback_container(
+            self.host, transport, desired, self.state, run="run-3", observed=plan.observed,
+            emit=lambda i, v, m: emitted.append((i, v)),
+        )
+        self.assertEqual(receipt.result, "rolled-back", receipt.errors)
+        self.assertEqual(receipt.release, RELEASE)
+        self.assertEqual(target.release, RELEASE)
+        self.assertEqual([ident.split("#")[1] for ident, _ in emitted], ["run-1", "run-2", "run-3"])
+
+    def test_changed_observation_fails_before_staging(self):
+        descriptor, archive = self.fixture()
+        target = self.target(plan_for(descriptor))
+        target.make(RELEASE2, "01")
+        receipt = lifecycle.deploy_container(
+            self.host, FakeContainerTransport(target), plan_for(descriptor), archive, self.state
+        )
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("observed state changed", receipt.errors[0])
+        self.assertFalse(any(call.startswith("upload") for call in target.calls))
+        self.assertEqual(target.activations, 0)
+
+    def test_retention_keeps_current_and_previous_stages(self):
+        target = None
+        transport = None
+        for index, release in enumerate(["a" * 12, "b" * 12, "c" * 12], start=1):
+            descriptor, archive = self.fixture(release)
+            if target is None:
+                target = self.target(plan_for(descriptor))
+                transport = FakeContainerTransport(target)
+            self.assertEqual(self.deploy(transport, plan_for(descriptor, run=f"run-{index}"), archive).result, "deployed")
+        self.assertEqual(sorted(target.retained), ["b" * 12, "c" * 12])
 
 
 if __name__ == "__main__":

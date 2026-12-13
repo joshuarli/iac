@@ -77,9 +77,9 @@ mounts = [
   "/state",
   "/etc/ssl/certs/ca-certificates.crt",
 ]
-release_field = "release"
 
 [environments.probe]
+release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
 expect = '"ok":true'
 timeout = 30

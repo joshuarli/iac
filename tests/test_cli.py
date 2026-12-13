@@ -1,6 +1,5 @@
 import types
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -11,6 +10,15 @@ from tools.iac.inventory import Inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = Inventory.load(ROOT)
+OBSERVED = lifecycle.Observed(current="c" * 12, configs=())
+CONTAINER_OBSERVED = lifecycle.ContainerObserved(id="id-1", started_at="t", image_id="sha256:" + "a" * 64)
+
+
+def observing():
+    return (
+        mock.patch.object(cli.lifecycle, "observe", return_value=OBSERVED),
+        mock.patch.object(cli.lifecycle, "observe_container", return_value=CONTAINER_OBSERVED),
+    )
 
 
 def namespace(**overrides):
@@ -20,7 +28,6 @@ def namespace(**overrides):
         "workload": "tansu",
         "environment": "disposable",
         "archive": "release.tar.gz",
-        "mark_version": None,
         "release": None,
         "allow_production": False,
         "check": False,
@@ -59,14 +66,14 @@ def container_workload(disposable=True):
         staging_root="/home/josh/.cache/discover-iac-preview",
         activator=("node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"),
         mounts=("/app", "/state"),
-        probe=contract.Probe(command="probe", expect="ok", timeout=5),
-        release_field="release",
+        probe=contract.Probe(command="probe", expect="ok", timeout=5, release_field="release"),
     )
 
 
 def receipt(result, errors=()):
     return lifecycle.Receipt(
         target="tansu:disposable@lisa",
+        run="20261212T000000000000Z-00000000",
         release="d" * 12,
         result=result,
         previous=None,
@@ -78,7 +85,10 @@ def receipt(result, errors=()):
 
 class CanonicalDeployTest(unittest.TestCase):
     def run_deploy(self, arguments, workload=None, descriptor=None, outcome=None):
+        native_observe, container_observe = observing()
         with (
+            native_observe,
+            container_observe,
             mock.patch.object(cli, "load_workload", return_value=workload) as load,
             mock.patch.object(cli, "load_descriptor", return_value=descriptor) as describe,
             mock.patch.object(cli.lifecycle, "deploy", return_value=outcome) as run,
@@ -94,7 +104,9 @@ class CanonicalDeployTest(unittest.TestCase):
         plan = run.call_args.args[2]
         self.assertEqual(plan.target.label, "tansu:disposable@lisa")
         self.assertEqual(plan.root, "/opt/tansu")
-        self.assertEqual(contract.observation_errors(plan.observed_at, datetime.now(timezone.utc), 300), ())
+        self.assertEqual(plan.observed, OBSERVED)
+        self.assertRegex(plan.run, lifecycle.RUN)
+        self.assertRegex(plan.run, r"^\d{8}T\d{12}Z-[0-9a-f]{8}$")
 
     def test_deploy_missing_workload_is_usage(self):
         with mock.patch.object(cli, "load_workload") as load:
@@ -145,7 +157,10 @@ class CanonicalDeployTest(unittest.TestCase):
         self.assertEqual(code, 2)
 
     def test_container_deploy_uses_the_container_backend(self):
+        native_observe, container_observe = observing()
         with (
+            native_observe,
+            container_observe,
             mock.patch.object(cli, "load_workload", return_value=container_workload()),
             mock.patch.object(cli, "load_descriptor", return_value=object()),
             mock.patch.object(cli.lifecycle, "deploy") as native,
@@ -161,48 +176,46 @@ class CanonicalDeployTest(unittest.TestCase):
         plan = container.call_args.args[2]
         self.assertEqual(plan.target.label, "discover:iac-preview@lisa")
         self.assertEqual(plan.container, "discover-iac-preview-workerd")
-        self.assertEqual(plan.release_field, "release")
+        self.assertEqual(plan.probe.release_field, "release")
+        self.assertEqual(plan.observed, CONTAINER_OBSERVED)
 
 
 class CanonicalRollbackTest(unittest.TestCase):
-    def test_rollback_success(self):
+    def rollback(self, arguments, workload, backend, outcome):
+        native_observe, container_observe = observing()
         with (
-            mock.patch.object(cli, "load_workload", return_value=desired()) as load,
-            mock.patch.object(cli.lifecycle, "rollback", return_value=receipt("rolled-back")) as run,
+            native_observe,
+            container_observe,
+            mock.patch.object(cli, "load_workload", return_value=workload),
+            mock.patch.object(cli.lifecycle, backend, return_value=outcome) as run,
         ):
-            code = cli._canonical_rollback(
-                INVENTORY, ROOT, namespace(release="d" * 12)
-            )
-        self.assertEqual(code, 0)
-        load.assert_called_once()
-        run.assert_called_once()
+            code = cli._canonical_rollback(INVENTORY, ROOT, arguments)
+        return code, run
 
-    def test_rollback_missing_release_is_usage(self):
-        with mock.patch.object(cli.lifecycle, "rollback") as run:
-            code = cli._canonical_rollback(INVENTORY, ROOT, namespace())
-        self.assertEqual(code, 2)
-        run.assert_not_called()
+    def test_rollback_to_a_named_release(self):
+        code, run = self.rollback(namespace(release="d" * 12), desired(), "rollback", receipt("rolled-back"))
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.kwargs["release"], "d" * 12)
+        self.assertEqual(run.call_args.kwargs["observed"], OBSERVED)
+
+    def test_rollback_without_a_release_lets_the_engine_choose(self):
+        code, run = self.rollback(namespace(), desired(), "rollback", receipt("rolled-back"))
+        self.assertEqual(code, 0)
+        self.assertIsNone(run.call_args.kwargs["release"])
 
     def test_rollback_failed_receipt_fails(self):
-        with (
-            mock.patch.object(cli, "load_workload", return_value=desired()),
-            mock.patch.object(cli.lifecycle, "rollback", return_value=receipt("failed", ("gone",))),
-        ):
-            code = cli._canonical_rollback(
-                INVENTORY, ROOT, namespace(release="d" * 12)
-            )
+        code, _ = self.rollback(namespace(release="d" * 12), desired(), "rollback", receipt("failed", ("gone",)))
         self.assertEqual(code, 1)
 
-    def test_container_rollback_is_refused(self):
-        with (
-            mock.patch.object(cli, "load_workload", return_value=container_workload()),
-            mock.patch.object(cli.lifecycle, "rollback") as run,
-        ):
-            code = cli._canonical_rollback(
-                INVENTORY, ROOT, namespace(release="d" * 12, workload="discover", environment="iac-preview")
-            )
-        self.assertEqual(code, 2)
-        run.assert_not_called()
+    def test_container_rollback_uses_the_container_backend(self):
+        code, run = self.rollback(
+            namespace(workload="discover", environment="iac-preview"),
+            container_workload(),
+            "rollback_container",
+            receipt("rolled-back"),
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.kwargs["observed"], CONTAINER_OBSERVED)
 
 
 if __name__ == "__main__":

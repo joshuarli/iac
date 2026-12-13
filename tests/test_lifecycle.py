@@ -89,6 +89,10 @@ def descriptor_document(release, archive_digest, archive_bytes, files):
     }
 
 
+class Crash(BaseException):
+    pass
+
+
 class FakeTarget:
     def __init__(self, descriptor_files):
         self.healthy = None
@@ -108,6 +112,10 @@ class FakeTarget:
         self.release_links: dict[str, dict[str, str]] = {}
         self.release_extractions: list[str] = []
         self.calls = []
+        self.fail_put: set[str] = set()
+        self.crash_on: str | None = None
+        self.dead = False
+        self.reported: str | None = None
 
     def file_map(self):
         return {entry["path"]: entry for entry in self.descriptor_files}
@@ -121,6 +129,11 @@ class FakeTransport(Transport):
             target.probe_output = probe_output
 
     def run(self, host, script, *, timeout=120):
+        if self.target.dead:
+            raise Crash()
+        if self.target.crash_on is not None and self.target.crash_on in script:
+            self.target.dead = True
+            raise Crash()
         self.target.calls.append(script)
         return CommandResult(stdout=self.handle(host, script), stderr="")
 
@@ -145,9 +158,13 @@ class FakeTransport(Transport):
             target.lock = run
             return "locked\n" if target.lock == run else "resumed\n"
         if "readlink" in script and "current" in script:
-            if target.current is None:
-                return "missing\n"
-            return f"releases/{target.current}\n"
+            link = "missing\n" if target.current is None else f"releases/{target.current}\n"
+            if "for path in" not in script:
+                return link
+            lines = [link.rstrip("\n")]
+            for chunk in script.split("for path in", 1)[1].split(";")[0].split():
+                lines.append(f"{target.configs.get(chunk, 'missing')} {chunk}")
+            return "\n".join(lines) + "\n"
         if "releases/order" in script and "grep -v" in script:
             release = script.split('grep -v "^')[1].split('$"')[0]
             target.order = [entry for entry in target.order if entry != release] + [release]
@@ -209,6 +226,8 @@ class FakeTransport(Transport):
         if ".new" in script and "mv -f" in script and "chmod" in script:
             moved = script.split("mv -f ")[1].split()
             staged, path = moved[0], moved[1]
+            if path in target.fail_put:
+                raise TransportError(host.id, f"command exited 1: cannot write {path}")
             assert staged == f"{path}.new", script
             mode = script.split("chmod ")[1].split()[0]
             target.configs[path] = hashlib.sha256(target.blobs[staged]).hexdigest()
@@ -224,6 +243,9 @@ class FakeTransport(Transport):
             path = script.split("rm -f ")[1].split()[0]
             target.configs.pop(path, None)
             target.file_text.pop(path, None)
+            return ""
+        if "then rm -f" in script and "/current; fi" in script:
+            target.current = None
             return ""
         if "ln -s releases/" in script:
             release = script.split("ln -s releases/")[1].split()[0]
@@ -261,6 +283,11 @@ class FakeTransport(Transport):
             target.restarts.append(service)
             target.probe_down = False
             return ""
+        if script.startswith("probe-release"):
+            if target.probe_down or (target.healthy is not None and target.current != target.healthy):
+                raise TransportError(host.id, "command exited 1: probe refused")
+            reported = target.reported or target.current
+            return json.dumps({"ok": True, "release": reported}, separators=(",", ":")) + "\n"
         if script == "probe-service":
             if target.probe_output is None or target.probe_down:
                 raise TransportError(host.id, "command exited 1: probe refused")
@@ -270,21 +297,29 @@ class FakeTransport(Transport):
         raise TransportError(host.id, f"unexpected script: {script[:80]!r}")
 
 
-def make_plan(release, run, descriptor, observed_at=None, retain=2, mark_version=None):
+def make_plan(release, run, descriptor, retain=2, probe=None):
     inventory = Inventory.load(ROOT)
     target = deploy.resolve_target("tansu", "disposable", "lisa", True, inventory)
-    moment = observed_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return lifecycle.Plan(
         target=target,
         descriptor=descriptor,
         root="/opt/synth",
         run=run,
+        observed=lifecycle.Observed(current=None, configs=()),
         services=("synth",),
         config=(deploy.ConfigFile(path="/etc/synth.env", content="PORT=8080\n"),),
-        probe=deploy.Probe(command="probe-service", expect="ok", timeout=5),
-        mark_version=mark_version,
+        probe=probe or deploy.Probe(command="probe-service", expect="ok", timeout=5),
         retain=retain,
-        observed_at=moment,
+    )
+
+
+RELEASE_PROBE = deploy.Probe(command="probe-release {release}", expect='"ok":true', timeout=5, release_field="release")
+
+
+def observed(target, config):
+    return lifecycle.Observed(
+        current=target.current,
+        configs=tuple(sorted((entry.path, target.configs.get(entry.path, "missing")) for entry in config)),
     )
 
 
@@ -329,15 +364,23 @@ class LifecycleTest(unittest.TestCase):
         files.extend(link_entry(path, target) for path, target in links.items())
         return self.fixture(release, files)
 
-    def test_stale_observation_fails_before_contact(self):
-        descriptor, archive = self.fixture()
-        old = (datetime.now(timezone.utc) - timedelta(seconds=3600)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        plan = make_plan(RELEASE, "run-1", descriptor, observed_at=old)
-        transport = FakeTransport(FakeTarget([file_entry()]))
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
-        self.assertEqual(receipt.result, "failed")
-        self.assertIn("stale", receipt.errors[0])
-        self.assertEqual(transport.target.calls, [])
+    def deploy(self, transport, plan, archive, emit=None, state=None):
+        if lifecycle.RUN.fullmatch(plan.run):
+            lifecycle.settle(self.host, transport, desired_of(plan), state or self.state)
+        bound = replace(plan, observed=observed(transport.target, plan.config))
+        return lifecycle.deploy(self.host, transport, bound, archive, state or self.state, emit=emit)
+
+    def rollback(self, transport, plan, release=None, run="run-rb", emit=None):
+        return lifecycle.rollback(
+            self.host, transport, desired_of(plan), self.state, run=run,
+            observed=observed(transport.target, plan.config), release=release, emit=emit,
+        )
+
+    def deployed(self, transport, release, run, **options):
+        descriptor, archive = self.fixture(release)
+        receipt = self.deploy(transport, make_plan(release, run, descriptor, **options), archive)
+        self.assertEqual(receipt.result, "deployed", receipt.errors)
+        return descriptor, archive
 
     def test_target_substitution_fails_before_contact(self):
         descriptor, archive = self.fixture()
@@ -345,7 +388,7 @@ class LifecycleTest(unittest.TestCase):
         other = deploy.resolve_target("stats", "disposable", "lisa", True, inventory)
         plan = replace(make_plan(RELEASE, "run-1", descriptor), target=other)
         transport = FakeTransport(FakeTarget([file_entry()]))
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
+        receipt = self.deploy(transport, plan, archive)
         self.assertEqual(receipt.result, "failed")
         self.assertIn("does not match", receipt.errors[0])
         self.assertEqual(transport.target.calls, [])
@@ -353,103 +396,282 @@ class LifecycleTest(unittest.TestCase):
     def test_tampered_archive_fails_before_contact(self):
         descriptor, archive = self.fixture()
         archive.write_bytes(b"tampered")
-        plan = make_plan(RELEASE, "run-1", descriptor)
         transport = FakeTransport(FakeTarget([file_entry()]))
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive)
         self.assertEqual(receipt.result, "failed")
         self.assertIn("verification", receipt.errors[0])
         self.assertEqual(transport.target.calls, [])
 
-    def test_lock_contention_fails(self):
+    def test_unsafe_run_identity_fails_before_contact(self):
         descriptor, archive = self.fixture()
-        plan = make_plan(RELEASE, "run-1", descriptor)
-        target = FakeTarget([file_entry()])
-        target.lock = "other-run"
-        transport = FakeTransport(target)
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
+        transport = FakeTransport(FakeTarget([file_entry()]))
+        receipt = self.deploy(transport, make_plan(RELEASE, "run'; rm -rf /", descriptor), archive)
         self.assertEqual(receipt.result, "failed")
-        self.assertIn("held by another run", receipt.errors[0])
+        self.assertIn("safe run identity", receipt.errors[0])
+        self.assertEqual(transport.target.calls, [])
 
     def test_container_kind_needs_a_backend(self):
         descriptor, archive = self.fixture()
-        container = replace(descriptor, kind="container")
-        plan = make_plan(RELEASE, "run-1", container)
         transport = FakeTransport(FakeTarget([file_entry()]))
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-1", replace(descriptor, kind="container")), archive)
         self.assertEqual(receipt.result, "failed")
         self.assertIn("container backend", receipt.errors[0])
         self.assertEqual(transport.target.calls, [])
+
+    def test_unsafe_root_is_refused(self):
+        descriptor, archive = self.fixture()
+        transport = FakeTransport(FakeTarget([file_entry()]))
+        receipt = self.deploy(transport, replace(make_plan(RELEASE, "run-1", descriptor), root="/"), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("root", receipt.errors[0])
+        self.assertEqual(transport.target.calls, [])
+
+    def test_config_inside_the_release_root_is_refused(self):
+        descriptor, archive = self.fixture()
+        bad = replace(
+            make_plan(RELEASE, "run-1", descriptor),
+            config=(deploy.ConfigFile(path="/opt/synth/releases/x", content="y"),),
+        )
+        transport = FakeTransport(FakeTarget([file_entry()]))
+        receipt = self.deploy(transport, bad, archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("release root", receipt.errors[0])
+        self.assertEqual(transport.target.calls, [])
+
+    def test_changed_observation_fails_before_any_mutation(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        plan = replace(
+            make_plan(RELEASE, "run-1", descriptor),
+            observed=lifecycle.Observed(current=RELEASE2, configs=(("/etc/synth.env", "missing"),)),
+        )
+        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("observed state changed", receipt.errors[0])
+        self.assertIsNone(target.current)
+        self.assertEqual(target.configs, {})
+        self.assertFalse(any("upload" in call for call in target.calls))
+        self.assertIsNone(target.lock)
+
+    def test_run_identities_are_unique_within_one_instant(self):
+        moment = datetime(2026, 12, 12, 0, 0, 0, tzinfo=timezone.utc)
+        runs = {lifecycle.new_run(moment) for _ in range(500)}
+        self.assertEqual(len(runs), 500)
+        for run in runs:
+            self.assertRegex(run, r"^20261212T000000000000Z-[0-9a-f]{8}$")
+            self.assertRegex(run, lifecycle.RUN)
+
+    def test_concurrent_controllers_in_the_same_second_are_excluded(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        moment = datetime.now(timezone.utc)
+        first, second = lifecycle.new_run(moment), lifecycle.new_run(moment)
+        target.lock = first
+        other = Path(self.work) / "other-controller"
+        receipt = self.deploy(transport, make_plan(RELEASE, second, descriptor), archive, state=other)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("held by another run", receipt.errors[0])
+        self.assertEqual(target.lock, first)
+        self.assertIsNone(target.current)
+
+    def test_lock_contention_fails(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.lock = "other-run"
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("held by another run", receipt.errors[0])
 
     def test_first_deploy_and_no_op(self):
         descriptor, archive = self.fixture()
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
         emitted = []
-        plan = make_plan(RELEASE, "run-1", descriptor, mark_version="v1")
-        receipt = lifecycle.deploy(
-            self.host, transport, plan, archive, self.state, emit=lambda i, v, m: emitted.append((i, v))
-        )
+        plan = make_plan(RELEASE, "run-1", descriptor)
+        receipt = self.deploy(transport, plan, archive, emit=lambda i, v, m: emitted.append((i, v)))
         self.assertEqual(receipt.result, "deployed")
         self.assertIsNone(receipt.previous)
         self.assertEqual(receipt.restarted, ("synth",))
         self.assertEqual(receipt.marker, "recorded")
         self.assertEqual(target.current, RELEASE)
         self.assertIsNone(target.lock)
-        rerun = replace(plan, run="run-2")
-        again = lifecycle.deploy(
-            self.host, transport, rerun, archive, self.state, emit=lambda i, v, m: emitted.append((i, v))
-        )
+        again = self.deploy(transport, replace(plan, run="run-2"), archive, emit=lambda i, v, m: emitted.append((i, v)))
         self.assertEqual(again.result, "no-op")
         self.assertEqual(again.restarted, ())
-        self.assertEqual(len(emitted), 1)
+        self.assertIsNone(again.marker)
+        self.assertEqual(emitted, [("tansu:disposable@lisa#run-1", RELEASE)])
 
-    def test_no_op_new_run_does_not_rewrite_the_release(self):
-        descriptor, archive = self.fixture()
+    def test_the_release_switch_is_atomic(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
-        self.assertEqual(first.result, "deployed")
-        self.assertEqual(target.release_extractions, [RELEASE])
-        again = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-2", descriptor), archive, self.state)
+        self.deployed(transport, RELEASE, "run-1")
+        self.deployed(transport, RELEASE2, "run-2")
+        switches = [call for call in target.calls if "ln -s releases/" in call]
+        self.assertEqual(len(switches), 2)
+        for script in switches:
+            self.assertIn("mv -T /opt/synth/current.", script)
+            self.assertNotIn("rm -f /opt/synth/current\n", script)
+
+    def test_no_op_new_run_does_not_rewrite_the_release(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.deployed(transport, RELEASE, "run-1")
+        again = self.deploy(transport, make_plan(RELEASE, "run-2", descriptor), archive)
         self.assertEqual(again.result, "no-op")
-        self.assertEqual(again.restarted, ())
         self.assertEqual(target.release_extractions, [RELEASE])
 
     def test_stale_release_bytes_are_reinstalled(self):
-        descriptor, archive = self.fixture()
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
-        self.assertEqual(first.result, "deployed")
+        descriptor, archive = self.deployed(transport, RELEASE, "run-1")
         target.releases[RELEASE] = [file_entry(digest="c" * 64)]
-        again = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-2", descriptor), archive, self.state)
+        again = self.deploy(transport, make_plan(RELEASE, "run-2", descriptor), archive)
         self.assertEqual(again.result, "deployed")
-        self.assertEqual(again.restarted, ("synth",))
         self.assertEqual(target.release_extractions, [RELEASE, RELEASE])
 
     def test_upgrade_rolls_back_on_failed_health(self):
-        descriptor, archive = self.fixture()
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
-        self.assertEqual(first.result, "deployed")
-        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
-        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
+        self.deployed(transport, RELEASE, "run-1")
         descriptor2, archive2 = self.fixture(RELEASE2)
         target.healthy = RELEASE
-        plan2 = replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,))
-        receipt = lifecycle.deploy(self.host, transport, plan2, archive2, self.state)
+        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
+        receipt = self.deploy(transport, replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,)), archive2)
         self.assertEqual(receipt.result, "rolled-back")
         self.assertEqual(receipt.previous, RELEASE)
         self.assertEqual(target.current, RELEASE)
         self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
 
+    def test_failed_restart_after_config_write_rolls_back(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
+        original = transport.handle
+        failed = []
+
+        def handle(host, script):
+            if "rc-service synth restart" in script and target.current == RELEASE2 and not failed:
+                failed.append(script)
+                raise TransportError(host.id, "command exited 1: synth failed to start")
+            return original(host, script)
+
+        transport.handle = handle
+        receipt = self.deploy(transport, replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,)), archive2)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(target.current, RELEASE)
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
+
+    def test_partial_config_write_is_restored(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        config = (
+            deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n"),
+            deploy.ConfigFile(path="/etc/synth.extra", content="EXTRA=1\n"),
+        )
+        target.fail_put.add("/etc/synth.extra")
+        receipt = self.deploy(transport, replace(make_plan(RELEASE2, "run-2", descriptor2), config=config), archive2)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(target.current, RELEASE)
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
+        self.assertNotIn("/etc/synth.extra", target.configs)
+
+    def test_first_install_failure_removes_the_link_and_config(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIsNone(receipt.previous)
+        self.assertIsNone(target.current)
+        self.assertNotIn("/etc/synth.env", target.configs)
+        self.assertIn("stop:synth", target.restarts)
+
+    def test_release_aware_probe_rejects_a_stale_process(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", probe=RELEASE_PROBE)
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        target.reported = RELEASE
+        receipt = self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2, probe=RELEASE_PROBE), archive2)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertTrue(any(f"not release {RELEASE2}" in error for error in receipt.errors))
+        self.assertEqual(target.current, RELEASE)
+
+    def test_interrupted_deploy_is_reverted_by_the_next_run(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
+        target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.deploy(transport, replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,)), archive2)
+        self.assertEqual(target.current, RELEASE2)
+        target.dead = False
+        target.crash_on = None
+        target.lock = "run-2"
+        descriptor3, archive3 = self.fixture("c" * 12)
+        receipt = self.deploy(transport, make_plan("c" * 12, "run-3", descriptor3), archive3)
+        self.assertEqual(receipt.result, "deployed")
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(settled["result"], "rolled-back")
+        self.assertEqual(target.current, "c" * 12)
+        self.assertIsNone(target.lock)
+
+    def test_interrupted_rollback_resumes_reverting(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        target.healthy = RELEASE
+        target.crash_on = "ln -s releases/" + RELEASE + " "
+        with self.assertRaises(Crash):
+            self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2)
+        self.assertEqual(target.current, RELEASE2)
+        target.dead = False
+        target.crash_on = None
+        target.lock = "run-2"
+        descriptor1, archive1 = self.fixture(RELEASE)
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-3", descriptor1), archive1)
+        self.assertEqual(target.current, RELEASE)
+        self.assertIn(receipt.result, {"no-op", "recovered"})
+        journal = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(journal["result"], "rolled-back")
+
+    def test_interrupted_after_health_is_kept(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        target.crash_on = "ls -1td"
+        with self.assertRaises(Crash):
+            self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2)
+        target.dead = False
+        target.crash_on = None
+        target.lock = "run-2"
+        receipt = self.deploy(transport, make_plan(RELEASE2, "run-3", descriptor2), archive2)
+        self.assertEqual(receipt.result, "no-op")
+        self.assertEqual(target.current, RELEASE2)
+
+    def test_legacy_journal_is_not_reverted(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.state.mkdir(parents=True)
+        (self.state / "tansu_disposable_lisa.json").write_text(json.dumps({"run": "old", "steps": ["activated"]}))
+        self.deployed(transport, RELEASE, "run-1")
+        self.assertFalse(any("'old'" in call for call in target.calls))
+
     def test_linked_files_deploy_and_verify(self):
         descriptor, archive = self.link_fixture()
         target = FakeTarget([file_entry()])
         target.tree_links = {"current-bin": "tansu"}
-        transport = FakeTransport(target)
-        receipt = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive)
         self.assertEqual(receipt.result, "deployed")
         self.assertEqual(target.release_links[RELEASE], {"current-bin": "tansu"})
 
@@ -457,184 +679,123 @@ class LifecycleTest(unittest.TestCase):
         descriptor, archive = self.link_fixture()
         target = FakeTarget([file_entry()])
         target.tree_links = {"current-bin": "other"}
-        transport = FakeTransport(target)
-        receipt = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive)
         self.assertEqual(receipt.result, "failed")
         self.assertTrue(any("link current-bin" in error for error in receipt.errors))
+        self.assertIsNone(target.current)
 
     def test_drifted_service_is_recovered(self):
-        descriptor, archive = self.fixture()
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
-        self.assertEqual(first.result, "deployed")
+        descriptor, archive = self.deployed(transport, RELEASE, "run-1")
         target.probe_down = True
-        rerun = lifecycle.deploy(
-            self.host, transport, make_plan(RELEASE, "run-2", descriptor), archive, self.state
-        )
+        rerun = self.deploy(transport, make_plan(RELEASE, "run-2", descriptor), archive)
         self.assertEqual(rerun.result, "recovered")
         self.assertEqual(rerun.restarted, ("synth",))
-        self.assertEqual(target.current, RELEASE)
 
-    def test_export_records_a_digest(self):
-        descriptor, archive = self.fixture()
+    def test_explicit_rollback_restores_the_recorded_config(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        plan = make_plan(RELEASE, "run-1", descriptor)
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
-        self.assertEqual(digest, hashlib.sha256(b"export-bytes").hexdigest())
-        self.assertIn("stop:synth", target.restarts)
-        self.assertIn("start:synth", target.restarts)
-
-    def test_import_rejects_a_substituted_snapshot(self):
-        descriptor, archive = self.fixture()
-        target = FakeTarget([file_entry()])
-        transport = FakeTransport(target)
-        plan = make_plan(RELEASE, "run-1", descriptor)
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
-        target.blobs["/var/lib/synth/auth.db"] = b"tampered"
-        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
-        with self.assertRaises(lifecycle.LifecycleError) as context:
-            lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
-        self.assertIn("does not match", str(context.exception))
-
-    def test_import_restores_and_probes(self):
-        descriptor, archive = self.fixture()
-        target = FakeTarget([file_entry()])
-        transport = FakeTransport(target)
-        plan = make_plan(RELEASE, "run-1", descriptor)
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
-        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
-        lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
-        calls = " ".join(target.calls)
-        self.assertIn("import-auth", calls)
-
-    def test_snapshot_rejects_stale_observation(self):
-        descriptor, archive = self.fixture()
-        target = FakeTarget([file_entry()])
-        old = (datetime.now(timezone.utc) - timedelta(seconds=3600)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        plan = make_plan(RELEASE, "run-1", descriptor, observed_at=old)
-        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
-        with self.assertRaises(lifecycle.LifecycleError) as context:
-            lifecycle.export_snapshot(self.host, FakeTransport(target), plan, spec, self.state)
-        self.assertIn("stale", str(context.exception))
-        self.assertEqual(target.calls, [])
-
-    def test_first_install_failure_has_no_rollback(self):
-        descriptor, archive = self.fixture()
-        target = FakeTarget([file_entry()])
-        target.probe_output = None
-        receipt = lifecycle.deploy(
-            self.host, FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive, self.state
-        )
-        self.assertEqual(receipt.result, "failed")
-        self.assertIsNone(receipt.previous)
-
-    def test_rollback_to_missing_release_fails(self):
-        descriptor, archive = self.fixture()
-        target = FakeTarget([file_entry()])
-        transport = FakeTransport(target)
-        first = lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
-        self.assertEqual(first.result, "deployed")
-        plan = make_plan(RELEASE, "run-9", descriptor)
-        receipt = lifecycle.rollback(
-            self.host, transport, desired_of(plan), "f" * 12, self.state,
-            run="run-9", observed_at=plan.observed_at,
-        )
-        self.assertEqual(receipt.result, "rollback-failed")
-
-    def test_explicit_rollback(self):
-        descriptor, archive = self.fixture()
-        target = FakeTarget([file_entry()])
-        transport = FakeTransport(target)
-        lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
+        self.deployed(transport, RELEASE, "run-1")
         descriptor2, archive2 = self.fixture(RELEASE2)
-        second = lifecycle.deploy(
-            self.host, transport, make_plan(RELEASE2, "run-2", descriptor2), archive2, self.state
-        )
-        self.assertEqual(second.result, "deployed")
-        plan = make_plan(RELEASE2, "run-3", descriptor2)
-        receipt = lifecycle.rollback(
-            self.host, transport, desired_of(plan), RELEASE, self.state,
-            run="run-3", observed_at=plan.observed_at,
-        )
-        self.assertEqual(receipt.result, "rolled-back")
+        upgraded = deploy.ConfigFile(path="/etc/synth.env", content="PORT=9090\n")
+        plan2 = replace(make_plan(RELEASE2, "run-2", descriptor2), config=(upgraded,))
+        self.assertEqual(self.deploy(transport, plan2, archive2).result, "deployed")
+        receipt = self.rollback(transport, plan2)
+        self.assertEqual(receipt.result, "rolled-back", receipt.errors)
+        self.assertEqual(receipt.release, RELEASE)
         self.assertEqual(target.current, RELEASE)
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
 
-    def test_retention_keeps_current_and_previous(self):
-        descriptor, archive = self.fixture()
+    def test_rollback_refuses_a_tampered_release(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        lifecycle.deploy(self.host, transport, make_plan(RELEASE, "run-1", descriptor), archive, self.state)
-        for index, release in enumerate(["b" * 12, "c" * 12], start=2):
-            files = [file_entry()]
-            directory = self.enterContext(tempfile.TemporaryDirectory())
-            staged, digest, size = build_archive(directory, ["tansu"])
-            document = descriptor_document(release, digest, size, files)
-            path = Path(directory) / "descriptor.json"
-            path.write_text(json.dumps(document))
-            next_descriptor = deploy.load_descriptor(path)
-            receipt = lifecycle.deploy(
-                self.host, transport, make_plan(release, f"run-{index}", next_descriptor),
-                Path(directory) / "release.tar.gz", self.state,
-            )
-            self.assertEqual(receipt.result, "deployed")
-        self.assertEqual(sorted(target.releases), ["b" * 12, "c" * 12])
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, _ = self.deployed(transport, RELEASE2, "run-2")
+        target.releases[RELEASE] = [file_entry(digest="c" * 64)]
+        receipt = self.rollback(transport, make_plan(RELEASE2, "run-x", descriptor2), release=RELEASE)
+        self.assertEqual(receipt.result, "failed")
+        self.assertTrue(any("failed verification" in error for error in receipt.errors))
+        self.assertEqual(target.current, RELEASE2)
 
-    def test_retention_keeps_the_newest_releases(self):
+    def test_rollback_to_an_unrecorded_release_fails_before_contact(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        releases = ["b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12]
-        for index, release in enumerate(releases, start=1):
-            descriptor, archive = self.fixture(release)
-            receipt = lifecycle.deploy(
-                self.host,
-                transport,
-                make_plan(release, f"run-{index}", descriptor, retain=3),
-                archive,
-                self.state,
-            )
-            self.assertEqual(receipt.result, "deployed")
-        self.assertEqual(sorted(target.releases), ["d" * 12, "e" * 12, "f" * 12])
+        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
+        calls = len(target.calls)
+        receipt = self.rollback(transport, make_plan(RELEASE, "run-9", descriptor), release="f" * 12)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIn("no verified record", receipt.errors[0])
+        self.assertEqual(len(target.calls), calls)
 
-    def test_marker_outage_then_retry(self):
-        descriptor, archive = self.fixture()
+    def test_failed_rollback_returns_to_the_running_release(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
-        plan = make_plan(RELEASE, "run-1", descriptor, mark_version="v1")
+        self.deployed(transport, RELEASE, "run-1")
+        descriptor2, _ = self.deployed(transport, RELEASE2, "run-2")
+        target.healthy = RELEASE2
+        receipt = self.rollback(transport, make_plan(RELEASE2, "run-x", descriptor2), release=RELEASE)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(target.current, RELEASE2)
+        self.assertTrue(receipt.errors)
+
+    def test_a_b_a_records_three_distinct_activations(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        emitted = []
+
+        def emit(ident, version, message):
+            emitted.append((ident, version, message))
+
+        descriptor, archive = self.fixture(RELEASE)
+        self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive, emit=emit)
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        plan2 = make_plan(RELEASE2, "run-2", descriptor2)
+        self.deploy(transport, plan2, archive2, emit=emit)
+        receipt = self.rollback(transport, plan2, run="run-3", emit=emit)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(
+            [(ident.split("#")[1], version) for ident, version, _ in emitted],
+            [("run-1", RELEASE), ("run-2", RELEASE2), ("run-3", RELEASE)],
+        )
+        self.assertEqual(len({ident for ident, _, _ in emitted}), 3)
+        self.assertIn("rollback", emitted[-1][2])
+
+    def test_pending_markers_survive_later_deploys(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        emitted = []
 
         def outage(ident, version, message):
             raise RuntimeError("telemetry down")
 
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state, emit=outage)
-        self.assertEqual(receipt.result, "deployed")
-        self.assertEqual(receipt.marker, "pending")
-        emitted = []
-        status = lifecycle.sync_markers(self.state, plan.target.label, "v1", lambda i, v, m: emitted.append((i, v)))
-        self.assertEqual(status, "recorded")
-        status = lifecycle.sync_markers(self.state, plan.target.label, "v1", lambda i, v, m: emitted.append((i, v)))
-        self.assertEqual(status, "recorded")
-        self.assertEqual(len(emitted), 1)
+        descriptor, archive = self.fixture(RELEASE)
+        first = self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive, emit=outage)
+        self.assertEqual(first.result, "deployed")
+        self.assertEqual(first.marker, "pending")
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        second = self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2, emit=outage)
+        self.assertEqual(second.result, "deployed")
+        self.assertEqual(second.marker, "pending")
+        store = lifecycle.Store(self.state, "tansu:disposable@lisa")
+        counts = lifecycle.sync_markers(store, lambda i, v, m: emitted.append(i))
+        self.assertEqual(counts, {"recorded": 2, "pending": 0})
+        self.assertEqual([ident.split("#")[1] for ident in emitted], ["run-1", "run-2"])
+        self.assertEqual(lifecycle.sync_markers(store, lambda i, v, m: emitted.append(i)), {"recorded": 0, "pending": 0})
 
-    def test_crash_resumes_the_same_run(self):
-        descriptor, archive = self.fixture()
+    def test_retention_keeps_the_newest_releases(self):
         target = FakeTarget([file_entry()])
-        target.fail_restart.add("synth")
         transport = FakeTransport(target)
-        plan = make_plan(RELEASE, "run-1", descriptor)
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
-        self.assertEqual(receipt.result, "failed")
-        unpacks = [call for call in target.calls if "tar -xzf" in call and "/releases/" in call]
-        self.assertEqual(len(unpacks), 1)
-        target.fail_restart.clear()
-        calls_before = len(target.calls)
-        retry = lifecycle.deploy(self.host, transport, plan, archive, self.state)
-        self.assertEqual(retry.result, "deployed")
-        resumed = target.calls[calls_before:]
-        self.assertFalse(any("tar -xzf" in call and "/releases/" in call for call in resumed))
+        for index, release in enumerate(["b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12], start=1):
+            self.deployed(transport, release, f"run-{index}", retain=3)
+        self.assertEqual(sorted(target.releases), ["d" * 12, "e" * 12, "f" * 12])
+
+    def test_retention_keeps_current_and_previous(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        for index, release in enumerate([RELEASE, "b" * 12, "c" * 12], start=1):
+            self.deployed(transport, release, f"run-{index}")
+        self.assertEqual(sorted(target.releases), ["b" * 12, "c" * 12])
 
     def test_network_loss_then_retry(self):
         descriptor, archive = self.fixture()
@@ -645,27 +806,57 @@ class LifecycleTest(unittest.TestCase):
         receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
         self.assertEqual(receipt.result, "failed")
         target.blackout = False
-        retry = lifecycle.deploy(self.host, transport, replace(plan, run="run-2"), archive, self.state)
+        retry = self.deploy(transport, replace(plan, run="run-2"), archive)
         self.assertEqual(retry.result, "deployed")
 
-    def test_unsafe_root_is_refused(self):
-        descriptor, archive = self.fixture()
-        plan = replace(make_plan(RELEASE, "run-1", descriptor), root="/")
-        transport = FakeTransport(FakeTarget([file_entry()]))
-        receipt = lifecycle.deploy(self.host, transport, plan, archive, self.state)
-        self.assertEqual(receipt.result, "failed")
-        self.assertIn("root", receipt.errors[0])
-        self.assertEqual(transport.target.calls, [])
+    def snapshot_plan(self, transport, descriptor):
+        plan = make_plan(RELEASE, "run-s", descriptor)
+        return replace(plan, observed=observed(transport.target, plan.config))
 
-    def test_config_inside_the_release_root_is_refused(self):
-        descriptor, archive = self.fixture()
-        plan = make_plan(RELEASE, "run-1", descriptor)
-        bad = replace(plan, config=(deploy.ConfigFile(path="/opt/synth/releases/x", content="y"),))
-        transport = FakeTransport(FakeTarget([file_entry()]))
-        receipt = lifecycle.deploy(self.host, transport, bad, archive, self.state)
-        self.assertEqual(receipt.result, "failed")
-        self.assertIn("release root", receipt.errors[0])
-        self.assertEqual(transport.target.calls, [])
+    def test_export_records_a_digest(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        digest = lifecycle.export_snapshot(self.host, transport, self.snapshot_plan(transport, descriptor), spec, self.state)
+        self.assertEqual(digest, hashlib.sha256(b"export-bytes").hexdigest())
+        self.assertIn("stop:synth", target.restarts)
+        self.assertIn("start:synth", target.restarts)
+
+    def test_import_rejects_a_substituted_snapshot(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
+        plan = self.snapshot_plan(transport, descriptor)
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+        target.blobs["/var/lib/synth/auth.db"] = b"tampered"
+        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
+        self.assertIn("does not match", str(context.exception))
+
+    def test_import_restores_and_probes(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
+        plan = self.snapshot_plan(transport, descriptor)
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        digest = lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+        restore = deploy.SnapshotSpec(command="import-auth", path="/var/lib/synth/auth.db", expect="restore", timeout=5)
+        lifecycle.import_snapshot(self.host, transport, plan, restore, digest, self.state)
+        self.assertIn("import-auth", " ".join(target.calls))
+
+    def test_snapshot_rejects_a_changed_observation(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, _ = self.deployed(transport, RELEASE, "run-1")
+        plan = replace(self.snapshot_plan(transport, descriptor), observed=lifecycle.Observed(current=RELEASE2, configs=()))
+        spec = deploy.SnapshotSpec(command="export-auth", path="/var/lib/synth/auth.db", expect="backup", timeout=5)
+        with self.assertRaises(lifecycle.LifecycleError) as context:
+            lifecycle.export_snapshot(self.host, transport, plan, spec, self.state)
+        self.assertIn("observed state changed", str(context.exception))
+        self.assertNotIn("stop:synth", target.restarts)
 
 
 if __name__ == "__main__":

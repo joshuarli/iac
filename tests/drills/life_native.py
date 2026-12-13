@@ -1,0 +1,243 @@
+"""Disposable Alpine/OpenRC drill for the native lifecycle engine.
+
+Run with `make accept-life`. It starts a throwaway container, exercises the
+engine against real BusyBox and OpenRC, and removes the container. It never
+contacts a managed host.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+from tools.iac import deploy, lifecycle
+from tools.iac.deploy import Target
+from tools.iac.inventory import Host
+from tools.iac.ownership import ArtifactFile, tree_sha256
+from tools.iac.transport import Transport
+
+CONTAINER = "iac-life-drill"
+IMAGE = "alpine:3.21"
+ROOT = "/opt/synth"
+UNIT = """#!/sbin/openrc-run
+command="/opt/synth/current/synth"
+command_background="yes"
+pidfile="/run/synth.pid"
+"""
+PROBE = deploy.Probe(
+    command=(
+        "i=0; while [ $i -lt 20 ]; do "
+        "if rc-service synth status >/dev/null 2>&1 && grep -q '\"release\":\"{release}\"' /run/synth.health; then break; fi; "
+        "i=$((i + 1)); sleep 0.5; done; cat /run/synth.health"
+    ),
+    expect='"ok":true',
+    timeout=20,
+    release_field="release",
+)
+CONFIG = (
+    deploy.ConfigFile(path="/etc/init.d/synth", content=UNIT, mode="0755"),
+    deploy.ConfigFile(path="/etc/synth.env", content="PORT=8081\n", mode="0644"),
+)
+TARGET = Target(workload="synth", environment="disposable", host="drill", disposable=True)
+HOST = Host(
+    id="drill", kind="external", managed=True, transport="docker", init="openrc",
+    elevate="none", tailnet=None, placement=None, provisioner_profile="server",
+    provisioner_revision="d" * 40, ssh=None, ssh_config=None, ssh_host=None,
+    port=None, key_reference=None, known_hosts_reference=None,
+    host_key_alias=None, runner=None, jump=None, container=CONTAINER,
+)
+
+
+class Crash(BaseException):
+    pass
+
+
+class CrashingTransport(Transport):
+    def __init__(self, marker: str) -> None:
+        super().__init__({})
+        self.marker = marker
+        self.dead = False
+
+    def run(self, host, script, *, timeout=120):
+        if self.dead or self.marker in script:
+            self.dead = True
+            raise Crash(self.marker)
+        return super().run(host, script, timeout=timeout)
+
+
+def docker(*args: str, check: bool = True) -> str:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check).stdout
+
+
+def target(script: str) -> str:
+    return docker("exec", CONTAINER, "sh", "-c", script)
+
+
+def check(name: str, actual, expected, errors=()) -> None:
+    print(f"DRILL {name}: {actual}")
+    for error in errors:
+        print(f"DRILL   error: {error}")
+    if actual != expected:
+        raise SystemExit(f"drill failed at {name}: {actual!r} != {expected!r}")
+
+
+def build(work: Path, release: str, reports: str | None = None):
+    reported = reports or release
+    synth = (
+        "#!/bin/sh\n"
+        f"printf '{{\"ok\":true,\"release\":\"{reported}\"}}\\n' > /run/synth.health\n"
+        "exec sleep 100000\n"
+    ).encode()
+    files = {"synth": (synth, 0o755), "VERSION": (release.encode(), 0o644)}
+    archive = work / f"{release}.tar.gz"
+    entries = []
+    with tarfile.open(archive, "w:gz") as tar:
+        for name in sorted(files):
+            content, mode = files[name]
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            info.mode = mode
+            tar.addfile(info, io.BytesIO(content))
+            entries.append(
+                ArtifactFile(path=name, mode=f"{mode:04o}", sha256=hashlib.sha256(content).hexdigest(), bytes=len(content))
+            )
+    raw = archive.read_bytes()
+    document = {
+        "schema": 2, "workload": "synth", "environment": "disposable", "kind": "native",
+        "source_revision": release + "a" * 28, "release": release,
+        "archive": {"path": archive.name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)},
+        "tree_sha256": tree_sha256(tuple(entries)),
+        "files": [{"path": e.path, "mode": e.mode, "sha256": e.sha256, "bytes": e.bytes} for e in entries],
+        "entry": {"executable": "synth"}, "values": {"vars": {}, "secrets": []},
+        "built_at": "2026-12-12T00:00:00Z",
+    }
+    path = work / f"{release}.json"
+    path.write_text(json.dumps(document))
+    return deploy.load_descriptor(path), archive
+
+
+def desired() -> deploy.Desired:
+    return deploy.Desired(target=TARGET, root=ROOT, services=("synth",), config=CONFIG, probe=PROBE, retain=3)
+
+
+def plan(descriptor, transport: Transport, run: str | None = None) -> lifecycle.Plan:
+    return lifecycle.Plan(
+        target=TARGET, descriptor=descriptor, root=ROOT, run=run or lifecycle.new_run(),
+        observed=lifecycle.observe(HOST, transport, ROOT, CONFIG),
+        services=("synth",), config=CONFIG, probe=PROBE, retain=3,
+    )
+
+
+def run_deploy(descriptor, archive, state: Path, emit=None, transport: Transport | None = None):
+    transport = transport or Transport({})
+    lifecycle.settle(HOST, transport, desired(), state)
+    return lifecycle.deploy(HOST, transport, plan(descriptor, transport), archive, state, emit=emit)
+
+
+def start() -> None:
+    docker("rm", "-f", CONTAINER, check=False)
+    docker("run", "-d", "--init", "--name", CONTAINER, IMAGE, "sleep", "100000")
+    target("apk add --no-cache openrc >/dev/null && mkdir -p /run/openrc && touch /run/openrc/softlevel && openrc sysinit >/dev/null 2>&1 || true")
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(dir=Path.cwd() / ".work") as directory:
+        work = Path(directory)
+        state = work / "state"
+        start()
+        try:
+            drill(work, state)
+        finally:
+            docker("rm", "-f", CONTAINER, check=False)
+    print("DRILL done: every disposable-target check passed")
+
+
+def drill(work: Path, state: Path) -> None:
+    emitted: list[tuple[str, str, str]] = []
+
+    def emit(ident: str, version: str, message: str) -> None:
+        emitted.append((ident, version, message))
+
+    a = build(work, "a" * 12)
+    b = build(work, "b" * 12)
+    stale = build(work, "c" * 12, reports="b" * 12)
+
+    check("first-deploy", run_deploy(*a, state, emit).result, "deployed")
+    check("first-health", json.loads(target("cat /run/synth.health"))["release"], "a" * 12)
+
+    target("rm -f /tmp/missing; (while [ ! -e /tmp/stop ]; do readlink /opt/synth/current >/dev/null || echo x >> /tmp/missing; done) >/dev/null 2>&1 &")
+    upgrade = run_deploy(*b, state, emit)
+    target("touch /tmp/stop; sleep 1")
+    check("upgrade", upgrade.result, "deployed", upgrade.errors)
+    check("switch-never-missing", target("cat /tmp/missing 2>/dev/null | wc -l").strip(), "0")
+    check("current-is-b", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
+
+    rejected = run_deploy(*stale, state, emit)
+    check("stale-process-rolls-back", rejected.result, "rolled-back")
+    check("stale-reason", any("not release " + "c" * 12 in error for error in rejected.errors), True)
+    check("current-after-stale", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
+
+    moment = datetime.now(timezone.utc)
+    runs = [lifecycle.new_run(moment), lifecycle.new_run(moment)]
+    results: list[str] = [""] * 2
+    gate = threading.Barrier(2)
+
+    def controller(index: int) -> None:
+        transport = Transport({})
+        observed = lifecycle.observe(HOST, transport, ROOT, CONFIG)
+        gate.wait()
+        own = work / f"controller-{index}"
+        results[index] = lifecycle.deploy(
+            HOST, transport, replace(plan(a[0], transport, runs[index]), observed=observed), a[1], own
+        ).result
+
+    threads = [threading.Thread(target=controller, args=(index,)) for index in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    check("same-second-runs-differ", runs[0] != runs[1] and runs[0][:22] == runs[1][:22], True)
+    check("one-controller-wins", sorted(results), ["deployed", "failed"])
+    check("lock-released", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
+
+    rollback = lifecycle.rollback(
+        HOST, Transport({}), desired(), state, run=lifecycle.new_run(),
+        observed=lifecycle.observe(HOST, Transport({}), ROOT, CONFIG), release="b" * 12, emit=emit,
+    )
+    check("rollback-to-b", rollback.result, "rolled-back")
+    target("printf tampered > /opt/synth/releases/" + "a" * 12 + "/VERSION")
+    refused = lifecycle.rollback(
+        HOST, Transport({}), desired(), state, run=lifecycle.new_run(),
+        observed=lifecycle.observe(HOST, Transport({}), ROOT, CONFIG), release="a" * 12, emit=emit,
+    )
+    check("tampered-rollback-refused", refused.result, "failed")
+    check("current-after-refusal", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
+
+    crashing = CrashingTransport("rc-update add")
+    try:
+        run_deploy(*a, state, emit, transport=crashing)
+    except Crash:
+        pass
+    check("crash-left-lock", target("cat /opt/synth/deploy/lock/run").strip() != "", True)
+    check("crash-left-a-linked", target("readlink /opt/synth/current").strip(), "releases/" + "a" * 12)
+    settled = run_deploy(*b, state, emit)
+    check("next-run-settles-and-no-ops", settled.result, "no-op")
+    check("current-after-settle", target("readlink /opt/synth/current").strip(), "releases/" + "b" * 12)
+    check("lock-free-after-settle", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
+
+    ids = [ident.split("#", 1)[1] for ident, _, _ in emitted]
+    check("markers-unique", len(ids), len(set(ids)))
+    check("markers-in-order", [version for _, version, _ in emitted][:3], ["a" * 12, "b" * 12, "b" * 12])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

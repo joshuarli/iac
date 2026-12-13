@@ -319,15 +319,6 @@ class DeployTest(unittest.TestCase):
             deploy.resolve_target("w", "disposable", "h", True, inventory)
         self.assertIn("both a scope and an owner", str(context.exception))
 
-    def test_observation_freshness(self):
-        now = datetime.now(timezone.utc)
-        fresh = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.assertEqual(deploy.observation_errors(fresh, now, 300), ())
-        stale = (now - timedelta(seconds=301)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.assertTrue(deploy.observation_errors(stale, now, 300))
-        future = (now + timedelta(seconds=3600)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.assertTrue(deploy.observation_errors(future, now, 300))
-
     def test_read_toml_target(self):
         inventory = Inventory.load(ROOT)
         with tempfile.TemporaryDirectory() as directory:
@@ -400,7 +391,6 @@ def workload_toml_text(document):
                 "port",
                 "activator",
                 "mounts",
-                "release_field",
             ):
                 if key not in env:
                     continue
@@ -412,8 +402,7 @@ def workload_toml_text(document):
             for key, value in env.items():
                 if key in {
                     "name", "host", "disposable", "kind", "mode", "container", "health_host",
-                    "install_root", "staging_root", "port", "activator", "mounts", "release_field",
-                    "probe",
+                    "install_root", "staging_root", "port", "activator", "mounts", "probe",
                 }:
                     continue
                 lines.append(f"{key} = {json.dumps(value)}")
@@ -421,6 +410,8 @@ def workload_toml_text(document):
         lines.append(f'command = {json.dumps(env["probe"]["command"])}')
         lines.append(f'expect = {json.dumps(env["probe"]["expect"])}')
         lines.append(f'timeout = {env["probe"]["timeout"]}')
+        if "release_field" in env["probe"]:
+            lines.append(f'release_field = {json.dumps(env["probe"]["release_field"])}')
         lines.append("")
     return "\n".join(lines)
 
@@ -506,11 +497,11 @@ def container_workload_document(**overrides):
                     "/state",
                     "/etc/ssl/certs/ca-certificates.crt",
                 ],
-                "release_field": "release",
                 "probe": {
                     "command": "curl -fsS -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz",
                     "expect": '"ok":true',
                     "timeout": 10,
+                    "release_field": "release",
                 },
             }
         ],
@@ -542,7 +533,7 @@ class ContainerWorkloadTest(unittest.TestCase):
         self.assertEqual(desired.container, "discover-iac-preview-workerd")
         self.assertEqual(desired.port, 18466)
         self.assertEqual(desired.mounts[0], "/app")
-        self.assertEqual(desired.release_field, "release")
+        self.assertEqual(desired.probe.release_field, "release")
         self.assertIn("http://127.0.0.1:18466/healthz", desired.probe.command)
         self.assertIn("hq-iac-preview.17166969.xyz", desired.probe.command)
 
@@ -578,8 +569,13 @@ class ContainerWorkloadTest(unittest.TestCase):
 
     def test_bad_release_field_is_refused(self):
         document = container_workload_document()
-        document["environments"][0]["release_field"] = "not a key"
+        document["environments"][0]["probe"]["release_field"] = "not a key"
         self.load_error(document, "JSON key")
+
+    def test_environment_level_release_field_is_refused(self):
+        document = container_workload_document()
+        document["environments"][0]["release_field"] = "release"
+        self.load_error(document, "unknown key")
 
 
 if __name__ == "__main__":
