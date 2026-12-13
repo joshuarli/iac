@@ -223,22 +223,25 @@ export proc load(root: Path, loaded: inventory.Inventory) [fs, error] -> Result[
   parse(document, loaded)
 }
 
+## One scope's ownership as JSON.
+export pure scope_json(scope: Scope) -> Map[Any] {
+  {
+    id: scope.id,
+    production: scope.production,
+    inventoried: scope.inventoried,
+    parity_verified: scope.parity_verified,
+    delegation_integrated: scope.delegation_integrated,
+    operation_exercised: scope.operation_exercised,
+    state: scope_state(scope),
+    evidence: scope.evidence,
+  }
+}
+
 ## An ownership record as JSON.
 export pure to_json(owned: Ownership) -> Map[Any] {
   {
     schema: 1,
-    scopes: [
-      {
-        id: scope.id,
-        production: scope.production,
-        inventoried: scope.inventoried,
-        parity_verified: scope.parity_verified,
-        delegation_integrated: scope.delegation_integrated,
-        operation_exercised: scope.operation_exercised,
-        state: scope_state(scope),
-        evidence: scope.evidence,
-      } for scope in owned.scopes
-    ],
+    scopes: [scope_json(scope) for scope in owned.scopes],
     operations: [
       {
         id: operation.id,

@@ -35,15 +35,15 @@ inventory:
 
 observe: version
 	mkdir -p "$(CURDIR)/.work/obs"
-	$(PY) -m tools.iac observe --out "$(CURDIR)/.work/obs"
+	sh bin/iac observe --out "$(CURDIR)/.work/obs"
 
 accept-observe: version
 	mkdir -p "$(CURDIR)/.work/obs"
-	$(PY) -m tools.iac observe --out "$(CURDIR)/.work/obs"
-	$(PY) -m tools.iac observe --check --out "$(CURDIR)/.work/obs"
+	sh bin/iac observe --out "$(CURDIR)/.work/obs"
+	sh bin/iac observe --check --out "$(CURDIR)/.work/obs"
 
 status:
-	$(PY) -m tools.iac status
+	sh bin/iac status
 
 artifacts:
 	$(PY) -m tools.iac artifacts
@@ -57,10 +57,10 @@ engine:
 accept-engine: version engine
 
 render:
-	$(PY) -m tools.iac render --scope $(SCOPE)
+	sh bin/iac render --scope "$(SCOPE)"
 
 accept-scope: version
-	$(PY) -m tools.iac accept --scope $(SCOPE)
+	sh bin/iac accept --scope "$(SCOPE)"
 
 accept-life: version
 	mkdir -p "$(CURDIR)/.work"
@@ -71,8 +71,8 @@ discover-drill: version
 
 accept-ledger: version
 	mkdir -p "$(CURDIR)/.work/obs"
-	$(PY) -m tools.iac observe --out "$(CURDIR)/.work/obs"
-	$(PY) -m tools.iac status --check --obs "$(CURDIR)/.work/obs"
+	sh bin/iac observe --out "$(CURDIR)/.work/obs"
+	sh bin/iac status --check --obs "$(CURDIR)/.work/obs"
 
 coverage:
 	$(PY) -m unittest tests.test_coverage -v
