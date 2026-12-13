@@ -718,7 +718,10 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
         _restore_config(host, transport, store.state_dir, journal.get("config_backup") or {})
         _switch(host, transport, ctx.root, journal["run"], previous)
         if previous is None:
-            _services(host, transport, ctx.services, "stop")
+            if any(saved is not None for saved in (journal.get("config_backup") or {}).values()):
+                _restart_services(ctx, journal)
+            else:
+                _services(host, transport, ctx.services, "stop")
             _mark(store, journal, "reverted")
             return "failed"
         _restart_services(ctx, journal)
@@ -747,7 +750,11 @@ def _settle_interrupted(ctx: _Native) -> None:
                 _activate_log(store, journal, journal.get("release", ""), journal.get("kind", "deploy"), result, marked=True)
         elif mutated:
             result = _revert(ctx, journal)
-            if result != "rollback-failed" and journal.get("kind") in {"deploy", "rollback"}:
+            if (
+                result != "rollback-failed"
+                and journal.get("kind") in {"deploy", "rollback"}
+                and (result != "failed" or journal.get("previous") is not None)
+            ):
                 _activate_log(store, journal, journal.get("previous") or "", journal["kind"], result, marked=False)
         else:
             result = "abandoned"

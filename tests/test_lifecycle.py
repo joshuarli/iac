@@ -751,6 +751,90 @@ class LifecycleTest(unittest.TestCase):
         self.assertNotIn("/etc/synth.env", target.configs)
         self.assertIn("stop:synth", target.restarts)
 
+    def adopted(self, target, content="PORT=7070\n"):
+        target.configs["/etc/synth.env"] = hashlib.sha256(content.encode()).hexdigest()
+        target.file_text["/etc/synth.env"] = ("0644", content)
+
+    def test_first_install_over_existing_config_restarts_the_legacy_service(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        self.adopted(target)
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIsNone(receipt.previous)
+        self.assertEqual(receipt.restarted, ("synth",))
+        self.assertIsNone(target.current)
+        self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=7070\n"))
+        self.assertNotIn("stop:synth", target.restarts)
+        self.assertEqual(target.restarts[-1], "synth")
+        self.assertEqual(lifecycle.Store(self.state, receipt.target).activations(), [])
+
+    def test_first_install_revert_restarts_through_the_declared_restart(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        self.adopted(target)
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor, restart=SITE_RESTART), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertEqual(target.restarts[-1], "site:synth")
+        self.assertNotIn("stop:synth", target.restarts)
+        self.assertEqual(self.rc_restarts(target), [])
+
+    def test_first_install_revert_that_cannot_restart_is_rollback_failed(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        self.adopted(target)
+        transport = FakeTransport(target)
+        handle = transport.handle
+        seen = []
+
+        def failing(host, script):
+            if "rc-service synth restart" in script:
+                seen.append(script)
+                if len(seen) > 1:
+                    raise TransportError(host.id, "command exited 1: synth failed to start")
+            return handle(host, script)
+
+        transport.handle = failing
+        receipt = self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual(receipt.result, "rollback-failed")
+        self.assertTrue(any(error.startswith("rollback: ") for error in receipt.errors))
+
+    def test_first_install_without_prior_config_still_stops_services(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor, restart=SITE_RESTART), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertEqual(target.restarts[-1], "stop:synth")
+        self.assertEqual(len(self.site_restarts(target)), 1)
+        self.assertEqual(receipt.restarted, ("synth",))
+
+    def test_interrupted_first_install_over_existing_config_restarts_and_logs_nothing(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.adopted(target)
+        target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.deploy(transport, make_plan(RELEASE, "run-1", descriptor), archive)
+        target.dead = False
+        target.crash_on = None
+        target.lock = "run-1"
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        before = len(target.restarts)
+        receipt = self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2), archive2)
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-1.receipt").read_text())
+        self.assertEqual(settled["result"], "failed")
+        self.assertEqual(settled["restarted"], ["synth"])
+        self.assertNotIn("stop:synth", target.restarts[before:])
+        self.assertEqual(receipt.result, "deployed")
+        self.assertEqual(
+            [item["id"] for item in lifecycle.Store(self.state, receipt.target).activations()], ["run-2"]
+        )
+
     def test_release_aware_probe_rejects_a_stale_process(self):
         target = FakeTarget([file_entry()])
         transport = FakeTransport(target)
