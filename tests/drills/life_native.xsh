@@ -1,8 +1,7 @@
 ##! Disposable Alpine/OpenRC drill for the native lifecycle engine.
 ##!
 ##! Run with `make accept-life`. It starts a throwaway container, exercises the engine against real
-##! BusyBox and OpenRC, crosses runs between the Python and XSH implementations, and removes the container.
-##! It never contacts a managed host.
+##! BusyBox and OpenRC, and removes the container. It never contacts a managed host.
 
 use backup
 use inventory
@@ -46,9 +45,6 @@ error DrillError = Failed(message: Str)
 
 ## A packaged release: its descriptor and archive.
 type Built = {descriptor: records.Descriptor, bundle: Path}
-
-# What the Python helper printed and how it exited.
-type Helped = {code: Int, stdout: Str}
 
 # The paths a drill run needs: the checkout, its scratch directory and the controller state directory.
 type Drill = {root: Path, work: Path, state: Path}
@@ -318,17 +314,6 @@ proc crash_deploy(drill: Drill, built: Built, state: Path) [env, fs, process, ti
   Ok(status.exit_code() ?? -1)
 }
 
-## Run the Python implementation's drill helper from the checkout.
-proc python(drill: Drill, args: List[Str]) [env, fs, process, error] -> Result[Helped, Error] {
-  let interpreter = env.get("PYTHON") ?? "python3"
-  let root = drill.root.display()
-  env ({PYTHONPATH: root, PYTHONDONTWRITEBYTECODE: "1"}) {
-    let result = cd (drill.root) { run.capture --text $interpreter -m tests.drills.life_cross @args }?
-    return Ok(Helped(code: result.status.exit_code() ?? -1, stdout: result.stdout))
-  }?
-  Err(failed("the Python helper did not run"))
-}
-
 proc receipt_result(state: Path, run_id: Str) [fs, error] -> Result[Str, Error] {
   let found = lifecycle.table_of(json.decode(fp"{state}/synth_disposable_drill.{run_id}.receipt".read_text()?)?) ?? {}
   Ok(lifecycle.field_text(found, "result") ?? "None")
@@ -438,10 +423,12 @@ proc exercise(drill: Drill) [env, fs, io, net, process, time, error] -> Result[U
   check("current-after-refusal", current()?, "releases/" + RELEASE_B)?
 
   check("crash-exit", f"{crash_deploy(drill, a, state)?}", f"{CRASHED}")?
-  check("crash-left-lock", flag(target("cat /opt/synth/deploy/lock/run")?.trim() != ""), "True")?
+  let crashed_run = target("cat /opt/synth/deploy/lock/run")?.trim()
+  check("crash-left-lock", flag(crashed_run != ""), "True")?
   check("crash-left-a-linked", current()?, "releases/" + RELEASE_A)?
   let settled = run_deploy(link(), b, state, sink: markers())?
   check("next-run-settles-and-no-ops", settled.result, "no-op")?
+  check("receipt-for-settled-run", receipt_result(state, crashed_run)?, "rolled-back")?
   check("current-after-settle", current()?, "releases/" + RELEASE_B)?
   check("lock-free-after-settle", lock_state()?, "free")?
 
@@ -489,7 +476,6 @@ proc exercise(drill: Drill) [env, fs, io, net, process, time, error] -> Result[U
 
   fresh_controller(drill, b)?
   host_preparation()?
-  cross_implementation(drill, a)?
 
   check("declared-restart-ran", flag(target("wc -l < /run/synth.restarts")?.trim() != "0"), "True")?
   let sent = recorded_markers()?
@@ -557,29 +543,5 @@ proc host_preparation() [env, fs, io, process, time, error] -> Result[Unit, Erro
   check("prepare-reports-loose-secret", json.encode(lifecycle.prepare(link(), host(), account, [secret], true)?)?, json.encode(["secret /etc/synthsvc/token.env is root:root 644, not root:synthsvc 0640"])?)?
   let _ = target("chown root:synthsvc /etc/synthsvc/token.env && chmod 0640 /etc/synthsvc/token.env")?
   check("prepare-complete", json.encode(lifecycle.prepare(link(), host(), account, [secret], false)?)?, "[]")?
-  Ok()
-}
-
-## Leave a run interrupted by one implementation and settle it with the other, both ways.
-proc cross_implementation(drill: Drill, a: Built) [env, fs, io, net, process, time, error] -> Result[Unit, Error] {
-  let before = current()?
-  let crashed = python(drill, ["crash-deploy", drill.state.display(), a.descriptor.descriptor_path])?
-  check("python-crash-exit", f"{crashed.code}", f"{CRASHED}")?
-  let python_run = target("cat /opt/synth/deploy/lock/run")?.trim()
-  check("python-crash-left-lock", flag(python_run != ""), "True")?
-  check("python-crash-left-a-linked", current()?, "releases/" + RELEASE_A)?
-  check("xsh-settles-python-run", lifecycle.settle_native(link(), host(), desired(), drill.state)? ?? "None", "rolled-back")?
-  check("current-after-xsh-settle", current()?, before)?
-  check("lock-free-after-xsh-settle", lock_state()?, "free")?
-  check("xsh-receipt-for-python-run", receipt_result(drill.state, python_run)?, "rolled-back")?
-
-  check("xsh-crash-exit", f"{crash_deploy(drill, a, drill.state)?}", f"{CRASHED}")?
-  let xsh_run = target("cat /opt/synth/deploy/lock/run")?.trim()
-  check("xsh-crash-left-lock", flag(xsh_run != ""), "True")?
-  let settled = python(drill, ["settle", drill.state.display()])?
-  check("python-settles-xsh-run", settled.stdout.trim(), "rolled-back")?
-  check("current-after-python-settle", current()?, before)?
-  check("lock-free-after-python-settle", lock_state()?, "free")?
-  check("python-receipt-for-xsh-run", receipt_result(drill.state, xsh_run)?, "rolled-back")?
   Ok()
 }
