@@ -505,7 +505,7 @@ def _read_config(host: Host, transport: Transport, path: str) -> dict[str, str] 
     out = _run(
         host,
         transport,
-        f"set -eu\nif [ -f {path} ]; then stat -c %a {path}; cat {path}; else printf missing; fi\n",
+        f"set -eu\nif [ -f {path} ]; then stat -L -c %a {path}; cat {path}; else printf missing; fi\n",
     )
     if out == "missing":
         return None

@@ -240,7 +240,7 @@ class FakeTransport(Transport):
             target.configs[path] = hashlib.sha256(target.blobs[staged]).hexdigest()
             target.file_text[path] = (mode, target.blobs[staged].decode())
             return ""
-        if "stat -c %a" in script and "if [ -f " in script:
+        if "stat -L -c %a" in script and "if [ -f " in script:
             path = script.split("if [ -f ")[1].split(" ]")[0]
             if path in target.file_text:
                 mode, text = target.file_text[path]
