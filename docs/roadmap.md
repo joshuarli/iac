@@ -6,6 +6,14 @@ This is the single plan for this repository: all current and future work, and th
 
 2026-12-13: LIFE is closed. The owner closed it with handoffs: the remaining work is ticketed in `TODO.md` (IAC-2 Stuff native and edge Caddy/identity after STUF-147, IAC-3 the smolrunners deploy after the owner's GitHub App, IAC-4 provider configuration stays read-only). The close report is `docs/report.md`.
 
+Reliability follow-up (2026-12-13, after an external review), pushed to `master`:
+- `27f6dfc`: every run holds an `flock` claim under the controller's state directory; settle proves the owning process is gone (same host) or needs `iac settle --takeover RUN` (another controller). Two-process race proven in `make accept-life`.
+- `e857ff0`: a container release id is bound to its tree, image and user; a redeploy of the same id keeps the first verified stage; a stale container journal closes as `superseded`.
+- `6797e02`: selections carry `descriptor`, the SHA-256 of `artifact.json`, not only the archive digest.
+- `658ccfd`, `63e703a`: journal, activations, release records and the selected artifact live on the target under `<root>/deploy/state/` (mode 0600 via `umask 077`); a fresh controller with an empty state directory reconstructs status, rollback and the artifact from the target. Proven from a fresh clone on lisa for two Threadripper targets. Every deployed target was seeded with `iac settle --yes`.
+- `6f96cc8`, `dd4aeba`: native records declare `[environments.account]` and `[[environments.secret]]`; deploy and rollback create a missing account and directory and refuse a missing or wrongly owned secret; `iac status` reports preparation read-only. All ten declared environments report none outstanding.
+- Hosted CI does not start: GitHub refuses jobs over a failed payment or spending limit (owner action), and IAC-1 still needs the private-sibling credential.
+
 Accepted and pushed, in order (iac `master`):
 - `ad8375b` hardens the engine: atomic switch, journaled config writes, rollback bound to verified records, collision-free run ids, observed-state binding, release-aware Tansu probe.
 - `9f18961` and `31b19d0` add `iac deploy|status|rollback`, the content-addressed store and per-activation Stats markers.
@@ -43,7 +51,7 @@ Open, in order:
 
 Done on 2026-12-13:
 - Restore proofs in production: Tansu (`c014ee95ba91`), Agent Mail Hub (`93687ccf7eae`), agentctl workerd (`3a84fd422772`) and Stats (`5fae5b9905a0`) each took a fresh backup, restored it, probed healthy and settled with no `.iac-previous` left. The first Stats attempt exposed a unit defect: after the backup's restart the receiver needed about 2.5 minutes to answer `/health` while agents drained queued uploads, the unit's 60-second `start_post` wait failed the start while supervise-daemon kept serving, and Stats returned 502 for about four minutes. `23a1b53` leaves readiness to the engine probe (five minutes).
-- Tansu `chore/iac-package` is pushed (`8901084`); `stats.env`, the `tansu` user and `/etc/tansu` remain host preparation outside the record.
+- Tansu `chore/iac-package` (`8901084`) is on Tansu `master`. The `tansu` account, `/etc/tansu` and `stats.env` are declared in the record since `6f96cc8` (see the reliability follow-up below).
 - The Stats agents (four hosts), the observer and the recovery VM watchdog are environments of the `stats` workload (`364bcc8`, Stats `101c68b995ba`), deployed through the engine; their legacy writers, `/usr/local/bin/stats{,.prev}`, the old observer tools, the stopped `stats-node-agent` service and hand-made `.pre-*` unit copies are removed. `e393e5e` keeps one stored descriptor per environment so one archive can serve several environments.
 
 - Stuff and edge host units are workloads (`11d416e`, engine changes `bcdd19a`..`86d49f9`): `stuff:{tunnels,replica-sync,store,vm,vm-watchdog}` and `edge:{dns,tunnel}`, config-only environments built by `make deploy-units` from `trees/`, with `restart_on_release = false` so adoption restarted nothing but the watchdog, whose script moved from `/usr/local/libexec/vm-watchdog` into its release. The engine gained a per-environment restart command and timeout, a first install that restarts rather than stops services whose config was already in place, and pruning limited to releases it recorded. Eleven legacy writers are gone (nine remain) and the adapters no longer render the record-owned files.

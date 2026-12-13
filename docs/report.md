@@ -137,11 +137,51 @@ roll back releases. Each one builds a tree and calls `iac package` and
 `iac deploy`; Discover, Nanoshop and the agentctl hub keep a container
 activator.
 
+## Reliability follow-up
+
+An external review after the close asked for recovery that does not depend on
+the original controller, safe concurrent controllers, descriptor-bound
+selections and declarative host preparation. Commits `27f6dfc..dd4aeba`:
+
+- **Controller claim.** Each run holds an `flock` on
+  `<state>/runs/<run>.lock` for its life, and the target lock records the
+  owner's host and claim path. Settle proves a same-host owner has stopped by
+  taking its claim. A run owned by another controller needs
+  `iac settle --takeover RUN`. `make accept-life` races two real processes.
+- **Container releases.** A release id is bound to its tree, image and user, so
+  a redeploy with other bytes is refused. An identical redeploy keeps the
+  first verified stage, and a stale container journal closes as `superseded`.
+- **Descriptor binding.** Each selection names `descriptor`, the SHA-256 of
+  `artifact.json`. The store refuses a descriptor that does not match.
+- **State on the target.** Journal, activations, release records and the
+  selected artifact live under `<root>/deploy/state/`, written under
+  `umask 077` through a rename. A controller with an empty state directory
+  reconstructs status and rollback, and fetches the artifact from the target.
+  Proof: a fresh clone on lisa with an empty `IAC_STATE_DIR` reported the same
+  status for `agentctl:production` and `stats:agent-threadripper`, and
+  fetched both selected artifacts with matching descriptor digests.
+  `iac settle --yes` seeded every deployed target; 20 also received their
+  artifact.
+- **Host preparation.** Native records declare `[environments.account]` and
+  `[[environments.secret]]` (path, owner, mode; never a value). Deploy and
+  rollback create a missing account and secret directory, and refuse a missing
+  or loosely owned secret. `iac status` reports the same checks read-only. All
+  ten declared environments report nothing outstanding.
+
+Incident: before its guard existed, `tests/test_inventory.py` ran the new
+`iac settle tansu --yes` help example against lisa twice during `make check`.
+The journal was already settled, so no lock was taken and no service changed.
+It did write Tansu's target state as `0644`; that was set to `0600`. The
+examples now run with settle mocked behind a transport that refuses any contact.
+
+Backups stay on the controller by design (`docs/recovery.md`). Hosted CI does
+not start until the owner resolves GitHub's billing refusal (IAC-1).
+
 ## Verification evidence
 
 | Command | Result |
 | --- | --- |
-| `make check` | 498 tests pass; 6 hosts, 6 scopes, 43 resources, 4 artifacts, 6 ownership records |
+| `make check` | 517 tests pass; 6 hosts, 6 scopes, 42 resources, 4 artifacts, 6 ownership records |
 | `make accept-life` | every disposable-target check passes |
 | `make accept-scope SCOPE=stuff`, `SCOPE=edge`, `SCOPE=stats` | 0 changes |
 | `make accept-delegation` | the sibling contract holds at the pinned revisions |
@@ -171,13 +211,9 @@ independent expert-model review of `d645862..6a9ccb7`, which found five P2 and t
 - Re-importing an archive kept a stale descriptor. The stored descriptor is
   now replaced.
 
-After the fixes, no P1 or P2 remains open. Two limits are known and accepted:
-
-- The superseded check covers native targets only. A container journal records
-  no container id until its activator runs, so skipping a revert there could
-  leave a half-activated container.
-- A container redeploy of the same release id still replaces the retained
-  stage.
+After the fixes, no P1 or P2 remained open. The two limits accepted then, a
+superseded check for native targets only and a container redeploy that replaced
+the retained stage, were closed by the reliability follow-up below.
 
 The standards gate's scout review of the whole campaign diff then added
 `f2f5b95`: entry-point kinds became an enum, the import cleanup no longer
@@ -186,8 +222,15 @@ converting the engine's result strings to an enum, because those strings are
 the receipt format. The agentctl node record change after it (the launcher runs from the
 release, and the probe binds to the new process and hub generation) is a
 record-only change, verified by running the new probe against the live node and
-by a deploy through the engine. The smolrunners record that followed adds no engine code. Retiring Lisa's `stuff-store` removed its ledger entries and rendered unit, and changed no engine code. The implementation digest
-`5bfe6a7573d25b43093e5578e7300496674c87e67742a03f060cef3d299ab2b6` covers `.github`, `Makefile`, `inventory`, `render`,
+by a deploy through the engine. The smolrunners record that followed adds no engine code. Retiring Lisa's `stuff-store` removed its ledger entries and rendered unit, and changed no engine code. The reliability follow-up below was reviewed by the standards gate's scout over
+`1f4dac8..dd4aeba`. Its must-fix findings landed in the commit after
+`dd4aeba`: the target lock reports a held lock on stdout instead of through
+error text, a failed write removes its `.new` file, the ignored activation
+mirror states why, and a corrupt target state file is refused instead of
+skipped. One finding was accepted: target scripts use `stat -c`, because the
+engine's targets are Alpine/OpenRC and the engine already relied on it. The
+implementation digest
+`17890dd1ba891579ded4b969747bfd54ffacb59e813c0a5aae932d91f6fffb6e` covers `.github`, `Makefile`, `inventory`, `render`,
 `tests`, `tools` and `units`. The review reran no host effects: the
 receipts are the live evidence, and `make accept-life` reran on the fixed
 engine.
