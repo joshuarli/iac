@@ -33,10 +33,10 @@ CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 TARGET_KEYS = {"workload", "environment", "host", "disposable"}
 WORKLOAD_KEYS = {"schema", "workload", "environments"}
 WORKLOAD_ENV_COMMON_KEYS = {"name", "host", "disposable", "kind", "probe", "artifact", "marker", "backup"}
-WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup"}
+WORKLOAD_ENV_OPTIONAL_KEYS = {"artifact", "marker", "backup", "restart"}
 SELECTED_KEYS = {"release", "sha256"}
 MARKER_KEYS = {"service"}
-WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config"}
+WORKLOAD_ENV_NATIVE_KEYS = WORKLOAD_ENV_COMMON_KEYS | {"root", "services", "retain", "config", "restart"}
 WORKLOAD_ENV_CONTAINER_KEYS = WORKLOAD_ENV_COMMON_KEYS | {
     "mode",
     "container",
@@ -55,6 +55,8 @@ WORKLOAD_CONFIG_KEYS = {"path", "mode", "content"}
 WORKLOAD_PROBE_KEYS = {"command", "expect", "timeout", "release_field"}
 BACKUP_KEYS = {"path", "export", "restore", "timeout"}
 BACKUP_OPTIONAL_KEYS = {"settle"}
+RESTART_KEYS = {"command", "timeout"}
+RESTART_TIMEOUT_MAX = 3600
 DESCRIPTOR_KEYS = {
     "schema",
     "workload",
@@ -538,6 +540,14 @@ class Backup:
 
 
 @dataclass(frozen=True)
+class Restart:
+    """Replaces `rc-service SERVICE restart`: `command` runs with `{service}` set to the quoted service name, bounded by `timeout` seconds."""
+
+    command: str
+    timeout: int
+
+
+@dataclass(frozen=True)
 class Selected:
     """The committed artifact choice for one environment: its release and archive digest."""
 
@@ -556,6 +566,7 @@ class Desired:
     selected: Selected | None = None
     marker_service: str | None = None
     backup: Backup | None = None
+    restart: Restart | None = None
 
     @property
     def kind(self) -> str:
@@ -674,6 +685,11 @@ def check_desired(desired: Desired, source: str | Path = "workload") -> None:
             _fail(source, "config.mode", f"config {entry.path!r} needs a four-digit octal mode")
     if desired.retain < 1:
         _fail(source, "retain", "retain must keep at least the current release")
+    if desired.restart is not None:
+        if "{service}" not in desired.restart.command:
+            _fail(source, "restart.command", "restart command must contain {service}")
+        if not 1 <= desired.restart.timeout <= RESTART_TIMEOUT_MAX:
+            _fail(source, "restart.timeout", f"restart timeout must be 1 to {RESTART_TIMEOUT_MAX} seconds")
 
 
 def _workload_probe(
@@ -730,6 +746,22 @@ def _backup(raw: Any, location: str, source: str | Path) -> Backup | None:
         timeout=_integer(table["timeout"], f"{location}.timeout", source, minimum=1),
         settle=_text(table["settle"], f"{location}.settle", source) if "settle" in table else None,
     )
+
+def _restart(raw: Any, location: str, source: str | Path) -> Restart | None:
+    if raw is None:
+        return None
+    table = _table(raw, location, source)
+    _known(table, RESTART_KEYS, location, source)
+    for key in RESTART_KEYS:
+        _required(table, key, location, source)
+    command = _placeholders(_text(table["command"], f"{location}.command", source), {"service"}, f"{location}.command", source)
+    if "{service}" not in command:
+        _fail(source, f"{location}.command", "restart command must contain {service}")
+    timeout = _integer(table["timeout"], f"{location}.timeout", source, minimum=1)
+    if timeout > RESTART_TIMEOUT_MAX:
+        _fail(source, f"{location}.timeout", f"expected an integer of at most {RESTART_TIMEOUT_MAX}")
+    return Restart(command=command, timeout=timeout)
+
 
 def _selected(raw: Any, location: str, source: str | Path) -> Selected | None:
     if raw is None:
@@ -840,6 +872,7 @@ def load_workload(root: Path, name: str, environment: str, inventory: Inventory)
             selected=selected,
             marker_service=marker_service,
             backup=backup,
+            restart=_restart(record.get("restart"), f"{location}.restart", path),
         )
         check_desired(desired, path)
         return desired

@@ -101,6 +101,24 @@ class DeployGuardTest(unittest.TestCase):
         self.assertIn("not in the local store", str(context.exception))
 
 
+class DeployPlanTest(unittest.TestCase):
+    def test_the_declared_restart_reaches_the_native_plan(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = work / "source"
+        source.mkdir()
+        artifact(source)
+        restart = deploy.Restart(command="restart-one {service}", timeout=900)
+        load = operate.contract.load_workload
+        self.enterContext(mock.patch.object(
+            operate.contract, "load_workload", side_effect=lambda *args: dataclasses.replace(load(*args), restart=restart)
+        ))
+        self.enterContext(mock.patch.object(operate.lifecycle, "settle"))
+        self.enterContext(mock.patch.object(operate.lifecycle, "observe", return_value=lifecycle.Observed(current=None, configs=())))
+        sent = self.enterContext(mock.patch.object(operate.lifecycle, "deploy"))
+        operate.deploy(ROOT, INVENTORY, "tansu", work / "state", artifact=source, yes=True, transport=TransportGuard())
+        self.assertEqual(sent.call_args.args[2].restart, restart)
+
+
 class BackupGuardTest(unittest.TestCase):
     def setUp(self):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))

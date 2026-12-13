@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import deploy as contract
-from .deploy import ConfigFile, DeployError, Descriptor, Probe, Target
+from .deploy import ConfigFile, DeployError, Descriptor, Probe, Restart, Target
 from .deploy import check_desired
 from .inventory import Host
 from .plan import atomic_bytes, atomic_json
@@ -95,6 +95,7 @@ class Plan:
     config: tuple[ConfigFile, ...] = ()
     probe: Probe | None = None
     retain: int = 2
+    restart: Restart | None = None
 
 
 @dataclass(frozen=True)
@@ -321,9 +322,11 @@ def previous_release(store: Store, current: str | None) -> str | None:
     return None
 
 
-def _run(host: Host, transport: Transport, script: str) -> str:
+def _run(host: Host, transport: Transport, script: str, *, timeout: int | None = None) -> str:
     try:
-        return transport.run(host, script).stdout
+        if timeout is None:
+            return transport.run(host, script).stdout
+        return transport.run(host, script, timeout=timeout).stdout
     except TransportError as error:
         raise LifecycleError(host.id, str(error)) from error
 
@@ -564,11 +567,16 @@ def _switch(host: Host, transport: Transport, root: str, run: str, release: str 
     )
 
 
-def _services(host: Host, transport: Transport, services: tuple[str, ...], action: str) -> list[str]:
+def _services(
+    host: Host, transport: Transport, services: tuple[str, ...], action: str, restart: Restart | None = None
+) -> list[str]:
     done: list[str] = []
     for service in services:
         if action == "enable":
             _run(host, transport, f"set -eu\nrc-update add {service} default\n")
+        elif action == "restart" and restart is not None:
+            command = restart.command.replace("{service}", shlex.quote(service))
+            _run(host, transport, f"set -eu\n{command}\n", timeout=restart.timeout)
         else:
             _run(host, transport, f"set -eu\nrc-service {service} {action}\n")
         done.append(service)
@@ -683,6 +691,14 @@ class _Native:
     services: tuple[str, ...]
     probe: Probe | None
     retain: int
+    restart: Restart | None = None
+
+
+def _restart_services(ctx: _Native, journal: dict[str, Any]) -> None:
+    restarted = journal.setdefault("restarted", [])
+    for service in _services(ctx.host, ctx.transport, ctx.services, "restart", ctx.restart):
+        if service not in restarted:
+            restarted.append(service)
 
 
 def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
@@ -705,10 +721,7 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
             _services(host, transport, ctx.services, "stop")
             _mark(store, journal, "reverted")
             return "failed"
-        restarted = journal.setdefault("restarted", [])
-        for service in _services(host, transport, ctx.services, "restart"):
-            if service not in restarted:
-                restarted.append(service)
+        _restart_services(ctx, journal)
         _check_probe(host, transport, ctx.probe, previous, store.label)
     except LifecycleError as error:
         _error(store, journal, f"rollback: {error.message}")
@@ -760,7 +773,9 @@ def settle(
     if isinstance(desired, contract.ContainerDesired):
         _container_settle(_container_ctx(host, transport, store, desired))
         return
-    _settle_interrupted(_Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain))
+    _settle_interrupted(
+        _Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain, desired.restart)
+    )
 
 
 def _apply(
@@ -780,7 +795,9 @@ def _apply(
         _switch(host, transport, ctx.root, journal["run"], release)
         journal = _mark(store, journal, "activated")
         journal = _mark(store, journal, "enabled", enabled=_services(host, transport, ctx.services, "enable"))
-        journal = _mark(store, journal, "restarted", restarted=_services(host, transport, ctx.services, "restart"))
+        journal = _mark(
+            store, journal, "restarted", restarted=_services(host, transport, ctx.services, "restart", ctx.restart)
+        )
         _check_probe(host, transport, ctx.probe, release, store.label)
     except LifecycleError as error:
         _error(store, journal, error.message)
@@ -811,7 +828,7 @@ def deploy(
             check_desired(
                 contract.Desired(
                     target=plan.target, root=plan.root, services=plan.services, config=plan.config,
-                    probe=plan.probe, retain=plan.retain,
+                    probe=plan.probe, retain=plan.retain, restart=plan.restart,
                 ),
                 label,
             )
@@ -829,7 +846,7 @@ def deploy(
             _fail(label, f"selected archive failed verification: {error}")
     except LifecycleError as error:
         return _early(store, plan.run, release, error.message)
-    ctx = _Native(host, transport, store, plan.root, plan.services, plan.probe, plan.retain)
+    ctx = _Native(host, transport, store, plan.root, plan.services, plan.probe, plan.retain, plan.restart)
     try:
         _settle_interrupted(ctx)
     except LifecycleError as error:
@@ -859,7 +876,10 @@ def deploy(
         if current == release and unchanged and not reinstalled:
             result = "no-op"
             if probe_error(host, transport, plan.probe, release) is not None:
-                journal = _mark(store, journal, "restarted", restarted=_services(host, transport, plan.services, "restart"))
+                journal = _mark(
+                    store, journal, "restarted",
+                    restarted=_services(host, transport, plan.services, "restart", plan.restart),
+                )
                 _check_probe(host, transport, plan.probe, release, label)
                 result = "recovered"
             _run(host, transport, f"set -eu\nrm -rf {plan.root}/staging/{plan.run}\n")
@@ -907,7 +927,7 @@ def rollback(
             _fail(label, f"release {release} has no verified record from an earlier deploy")
     except LifecycleError as error:
         return _early(store, run, release or "", error.message)
-    ctx = _Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain)
+    ctx = _Native(host, transport, store, desired.root, desired.services, desired.probe, desired.retain, desired.restart)
     try:
         _settle_interrupted(ctx)
         _acquire(host, transport, desired.root, run)

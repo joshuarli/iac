@@ -253,6 +253,7 @@ def deploy(
             target=desired.target, descriptor=descriptor, root=desired.root, run=run,
             observed=lifecycle.observe(host, transport, desired.root, desired.config),
             services=desired.services, config=desired.config, probe=desired.probe, retain=desired.retain,
+            restart=desired.restart,
         )
         receipt = lifecycle.deploy(host, transport, native, archive, life, emit=emit)
     return Outcome(receipt, tuple(notes), DEPLOYED)

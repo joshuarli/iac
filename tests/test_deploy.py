@@ -3,6 +3,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -401,7 +402,7 @@ def workload_toml_text(document):
             for key, value in env.items():
                 if key in {
                     "name", "host", "disposable", "kind", "mode", "container", "health_host",
-                    "install_root", "staging_root", "port", "activator", "mounts", "probe", "backup",
+                    "install_root", "staging_root", "port", "activator", "mounts", "probe", "backup", "restart",
                 }:
                     continue
                 lines.append(f"{key} = {json.dumps(value)}")
@@ -414,6 +415,10 @@ def workload_toml_text(document):
         if "backup" in env:
             lines.append("[environments.backup]")
             for key, value in env["backup"].items():
+                lines.append(f"{key} = {json.dumps(value)}")
+        if "restart" in env:
+            lines.append("[environments.restart]")
+            for key, value in env["restart"].items():
                 lines.append(f"{key} = {json.dumps(value)}")
         lines.append("")
     return "\n".join(lines)
@@ -441,6 +446,53 @@ class WorkloadTest(unittest.TestCase):
         self.assertEqual(desired.services, ("tansu",))
         self.assertEqual(desired.probe.expect, "ok")
         self.assertEqual(desired.retain, 2)
+
+    def test_restart_is_absent_by_default(self):
+        self.assertIsNone(self.load(workload_document()).restart)
+
+    def test_restart_is_parsed(self):
+        document = workload_document()
+        document["environments"][0]["restart"] = {"command": "stuff-restart {service}", "timeout": 900}
+        desired = self.load(document)
+        self.assertEqual(desired.restart, deploy.Restart(command="stuff-restart {service}", timeout=900))
+        document["environments"][0]["restart"]["timeout"] = 3600
+        self.assertEqual(self.load(document).restart.timeout, 3600)
+
+    def test_malformed_restart_is_refused(self):
+        valid = {"command": "stuff-restart {service}", "timeout": 900}
+        for change, fragment in (
+            ({"command": "stuff-restart"}, "{service}"),
+            ({"command": "stuff-restart {name} {service}"}, "unknown placeholder"),
+            ({"command": "stuff-restart {service"}, "unbalanced"),
+            ({"command": ""}, "non-empty string"),
+            ({"command": 1}, "non-empty string"),
+            ({"timeout": 0}, "at least 1"),
+            ({"timeout": 3601}, "at most 3600"),
+            ({"timeout": True}, "integer"),
+            ({"timeout": "900"}, "integer"),
+            ({"extra": "x"}, "unknown key"),
+        ):
+            document = workload_document()
+            document["environments"][0]["restart"] = {**valid, **change}
+            with self.subTest(change=change):
+                self.load_error(document, fragment)
+        for key in valid:
+            document = workload_document()
+            document["environments"][0]["restart"] = {name: value for name, value in valid.items() if name != key}
+            with self.subTest(missing=key):
+                self.load_error(document, "missing")
+
+    def test_check_desired_refuses_a_restart_the_parser_would_refuse(self):
+        desired = self.load(workload_document())
+        for restart, fragment in (
+            (deploy.Restart(command="stuff-restart", timeout=60), "{service}"),
+            (deploy.Restart(command="stuff-restart {service}", timeout=0), "timeout"),
+            (deploy.Restart(command="stuff-restart {service}", timeout=3601), "timeout"),
+        ):
+            with self.subTest(restart=restart):
+                with self.assertRaises(DeployError) as context:
+                    deploy.check_desired(replace(desired, restart=restart))
+                self.assertIn(fragment, str(context.exception))
 
     def test_missing_file_is_refused(self):
         inventory = Inventory.load(ROOT)
@@ -598,6 +650,11 @@ class ContainerWorkloadTest(unittest.TestCase):
             document["environments"][0]["backup"] = backup
             with self.subTest(change=change):
                 self.load_error(document, fragment)
+
+    def test_a_container_environment_refuses_restart(self):
+        document = container_workload_document()
+        document["environments"][0]["restart"] = {"command": "stuff-restart {service}", "timeout": 900}
+        self.load_error(document, "unknown key")
 
     def test_environment_level_release_field_is_refused(self):
         document = container_workload_document()

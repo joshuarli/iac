@@ -115,6 +115,7 @@ class FakeTarget:
         self.release_links: dict[str, dict[str, str]] = {}
         self.release_extractions: list[str] = []
         self.calls = []
+        self.timeouts: list[tuple[str, int]] = []
         self.fail_put: set[str] = set()
         self.crash_on: str | None = None
         self.dead = False
@@ -138,6 +139,7 @@ class FakeTransport(Transport):
             self.target.dead = True
             raise Crash()
         self.target.calls.append(script)
+        self.target.timeouts.append((script, timeout))
         return CommandResult(stdout=self.handle(host, script), stderr="")
 
     def upload(self, host, source, destination, *, timeout=120):
@@ -297,6 +299,13 @@ class FakeTransport(Transport):
         if script == "import-auth":
             target.restored = target.blobs["/var/lib/synth/auth.db"]
             return "restore ok\n"
+        if script.startswith("set -eu\nsite-restart "):
+            service = shlex.split(script.split("site-restart ", 1)[1])[0]
+            if service in target.fail_restart:
+                raise TransportError(host.id, f"command exited 1: {service} failed to start")
+            target.restarts.append("site:" + service)
+            target.probe_down = False
+            return ""
         if "rc-service " in script and script.rstrip().endswith(" stop"):
             target.restarts.append("stop:" + script.split("rc-service ")[1].split()[0])
             return ""
@@ -331,7 +340,10 @@ class FakeTransport(Transport):
 BACKUP = deploy.Backup(path="/var/lib/synth/auth.db", export="export-auth", restore="import-auth", timeout=5, settle="settle-auth")
 
 
-def make_plan(release, run, descriptor, retain=2, probe=None):
+SITE_RESTART = deploy.Restart(command="site-restart {service}", timeout=900)
+
+
+def make_plan(release, run, descriptor, retain=2, probe=None, restart=None):
     inventory = Inventory.load(ROOT)
     target = deploy.resolve_target("tansu", "disposable", "lisa", True, inventory)
     return lifecycle.Plan(
@@ -344,6 +356,7 @@ def make_plan(release, run, descriptor, retain=2, probe=None):
         config=(deploy.ConfigFile(path="/etc/synth.env", content="PORT=8080\n"),),
         probe=probe or deploy.Probe(command="probe-service", expect="ok", timeout=5),
         retain=retain,
+        restart=restart,
     )
 
 
@@ -365,6 +378,7 @@ def desired_of(plan):
         config=plan.config,
         probe=plan.probe,
         retain=plan.retain,
+        restart=plan.restart,
     )
 
 
@@ -598,6 +612,117 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(receipt.result, "rolled-back")
         self.assertEqual(target.current, RELEASE)
         self.assertEqual(target.file_text["/etc/synth.env"], ("0644", "PORT=8080\n"))
+
+    def rc_restarts(self, target):
+        return [(script, timeout) for script, timeout in target.timeouts if script.endswith("rc-service synth restart\n")]
+
+    def site_restarts(self, target):
+        return [(script, timeout) for script, timeout in target.timeouts if script.startswith("set -eu\nsite-restart ")]
+
+    def test_without_a_restart_table_services_restart_through_rc_service(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1")
+        self.assertEqual(self.rc_restarts(target), [("set -eu\nrc-service synth restart\n", 120)])
+        self.assertEqual(self.site_restarts(target), [])
+
+    def test_a_declared_restart_replaces_rc_service_restart_with_its_timeout(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART)
+        self.assertEqual(self.rc_restarts(target), [])
+        self.assertEqual(self.site_restarts(target), [("set -eu\nsite-restart synth\n", 900)])
+        self.assertEqual(target.restarts[:2], ["enable:synth", "site:synth"])
+
+    def test_the_service_name_is_shell_quoted_in_the_declared_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        done = lifecycle._services(self.host, transport, ("odd name",), "restart", SITE_RESTART)
+        self.assertEqual(done, ["odd name"])
+        self.assertEqual(target.calls, ["set -eu\nsite-restart 'odd name'\n"])
+
+    def test_a_declared_restart_leaves_enable_stop_and_start_unchanged(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        lifecycle._services(self.host, transport, ("synth",), "enable", SITE_RESTART)
+        lifecycle._services(self.host, transport, ("synth",), "stop", SITE_RESTART)
+        lifecycle._services(self.host, transport, ("synth",), "start", SITE_RESTART)
+        self.assertEqual(
+            target.calls,
+            ["set -eu\nrc-update add synth default\n", "set -eu\nrc-service synth stop\n", "set -eu\nrc-service synth start\n"],
+        )
+        self.assertEqual({timeout for _, timeout in target.timeouts}, {120})
+
+    def test_a_failed_deploy_reverts_through_the_declared_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART)
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        target.healthy = RELEASE
+        receipt = self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2, restart=SITE_RESTART), archive2)
+        self.assertEqual(receipt.result, "rolled-back")
+        self.assertEqual(receipt.restarted, ("synth",))
+        self.assertEqual(self.rc_restarts(target), [])
+        self.assertEqual([timeout for _, timeout in self.site_restarts(target)], [900, 900, 900])
+
+    def test_a_failing_declared_restart_rolls_back(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART)
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        original = transport.handle
+        failed = []
+
+        def handle(host, script):
+            if script.startswith("set -eu\nsite-restart ") and target.current == RELEASE2 and not failed:
+                failed.append(script)
+                raise TransportError(host.id, "command exited 1: synth failed to start")
+            return original(host, script)
+
+        transport.handle = handle
+        receipt = self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2, restart=SITE_RESTART), archive2)
+        self.assertEqual((receipt.result, target.current), ("rolled-back", RELEASE))
+        self.assertEqual(self.rc_restarts(target), [])
+
+    def test_a_recovered_service_restarts_through_the_declared_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        descriptor, archive = self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART)
+        target.probe_down = True
+        rerun = self.deploy(transport, make_plan(RELEASE, "run-2", descriptor, restart=SITE_RESTART), archive)
+        self.assertEqual((rerun.result, rerun.restarted), ("recovered", ("synth",)))
+        self.assertEqual(self.rc_restarts(target), [])
+        self.assertEqual(len(self.site_restarts(target)), 2)
+
+    def test_an_explicit_rollback_restarts_through_the_declared_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART)
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        plan2 = make_plan(RELEASE2, "run-2", descriptor2, restart=SITE_RESTART)
+        self.assertEqual(self.deploy(transport, plan2, archive2).result, "deployed")
+        receipt = self.rollback(transport, plan2)
+        self.assertEqual((receipt.result, target.current), ("rolled-back", RELEASE))
+        self.assertEqual(self.rc_restarts(target), [])
+        self.assertEqual(len(self.site_restarts(target)), 3)
+
+    def test_an_interrupted_deploy_settles_through_the_declared_restart(self):
+        target = FakeTarget([file_entry()])
+        transport = FakeTransport(target)
+        self.deployed(transport, RELEASE, "run-1", restart=SITE_RESTART)
+        descriptor2, archive2 = self.fixture(RELEASE2)
+        target.crash_on = "rc-update add"
+        with self.assertRaises(Crash):
+            self.deploy(transport, make_plan(RELEASE2, "run-2", descriptor2, restart=SITE_RESTART), archive2)
+        target.dead = False
+        target.crash_on = None
+        target.lock = "run-2"
+        descriptor3, archive3 = self.fixture("c" * 12)
+        receipt = self.deploy(transport, make_plan("c" * 12, "run-3", descriptor3, restart=SITE_RESTART), archive3)
+        self.assertEqual(receipt.result, "deployed")
+        settled = json.loads((self.state / "tansu_disposable_lisa.run-2.receipt").read_text())
+        self.assertEqual(settled["result"], "rolled-back")
+        self.assertEqual(self.rc_restarts(target), [])
 
     def test_partial_config_write_is_restored(self):
         target = FakeTarget([file_entry()])

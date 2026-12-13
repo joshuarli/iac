@@ -43,6 +43,7 @@ CONFIG = (
     deploy.ConfigFile(path="/etc/init.d/synth", content=UNIT, mode="0755"),
     deploy.ConfigFile(path="/etc/synth.env", content="PORT=8081\n", mode="0644"),
 )
+RESTART = deploy.Restart(command="rc-service {service} restart && echo {service} >> /run/synth.restarts", timeout=60)
 TARGET = Target(workload="synth", environment="disposable", host="drill", disposable=True)
 HOST = Host(
     id="drill", kind="external", managed=True, transport="docker", init="openrc",
@@ -120,14 +121,14 @@ BACKUP = deploy.Backup(
 
 
 def desired() -> deploy.Desired:
-    return deploy.Desired(target=TARGET, root=ROOT, services=("synth",), config=CONFIG, probe=PROBE, retain=3, backup=BACKUP)
+    return deploy.Desired(target=TARGET, root=ROOT, services=("synth",), config=CONFIG, probe=PROBE, retain=3, backup=BACKUP, restart=RESTART)
 
 
 def plan(descriptor, transport: Transport, run: str | None = None) -> lifecycle.Plan:
     return lifecycle.Plan(
         target=TARGET, descriptor=descriptor, root=ROOT, run=run or lifecycle.new_run(),
         observed=lifecycle.observe(HOST, transport, ROOT, CONFIG),
-        services=("synth",), config=CONFIG, probe=PROBE, retain=3,
+        services=("synth",), config=CONFIG, probe=PROBE, retain=3, restart=RESTART,
     )
 
 
@@ -265,6 +266,7 @@ def drill(work: Path, state: Path) -> None:
     target("rm -rf /var/lib/synth/data.iac-previous")
     check("lock-free-after-restore", target("test -e /opt/synth/deploy/lock && echo held || echo free").strip(), "free")
 
+    check("declared-restart-ran", target("wc -l < /run/synth.restarts").strip() != "0", True)
     ids = [ident.rsplit(":", 1)[1] for ident, _, _ in emitted]
     check("markers-unique", len(ids), len(set(ids)))
     check("markers-in-order", [version for _, version, _ in emitted][:3], ["a" * 12, "b" * 12, "b" * 12])

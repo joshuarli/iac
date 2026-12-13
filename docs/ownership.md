@@ -68,10 +68,20 @@ environment has:
 | `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout`, and an optional `settle` run only after the restored release passes its probe |
 
 A native environment adds `root` (the release tree root), `services`
-(OpenRC services restarted on activation), `retain` (releases kept) and
+(OpenRC services restarted on activation), `retain` (releases kept), an
+optional `[environments.restart]` table and
 `[[environments.config]]` files (`path`, `mode`, `content`, rendered
 from the record; secret values never appear, only references to files the
 host already holds).
+
+`[environments.restart]` replaces `rc-service SERVICE restart` wherever the
+engine restarts the environment's services (activation, revert, interrupted-run
+settlement, explicit rollback and the restart of a drifted service). Its
+`command` must contain `{service}`, which becomes the shell-quoted service
+name, and its `timeout` (1 to 3600 seconds) bounds the command; without the
+table the restart is `rc-service SERVICE restart` with the 120 s default.
+Enable, stop and start are never replaced, and container environments refuse
+the table.
 
 A container environment adds `mode`, `container`, `port` (loopback),
 `health_host`, `install_root`, `staging_root`, `activator` (an argv
