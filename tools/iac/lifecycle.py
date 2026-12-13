@@ -532,6 +532,7 @@ def _configure(
 ) -> list[str]:
     changed: list[str] = []
     backup = journal.setdefault("config_backup", {})
+    journal.setdefault("config_existed", sorted(path for path, digest in found.items() if digest != "missing"))
     for entry in config:
         if found.get(entry.path) == hashlib.sha256(entry.content.encode()).hexdigest():
             continue
@@ -716,7 +717,9 @@ def _revert(ctx: _Native, journal: dict[str, Any]) -> str:
         if previous is None:
             if untouched:
                 pass
-            elif any(saved is not None for saved in (journal.get("config_backup") or {}).values()):
+            elif journal.get("config_existed") or any(
+                saved is not None for saved in (journal.get("config_backup") or {}).values()
+            ):
                 _restart_services(ctx, journal)
             else:
                 _services(host, transport, ctx.services, "stop")

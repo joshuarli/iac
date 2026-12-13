@@ -858,6 +858,17 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(target.restarts[-1], "synth")
         self.assertEqual(lifecycle.Store(self.state, receipt.target).activations(), [])
 
+    def test_first_install_over_identical_config_restarts_the_legacy_service(self):
+        descriptor, archive = self.fixture()
+        target = FakeTarget([file_entry()])
+        target.probe_output = None
+        self.adopted(target, "PORT=8080\n")
+        receipt = self.deploy(FakeTransport(target), make_plan(RELEASE, "run-1", descriptor), archive)
+        self.assertEqual(receipt.result, "failed")
+        self.assertIsNone(target.current)
+        self.assertNotIn("stop:synth", target.restarts)
+        self.assertEqual(target.restarts[-1], "synth")
+
     def test_first_install_revert_restarts_through_the_declared_restart(self):
         descriptor, archive = self.fixture()
         target = FakeTarget([file_entry()])
