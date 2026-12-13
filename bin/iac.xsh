@@ -2,7 +2,9 @@
 
 use options
 use artifacts
+use backup
 use inventory
+use lifecycle
 use operate
 use ownership
 use package
@@ -190,6 +192,18 @@ proc run_command(parsed: options.Args, root: Path) [env, fs, io, process, time, 
     }
     return package_command(loaded, root, parsed)
   }
+  if parsed.command in options.OPERATIONS and parsed.target != null {
+    if !parsed.host.is_empty() or parsed.out != null or parsed.obs != null or parsed.verify or parsed.scope != null or parsed.plan != null or parsed.check {
+      return usage(f"only WORKLOAD, --artifact, --yes, --state and --json are valid with {parsed.command} WORKLOAD")
+    }
+    if parsed.artifact != null and parsed.command != "deploy" {
+      return usage("--artifact is only valid with deploy")
+    }
+    return operate_command(loaded, root, parsed)
+  }
+  if parsed.command in options.OPERATIONS and parsed.command != "status" {
+    return usage(f"{parsed.command} needs WORKLOAD[:ENV]")
+  }
   let late = options.late(parsed)
   if late != null {
     return usage(late)
@@ -273,6 +287,147 @@ proc package_command(loaded: inventory.Inventory, root: Path, parsed: options.Ar
     print f"{records.descriptor_label(descriptor)}: {descriptor.descriptor_path} ({short}, {descriptor.files.len()} files)"
   }
   0
+}
+
+# The state directory for locks, receipts and the artifact store: --state, else IAC_STATE_DIR, else ~/.local/state/iac.
+proc state_dir(value: Str?) [env, fs, error] -> Result[Path] {
+  let given = value ?? ""
+  if given != "" {
+    return absolute(fp"{given}")
+  }
+  let configured = env.get("IAC_STATE_DIR") ?? ""
+  if configured != "" {
+    return absolute(fp"{configured}")
+  }
+  Ok(fp"{env.get("HOME") ?? ""}/.local/state/iac")
+}
+
+# What the operator reads when a lifecycle command is interrupted.
+pure interrupted_message(command: Str) -> Str {
+  if command in ["deploy", "rollback"] {
+    return f"iac: {command} interrupted; the next deploy or rollback settles an interrupted deploy or rollback"
+  }
+  if command in ["backup", "restore"] {
+    return f"iac: {command} interrupted; native services were restarted and the target lock released, so it is safe to run again"
+  }
+  if command == "settle" {
+    return "iac: settle interrupted; the journal is kept, so running settle again resumes"
+  }
+  f"iac: {command} interrupted"
+}
+
+# Indented sorted JSON with ASCII escapes, as Python's json.dumps(indent=2, sort_keys=True) prints.
+pure dumps(document: Any) -> Str {
+  lifecycle.ascii(json.encode(document, pretty: true) ?? "")
+}
+
+# Print a deploy or rollback receipt; the exit status says whether it reached the wanted result.
+proc print_outcome(outcome: operate.Outcome, as_json: Bool) [io] -> Int {
+  let receipt = outcome.receipt
+  if as_json {
+    var document = lifecycle.receipt_json(receipt)
+    document["notes"] = outcome.notes
+    print (dumps(document))
+  } else {
+    print f"{receipt.target}: {receipt.result} release {receipt.release}"
+    let previous = receipt.previous ?? ""
+    if previous != "" {
+      print f"{receipt.target}: previous release {previous}"
+    }
+    if !receipt.restarted.is_empty() {
+      print f"{receipt.target}: restarted {receipt.restarted.join(", ")}"
+    }
+    let marker = receipt.marker ?? ""
+    if marker != "" {
+      print f"{receipt.target}: Stats marker {marker}"
+    }
+  }
+  for note in outcome.notes {
+    eprint f"iac: {note}"
+  }
+  for error in receipt.errors {
+    eprint f"iac: {error}"
+  }
+  if outcome.ok { 0 } else { 1 }
+}
+
+# Run deploy, rollback, settle, backup, restore or status for one workload environment.
+proc operate_command(loaded: inventory.Inventory, root: Path, parsed: options.Args) [env, fs, io, net, process, time, error] -> Int {
+  let command = parsed.command
+  errdefer {
+    eprint (interrupted_message(command))
+    let _ = io.flush_stdout()
+    let _ = io.flush_stderr()
+    let _ = process.set_signal_action("INT", "default")
+    if let Ok(pid) = process.current_pid() {
+      let _ = process.kill(pid, signal: "INT")
+    }
+  }
+  let link = lifecycle.production(loaded.hosts)
+  let spec = parsed.target ?? ""
+  let state = match state_dir(parsed.state) {
+    Ok(found) => found
+    Err(error) => {
+      eprint f"iac: {error.message}"
+      return 1
+    }
+  }
+  if command == "status" {
+    guard let found = operate.status(root, loaded, spec, state, link) else { |error|
+      return refuse(error)
+    }
+    print (if parsed.json { dumps(operate.status_json(found)) } else { operate.render_status(found) })
+    return 0
+  }
+  if command == "settle" {
+    guard let settled = operate.settle(root, loaded, spec, state, parsed.takeover, parsed.yes, link) else { |error|
+      return refuse(error)
+    }
+    if parsed.json {
+      let document: Map[Any] = {target: spec, settled: settled.result, kept: settled.kept}
+      print (dumps(document))
+    } else {
+      let result = settled.result ?? ""
+      print f"{spec}: {if result != "" { "interrupted run settled as " + result } else { "no interrupted run" }}"
+      let kept = settled.kept ?? ""
+      if kept != "" {
+        print f"{spec}: the target now keeps artifact {kept}"
+      }
+    }
+    return 0
+  }
+  if command == "backup" {
+    guard let record = operate.backup_target(root, loaded, spec, state, parsed.yes, link) else { |error|
+      return refuse(error)
+    }
+    print (if parsed.json { dumps(backup.backup_json(record)) } else { f"{record.target}: backup {record.digest} of {record.release} at {record.path}" })
+    return 0
+  }
+  if command == "restore" {
+    let digest = parsed.release ?? ""
+    guard let release = operate.restore(root, loaded, spec, state, digest, parsed.yes, link) else { |error|
+      return refuse(error)
+    }
+    let document: Map[Any] = {target: spec, restored: digest, release: release}
+    print (if parsed.json { dumps(document) } else { f"{spec}: restored backup {digest} under release {release}" })
+    return 0
+  }
+  let sent = if command == "deploy" {
+    let artifact = if parsed.artifact != null { resolve_path(root, parsed.artifact ?? "") } else { null }
+    operate.deploy(root, loaded, spec, state, artifact, parsed.yes, link, operate.post_marker)
+  } else {
+    operate.rollback(root, loaded, spec, state, parsed.release, parsed.yes, link, operate.post_marker)
+  }
+  match sent {
+    Ok(outcome) => print_outcome(outcome, parsed.json)
+    Err(error) => refuse(error)
+  }
+}
+
+# An artifact path argument with ~ expanded; a relative one is under the repository root.
+proc resolve_path(root: Path, value: Str) [env] -> Path? {
+  let expanded = transport.expand(value, env.get("HOME") ?? "")
+  if expanded.starts_with("/") { fp"{expanded}" } else { fp"{root}/{expanded}" }
 }
 
 # Run a shell command on the Stats receiver guest with this process's stdin and stdout, exiting with its status.

@@ -10,9 +10,25 @@ while [ -L "$self" ]; do
     esac
 done
 root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
+has_target() {
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --) [ $# -gt 1 ]; return ;;
+            --*=*) ;;
+            --ro*|--ho*|--ou*|--ob*|--sc*|--p*|--a*|--ta*|--re*|--tr*|--e*|--i*|--u*|--va*|--se*|--g*|--st*)
+                if [ $# -gt 1 ]; then shift; fi ;;
+            -*) ;;
+            *) return 0 ;;
+        esac
+        shift
+    done
+    return 1
+}
 ported=no
 case "${1:-}" in
-    inventory|hosts|validate|artifacts|stats-guest|package) ported=yes ;;
+    inventory|hosts|validate|artifacts|stats-guest|package|deploy|rollback|settle|backup|restore) ported=yes ;;
+    status) if has_target "$@"; then ported=yes; fi ;;
 esac
 if [ "$ported" = yes ]; then
     exec sh "$root/bootstrap/pinned" xsh "$root/bin/iac.xsh" -- "$@"
