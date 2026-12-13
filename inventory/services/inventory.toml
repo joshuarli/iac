@@ -11,3 +11,14 @@ writer = "openorange:deploy"
 state = "parked"
 apply = false
 evidence = "obs:threadripper:service:openorange-rollout-watchdog"
+
+[[resources]]
+id = "inventory/threadripper-smolrunners"
+kind = "service"
+host = "threadripper"
+name = "smolrunners"
+owner = "smolrunners"
+writer = "iac"
+state = "parked"
+apply = false
+evidence = "obs:threadripper:service:smolrunners"

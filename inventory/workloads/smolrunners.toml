@@ -1,0 +1,87 @@
+schema = 2
+workload = "smolrunners"
+
+[[environments]]
+name = "pilot"
+host = "threadripper"
+disposable = false
+kind = "native"
+root = "/opt/smolrunners"
+services = ["smolrunners"]
+retain = 3
+artifact = { release = "3c65c9f214b5", sha256 = "ba765deb1a9307b78ae38b032f5eb2fce3c58862cc74647c99f7f913daf7c28b" }
+
+[[environments.config]]
+path = "/etc/init.d/smolrunners"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="smolrunners"
+description="smolrunners pilot coordinator"
+supervisor="supervise-daemon"
+command="/opt/smolrunners/current/bin/smolrunners"
+command_args="serve --pilot /etc/smolrunners/pilot.toml"
+directory="/var/lib/smolrunners/coordinator"
+output_log="/var/lib/smolrunners/coordinator/service.log"
+error_log="/var/lib/smolrunners/coordinator/service.log"
+respawn_delay=10
+respawn_max=0
+retry="TERM/60/KILL/5"
+rc_cgroup_cleanup="no"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+depend() {
+	need net
+	after firewall tailscale
+}
+
+start_pre() {
+	for f in /etc/smolrunners/pilot.toml /etc/smolrunners/github.json /etc/smolrunners/app.pem; do
+		[ -r "$f" ] || { eerror "missing $f"; return 1; }
+	done
+}
+"""
+
+[[environments.config]]
+path = "/etc/smolrunners/pilot.toml"
+mode = "0600"
+content = """state_dir = "/var/lib/smolrunners/coordinator"
+listen = "127.0.0.1:8787"
+max_concurrency = 1
+
+[adapter]
+mode = "github"
+program = "/opt/smolrunners/current/bin/smolrunners-adapter"
+github_config = "/etc/smolrunners/github.json"
+
+[host]
+key = "threadripper"
+arch = "x64"
+vcpu = 8
+memory_gib = 16
+disk_gib = 100
+agent = "/opt/smolrunners/current/bin/smolrunners"
+launcher = "/opt/smolrunners/current/bin/smolrunners-launcher"
+runtime_dir = "/var/lib/smolrunners/runtime/1.36.0"
+state_dir = "/var/lib/smolrunners/state"
+
+[profile]
+name = "smol-debian13-x64-4c8g"
+labels = ["smol-debian13-x64-4c8g"]
+vcpu = 4
+memory_gib = 8
+storage_gib = 40
+overlay_gib = 10
+image = "/var/lib/smolrunners/images/debian13/"
+entrypoint = "/opt/smolrunners/bin/run-job"
+
+[vmm_overhead]
+memory_mib = 512
+vcpu_milli = 250
+"""
+
+[environments.probe]
+release_field = "release"
+command = "curl -fsS --max-time 5 http://127.0.0.1:8787/readyz"
+expect = '"ok":true'
+timeout = 120

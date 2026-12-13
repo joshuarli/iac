@@ -19,6 +19,7 @@ EXPECTED = {
     "inventory/lisa-tansu-http-redirect",
     "inventory/threadripper-agentctl-node",
     "inventory/threadripper-openorange-rollout-watchdog",
+    "inventory/threadripper-smolrunners",
 }
 
 
