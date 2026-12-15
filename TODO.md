@@ -8,7 +8,7 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md).
 
 - **Area:** CI / delegation acceptance
 - **Where:** .github/workflows/check.yml; lib/workflow.xsh; tests/fixtures/delegation/integration.toml
-- **Problem:** Since 2026-12-13 no job starts at all: GitHub reports that recent account payments failed or the spending limit must be raised, which only the owner can fix. Before that, both gate jobs failed before the acceptance checks because the pinned joshuarli/discover revision cannot be fetched. discover is private, while the workflow creates anonymous HTTPS remotes and actions/checkout persists no credential. Local authenticated fetches of all four pinned sibling revisions succeed, so the failure is missing cross-repository read authorization rather than a missing revision or the repomod diff.
+- **Problem:** The hosted workflow sets `IAC_HOSTED_PUBLIC_ONLY=1` and skips the private Discover checkout, so hosted CI does not currently prove the full four-sibling delegation comparison. Local `make accept-delegation` still requires the pinned Discover revision and an authenticated checkout. Hosted jobs also remain blocked by GitHub's account payment or spending limit, which only the owner can fix.
 - **Recommendation:** Choose and provision the owning read credential or make a policy decision to change discover's visibility, then wire the sibling fetch to that decision without exposing the secret. Until then do not merge pull requests whose CI evidence depends on the delegation sibling checkout.
 - **Fix with:** root-cause
 - **Effort:** M
@@ -17,7 +17,7 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md).
 
 - **Area:** Stuff / edge workloads
 - **Where:** inventory/workloads/stuff.toml; inventory/workloads/edge.toml; inventory/services/{stuff,edge}.toml; lib/adapters/{stuff,edge}.xsh
-- **Problem:** Seven resources still record a legacy writer: the Stuff native publisher and readers A and B on stuff-primary (`make worker-deploy`), and the edge `stuff-caddy` and `stuff-identity` units and containers on Lisa (`stuff:deploy/native/edge`). The guest release accepts only `X-OO-Ingress` while Stuff `main` requires `X-Stuff-Ingress`, and live identity runs `:1` against `main`'s `:3`, so a release built from `main` breaks tailnet publication until STUF-147's owner-gated header rollout lands.
+- **Problem:** Seven resources still record a legacy writer: the Stuff native publisher and readers A and B on stuff-primary (`make worker-deploy`), plus the edge `stuff-caddy` service, `stuff-edge` container, and `stuff-identity` service and container on Lisa (`stuff:deploy/native/edge`). The owner has sequenced this cutover after STUF-147.
 - **Recommendation:** After STUF-147 lands, add `stuff:native` (restart command with the reader drain, up to 900 s) and `edge:{caddy,identity}` environments from the live bytes, deploy them, drop the legacy writers and the adapters' rendered copies, and install the replica-sync scripts from a release instead of by hand.
 - **Fix with:** reference-parity
 - **Effort:** L
