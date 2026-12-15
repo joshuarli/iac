@@ -884,6 +884,37 @@ test a_fresh_controller_takes_over_a_run_from_a_lost_controller { |ctx|
   }?
 }
 
+test missing_state_is_empty_but_lookup_failures_are_fatal { |ctx|
+  let state = test.temp_dir(ctx)?
+  let store = lifecycle.new_store(fake_target.link(), state, LABEL)
+  let journal = fp"{state}/journal"
+  assert lifecycle.read_json(journal)?.len() == 0
+  assert lifecycle.recorded_releases(store)? == []
+  journal.symlink(to: journal)?
+  assert lifecycle.read_json(journal) is Err(_)
+  fp"{state}/releases".write("not a directory")?
+  assert lifecycle.recorded_releases(store) is Err(_)
+}
+
+test claim_distinguishes_contention_from_invalid_paths { |ctx|
+  let state = test.temp_dir(ctx)?
+  let held = lifecycle.claim(state, "one", LABEL)?
+  let busy = lifecycle.claim(state, "one", LABEL)
+  assert busy is Err(_)
+  if let Err(error) = busy {
+    assert "still active" in error.message
+  }
+  lifecycle.unclaim(held, state, "one", true)?
+  let invalid = lifecycle.claim_path(state, "one")
+  invalid.symlink(to: fp"{state}/absent")?
+  let refused = lifecycle.claim(state, "one", LABEL)
+  assert refused is Err(_)
+  if let Err(error) = refused {
+    assert "regular lock file" in error.message
+  }
+  assert !fp"{state}/absent".exists()?
+}
+
 test a_corrupt_target_journal_is_refused_not_replaced { |ctx|
   let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
   env ({IAC_FAKE_TARGET: work.fake.display()}) {

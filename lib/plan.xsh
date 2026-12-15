@@ -167,10 +167,10 @@ export proc write(root: Path, out: Path, plan: Plan) [env, fs, process, error] -
 # The document of a plan file, or why it cannot be read.
 proc document_of(source: Path) [fs, error] -> Result[Any, PlanError] {
   let place = source.display()
-  if !(source.exists() ?? false) {
-    return Err(invalid(place, "plan is missing"))
-  }
   guard let raw = source.read_bytes() else { |failure|
+    if failure is NotFound {
+      return Err(invalid(place, "plan is missing"))
+    }
     return Err(invalid(place, check.os_detail(failure.message)))
   }
   guard let body = raw.utf8() else {

@@ -139,10 +139,10 @@ pure parse_class(raw: Any, index: Int, loaded: inventory.Inventory) -> Result[Tr
 ## Load the classes of short-lived containers; a missing file declares none.
 export proc load_transient(root: Path, loaded: inventory.Inventory) [fs, error] -> Result[List[TransientClass], check.RecordError] {
   let source = fp"{root}/{TRANSIENT}"
-  if !(source.exists() ?? false) {
-    return Ok([])
-  }
   guard let raw = source.read_bytes() else { |error|
+    if error is NotFound {
+      return Ok([])
+    }
     return Err(transient_error("document", error.message))
   }
   guard let body = raw.utf8() else {

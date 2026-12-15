@@ -290,10 +290,10 @@ pure parse_mode(name: Str, value: Any) -> Result[Mode, adapters.AdapterError] {
 ## Load and validate the committed discover contract.
 export proc load_contract(root: Path) [fs, error] -> Result[Contract, adapters.AdapterError] {
   let source = fp"{root}/{CONTRACT}"
-  if !(source.exists() ?? false) {
-    return Err(adapters.failed(f"{CONTRACT}: missing"))
-  }
   guard let raw = source.read_bytes() else { |error|
+    if error is NotFound {
+      return Err(adapters.failed(f"{CONTRACT}: missing"))
+    }
     return Err(adapters.failed(f"{CONTRACT}: {check.os_detail(error.message)}"))
   }
   guard let content = raw.utf8() else {

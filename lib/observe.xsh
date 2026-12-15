@@ -552,10 +552,10 @@ export proc write(root: Path, out: Path, snapshot: Snapshot) [env, fs, process, 
 ## Read and check a snapshot file.
 export proc read(source: Path) [fs, time, error] -> Result[Snapshot, check.RecordError] {
   let file = source.display()
-  if !(source.exists() ?? false) {
-    return Err(fail(file, "file", "missing snapshot"))
-  }
   guard let raw = source.read_bytes() else { |error|
+    if error is NotFound {
+      return Err(fail(file, "file", "missing snapshot"))
+    }
     return Err(fail(file, "file", check.os_detail(error.message)))
   }
   guard let body = raw.utf8() else {

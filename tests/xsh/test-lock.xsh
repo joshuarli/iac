@@ -17,8 +17,10 @@ test exclusive_scope { |ctx|
       return
     }
   }
+  let owner = first.path.read_text()?
   let second = message_of(lock.acquire(state, "core"))
   assert second == "held: core: another apply or plan holds this scope's lock", second
+  assert first.path.read_text()? == owner
   lock.release(first)?
   let again = lock.acquire(state, "core")?
   lock.release(again)?
@@ -42,6 +44,13 @@ test symlink_refused { |ctx|
   let refused = message_of(lock.acquire(state, "core"))
   assert refused.starts_with("failed: "), refused
   assert !(fp"{state}/target".exists() ?? false), "the link target was not created"
+}
+
+test invalid_lock_is_not_contention { |ctx|
+  let state = test.temp_dir(ctx)?
+  lock.path_of(state, "core").mkdir(parents: true)?
+  let refused = message_of(lock.acquire(state, "core"))
+  assert refused.starts_with("failed: "), refused
 }
 
 test different_scopes { |ctx|

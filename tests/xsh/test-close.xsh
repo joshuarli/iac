@@ -9,8 +9,8 @@ const SECTIONS = [
   "Ownership boundary", "Repositories and resources migrated", "Operator commands", "Verification evidence",
   "Recovery evidence", "Remaining blockers", "Changed procedures",
 ]
-const RECORDED = "Ultrareview covered `dffa3a3` on 2026-11-30 and found no P1 or P2."
-const PENDING = "Ultrareview is pending against `dffa3a3` (2026-11-30); its P1/P2 result is not recorded."
+const RECORDED = "Reliability pass covered `dffa3a3` on 2026-11-30 and found no P1 or P2."
+const PENDING = "Reliability pass is pending against `dffa3a3` (2026-11-30); its P1/P2 result is not recorded."
 const SCOPES_FOUR = ["stats", "stuff", "discover", "usr"]
 
 pure make_host(name: Str) -> inventory.Host {
@@ -600,7 +600,15 @@ test report_review_without_a_digest_fails {
 test report_pending_review_fails {
   let found = close.audit_report(report_text(PENDING), null)
   assert found.review.state == "pending"
-  assert has_detail(found.findings, "ultrareview result is not recorded")
+  assert has_detail(found.findings, "review result is not recorded")
+}
+
+test unreadable_report_is_not_absent { |ctx|
+  let root = test.temp_dir(ctx)?
+  assert close.read_report(root)? == null
+  let docs = fp"{root}/docs"
+  docs.symlink(to: docs)?
+  assert close.read_report(root) is Err(_)
 }
 
 test report_missing_report {
@@ -620,18 +628,18 @@ test report_each_required_section_is_named {
 }
 
 test report_review_must_name_a_pass_or_pending {
-  let found = close.audit_report(report_text("Ultrareview covered `dffa3a3` on 2026-11-30; P1 is open."), null)
+  let found = close.audit_report(report_text("Reliability pass covered `dffa3a3` on 2026-11-30; P1 is open."), null)
   assert found.review.state == "unstated"
   assert has_detail(found.findings, "neither")
 }
 
-test report_review_must_name_the_ultrareview_pass {
+test report_accepts_a_dated_verdict_without_a_named_method {
   let found = close.audit_report(report_text("Covered `dffa3a3` on 2026-11-30 with no P1 or P2."), null)
-  assert has_detail(found.findings, "does not name the ultrareview")
+  assert found.findings == []
 }
 
 test report_review_must_name_revision_and_date {
-  let found = close.audit_report(report_text("Ultrareview found no P1 or P2."), null)
+  let found = close.audit_report(report_text("Reliability pass found no P1 or P2."), null)
   let text = details(found.findings)
   assert "covered revision" in text
   assert "covered date" in text

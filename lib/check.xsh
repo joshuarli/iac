@@ -130,10 +130,10 @@ export pure os_detail(message: Str) -> Str {
 
 ## Read and decode a TOML file, locating syntax errors.
 export proc read_toml(source: Path, file: Str) [fs, error] -> Result[Map[Any], RecordError] {
-  if !(source.exists() ?? false) {
-    return Err(invalid(file, "file", "missing"))
-  }
   guard let raw = source.read_bytes() else { |error|
+    if error is NotFound {
+      return Err(invalid(file, "file", "missing"))
+    }
     return Err(invalid(file, "file", os_detail(error.message)))
   }
   guard let text = raw.utf8() else {
@@ -175,10 +175,10 @@ export pure python_str(value: Any) -> Str {
 
 ## Read a UTF-8 text file, naming a missing, unreadable or undecodable file.
 export proc read_text(source: Path, file: Str) [fs, error] -> Result[Str, RecordError] {
-  if !(source.exists() ?? false) {
-    return Err(invalid(file, "file", "missing"))
-  }
   guard let raw = source.read_bytes() else { |error|
+    if error is NotFound {
+      return Err(invalid(file, "file", "missing"))
+    }
     return Err(invalid(file, "file", os_detail(error.message)))
   }
   guard let text = raw.utf8() else {

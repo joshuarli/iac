@@ -1,6 +1,7 @@
 ##! The release lifecycle of one target: the target lock and run claim, the journal kept on the target and the controller, install, atomic switch, revert and settle.
 
 use check
+use files
 use inventory
 use records
 use transport
@@ -451,10 +452,10 @@ export proc atomic_json(directory: Path, name: Str, document: Any) [fs, process,
 
 ## Read a JSON object; a missing, undecodable or non-object file reads as empty.
 export proc read_json(source: Path) [fs, error] -> Result[Map[Any], LifecycleError] {
-  if !(source.exists() ?? false) {
-    return Ok({})
-  }
   guard let raw = source.read_bytes() else { |error|
+    if error is NotFound {
+      return Ok({})
+    }
     return Err(fault(error.message))
   }
   guard let decoded = raw.utf8() else {
@@ -562,11 +563,9 @@ export proc record_release(store: Store, record: Map[Any]) [env, fs, process, ti
 ## The releases the controller holds records of, sorted.
 export proc recorded_releases(store: Store) [fs, error] -> Result[List[Str], LifecycleError] {
   let directory = fp"{store.state_dir}/releases/{store.name}"
-  if !(directory.is_dir() ?? false) {
-    return Ok([])
-  }
   match json_stems(directory) {
     Ok(names) => Ok(names)
+    Err(is NotFound) => Ok([])
     Err(error) => Err(fault(error.message))
   }
 }
@@ -920,12 +919,12 @@ export proc feed(link: Link, host: inventory.Host, state_dir: Path, destination:
   let uploads = fp"{state_dir}/uploads"
   let digest = sha256_hex(data)
   let cached = fp"{uploads}/{digest}"
-  var fresh = true
-  if cached.is_file() ?? false {
-    guard let kept = cached.read_bytes() else { |error|
+  let fresh = match cached.read_bytes() {
+    Ok(kept) => sha256_hex(kept) != digest
+    Err(is NotFound) => true
+    Err(error) => {
       return Err(fault(error.message))
     }
-    fresh = sha256_hex(kept) != digest
   }
   if fresh {
     let _ = atomic_bytes(uploads, digest, data)?
@@ -943,20 +942,13 @@ export pure claim_path(state_dir: Path, run_id: Str) -> Path {
 
 # Take a file's exclusive lock without waiting, creating it private to the user; null while another open file holds it.
 proc flock(where: Path) [fs, error] -> Result[FsLock?, LifecycleError] {
-  if !(where.exists() ?? false) {
-    if let Err(error) = where.write("", mode: 384) {
-      return Err(fault(error.message))
-    }
+  if let Err(error) = files.prepare_lock(where) {
+    return Err(fault(error.message))
   }
   match fs.lock(where, nonblocking: true) {
     Ok(lock) => Ok(lock)
-    Err(error) => {
-      # fs.lock reports contention only as message text: EWOULDBLOCK is os error 35 on macOS and 11 on Linux.
-      if "(os error 35)" in error.message or "(os error 11)" in error.message {
-        return Ok(null)
-      }
-      Err(fault(error.message))
-    }
+    Err(is WouldBlock) => Ok(null)
+    Err(error) => Err(fault(error.message))
   }
 }
 
@@ -1025,7 +1017,10 @@ proc prove_stopped(recorded: Str, state_dir: Path, run_id: Str, label: Str, take
       return Ok()
     }
     let other = Path(claimed)
-    if other.is_file() ?? false {
+    guard let regular = other.is_file() else { |error|
+      return Err(fault(error.message))
+    }
+    if regular {
       guard let held = flock(other)? else {
         return Err(failure(label, f"run {run_id} is still active in another iac process on this controller"))
       }

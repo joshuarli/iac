@@ -41,6 +41,33 @@ export proc private_directory(directory: Path) [fs, error] -> Result[Unit, Error
   Ok()
 }
 
+## Create a private lock file when absent. Refuse links and non-regular files.
+export proc prepare_lock(target: Path) [fs, error] -> Result[Unit, Error] {
+  match fs.stat(target) {
+    Ok(info) => {
+      if info.kind != "file" {
+        fail f"{target}: expected a regular lock file"
+      }
+      Ok()
+    }
+    Err(is NotFound) => {
+      let staged = fs.temp_sibling(target)?
+      staged.write("", mode: 0o600)?
+      if let Err(error) = fs.rename_noreplace(staged, target) {
+        staged.remove()?
+        guard let winner = fs.stat(target) else {
+          return Err(error)
+        }
+        if winner.kind != "file" {
+          return Err(error)
+        }
+      }
+      Ok()
+    }
+    Err(error) => Err(error)
+  }
+}
+
 ## Write `data` to `directory/name` through a synced temporary file (mode 0600) and an atomic rename.
 export proc write_atomic(directory: Path, name: Str, data: Str) [env, fs, process, error] -> Result[Path, Error] {
   private_directory(directory)?

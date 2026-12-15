@@ -355,10 +355,10 @@ pure answered(status: Int) -> Result[Unit, lifecycle.MarkerError] {
 ## Post a marker to Stats with the service deploy credential; a failure leaves the marker pending.
 export proc post_marker(service: Str, origin: Str, marker: lifecycle.Marker) [env, fs, net, process, time, error] -> Result[Unit, lifecycle.MarkerError] {
   let where = credential_path(service)
-  if !(where.exists() ?? false) {
-    return Err(lifecycle.MarkerError.Undelivered(message: f"Stats deploy credential {where} is missing"))
-  }
   guard let text = where.read_text() else { |error|
+    if error is NotFound {
+      return Err(lifecycle.MarkerError.Undelivered(message: f"Stats deploy credential {where} is missing"))
+    }
     return Err(lifecycle.MarkerError.Undelivered(message: os_message(error.message, where.display())))
   }
   guard let decoded = json.decode(text) else { |error|

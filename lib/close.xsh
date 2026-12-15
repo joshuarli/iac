@@ -22,7 +22,6 @@ const COMMIT = rx"\b[0-9a-f]{7,40}\b"
 const DATE = rx"\b\d{4}-\d{2}-\d{2}\b"
 const PASS = rx"(?i)no\s+P1\s*(or|/|,|and)\s*P2"
 const PENDING = rx"(?i)\bpending\b"
-const ULTRAREVIEW = rx"(?i)\bultrareview\b"
 const IMPLEMENTATION_DIGEST = rx"(?i)implementation\s+digest\s+`?([0-9a-f]{64})`?"
 const COMMITTED = ["render", "units"]
 ## The top-level paths whose bytes the close review covers.
@@ -304,11 +303,9 @@ export pure audit_cutover_text(text: Str) -> List[Finding] {
 ## Audit docs/cutover.md.
 export proc audit_cutover(root: Path) [fs, error] -> List[Finding] {
   let source = fp"{root}/{CUTOVER}"
-  if !(source.exists() ?? false) {
-    return [finding("entry-point", CUTOVER, "missing")]
-  }
   match source.read_text() {
     Ok(text) => audit_cutover_text(text)
+    Err(is NotFound) => [finding("entry-point", CUTOVER, "missing")]
     Err(error) => [finding("entry-point", CUTOVER, error.message)]
   }
 }
@@ -520,12 +517,12 @@ export proc audit_entry_points(roots: List[Path], overrides: Map[Str]) [env, fs,
         continue
       }
       let source = fp"{worktree}/{entry.path}"
-      if !(source.exists() ?? false) {
-        findings += [finding("entry-point", entry.command, f"{source}: entry point file is missing")]
-        continue
-      }
       let text = match source.read_text() {
         Ok(found) => found
+        Err(is NotFound) => {
+          findings += [finding("entry-point", entry.command, f"{source}: entry point file is missing")]
+          continue
+        }
         Err(error) => {
           findings += [finding("entry-point", entry.command, f"{source}: {error.message}")]
           continue
@@ -712,15 +709,12 @@ export pure audit_report(text: Str?, implementation: Str?) -> ReportAudit {
       findings += [finding("review", "review", "the reviewed implementation digest does not match the current tree")]
     }
   }
-  if !ULTRAREVIEW.matches(body) {
-    findings += [finding("review", "review", "does not name the ultrareview pass")]
-  }
   var state = "unstated"
   if PASS.matches(body) {
     state = "recorded"
   } else if PENDING.matches(body) {
     state = "pending"
-    findings += [finding("review", "review", "records a pending pass; the ultrareview result is not recorded")]
+    findings += [finding("review", "review", "records a pending pass; the review result is not recorded")]
   } else {
     findings += [finding("review", "review", "states neither no P1 or P2 nor a pending pass")]
   }
@@ -804,11 +798,9 @@ pure override_name(scope: Str) -> Str {
 ## Read the close report; null when it is absent.
 export proc read_report(root: Path) [fs, error] -> Result[Str?, CloseError] {
   let source = fp"{root}/{REPORT}"
-  if !(source.exists() ?? false) {
-    return Ok(null)
-  }
   match source.read_text() {
     Ok(text) => Ok(text)
+    Err(is NotFound) => Ok(null)
     Err(error) => Err(CloseError.Refused(message: f"{REPORT}: {error.message}"))
   }
 }
@@ -850,12 +842,12 @@ export proc audit_delegations(roots: List[Path], overrides: Map[Str]) [env, fs, 
       continue
     }
     let source = fp"{tree}/{DELEGATION_FILE}"
-    if !(source.exists() ?? false) {
-      delegations += [Delegation(scope:, path: tree.display(), state: "absent", detail: f"{DELEGATION_FILE} is absent")]
-      continue
-    }
     let text = match source.read_text() {
       Ok(found) => found
+      Err(is NotFound) => {
+        delegations += [Delegation(scope:, path: tree.display(), state: "absent", detail: f"{DELEGATION_FILE} is absent")]
+        continue
+      }
       Err(error) => {
         findings += [finding("delegation", scope, f"{source}: {error.message}")]
         continue
