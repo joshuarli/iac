@@ -181,13 +181,31 @@ not start until the owner resolves GitHub's billing refusal (IAC-1).
 
 | Command | Result |
 | --- | --- |
-| `make check` | 517 tests pass; 6 hosts, 6 scopes, 42 resources, 4 artifacts, 6 ownership records |
+| `make check` | 428 native XSH tests pass; 6 hosts, 6 scopes, 42 resources, 4 artifacts, 6 ownership records |
 | `make accept-life` | every disposable-target check passes |
 | `make accept-scope SCOPE=stuff`, `SCOPE=edge`, `SCOPE=stats` | 0 changes |
 | `make accept-delegation` | the sibling contract holds at the pinned revisions |
-| `make accept-close` | clean once the review below names the current implementation digest |
+| `make accept-close` | zero findings against the implementation digest below |
 
 ## Review
+
+The bounded reliability pass covered `41b5ec3` on 2026-12-15. It found no P1 or P2
+remaining in the file handling and lock contention paths reviewed. The owner
+accepted this scope for XSH closeout. The pass covers implementation digest
+`c1dc0e1e3f222ad8924f2a599b711b597e828da443b58f575003e853ebe43544`.
+
+Only a missing file triggers an absent-file default. A failed lookup or read
+now propagates to the caller. The scope and lifecycle locks use XSH's
+`WouldBlock` error and publish new private lock files without replacing a
+concurrent creator's file. The existing handling of malformed local JSON
+is unchanged.
+
+The pass ran `make check`, `make accept-engine`, `make accept-delegation`,
+`make accept-life` and `make accept-close`. The scope checks and live recovery
+evidence above come from the earlier campaign. No production operation was
+needed for this pass.
+
+## Historical LIFE review
 
 The ultrareview pass for this close covered `169b16a` on 2026-12-13. It was an
 independent expert-model review of `d645862..6a9ccb7`, which found five P2 and three P3 defects. The fixes landed in
