@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
+
 **The XSH port closed on 2026-12-15.** `bin/iac` runs only the pinned XSH runtime. The bounded reliability pass at `41b5ec3` covered file lookup failures and lock contention. The close audit checks the implementation digest, revision, date and verdict in [the report](report.md#review). The owner accepted this pass for closeout without a separate ultrareview.
 
 `make check` passed 428 tests and inventory validation. `make accept-engine`, `make accept-delegation`, `make accept-life` and `make accept-close` passed. Hosted CI still needs billing and private sibling access (IAC-1). IAC-2 waits on STUF-147 and IAC-3 waits on the owner's GitHub App files. Provider configuration stays read-only (IAC-4).
