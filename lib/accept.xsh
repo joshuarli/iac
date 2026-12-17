@@ -21,10 +21,41 @@ export error AcceptError = Unknown(message: Str)
 ## What acceptance found: the plan, the rendered files and every difference from the live hosts.
 export type Report = {scope: Str, plan: plan.Plan?, files: List[adapters.RenderedFile], errors: List[Str]}
 
-# The command that prints a file's mode and owner, then its digest.
-pure probe(item: adapters.RenderedFile) -> Str {
-  let quoted = transport.quote(item.path)
-  f"stat -c '%a %U %G' {quoted} && sha256sum {quoted}"
+# The function the batch script defines: a file's mode and owner, then its digest, under the file's path; or the last line saying why not.
+const CHECK = r"""check() {
+  if out=$(stat -c '%a %U %G' "$1" 2>&1 && sha256sum "$1" 2>&1); then
+    printf '@ok %s\n%s\n' "$1" "$out"
+  else
+    printf '@bad %s\n%s\n' "$1" "$(printf '%s\n' "$out" | tail -n 1)"
+  fi
+}
+"""
+
+# The script that checks every file of one host in one session.
+pure probe(items: List[adapters.RenderedFile]) -> Str {
+  CHECK + [f"check {transport.quote(item.path)}" for item in items].join("\n") + "\n"
+}
+
+# A snapshot's file mode as stat prints it: without leading zeros.
+pure bare_mode(mode: Str) -> Str {
+  var rest = mode
+  while rest.byte_len() > 1 and rest.starts_with("0") {
+    rest = rest.byte_slice(1, length: rest.byte_len() - 1)
+  }
+  rest
+}
+
+# What the snapshot holds for a rendered file, printed as the verifier prints it, or null when the host reported no such file.
+pure recorded(item: adapters.RenderedFile, snapshots: Map[observe.Snapshot]) -> Str? {
+  guard let seen = snapshots.get(item.host) else {
+    return null
+  }
+  for entry in seen.files {
+    if entry.path == item.path {
+      return f"{bare_mode(entry.mode)} {entry.owner} {entry.group}\n{entry.sha256}  {entry.path}\n"
+    }
+  }
+  null
 }
 
 ## What a host printed for a rendered file against what was rendered; every difference, in the order found.
@@ -53,23 +84,113 @@ export pure judge(item: adapters.RenderedFile, stdout: Str) -> List[Str] {
   errors
 }
 
+# The verdict on each file of a host, in order, from what its batch script printed; a file the output omits has no metadata.
+pure settle(items: List[adapters.RenderedFile], host: Str, stdout: Str) -> List[List[Str]] {
+  let lines = stdout.lines()
+  var printed: Map[Str] = {}
+  var refused: Map[Str] = {}
+  var at = 0
+  while at < lines.len() {
+    let line = lines[at]
+    if line.starts_with("@ok ") and at + 2 < lines.len() {
+      printed[line.byte_slice(4, length: line.byte_len() - 4)] = lines[at + 1] + "\n" + lines[at + 2] + "\n"
+      at += 3
+    } else if line.starts_with("@bad ") and at + 1 < lines.len() {
+      refused[line.byte_slice(5, length: line.byte_len() - 5)] = lines[at + 1]
+      at += 2
+    } else {
+      at += 1
+    }
+  }
+  var verdicts: List[List[Str]] = []
+  for item in items {
+    match refused.get(item.path) {
+      Ok(reason) => {
+        let failure = transport.failed(host, transport.exit_detail(1, reason))
+        verdicts += [[f"{item.path}: missing or unreadable ({failure.message})"]]
+      }
+      Err(_) => {
+        verdicts += [judge(item, printed.get(item.path) ?? "")]
+      }
+    }
+  }
+  verdicts
+}
+
 ## Compare each rendered file's mode, owner and digest on its managed host with what was rendered.
-export proc verify_files(rendered: List[adapters.RenderedFile], hosts: Map[inventory.Host], reach: adapters.Runner) [env, fs, process, time, error] -> List[Str] {
-  var errors: List[Str] = []
-  for item in rendered {
+## A file the host's snapshot already holds is judged from it; every other file of a host is read in one session.
+export proc verify_files(rendered: List[adapters.RenderedFile], hosts: Map[inventory.Host], reach: adapters.Runner, snapshots: Map[observe.Snapshot] = {}) [env, fs, process, time, error] -> List[Str] {
+  var verdicts: Map[List[Str]] = {}
+  var pending: Map[List[Int]] = {}
+  var order: List[Str] = []
+  var at = 0
+  while at < rendered.len() {
+    let item = rendered[at]
+    let place = at
+    at += 1
     guard let host = hosts.get(item.host) else {
-      errors += [f"{item.path}: unknown host {check.quote(item.host)}"]
+      verdicts[f"{place}"] = [f"{item.path}: unknown host {check.quote(item.host)}"]
       continue
     }
     if !host.managed {
       continue
     }
-    match reach(hosts, host, probe(item)) {
-      Ok(result) => errors += judge(item, result.stdout)
-      Err(error) => errors += [f"{item.path}: missing or unreadable ({error.message})"]
+    let printed = recorded(item, snapshots)
+    if printed != null {
+      verdicts[f"{place}"] = judge(item, printed ?? "")
+      continue
+    }
+    if item.host not in pending.keys() {
+      order += [item.host]
+    }
+    pending[item.host] = (pending.get(item.host) ?? []) + [place]
+  }
+  for name in order {
+    guard let host = hosts.get(name) else {
+      continue
+    }
+    let places = pending.get(name) ?? []
+    let items = [rendered[place] for place in places]
+    match reach(hosts, host, probe(items)) {
+      Ok(result) => {
+        let settled = settle(items, name, result.stdout)
+        var next = 0
+        while next < places.len() {
+          verdicts[f"{places[next]}"] = settled[next]
+          next += 1
+        }
+      }
+      Err(error) => {
+        for place in places {
+          verdicts[f"{place}"] = [f"{rendered[place].path}: missing or unreadable ({error.message})"]
+        }
+      }
     }
   }
+  var errors: List[Str] = []
+  var shown = 0
+  while shown < rendered.len() {
+    errors += verdicts.get(f"{shown}") ?? []
+    shown += 1
+  }
   errors
+}
+
+# The snapshot of each host the rendered files live on, when it can be read and is fresh.
+proc held(rendered: List[adapters.RenderedFile], inputs: identity.Inputs) [fs, time, error] -> Map[observe.Snapshot] {
+  var snapshots: Map[observe.Snapshot] = {}
+  for item in rendered {
+    if item.host in snapshots.keys() {
+      continue
+    }
+    guard let seen = observe.read(fp"{inputs.observations}/{item.host}.json") else {
+      continue
+    }
+    if seen.host == item.host and identity.freshness_errors(seen.observed_at, inputs.now, inputs.max_age).is_empty() {
+      snapshots[item.host] = seen
+    }
+  }
+  snapshots
 }
 
 ## Whether acceptance found nothing wrong.
@@ -159,7 +280,7 @@ export proc verify(loaded: inventory.Inventory, scope: Str, inputs: identity.Inp
   for change in changes_of(made) {
     errors += [f"{change.resource}: {change.detail}"]
   }
-  errors += verify_files(rendered, loaded.hosts, reach)
+  errors += verify_files(rendered, loaded.hosts, reach, held(rendered, inputs))
   if rendering and dispatch.verifies(scope) {
     match dispatch.verify(scope, loaded, reach, live) {
       Ok(found) => {
