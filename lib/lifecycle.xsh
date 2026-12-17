@@ -1200,6 +1200,23 @@ proc refuse_rewrite(store: Store, host: inventory.Host, plan: Plan) [env, fs, pr
   Ok()
 }
 
+# Whether ROOT/releases/RELEASE is on the target and verifies against the descriptor's manifest; only a failed verification is false, a fault stops.
+proc tree_intact(link: Link, host: inventory.Host, plan: Plan, state_dir: Path) [env, fs, process, time, error] -> Result[Bool, LifecycleError] {
+  let release = plan.descriptor.release
+  if !release_present(link, host, plan.root, release)? {
+    return Ok(false)
+  }
+  match verify_tree(link, host, manifest_text(plan.descriptor.files), f"{plan.root}/releases/{release}", state_dir, records.label(plan.target)) {
+    Ok(_) => Ok(true)
+    Err(error) => {
+      if is_fault(error) {
+        return Err(error)
+      }
+      Ok(false)
+    }
+  }
+}
+
 # Install the staged archive as ROOT/releases/RELEASE unless an identical tree is already there; return whether it extracted.
 proc install_tree(link: Link, host: inventory.Host, plan: Plan, state_dir: Path) [env, fs, process, time, error] -> Result[Bool, LifecycleError] {
   let root = plan.root
@@ -1207,17 +1224,8 @@ proc install_tree(link: Link, host: inventory.Host, plan: Plan, state_dir: Path)
   let manifest = manifest_text(plan.descriptor.files)
   let target = f"{root}/releases/{release}"
   let label = records.label(plan.target)
-  if release_present(link, host, root, release)? {
-    match verify_tree(link, host, manifest, target, state_dir, label) {
-      Ok(_) => {
-        return Ok(false)
-      }
-      Err(error) => {
-        if is_fault(error) {
-          return Err(error)
-        }
-      }
-    }
+  if tree_intact(link, host, plan, state_dir)? {
+    return Ok(false)
   }
   let _ = run_on(link, host, f"set -eu\nrm -rf {target}\nmkdir -p {target}\ntar -xzf {root}/staging/{plan.run}/archive.tar.gz -C {target}\n")?
   verify_tree(link, host, manifest, target, state_dir, label)?
@@ -1560,23 +1568,30 @@ proc prepared(link: Link, host: inventory.Host, account: records.Account?, secre
   Ok()
 }
 
-# Record a native release: its revision, tree, manifest and config.
-proc native_record(store: Store, release: Str, source_revision: Str, tree: Str, manifest: Str, config: List[records.ConfigFile]) [env, fs, process, time, error] -> Result[Unit, LifecycleError] {
+# Whether the controller's record of the plan's release is exactly what a deploy would write.
+proc recorded_as(store: Store, plan: Plan) [fs, error] -> Result[Bool, LifecycleError] {
+  guard let kept = release_record(store, plan.descriptor.release)? else {
+    return Ok(false)
+  }
+  Ok(compact(kept)? == compact(native_release(plan))?)
+}
+
+# A native release's record: its revision, tree, manifest and config.
+pure native_release(plan: Plan) -> Map[Any] {
   var files: List[Any] = []
-  for entry in config {
+  for entry in plan.config {
     let item: Map[Any] = {path: entry.path, mode: entry.mode, content: entry.content}
     files += [item]
   }
-  let record: Map[Any] = {
+  {
     schema: SCHEMA,
     kind: records.NATIVE,
-    release: release,
-    source_revision: source_revision,
-    tree_sha256: tree,
-    manifest: manifest,
+    release: plan.descriptor.release,
+    source_revision: plan.descriptor.source_revision,
+    tree_sha256: plan.descriptor.tree_sha256,
+    manifest: manifest_text(plan.descriptor.files),
     config: files,
   }
-  record_release(store, record)
 }
 
 # The config files of a release record.
@@ -1976,16 +1991,6 @@ export proc deploy(link: Link, host: inventory.Host, plan: Plan, bundle: Path, s
     write_journal(store, document)?
     refuse_rewrite(store, host, plan)?
     prepared(link, host, plan.account, plan.secrets, label)?
-    stage(link, host, plan, bundle, state_dir)?
-    document = marked(document, "staged", {})
-    write_journal(store, document)?
-    let reinstalled = install_tree(link, host, plan, state_dir)?
-    record_order(link, host, plan.root, release)?
-    let manifest = manifest_text(plan.descriptor.files)
-    native_record(store, release, plan.descriptor.source_revision, plan.descriptor.tree_sha256, manifest, plan.config)?
-    retain_artifact(link, host, plan.root, plan.descriptor, f"{plan.root}/staging/{plan.run}/archive.tar.gz")?
-    document = marked(document, "installed", {})
-    write_journal(store, document)?
     var unchanged = true
     for entry in plan.config {
       let digest = [item.digest for item in found.configs if item.path == entry.path]
@@ -1993,8 +1998,25 @@ export proc deploy(link: Link, host: inventory.Host, plan: Plan, bundle: Path, s
         unchanged = false
       }
     }
+    # A release already current with its recorded bytes, config and tree needs no staging, record, order or retained copy.
+    var resting = current == release and unchanged and recorded_as(store, plan)?
+    if resting {
+      resting = tree_intact(link, host, plan, state_dir)?
+    }
+    var reinstalled = false
+    if !resting {
+      stage(link, host, plan, bundle, state_dir)?
+      document = marked(document, "staged", {})
+      write_journal(store, document)?
+      reinstalled = install_tree(link, host, plan, state_dir)?
+      record_order(link, host, plan.root, release)?
+      record_release(store, native_release(plan))?
+      retain_artifact(link, host, plan.root, plan.descriptor, f"{plan.root}/staging/{plan.run}/archive.tar.gz")?
+      document = marked(document, "installed", {})
+      write_journal(store, document)?
+    }
     var result = ""
-    if current == release and unchanged and !reinstalled {
+    if resting or (current == release and unchanged and !reinstalled) {
       result = "no-op"
       if probe_error(link, host, plan.probe, release)? != null {
         let restarted = services(link, host, plan.services, "restart", plan.restart)?
@@ -2003,7 +2025,9 @@ export proc deploy(link: Link, host: inventory.Host, plan: Plan, bundle: Path, s
         check_probe(link, host, plan.probe, release, label)?
         result = "recovered"
       }
-      let _ = run_on(link, host, f"set -eu\nrm -rf {plan.root}/staging/{plan.run}\n")?
+      if !resting {
+        let _ = run_on(link, host, f"set -eu\nrm -rf {plan.root}/staging/{plan.run}\n")?
+      }
       document = marked(document, result, {})
       write_journal(store, document)?
     } else {

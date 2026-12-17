@@ -340,6 +340,24 @@ test no_op_new_run_does_not_rewrite_the_release { |ctx|
   }?
 }
 
+test a_no_op_deploy_decides_before_it_stages { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display()}) {
+    let found = deployed(work, RELEASE, "run-1")?
+    let before = calls()?
+    let again = deploy(work, fake_target.make_plan(RELEASE, "run-2", found.descriptor)?, found.bundle)?
+    assert again.result == "no-op", again.errors.join("; ")
+    let made = since(calls()?, before.len())
+    for step in ["staging", "archive", "tar -xzf", "releases/order", "cp "] {
+      assert !any_contains(made, step), step
+    }
+    assert any_contains(made, "while read -r kind a b c")
+    assert fake_target.names(state()?, "release_extractions") == [RELEASE]
+    let steps = lifecycle.strings(lifecycle.field(lifecycle.journal(lifecycle.new_store(fake_target.link(), work.state, LABEL))?, "steps"))
+    assert steps == ["locked", "read", "no-op"], steps.join(",")
+  }?
+}
+
 test stale_release_bytes_are_reinstalled { |ctx|
   let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
   env ({IAC_FAKE_TARGET: work.fake.display()}) {
