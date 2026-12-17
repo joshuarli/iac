@@ -626,6 +626,27 @@ test partial_config_write_is_restored { |ctx|
   }?
 }
 
+test first_install_stops_a_running_service_before_removing_its_config { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display()}) {
+    let found = fixture(work, RELEASE)?
+    fake_target.update("probe_output", null)?
+    let receipt = deploy(work, fake_target.make_plan(RELEASE, "run-1", found.descriptor)?, found.bundle)?
+    assert receipt.result == "failed"
+    var stopped = false
+    var stop_before_remove = false
+    for call in calls()? {
+      if "rc-service synth stop" in call {
+        stopped = true
+      }
+      if "rm -f /etc/synth.env" in call and stopped {
+        stop_before_remove = true
+      }
+    }
+    assert stop_before_remove, calls()?.join(" | ")
+  }?
+}
+
 test first_install_failure_removes_the_link_and_config { |ctx|
   let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
   env ({IAC_FAKE_TARGET: work.fake.display()}) {

@@ -1646,6 +1646,8 @@ proc revert(ctx: Native, start: Map[Any], order: List[Str]) [env, fs, process, t
     }
   }
   let backup = table_of(field(document, "config_backup")) ?? {}
+  let saved = [key for key in backup.keys() if field(backup, key) != null]
+  let stop_first = previous == null and !untouched and !truthy(field(document, "config_existed")) and saved.len() == 0
   let restored = try {
     if previous != null {
       let release = previous ?? ""
@@ -1656,11 +1658,13 @@ proc revert(ctx: Native, start: Map[Any], order: List[Str]) [env, fs, process, t
         verify_tree(link, ctx.host, check.python_str(field(record ?? {}, "manifest")), f"{ctx.root}/releases/{release}", store.state_dir, store.label)?
       }
     }
+    if stop_first {
+      let _ = services(link, ctx.host, ctx.services, "stop")?
+    }
     restore_config(link, ctx.host, store.state_dir, backup, order)?
     switch(link, ctx.host, ctx.root, check.python_str(field(document, "run")), previous)?
     if previous == null {
-      if !untouched {
-        let saved = [key for key in backup.keys() if field(backup, key) != null]
+      if !untouched and !stop_first {
         if truthy(field(document, "config_existed")) or saved.len() > 0 {
           document = restarting(document)
           document = restarted_journal(document, services(link, ctx.host, ctx.services, "restart", ctx.restart)?)
