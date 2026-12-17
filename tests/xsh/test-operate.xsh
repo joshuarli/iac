@@ -499,6 +499,24 @@ test posts_the_activation_with_its_time_and_token { |ctx|
   }?
 }
 
+test the_marker_body_is_ascii_json_as_python_writes_it { |ctx|
+  let root = fs.cwd()?
+  let inv = inventory.load(root)?
+  let home = test.temp_dir(ctx)?
+  let where = fp"{home}/.config/iac/stats/tansu-deploy.json"
+  where.parent().mkdir(parents: true)?
+  let hosts: List[Any] = ["h\u{65e5}", "h2"]
+  let document: Map[Any] = {deployToken: "t0k", hostIds: hosts}
+  where.write(json.encode(document)?)?
+  env ({HOME: home.display()}) {
+    test.mock(ctx, "net.request", {url: STATS_URL, method: "POST"}, Ok(response(201)))?
+    let sink = stats_sink(root, inv)?
+    sink.emit(sink.service ?? "", sink.origin, {...MARKER, message: "caf\u{e9} \u{1f600} \u{7f}"})?
+    let sent = test.calls(ctx, "net.request")[0].args
+    assert sent.body.require(Bytes)?.utf8()? == r"""{"markerId": "production:lisa:run-1", "version": "dddddddddddd", "message": "caf\u00e9 \ud83d\ude00 \u007f", "hostIds": ["h\u65e5", "h2"], "atMs": 1700000000000}"""
+  }?
+}
+
 test conflict_is_a_permanent_rejection { |ctx|
   let root = fs.cwd()?
   let inv = inventory.load(root)?

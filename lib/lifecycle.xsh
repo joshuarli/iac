@@ -3,6 +3,7 @@
 use check
 use files
 use inventory
+use pyjson
 use records
 use transport
 
@@ -345,59 +346,18 @@ export pure truthy(value: Any) -> Bool {
   }
 }
 
-pure code_point(scalar: Str) -> Int {
-  let size = scalar.byte_len()
-  let first = scalar.byte_at(0) ?? 0
-  if size == 1 {
-    return first
-  }
-  let second = (scalar.byte_at(1) ?? 0) % 64
-  if size == 2 {
-    return first % 32 * 64 + second
-  }
-  let third = (scalar.byte_at(2) ?? 0) % 64
-  if size == 3 {
-    return first % 16 * 4096 + second * 64 + third
-  }
-  first % 8 * 262144 + second * 4096 + third * 64 + (scalar.byte_at(3) ?? 0) % 64
-}
-
-pure hex4(number: Int) -> Str {
-  HEX[number / 4096 % 16] + HEX[number / 256 % 16] + HEX[number / 16 % 16] + HEX[number % 16]
-}
-
-## Escape every scalar of encoded JSON outside printable ASCII as \uXXXX, with a surrogate pair above U+FFFF.
-export pure ascii(encoded: Str) -> Str {
-  if encoded.byte_len() == encoded.count_chars() and "\u{7f}" not in encoded {
-    return encoded
-  }
-  var parts: List[Str] = []
-  for scalar in encoded {
-    let point = code_point(scalar)
-    if point < 127 {
-      parts += [scalar]
-    } else if point < 65536 {
-      parts += ["\\u" + hex4(point)]
-    } else {
-      let offset = point - 65536
-      parts += ["\\u" + hex4(55296 + offset / 1024) + "\\u" + hex4(56320 + offset % 1024)]
-    }
-  }
-  parts.join("")
-}
-
 ## One line of compact sorted JSON, as the target copy of each state file is written.
 export pure compact(document: Any) -> Result[Str, LifecycleError] {
-  match json.encode(document) {
-    Ok(found) => Ok(ascii(found) + "\n")
+  match pyjson.compact(document) {
+    Ok(found) => Ok(found + "\n")
     Err(error) => Err(fault(f"cannot encode state: {error.message}"))
   }
 }
 
 ## Indented sorted JSON, as the controller writes state files and receipts.
 export pure pretty(document: Any) -> Result[Str, LifecycleError] {
-  match json.encode(document, pretty: true) {
-    Ok(found) => Ok(ascii(found) + "\n")
+  match pyjson.pretty(document) {
+    Ok(found) => Ok(found + "\n")
     Err(error) => Err(fault(f"cannot encode state: {error.message}"))
   }
 }
