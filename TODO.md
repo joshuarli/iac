@@ -22,15 +22,6 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md).
 - **Fix with:** reference-parity
 - **Effort:** L
 
-### IAC-3 · P3 · Deploy the smolrunners pilot
-
-- **Area:** smolrunners workload
-- **Where:** inventory/workloads/smolrunners.toml; inventory/services/inventory.toml
-- **Problem:** The Linux-local pilot depended on glibc guest tooling. The remote pilot uses the controller on Threadripper and a pre-provisioned Mac. The App and TLS files are in place. Preserve session exclusivity and single-slot admission at cutover.
-- **Recommendation:** Follow the [worker activation](render/smolrunners/README.md), verify one real job, cancellation, disconnect and reconciliation. Require operational health, exact registration cleanup and one execution. Keep independent monitoring and telemetry through fleet migration.
-- **Fix with:** none
-- **Effort:** S
-
 ### IAC-4 · P4 · Provider configuration stays read-only
 
 - **Area:** Cloudflare

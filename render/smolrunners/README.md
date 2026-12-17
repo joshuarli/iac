@@ -1,13 +1,15 @@
 # Mac pilot activation
 
-The workload inventory selects the Linux controller and its Mac profile.
-The workstation is outside the OpenRC deployment engine. Install its
-LaunchAgent in the existing Aqua session. Keep the signed helper, media
+The workload inventory selects the Linux controller, its active lanes and its
+Mac profile. The workstation is outside the OpenRC deployment engine. Install
+its LaunchAgent in the existing Aqua session. Keep the signed helper, media
 script, private golden and ownership directory. The worker uses no App
 files. Other tailnet users must be unable to control VMs. Use a dedicated
 trust root with server identity m1-max and client CN `operator:controller`.
 Keep each private key on its own machine. Check expiry on both sides
 before deployment. Rotate the current pair together before 2027-03-17.
+The per-repository registration files are root-only host inputs alongside
+the App key and TLS identity.
 
 From the IaC checkout, render the worker input from the selected pilot.
 The matching Mac binary is the locked Niceforge dist build of smolrunners
@@ -26,7 +28,9 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.smolrunners.w
 
 Before first activation drain the local coordinator, record its previous
 configuration, stop it and check the Mac for owned machines and remaining
-adapter processes. Keep the Mac coordinator fenced across re-login. For
+adapter processes. Match all active lanes and the profile exactly before moving
+their sessions. Keep the Mac coordinator fenced across re-login while the Linux
+controller owns the lanes and the single VM slot. For
 a controller-only artifact use the Niceforge pinned x86_64 dist build with
 `SMOLRUNNERS_BUILD_RELEASE` set to the first twelve source revision digits.
 Package just bin/smolrunners and bin/smolrunners-adapter with
