@@ -12,6 +12,7 @@ const EXPECTED = [
   "inventory/threadripper-agentctl-node",
   "inventory/threadripper-openorange-rollout-watchdog",
   "inventory/threadripper-smolrunners",
+  "inventory/threadripper-smolrunners-macos",
 ]
 
 pure container(valid: observe.Container, name: Str) -> observe.Container {

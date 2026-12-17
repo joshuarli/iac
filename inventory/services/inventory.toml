@@ -22,3 +22,14 @@ writer = "iac"
 state = "parked"
 apply = false
 evidence = "obs:threadripper:service:smolrunners"
+
+[[resources]]
+id = "inventory/threadripper-smolrunners-macos"
+kind = "service"
+host = "threadripper"
+name = "smolrunners-macos"
+owner = "smolrunners"
+writer = "iac"
+state = "parked"
+apply = false
+evidence = "obs:threadripper:service:smolrunners-macos"
