@@ -9,7 +9,7 @@ const VALID = "tests/fixtures/obs/valid.json"
 const DIGEST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const IMAGE = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const OBSERVED_AT = "2026-11-30T00:00:00Z"
-const SCRIPT_SHA256 = "a4acdf636004a4d2ff4fa7dcf9898578f3760eee606a4b2318f7d98df5e22bc9"
+const SCRIPT_SHA256 = "2349ad20ffd34b168cba8324abb4e17e6fa9cf197a2beea758e2e84c52586002"
 
 pure records() -> Str {
   [
@@ -81,10 +81,11 @@ test parse_records {
   assert observe.summary(snapshot).containers == 1
 }
 
-test linux_script_uses_portable_metadata {
-  assert "os.stat" in observe_linux.SCRIPT
-  assert "stat -c" not in observe_linux.SCRIPT
+test linux_script_needs_no_python_and_forks_no_pair_per_file {
+  assert "python" not in observe_linux.SCRIPT
+  assert "stat -c" in observe_linux.SCRIPT
   assert "stat -f" not in observe_linux.SCRIPT
+  assert "cut -d' '" not in observe_linux.SCRIPT
   assert hash.sha256(bytes.from_text(observe_linux.SCRIPT)).hex() == SCRIPT_SHA256
 }
 
