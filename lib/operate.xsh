@@ -5,6 +5,7 @@ use check
 use container
 use inventory
 use lifecycle
+use pyjson
 use records
 
 const TARGET = rx"^([a-z][a-z0-9-]*)(:([a-z][a-z0-9-]*))?$"
@@ -327,20 +328,6 @@ export proc credential_path(service: Str) [env] -> Path {
   fp"{env.get("HOME") ?? ""}/.config/iac/stats/{service}-deploy.json"
 }
 
-# JSON text of a decoded value with ", " and ": " separators and every character outside printable ASCII escaped as \uXXXX.
-pure python_json(value: Any) -> Str {
-  let table = lifecycle.table_of(value)
-  if table != null {
-    let pairs = [f"{lifecycle.ascii(json.encode(key) ?? "")}: {python_json(item)}" for {key, value: item} in table ?? {}]
-    return "{" + pairs.join(", ") + "}"
-  }
-  let entries = lifecycle.items(value)
-  if !entries.is_empty() {
-    return "[" + [python_json(item) for item in entries].join(", ") + "]"
-  }
-  lifecycle.ascii(json.encode(value) ?? "null")
-}
-
 # How a Stats answer settles a marker: 200 and 201 deliver it, a client error other than 408 and 429 rejects it, anything else leaves it pending.
 pure answered(status: Int) -> Result[Unit, lifecycle.MarkerError] {
   if status == 200 or status == 201 {
@@ -370,7 +357,7 @@ export proc post_marker(service: Str, origin: Str, marker: lifecycle.Marker) [en
   if token == null or lifecycle.items(hosts).is_empty() {
     return Err(lifecycle.MarkerError.Undelivered(message: f"Stats deploy credential {where} has no deployToken and hostIds"))
   }
-  let body = f"{{\"markerId\": {python_json(marker.id)}, \"version\": {python_json(marker.version)}, \"message\": {python_json(marker.message)}, \"hostIds\": {python_json(hosts)}, \"atMs\": {marker.at_ms}}}"
+  let body = f"{{\"markerId\": {pyjson.spaced(marker.id)}, \"version\": {pyjson.spaced(marker.version)}, \"message\": {pyjson.spaced(marker.message)}, \"hostIds\": {pyjson.spaced(hosts)}, \"atMs\": {marker.at_ms}}}"
   let headers = [
     {name: "authorization", value: f"Bearer {token ?? ""}"},
     {name: "content-type", value: "application/json"},
@@ -638,39 +625,34 @@ export proc status(root: Path, inv: inventory.Inventory, spec: Str, state: Path,
   let label = records.label(target)
   let host = placed(inv, workload)?
   let life = fp"{state}/lifecycle"
-  guard let store = lifecycle.attach(lifecycle.new_store(link, life, label), host, backup.lock_root(workload), push: false) else { |error|
-    return Err(failed(error))
-  }
+  var files: Map[Map[Any]] = {}
   var observed: Map[Any] = {}
   var live: Str? = null
+  var health: Str? = null
+  var preparation: List[Str] = []
   match workload {
     records.Container(desired) => {
-      guard let found = container.observe(link, host, desired.container) else { |error|
+      guard let read = container.read(link, host, desired) else { |error|
         return Err(failed(error))
       }
-      observed = container.observed_json(found)
-      guard let release = container.probe_release(link, host, desired.probe) else { |error|
-        return Err(failed(error))
-      }
-      live = release
+      files = read.files
+      observed = container.observed_json(read.observed)
+      live = read.release
+      health = read.health
     }
     records.Native(desired) => {
-      guard let found = lifecycle.observe(link, host, desired.root, desired.config) else { |error|
+      guard let read = lifecycle.read_native(link, host, desired) else { |error|
         return Err(failed(error))
       }
-      observed = lifecycle.observed_json(found)
-      live = found.current
+      files = read.files
+      observed = lifecycle.observed_json(read.observed)
+      live = read.observed.current
+      health = read.health
+      preparation = read.preparation
     }
   }
-  guard let health = lifecycle.probe_error(link, host, backup.workload_probe(workload), live) else { |error|
+  guard let store = lifecycle.bind(lifecycle.new_store(link, life, label), host, backup.lock_root(workload), files, push: false) else { |error|
     return Err(failed(error))
-  }
-  var preparation: List[Str] = []
-  if let records.Native(desired) = workload {
-    guard let problems = lifecycle.prepare(link, host, desired.account, desired.secrets, false) else { |error|
-      return Err(failed(error))
-    }
-    preparation = problems
   }
   guard let activations = lifecycle.activations(store) else { |error|
     return Err(failed(error))

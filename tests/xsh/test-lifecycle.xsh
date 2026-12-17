@@ -340,6 +340,169 @@ test no_op_new_run_does_not_rewrite_the_release { |ctx|
   }?
 }
 
+test a_no_op_deploy_decides_before_it_stages { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display()}) {
+    let found = deployed(work, RELEASE, "run-1")?
+    let before = calls()?
+    let again = deploy(work, fake_target.make_plan(RELEASE, "run-2", found.descriptor)?, found.bundle)?
+    assert again.result == "no-op", again.errors.join("; ")
+    let made = since(calls()?, before.len())
+    for step in ["staging", "archive", "tar -xzf", "releases/order", "cp "] {
+      assert !any_contains(made, step), step
+    }
+    assert any_contains(made, "while read -r kind a b c")
+    assert fake_target.names(state()?, "release_extractions") == [RELEASE]
+    let steps = lifecycle.strings(lifecycle.field(lifecycle.journal(lifecycle.new_store(fake_target.link(), work.state, LABEL))?, "steps"))
+    assert steps == ["locked", "read", "no-op"], steps.join(",")
+  }?
+}
+
+type Reads = {observed: lifecycle.Observed, health: Str?, preparation: List[Str], journal: Map[Any], activations: List[Map[Any]], releases: List[Str], calls: Int}
+
+# What status read of a native target one call at a time, before the reads shared a call.
+proc stepwise_reads(work: Work, desired: records.Desired) [env, fs, net, process, time, error] -> Result[Reads, Error] {
+  fp"{work.dir}/tally".write("")?
+  let link = fake_target.counted_link()
+  let host = fake_target.host()
+  let store = lifecycle.attach(lifecycle.new_store(link, fp"{work.dir}/stepwise", records.label(desired.target)), host, desired.root, push: false)?
+  let observed = lifecycle.observe(link, host, desired.root, desired.config)?
+  let health = lifecycle.probe_error(link, host, desired.probe, observed.current)?
+  let preparation = lifecycle.prepare(link, host, desired.account, desired.secrets, false)?
+  Ok(Reads(observed:, health:, preparation:, journal: lifecycle.journal(store)?, activations: lifecycle.activations(store)?, releases: lifecycle.recorded_releases(store)?, calls: fake_target.calls_counted()))
+}
+
+# What status reads of the same target in one call.
+proc batched_reads(work: Work, desired: records.Desired) [env, fs, net, process, time, error] -> Result[Reads, Error] {
+  fp"{work.dir}/tally".write("")?
+  let link = fake_target.counted_link()
+  let host = fake_target.host()
+  let read = lifecycle.read_native(link, host, desired)?
+  let calls = fake_target.calls_counted()
+  let store = lifecycle.bind(lifecycle.new_store(link, fp"{work.dir}/batched", records.label(desired.target)), host, desired.root, read.files, push: false)?
+  Ok(Reads(observed: read.observed, health: read.health, preparation: read.preparation, journal: lifecycle.journal(store)?, activations: lifecycle.activations(store)?, releases: lifecycle.recorded_releases(store)?, calls:))
+}
+
+proc same_reads(work: Work, desired: records.Desired, steps: Int) [env, fs, net, process, time, error] -> Result[Reads, Error] {
+  let before = stepwise_reads(work, desired)?
+  let after = batched_reads(work, desired)?
+  assert after.calls == 1, f"{after.calls} calls"
+  assert before.calls == steps, f"{before.calls} stepwise calls"
+  assert after.observed == before.observed
+  assert after.health == before.health, f"{after.health ?? "none"} != {before.health ?? "none"}"
+  assert after.preparation == before.preparation
+  assert after.journal == before.journal
+  assert after.activations == before.activations
+  assert after.releases == before.releases
+  assert !before.releases.is_empty()
+  Ok(after)
+}
+
+test a_status_read_is_one_call_that_equals_the_stepwise_reads { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display(), IAC_FAKE_TALLY: fp"{work.dir}/tally".display()}) {
+    let plan = upgrade(work, RELEASE, "run-1", probe: fake_target.RELEASE_PROBE)?
+    let desired = fake_target.desired_of(plan)
+    let healthy = same_reads(work, desired, 3)?
+    assert healthy.health == null
+    assert healthy.observed.current == RELEASE
+    fake_target.update("reported", "ffffffffffff")?
+    let wrong = same_reads(work, desired, 3)?
+    assert f"is 'ffffffffffff', not release {RELEASE}" in (wrong.health ?? "")
+    fake_target.update("probe_down", true)?
+    let down = same_reads(work, desired, 3)?
+    assert "readiness probe failed: proof: command exited 1: probe refused" == (down.health ?? "")
+  }?
+}
+
+test a_status_read_names_the_preparation_in_the_same_call { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display(), IAC_FAKE_TALLY: fp"{work.dir}/tally".display()}) {
+    let plan = upgrade(work, RELEASE, "run-1")?
+    let desired = {...fake_target.desired_of(plan), account: records.Account(name: "synth", home: "/var/lib/synth"), secrets: [records.SecretFile(path: "/etc/synth/token.env", owner: "root:synth", mode: "0640")]}
+    let found = same_reads(work, desired, 4)?
+    assert found.preparation.len() > 0
+  }?
+}
+
+pure refused_with(error: lifecycle.LifecycleError) -> Str {
+  match error {
+    lifecycle.LifecycleError.Failed {message, ..} => message
+    lifecycle.LifecycleError.Fault {message} => f"fault: {message}"
+  }
+}
+
+test a_status_read_fails_in_the_part_that_failed { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display(), IAC_FAKE_TALLY: fp"{work.dir}/tally".display()}) {
+    let plan = upgrade(work, RELEASE, "run-1", probe: fake_target.RELEASE_PROBE)?
+    let desired = fake_target.desired_of(plan)
+    let link = fake_target.counted_link()
+    let host = fake_target.host()
+    fake_target.refuse_state("for f in journal.json", "", "command exited 3: state is unreadable")?
+    let state_error = match lifecycle.read_native(link, host, desired) {
+      Ok(_) => "read"
+      Err(error) => refused_with(error)
+    }
+    assert state_error == "proof: proof: command exited 3: state is unreadable", state_error
+    let state_alone = match lifecycle.attach(lifecycle.new_store(link, fp"{work.dir}/alone", records.label(desired.target)), host, desired.root, push: false) {
+      Ok(_) => "attached"
+      Err(error) => refused_with(error)
+    }
+    assert state_alone == state_error, state_alone
+    var cleared = state()?
+    cleared["state_refusals"] = []
+    fake_target.save(cleared)?
+    fake_target.fail_on("readlink", "command exited 4: the link is unreadable")?
+    let observe_error = match lifecycle.read_native(link, host, desired) {
+      Ok(_) => "read"
+      Err(error) => refused_with(error)
+    }
+    assert observe_error == "proof: proof: command exited 4: the link is unreadable", observe_error
+  }?
+}
+
+const REAL_ROOT_SCRIPT = "set -eu\nmkdir -p \"$1/releases/aaaaaaaaaaaa\" \"$1/deploy/state/releases\"\nln -s releases/aaaaaaaaaaaa \"$1/current\"\nprintf 'PORT=1\\n' > \"$1/app.env\"\nprintf '%s\\n' '{\"schema\":2,\"run\":\"run-1\",\"steps\":[\"locked\"],\"result\":\"deployed\"}' > \"$1/deploy/state/journal.json\"\nprintf '%s\\n' '{\"schema\":2,\"release\":\"aaaaaaaaaaaa\",\"kind\":\"native\"}' > \"$1/deploy/state/releases/aaaaaaaaaaaa.json\"\n"
+
+proc real_reads(work: Work, desired: records.Desired) [env, fs, net, process, time, error] -> Result[Unit, Error] {
+  let link = lifecycle.production({})
+  let host = fake_target.host()
+  let read = lifecycle.read_native(link, host, desired)?
+  let store = lifecycle.attach(lifecycle.new_store(link, fp"{work.dir}/real-stepwise", records.label(desired.target)), host, desired.root, push: false)?
+  let observed = lifecycle.observe(link, host, desired.root, desired.config)?
+  let health = lifecycle.probe_error(link, host, desired.probe, observed.current)?
+  assert read.observed == observed
+  assert read.health == health, f"{read.health ?? "none"} != {health ?? "none"}"
+  assert (read.files.keys() |> sort() |> collect()) == ["journal.json", "releases/aaaaaaaaaaaa.json"]
+  assert lifecycle.journal(store)? == (read.files.get("journal.json") ?? {})
+  Ok()
+}
+
+test the_batched_status_read_runs_on_a_real_shell { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  let root = fp"{work.dir}/app"
+  let setup = ["-c", REAL_ROOT_SCRIPT, "sh", root.display()]
+  let made = run.status sh @setup
+  assert made.exited_with(0)
+  env ({IAC_FAKE_TARGET: work.fake.display()}) {
+    let found = fixture(work, RELEASE)?
+    let plan = fake_target.make_plan(RELEASE, "run-1", found.descriptor)?
+    let base = fake_target.desired_of(plan)
+    let config = [records.ConfigFile(path: fp"{root}/app.env".display(), content: "PORT=1\n", mode: "0644"), records.ConfigFile(path: fp"{root}/absent.env".display(), content: "", mode: "0644")]
+    let healthy = records.Probe(command: "printf '{\"ok\":true,\"release\":\"{release}\"}\\n'", expect: "\"ok\":true", timeout: 5, release_field: "release")
+    let desired = {...base, root: root.display(), config: config, probe: healthy}
+    real_reads(work, desired)?
+    let named = lifecycle.read_native(lifecycle.production({}), fake_target.host(), desired)?
+    assert named.health == null
+    assert named.observed.current == "aaaaaaaaaaaa"
+    assert [item.digest for item in named.observed.configs if item.path.ends_with("absent.env")] == ["missing"]
+    for failing in ["echo boom >&2; exit 3", "sleep 2", "printf nothing"] {
+      let timeout = if failing == "sleep 2" { 1 } else { 5 }
+      real_reads(work, {...desired, probe: records.Probe(command: failing, expect: "ok", timeout: timeout, release_field: null)})?
+    }
+  }?
+}
+
 test stale_release_bytes_are_reinstalled { |ctx|
   let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
   env ({IAC_FAKE_TARGET: work.fake.display()}) {

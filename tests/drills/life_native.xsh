@@ -372,6 +372,15 @@ proc exercise(drill: Drill) [env, fs, io, net, process, time, error] -> Result[U
   let health = lifecycle.table_of(json.decode(target("cat /run/synth.health")?)?) ?? {}
   check("first-health", lifecycle.field_text(health, "release") ?? "None", RELEASE_A)?
 
+  let declared = {...desired(), account: records.Account(name: "synthsvc", home: "/var/lib/synthsvc"), secrets: [records.SecretFile(path: "/etc/synthsvc/token.env", owner: "root:synthsvc", mode: "0640")]}
+  for wanted in [desired(), declared] {
+    let observed = lifecycle.observe(link(), host(), ROOT, wanted.config)?
+    let read = lifecycle.read_native(link(), host(), wanted)?
+    check("status-read-observed", json.encode(lifecycle.observed_json(read.observed))?, json.encode(lifecycle.observed_json(observed))?)?
+    check("status-read-health", read.health ?? "healthy", lifecycle.probe_error(link(), host(), wanted.probe, observed.current)? ?? "healthy")?
+    check("status-read-preparation", json.encode(read.preparation)?, json.encode(lifecycle.prepare(link(), host(), wanted.account, wanted.secrets, false)?)?)?
+  }
+
   let _ = target("rm -f /tmp/missing; (while [ ! -e /tmp/stop ]; do readlink /opt/synth/current >/dev/null || echo x >> /tmp/missing; done) >/dev/null 2>&1 &")?
   let upgrade = run_deploy(link(), b, state, sink: markers())?
   let _ = target("touch /tmp/stop; sleep 1")?

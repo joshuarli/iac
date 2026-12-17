@@ -1,7 +1,7 @@
-##! JSON text as iac writes it to files and output: sorted keys and ASCII only, other characters escaped as \uXXXX.
+##! JSON text as iac writes it to files and output, byte for byte as Python's json.dumps writes it with ensure_ascii: ASCII only, every character outside printable ASCII (DEL included) escaped as \uXXXX. This is the only JSON encoder iac uses for text it writes or hashes.
 
 const HEX = "0123456789abcdef"
-const NON_ASCII = rx"[^\x00-\x7f]+"
+const NON_ASCII = rx"[^\x00-\x7e]+"
 
 pure hex_digit(value: Int) -> Str {
   HEX.byte_slice(value % 16, length: 1)
@@ -44,7 +44,7 @@ pure escape_run(chunk: Str) -> Str {
   out
 }
 
-## Escape every non-ASCII character of encoded JSON text as \uXXXX, with a surrogate pair above U+FFFF.
+## Escape every character of encoded JSON text outside printable ASCII as \uXXXX, with a surrogate pair above U+FFFF.
 export pure ascii(text: Str) -> Str {
   var out = ""
   var from = 0
@@ -63,4 +63,36 @@ export pure pretty(value: Any) -> Result[Str, Error] {
 ## JSON on one line with sorted keys and no space after "," or ":".
 export pure compact(value: Any) -> Result[Str, Error] {
   Ok(ascii(json.encode(value)?))
+}
+
+# A JSON value as an object, or null.
+pure table_of(value: Any) -> Map[Any]? {
+  if value is Map[Any] {
+    match value.require(Map[Any]) {
+      Ok(found) => {
+        return found
+      }
+      Err(_) => {
+        return null
+      }
+    }
+  }
+  null
+}
+
+## JSON text with ", " between items and ": " after keys, in the value's own key order, as json.dumps writes it with its default separators.
+export pure spaced(value: Any) -> Str {
+  if let table = table_of(value) {
+    let pairs = [f"{ascii(json.encode(key) ?? "")}: {spaced(item)}" for {key, value: item} in table]
+    return "{" + pairs.join(", ") + "}"
+  }
+  match value {
+    entries is List[Any] => {
+      if !entries.is_empty() {
+        return "[" + [spaced(item) for item in entries].join(", ") + "]"
+      }
+    }
+    else => {}
+  }
+  ascii(json.encode(value) ?? "null")
 }

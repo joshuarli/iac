@@ -68,8 +68,17 @@ export pure observed_json(observed: Observed) -> Map[Any] {
 
 ## The docker inspect object of a container, or null when it is absent.
 export proc inspect(link: lifecycle.Link, host: inventory.Host, name: Str) [env, fs, process, time, error] -> Result[Map[Any]?, lifecycle.LifecycleError] {
+  parse_inspect(host, lifecycle.run_on(link, host, inspect_script(name))?)
+}
+
+## The script that prints the docker inspect JSON of a container, or the word absent.
+export pure inspect_script(name: Str) -> Str {
   let quoted = transport.quote(name)
-  let out = lifecycle.run_on(link, host, f"set -eu\nif docker inspect {quoted} >/dev/null 2>&1; then docker inspect {quoted}; else printf absent; fi\n")?
+  f"set -eu\nif docker inspect {quoted} >/dev/null 2>&1; then docker inspect {quoted}; else printf absent; fi\n"
+}
+
+## The docker inspect object an inspect script printed, or null when the container is absent.
+export pure parse_inspect(host: inventory.Host, out: Str) -> Result[Map[Any]?, lifecycle.LifecycleError] {
   if out.trim() == "absent" {
     return Ok(null)
   }
@@ -418,32 +427,60 @@ proc retain(ctx: Context, keep: List[Str]) [env, fs, process, time, error] -> Re
 
 ## The release a running workload reports through its probe; null when it names none or cannot be read.
 export proc probe_release(link: lifecycle.Link, host: inventory.Host, probe: records.Probe) [env, fs, process, time, error] -> Result[Str?, lifecycle.LifecycleError] {
-  guard let release_field = probe.release_field else {
+  if probe.release_field == null {
     return Ok(null)
   }
-  let out = match link.run(link.hosts, host, probe.command.replace("{release}", with: ""), probe.timeout, null) {
-    Ok(result) => result.stdout
-    Err(_) => {
-      return Ok(null)
-    }
+  match link.run(link.hosts, host, probe.command.replace("{release}", with: ""), probe.timeout, null) {
+    Ok(result) => Ok(reported_release(probe, result.stdout))
+    Err(_) => Ok(null)
+  }
+}
+
+## What one call read from a container target: its state files, observation, reported release and why its probe fails.
+export type Read = {files: Map[Map[Any]], observed: Observed, release: Str?, health: Str?}
+
+## Read a container target's state files, observation and probe in one call, each part failing as its own call would have; the one probe run answers both the reported release and the health, so it may not name a release.
+export proc read(link: lifecycle.Link, host: inventory.Host, desired: records.ContainerDesired) [env, fs, process, time, error] -> Result[Read, lifecycle.LifecycleError] {
+  if "{release}" in desired.probe.command {
+    return Err(lifecycle.failure(records.label(desired.target), "a container probe cannot name {release}; status reads the target in one call"))
+  }
+  let directory = lifecycle.state_directory(desired.install_root)
+  let ran = lifecycle.batch(link, host, [
+    lifecycle.part("state", lifecycle.state_script(directory)),
+    lifecycle.part("inspect", inspect_script(desired.container)),
+    lifecycle.part("probe", desired.probe.command, seconds: desired.probe.timeout, required: false),
+  ])?
+  let files = lifecycle.state_files(host, directory, lifecycle.completed(host, ran, 0)?)?
+  let found = facts(parse_inspect(host, lifecycle.completed(host, ran, 1)?)?)
+  var release: Str? = null
+  if ran.len() > 2 and ran[2].failure == null {
+    release = reported_release(desired.probe, ran[2].stdout)
+  }
+  Ok(Read(files:, observed: observed_of(found), release:, health: lifecycle.probe_health(desired.probe, release, ran, 2)))
+}
+
+## The release a probe's output names in its release field; null when it names none.
+export pure reported_release(probe: records.Probe, out: Str) -> Str? {
+  guard let release_field = probe.release_field else {
+    return null
   }
   let lines = [line for line in out.lines() if line.trim() != ""]
   if lines.len() == 0 {
-    return Ok(null)
+    return null
   }
   guard let document = json.decode(lines[lines.len() - 1]) else {
-    return Ok(null)
+    return null
   }
   guard let table = lifecycle.table_of(document) else {
-    return Ok(null)
+    return null
   }
   guard let value = lifecycle.field_text(table, release_field) else {
-    return Ok(null)
+    return null
   }
   if records.RELEASE.matches(value) {
-    return Ok(value)
+    return value
   }
-  Ok(null)
+  null
 }
 
 # The release a present container reports.

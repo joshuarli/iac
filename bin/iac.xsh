@@ -13,6 +13,7 @@ use package
 use records
 use planning
 use projection
+use pyjson
 use rendering
 use report
 use stats
@@ -323,7 +324,7 @@ pure interrupted_message(command: Str) -> Str {
 
 # JSON indented by two spaces with sorted keys, every character outside printable ASCII escaped as \uXXXX.
 pure dumps(document: Any) -> Str {
-  lifecycle.ascii(json.encode(document, pretty: true) ?? "")
+  pyjson.pretty(document) ?? ""
 }
 
 # Print a deploy or rollback receipt; the exit status says whether it reached the wanted result.
