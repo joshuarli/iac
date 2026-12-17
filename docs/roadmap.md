@@ -6,6 +6,8 @@ This is the single plan for this repository: all current and future work, and th
 
 **Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
 
+**Fewer and faster (owner-authorized 2026-12-17):** a bounded [simplification investigation](#campaign-fewer-and-faster) of transport amplification, duplicated state and Python compatibility artifacts. FF-0 baseline is next; it adds no engine capability.
+
 **The XSH port closed on 2026-12-15.** `bin/iac` runs only the pinned XSH runtime. The bounded reliability pass at `41b5ec3` covered file lookup failures and lock contention. The close audit checks the implementation digest, revision, date and verdict in [the report](report.md#review). The owner accepted this pass for closeout without a separate ultrareview.
 
 The XSH port passed 428 tests and inventory validation. `make accept-engine`, `make accept-delegation`, `make accept-life` and `make accept-close` passed. Hosted CI still needs billing and private sibling access (IAC-1). IAC-2 waits on STUF-147. See IAC-3 for the remote pilot. Provider configuration stays read-only (IAC-4).
@@ -90,7 +92,7 @@ Every campaign's executor runs by these rules; a campaign's Decisions state only
 
 ## Sequence
 
-Immediate work is the LIFE sequence in the new campaign below; IAC and OWN tables are retained as historical acceptance records. Items IAC-6 through IAC-11 owned disjoint files and could run in parallel after IAC-5. IAC-12 through IAC-14 are serial per scope, and the cutover order is edge, stats, stuff, discover; usr has no production apply. The sibling entries name a local branch, never a pushed one.
+Immediate work is the [fewer and faster](#campaign-fewer-and-faster) campaign; LIFE is closed. IAC and OWN tables are retained as historical acceptance records. Items IAC-6 through IAC-11 owned disjoint files and could run in parallel after IAC-5. IAC-12 through IAC-14 are serial per scope, and the cutover order is edge, stats, stuff, discover; usr has no production apply. The sibling entries name a local branch, never a pushed one.
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance |
 | --- | --- | --- | --- | --- |
@@ -109,6 +111,39 @@ Immediate work is the LIFE sequence in the new campaign below; IAC and OWN table
 | IAC-13 | IAC | `stats:deploy/deploy-host.sh`, `stuff:Makefile`, `discover:Makefile`, `usr:tailscale/Makefile`, `usr:host/setup-deploy`, `docs/cutover.md` | IAC-7 through IAC-10 | `make accept-delegation` proves each former command resolves `iac` by `IAC_ROOT` or `PATH`, checks the schema, fails closed without a sibling-checkout fallback, and leaves the application's build, test and packaging working without iac |
 | IAC-14 | IAC | `docs/cutover.md`, live receipts under `~/.local/state/iac/` | IAC-12, IAC-13 | `make accept-cutover SCOPE=<scope>` applies an empty change set from the pushed iac revision, leaves every process matched by committed unit facts and every service start time unchanged, and writes a no-change receipt; the legacy writer stays recorded until the owner merges its branch |
 | IAC-15 | IAC | `docs/`, `docs/report.md`, `README.md`, `AGENTS.md`, `Makefile`, `tools/iac/close.py`, `tests/test_close.py`, `inventory/services/`, `docs/recovery.md`, sibling documentation on the delegation branches, `fleet/catalog.toml` on a stuff branch, `.github/workflows/check.yml` | IAC-14 | `make accept-close` shows no unrecorded second writer, a clean duplicate-path audit, sibling docs that mark historical instructions, the final report, and a recorded review with no open P1 or P2 |
+
+## Campaign: Fewer and faster
+
+### Goal and state
+
+Owner-authorized 2026-12-17: a bounded simplification investigation under demand-driven maintenance. Reduce the work iac performs and the state it keeps; it adds no engine capability. Queued; FF-0 is next.
+
+### Preserve
+
+The journal, atomic activation, locking, artifact verification, production authorization and rollback. Investigations read live hosts only through the existing read-only commands; a non-empty change set against a production resource remains a hard stop.
+
+### Method
+
+- Measure architectural complexity (components, execution paths, independently kept state, dependencies, lines) and computational cost (operations, subprocesses, round trips, parses, bytes, CPU, memory, wall time) separately. Do not combine them into one score.
+- For each area, follow a real operation end to end and count the work it performs before timing it. Reuse existing metrics and records (`make check` and acceptance timings, run receipts, the [report](report.md)); do not build new measurement machinery to start.
+- Rank deletion candidates by measured benefit and regression risk. Land the high-confidence reductions first, one attributable commit each, with the narrowest check that proves the preserved contract and the before/after measurement in the commit body. Report capability cuts separately; they need owner authorization.
+- Eliminate before accelerating: remove an unnecessary operation, state, dependency or path before optimizing what remains.
+- File XSH deficiencies met on the way in laputa-systems/xsh rather than working around them silently.
+- Stop when the remaining candidates do not pay for their risk. Record the ranked table and its conclusions here; the evidence lives in the commits.
+- This does not reopen the paused speculative performance work.
+
+### Slices
+
+| ID | Priority | Slice | Acceptance |
+| --- | --- | --- | --- |
+| FF-0 | — | Baseline: SSH sessions and subprocesses per command (`status`, `observe`, `deploy` no-op, `validate`), inventory parses per run, `make check` time | The ranked candidate table below |
+| FF-1 | P0 | SSH and subprocess amplification in `lib/transport.xsh`; repeated inventory parsing; a no-op deployment that does work | Fewer sessions, subprocesses and parses per command with identical output; `make check`, `make accept-engine`, `make accept-life` |
+| FF-2 | P1 | Duplicated ledger, ownership and runtime state; legacy adoption and migration machinery; Python compatibility artifacts (`lib/pyjson.xsh`, `lib/pyrepr.xsh`: is byte-exact Python JSON output still needed by any consumer?) | Each removal names its consumers or their absence; `make check`, `make accept-close`, `make accept-delegation` |
+| FF-3 | P2 | The verification loop: acceptance and test cost against what each check defends | Suite durations before and after, with no defended contract dropped |
+
+### Ranked candidates
+
+Not yet measured.
 
 ## Campaign: Infrastructure adoption
 
