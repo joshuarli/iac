@@ -4,7 +4,6 @@ use adapters
 use check
 use inventory
 use pyjson
-use pyrepr
 use transport
 use tables
 
@@ -310,7 +309,7 @@ export proc load_contract(root: Path) [fs, error] -> Result[Contract, adapters.A
     }
   }
   if check.optional(data, "schema") != 1 {
-    return Err(fail("schema", f"unsupported schema {pyrepr.show(check.optional(data, "schema"))}"))
+    return Err(fail("schema", f"unsupported schema {check.repr(check.optional(data, "schema"))}"))
   }
   let schedule = table(check.optional(data, "snapshot_schedule"), "snapshot_schedule")?
   known(schedule, ["interval_ms", "retention", "cron"], "snapshot_schedule")?
@@ -400,7 +399,7 @@ pure table_or_empty(value: Any) -> Map[Any] {
 }
 
 pure shown(table: Map[Any], key: Str) -> Str {
-  pyrepr.show(check.optional(table, key))
+  check.repr(check.optional(table, key))
 }
 
 ## Compare a deployed descriptor with the contract's.
@@ -418,7 +417,7 @@ export pure compare_descriptor(mode: Mode, live: Map[Any]) -> List[Str] {
         }
       }
     } else if pyjson.compact(actual) != pyjson.compact(expected) {
-      errors += [f"{mode.container}: {key} {pyrepr.show(actual)}, expected {pyrepr.show(expected)}"]
+      errors += [f"{mode.container}: {key} {check.repr(actual)}, expected {check.repr(expected)}"]
     }
   }
   for key in live.keys() {
@@ -484,7 +483,7 @@ export pure compare_container(mode: Mode, live: Map[Any]) -> List[Str] {
     }
   }
   if !same {
-    errors += [f"{mode.container}: command {pyrepr.show(given)}, expected {pyrepr.show(wanted)}"]
+    errors += [f"{mode.container}: command {check.repr(given)}, expected {check.repr(wanted)}"]
   }
   if check.optional(state, "Status") != "running" {
     errors += [f"{mode.container}: state {shown(state, "Status")}, expected 'running'"]
@@ -496,7 +495,7 @@ export pure compare_container(mode: Mode, live: Map[Any]) -> List[Str] {
   let bindings = table_or_empty(check.optional(host_config, "PortBindings"))
   let expected_binding = [{HostIp: "127.0.0.1", HostPort: f"{mode.port}"}]
   if pyjson.compact(check.optional(bindings, "8080/tcp")) != pyjson.compact(expected_binding) {
-    errors += [f"{mode.container}: port 8080/tcp {shown(bindings, "8080/tcp")}, expected {pyrepr.show(expected_binding)}"]
+    errors += [f"{mode.container}: port 8080/tcp {shown(bindings, "8080/tcp")}, expected {check.repr(expected_binding)}"]
   }
   let labels = table_or_empty(check.optional(config, "Labels"))
   if mode.label == null {
@@ -655,7 +654,7 @@ export proc schedule(loaded: inventory.Inventory, host: inventory.Host, reach: a
         let expected = [contract.interval_ms, contract.retention]
         for row in rows {
           if pyjson.compact(row) != pyjson.compact(expected) {
-            errors += [f"discover: snapshot schedule {pyrepr.show(row)} in {name}, expected {pyrepr.show(expected)}"]
+            errors += [f"discover: snapshot schedule {check.repr(row)} in {name}, expected {check.repr(expected)}"]
           }
         }
       }

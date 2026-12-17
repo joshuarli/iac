@@ -6,7 +6,6 @@ use identity
 use inventory
 use observe
 use pyjson
-use pyrepr
 use tables
 
 ## The version of the plan document.
@@ -211,7 +210,7 @@ export proc load(source: Path) [fs, time, error] -> Result[Plan, PlanError] {
   }
   let schema = check.optional(table, "schema")
   if schema != SCHEMA {
-    return Err(invalid(place, f"unsupported schema {pyrepr.show(schema)}"))
+    return Err(invalid(place, f"unsupported schema {check.repr(schema)}"))
   }
   let scope = check.optional(table, "scope")
   let revision = check.optional(table, "revision")

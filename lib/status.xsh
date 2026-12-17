@@ -223,8 +223,9 @@ proc workload_containers(root: Path, loaded: inventory.Inventory, errors: List[S
   var found = errors
   for name in workload_files(root)? {
     let outcome = try {
-      for environment in records.workload_environments(root, name)? {
-        match records.load_workload(root, name, environment, loaded)? {
+      let record = records.read_workload(root, name)?
+      for environment in records.environments_of(record)? {
+        match records.load_environment(record, environment, loaded)? {
           records.Container(desired) => {
             owned += [desired.target.host + "\t" + "container" + "\t" + desired.container]
           }

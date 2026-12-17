@@ -207,6 +207,16 @@ proc home() [env] -> Str {
   env.get("HOME") ?? ""
 }
 
+## The detail of a command that exited with code, naming the last stderr line.
+export pure exit_detail(code: Int, stderr: Str) -> Str {
+  f"command exited {code}{suffix(stderr)}"
+}
+
+## The detail of a command that outlived timeout seconds.
+export pure timeout_detail(timeout: Int) -> Str {
+  f"timed out after {timeout}s"
+}
+
 # The last stderr line, as the failure suffix.
 pure suffix(stderr: Str) -> Str {
   let lines = stderr.trim().lines()
@@ -232,7 +242,7 @@ proc execute(host_id: Str, argv: List[Str], timeout: Int, stdin: Bytes?, stdin_p
     Ok(found) => found
     Err(failure) => {
       if failure is ProcessError.Timeout {
-        return Err(failed(host_id, f"timed out after {timeout}s"))
+        return Err(failed(host_id, timeout_detail(timeout)))
       }
       return Err(failed(host_id, failure.message))
     }
@@ -240,7 +250,7 @@ proc execute(host_id: Str, argv: List[Str], timeout: Int, stdin: Bytes?, stdin_p
   let stderr = (errors.read_bytes() ?? bytes.from_text("")).utf8() ?? ""
   let code = if status.signaled() { 0 - (status.signal_number() ?? 0) } else { status.exit_code() ?? 0 }
   if code != 0 {
-    return Err(failed(host_id, f"command exited {code}{suffix(stderr)}"))
+    return Err(failed(host_id, exit_detail(code, stderr)))
   }
   Ok(stderr)
 }

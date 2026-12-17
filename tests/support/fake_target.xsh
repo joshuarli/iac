@@ -302,8 +302,141 @@ pure state_script(state: Map[Any], script: Str, stdin: Str?) -> Map[Any] {
   out
 }
 
-## Run a script on the fake target.
+type Cut = {head: Str, tail: Str}
+
+# The text before marker and the text after it, or all the text and nothing when the marker is absent.
+pure cut_at(textual: Str, marker: Str) -> Cut {
+  guard let at = textual.find(marker) else {
+    return Cut(head: textual, tail: "")
+  }
+  Cut(head: textual.byte_slice(0, length: at), tail: textual.byte_slice(at + marker.byte_len(), length: textual.byte_len() - at - marker.byte_len()))
+}
+
+# The text a quoted shell word holds and what follows it; the word starts at the text's first character.
+pure cut_quoted(textual: Str) -> Cut {
+  var body = ""
+  var rest = textual.byte_slice(1, length: textual.byte_len() - 1)
+  while true {
+    guard let at = rest.find("'") else {
+      return Cut(head: body + rest, tail: "")
+    }
+    body += rest.byte_slice(0, length: at)
+    let after_quote = rest.byte_slice(at + 1, length: rest.byte_len() - at - 1)
+    if after_quote.starts_with("\"'\"'") {
+      body += "'"
+      rest = after_quote.byte_slice(4, length: after_quote.byte_len() - 4)
+      continue
+    }
+    return Cut(head: body, tail: after_quote)
+  }
+  Cut(head: body, tail: "")
+}
+
+## Whether a script is a batch the engine runs in one call.
+export pure is_batch(script: Str) -> Bool {
+  script.starts_with("set -u\nd=$(mktemp -d)")
+}
+
+# The parts of a batch script: name, seconds, observes, templated, required and the script each runs.
+pure unbatch(script: Str) -> List[Map[Any]] {
+  var out: List[Map[Any]] = []
+  var rest = cut_at(script, "\n}\n").tail
+  while rest.starts_with("part ") {
+    let name = cut_at(rest.byte_slice(5, length: rest.byte_len() - 5), " ")
+    let seconds = cut_at(name.tail, " ")
+    let observes = cut_at(seconds.tail, " ")
+    let templated = cut_at(observes.tail, " ")
+    let quoted = if templated.tail.starts_with("'") { cut_quoted(templated.tail) } else { cut_at(templated.tail, " ") }
+    let stop = cut_at(quoted.tail, "\n")
+    let item: Map[Any] = {name: name.head, seconds: seconds.head.parse_int() ?? 0, observes: observes.head == "1", templated: templated.head == "1", required: stop.head.trim() == "|| exit 0", script: quoted.head}
+    out += [item]
+    rest = stop.tail
+  }
+  out
+}
+
+# One part's frame as the batch script prints it.
+pure framed(name: Str, code: Str, out: Str, err: Str) -> Str {
+  f"@@iac {name} {code} {out.byte_len()} {err.byte_len()}\n{out}{err}\n"
+}
+
+## Run a batch script as its parts would run on a real target: each part through run_one, the framing the script prints, and the stop after a required part fails.
+export proc run_batch(runner: lifecycle.Run, hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  var release = ""
+  var printed = ""
+  for item in unbatch(script) {
+    var command = text(item, "script") ?? ""
+    if lifecycle.field(item, "templated") == true {
+      command = command.replace("{release}", with: release)
+    }
+    var code = "0"
+    var out = ""
+    var err = ""
+    match runner(hosts, host, command, lifecycle.int_of(lifecycle.field(item, "seconds")), null) {
+      Ok(result) => {
+        out = result.stdout
+      }
+      Err(error) => {
+        let detail = after_first(error.message, f"{host.id}: ")
+        if detail.starts_with("command exited ") {
+          let words = detail.words()
+          code = without_suffix(words[2], ":")
+          err = after_first(detail, ": ")
+        } else if detail.starts_with("timed out after ") {
+          code = "timeout"
+        } else {
+          return Err(error)
+        }
+      }
+    }
+    printed += framed(text(item, "name") ?? "", code, out, err)
+    if lifecycle.field(item, "observes") == true and code == "0" {
+      let first = before_first(out, "\n").trim()
+      release = if first.starts_with("releases/") { first.byte_slice(9, length: first.byte_len() - 9) } else { "" }
+    }
+    if lifecycle.field(item, "required") == true and code != "0" {
+      return ok(printed)
+    }
+  }
+  ok(printed)
+}
+
+## Run a script on the fake target; a batch runs as its parts.
 export proc run_script(hosts: Map[inventory.Host], host: inventory.Host, script: Str, timeout: Int, stdin: Str?) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  if is_batch(script) {
+    return run_batch(run_script, hosts, host, script)
+  }
+  run_one(hosts, host, script, timeout, stdin)
+}
+
+## Count one transport call in the file IAC_FAKE_TALLY names, then run the script on the fake target.
+export proc counted_run(hosts: Map[inventory.Host], host: inventory.Host, script: Str, timeout: Int, stdin: Str?) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  if let Err(error) = count_call() {
+    return Err(transport.failed(host.id, error.message))
+  }
+  run_script(hosts, host, script, timeout, stdin)
+}
+
+## Record one transport call in the tally file.
+export proc count_call() [env, fs, error] -> Result[Unit, Error] {
+  let tally = fp"{env.get("IAC_FAKE_TALLY") ?? ""}"
+  tally.write((tally.read_text() ?? "") + "x")?
+  Ok()
+}
+
+## The transport calls counted so far.
+export proc calls_counted() [env, fs] -> Int {
+  let tally = fp"{env.get("IAC_FAKE_TALLY") ?? ""}"
+  (tally.read_text() ?? "").byte_len()
+}
+
+## A link to the fake target that counts its transport calls.
+export pure counted_link() -> lifecycle.Link {
+  lifecycle.Link(hosts: {}, run: counted_run, upload: upload, download: download, clock: clock, pause: pause, probe_retry_ms: lifecycle.PROBE_RETRY_MS)
+}
+
+# Run one script on the fake target.
+proc run_one(hosts: Map[inventory.Host], host: inventory.Host, script: Str, timeout: Int, stdin: Str?) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
   var state = load_for(host)?
   if lifecycle.truthy(lifecycle.field(state, "dead")) {
     return refuse(host, "the controller crashed")

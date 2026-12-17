@@ -228,6 +228,24 @@ test a_fetched_artifact_other_than_the_selection_is_refused { |ctx|
   }?
 }
 
+test status_reads_the_target_in_one_call { |ctx|
+  let root = fs.cwd()?
+  let inv = inventory.load(root)?
+  let work = workspace(test.temp_dir(ctx)?)?
+  env ({IAC_FAKE_TARGET: work.fake.display(), IAC_FAKE_TALLY: fp"{work.dir}/tally".display()}) {
+    fake_target.fail_on("deadline=", "command exited 1: probe refused")?
+    let found = operate.status(root, inv, "tansu:production", work.state, fake_target.counted_link())?
+    assert fake_target.calls_counted() == 1
+    assert found.release == null
+    assert "readiness probe failed" in (found.health_error ?? ""), found.health_error ?? "healthy"
+    assert found.preparation.len() > 0
+    let document = operate.status_json(found)
+    assert lifecycle.field(document, "healthy") == false
+    assert lifecycle.field(document, "release") == null
+    assert operate.render_status(found).starts_with("tansu:production")
+  }?
+}
+
 test production_needs_yes_before_contact { |ctx|
   let root = fs.cwd()?
   let inv = inventory.load(root)?
@@ -478,6 +496,24 @@ test posts_the_activation_with_its_time_and_token { |ctx|
     assert authorization == "Bearer t0k"
     let expected: Map[Any] = {markerId: "production:lisa:run-1", version: RELEASE, message: "iac deploy", hostIds: ["h1"], atMs: 1700000000000}
     assert lifecycle.table_of(json.decode(sent.body.require(Bytes)?.utf8()?)?) == expected
+  }?
+}
+
+test the_marker_body_is_ascii_json_as_python_writes_it { |ctx|
+  let root = fs.cwd()?
+  let inv = inventory.load(root)?
+  let home = test.temp_dir(ctx)?
+  let where = fp"{home}/.config/iac/stats/tansu-deploy.json"
+  where.parent().mkdir(parents: true)?
+  let hosts: List[Any] = ["h\u{65e5}", "h2"]
+  let document: Map[Any] = {deployToken: "t0k", hostIds: hosts}
+  where.write(json.encode(document)?)?
+  env ({HOME: home.display()}) {
+    test.mock(ctx, "net.request", {url: STATS_URL, method: "POST"}, Ok(response(201)))?
+    let sink = stats_sink(root, inv)?
+    sink.emit(sink.service ?? "", sink.origin, {...MARKER, message: "caf\u{e9} \u{1f600} \u{7f}"})?
+    let sent = test.calls(ctx, "net.request")[0].args
+    assert sent.body.require(Bytes)?.utf8()? == r"""{"markerId": "production:lisa:run-1", "version": "dddddddddddd", "message": "caf\u00e9 \ud83d\ude00 \u007f", "hostIds": ["h\u65e5", "h2"], "atMs": 1700000000000}"""
   }?
 }
 

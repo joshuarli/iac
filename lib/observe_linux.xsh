@@ -1,4 +1,4 @@
-##! The script `observe` runs on a host and the Python it pipes through to read file metadata.
+##! The script `observe` runs on a host: POSIX sh with the host's stat, sha256sum and awk.
 
 ## The shell script that prints one tagged record per line: system, services, files, secret files and containers.
 export const SCRIPT = r"""
@@ -6,7 +6,6 @@ export const SCRIPT = r"""
 
 set -eu
 [ "$(uname -s)" = Linux ] || { echo "iac observe supports Linux hosts only" >&2; exit 1; }
-command -v python3 >/dev/null 2>&1 || { echo "iac observe needs python3 on the host" >&2; exit 1; }
 printf 'S\thostname\t%s\n' "$(hostname)"
 printf 'S\tkernel\t%s\n' "$(uname -r)"
 os=$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release 2>/dev/null | head -n 1)
@@ -30,40 +29,60 @@ if command -v rc-status >/dev/null 2>&1; then
       if (state != "") print "V\t" name "\t" runlevel "\t" state
     }'
 fi
-for root in /etc/init.d /etc/conf.d /etc/stuff-native /etc/stats /etc/stats-native /etc/stats-node-agent /etc/stats-observer /etc/discover-workerd /etc/tailscale /etc/unbound /etc/caddy /etc/cloudflare /etc/agentctl /etc/tansu /etc/nanoshop /etc/agent-mail-hub; do
+classify() {
+  case "${1##*/}" in
+    *.env) kind=E ;;
+    *token*|*secret*|*password*|*credential*|*.key|*.pem|*.state) kind=X ;;
+    *) kind=F ;;
+  esac
+}
+tab=$(printf '\t')
+paths=$(for root in /etc/init.d /etc/conf.d /etc/stuff-native /etc/stats /etc/stats-native /etc/stats-node-agent /etc/stats-observer /etc/discover-workerd /etc/tailscale /etc/unbound /etc/caddy /etc/cloudflare /etc/agentctl /etc/tansu /etc/nanoshop /etc/agent-mail-hub; do
   [ -e "$root" ] || continue
-  find "$root" -type f 2>/dev/null
-done | sort -u | python3 -c '
-import grp, os, pwd, sys
-for line in sys.stdin:
-    path = line.rstrip("\n")
-    try:
-        info = os.stat(path)
-    except OSError:
-        continue
-    try:
-        owner = pwd.getpwuid(info.st_uid).pw_name
-    except KeyError:
-        owner = str(info.st_uid)
-    try:
-        group = grp.getgrgid(info.st_gid).gr_name
-    except KeyError:
-        group = str(info.st_gid)
-    print(path, f"{info.st_mode & 0o7777:04o}", owner, group, info.st_size, sep="\t")
-' | while IFS="$(printf '\t')" read -r file mode owner group size; do
-  base=${file##*/}
-  case "$base" in
-    *.env)
+  find "$root" -type f 2>/dev/null || true
+done | sort -u)
+hashable=$(printf '%s\n' "$paths" | while IFS= read -r file; do
+  classify "$file"
+  if [ "$kind" = F ]; then
+    printf '%s\n' "$file"
+  fi
+done)
+{
+  if [ -n "$paths" ]; then
+    printf '%s\n' "$paths" | tr '\n' '\000' | xargs -0 stat -c "M${tab}%n${tab}%a${tab}%U${tab}%G${tab}%s${tab}%u${tab}%g" 2>/dev/null || true
+  fi
+  if [ -n "$hashable" ]; then
+    printf '%s\n' "$hashable" | tr '\n' '\000' | xargs -0 sha256sum 2>/dev/null || true
+  fi
+} | awk -F '\t' '
+  $1 == "M" {
+    n++
+    path[n] = $2
+    mode[n] = $3
+    owner[n] = ($4 == "UNKNOWN") ? $7 : $4
+    group[n] = ($5 == "UNKNOWN") ? $8 : $5
+    size[n] = $6
+    next
+  }
+  { digest[substr($0, 67)] = substr($0, 1, 64) }
+  END {
+    for (i = 1; i <= n; i++) {
+      while (length(mode[i]) < 4) mode[i] = "0" mode[i]
+      print path[i] "\t" mode[i] "\t" owner[i] "\t" group[i] "\t" size[i] "\t" digest[path[i]]
+    }
+  }' | while IFS="$tab" read -r file mode owner group size hash; do
+  classify "$file"
+  case "$kind" in
+    E)
       printf 'E\t%s\t%s\t%s\t%s\n' "$file" "$mode" "$owner" "$group"
       sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$file" 2>/dev/null | while IFS= read -r name; do
         printf 'e\t%s\t%s\n' "$file" "$name"
       done
       ;;
-    *token*|*secret*|*password*|*credential*|*.key|*.pem|*.state)
+    X)
       printf 'X\t%s\t%s\t%s\t%s\n' "$file" "$mode" "$owner" "$group"
       ;;
     *)
-      hash=$(sha256sum "$file" 2>/dev/null | cut -d' ' -f1)
       [ -n "$hash" ] || continue
       printf 'F\t%s\t%s\t%s\t%s\t%s\t%s\n' "$file" "$mode" "$owner" "$group" "$size" "$hash"
       ;;

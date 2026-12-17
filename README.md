@@ -100,8 +100,8 @@ and `jaq`; it checks out the four sibling repositories at the revisions in
 
 `make accept-observe` reads the four managed hosts without changing them and writes
 schema-checked snapshots under `.work/obs/`; `bin/iac observe --check` validates them
-again without a connection. The host helper is Linux-only and uses the host's
-`python3` for file metadata; it installs nothing.
+again without a connection. The host helper is Linux-only POSIX `sh` over the host's `stat`,
+`sha256sum`, `awk` and `xargs` (BusyBox or GNU); it needs no Python and installs nothing.
 
 `make accept-ledger` observes first, then fails when a live workload has no ledger
 entry, when a legacy writer has no removal item, or when an entry's evidence no

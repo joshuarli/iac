@@ -19,18 +19,29 @@ pure printed(item: adapters.RenderedFile, digest: Str) -> Str {
   f"{adapters.octal(item.mode)} {item.owner} {item.group}\n{digest}  {item.path}\n"
 }
 
-# What the lisa host prints for the edge file named in the script, honest or with a changed digest.
-proc answer(script: Str, honest: Bool) [env, fs, error] -> Result[transport.CommandResult, transport.TransportError] {
+# What a host reports for the files a batch script checks.
+enum Reply { Matching, Changed, FirstAbsent }
+
+# The batch output for the edge files named in the script: one block per file, as the script prints it. It answers only a script that checks every edge file in one session.
+proc answer(script: Str, reply: Reply, expected: Int) [env, fs, error] -> Result[transport.CommandResult, transport.TransportError] {
   let root = fs.cwd() ?? fp"."
   match inventory.load(root) {
     Ok(loaded) => {
       match dispatch.render("edge", root, loaded) {
         Ok(files) => {
-          for item in files {
-            if item.path in script {
-              let digest = if honest { adapters.sha256(item) } else { hash.sha256(bytes.from_text(item.path)).hex() }
-              return Ok(transport.CommandResult(stdout: printed(item, digest), stderr: ""))
+          let asked = [item for item in files if f"check {transport.quote(item.path)}\n" in script]
+          if asked.len() == expected and expected > 0 {
+            var out = ""
+            for item in asked {
+              let gone = reply == FirstAbsent and item.path == asked[0].path
+              let digest = if reply == Changed { hash.sha256(bytes.from_text(item.path)).hex() } else { adapters.sha256(item) }
+              if gone {
+                out += f"@bad {item.path}\nstat: can't stat '{item.path}': No such file or directory\n"
+              } else {
+                out += f"@ok {item.path}\n{adapters.octal(item.mode)} {item.owner} {item.group}\n{digest}  {item.path}\n"
+              }
             }
+            return Ok(transport.CommandResult(stdout: out, stderr: ""))
           }
         }
         Err(_) => {}
@@ -38,32 +49,56 @@ proc answer(script: Str, honest: Bool) [env, fs, error] -> Result[transport.Comm
     }
     Err(_) => {}
   }
-  Err(transport.failed("lisa", "command exited 1: missing"))
+  Err(transport.failed("lisa", "command exited 1: not one session for the expected files"))
 }
 
 proc honest(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
-  answer(script, true)
+  answer(script, Matching, 3)
 }
 
 proc drifting(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
-  answer(script, false)
+  answer(script, Changed, 3)
+}
+
+proc first_missing(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  answer(script, FirstAbsent, 3)
+}
+
+proc honest_for_two(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  answer(script, Matching, 2)
 }
 
 pure container(name: Str, valid: observe.Container) -> observe.Container {
   {...valid, name: name, image: f"example/{name}:1", image_id: "sha256:" + D64, state: "running", started_at: OBSERVED, ports: [], mounts: [], env_names: []}
 }
 
+# What a snapshot holds of the edge files: what was rendered, a changed digest, or nothing.
+enum Held { Rendered, Drifted, FirstOnly, Nothing }
+
+pure listed(item: adapters.RenderedFile, files: List[adapters.RenderedFile], held: Held) -> Bool {
+  match held {
+    Nothing => false
+    FirstOnly => item.path == files[0].path
+    else => true
+  }
+}
+
+pure recorded(item: adapters.RenderedFile, held: Held) -> observe.FileRecord {
+  let digest = if held == Drifted { hash.sha256(bytes.from_text(item.path)).hex() } else { adapters.sha256(item) }
+  observe.FileRecord(path: item.path, sha256: digest, mode: "0" + adapters.octal(item.mode), owner: item.owner, group: item.group, size: 1)
+}
+
 # A snapshot of lisa that holds exactly what the edge ledger lists.
-proc snapshots(root: Path, loaded: inventory.Inventory) [env, fs, process, time, error] -> Result[Path] {
+proc snapshots(root: Path, loaded: inventory.Inventory, held: Held, taken: Str = OBSERVED) [env, fs, process, time, error] -> Result[Path] {
   let valid = observe.read(fp"{SNAPSHOT}")?
   let files = dispatch.render("edge", fs.cwd()?, loaded)?
   let made: observe.Snapshot = {
     ...valid,
     host: "lisa",
-    observed_at: OBSERVED,
+    observed_at: taken,
     services: [observe.Service(name:, runlevel: "default", state: "started") for name in ["stuff-caddy", "stuff-dns", "stuff-identity", "stuff-tunnel"]],
     containers: [container(name, valid.containers[0]) for name in ["stuff-dns", "stuff-edge", "stuff-identity", "stuff-tunnel"]],
-    files: [observe.FileRecord(path: item.path, sha256: adapters.sha256(item), mode: "0644", owner: item.owner, group: item.group, size: 1) for item in files],
+    files: [recorded(item, held) for item in files if listed(item, files, held)],
   }
   let directory = fp"{root}/.work/obs"
   let _ = observe.write(root, directory, made)?
@@ -84,9 +119,9 @@ proc inputs_for(loaded: inventory.Inventory, directory: Path) [fs, time, error] 
   )
 }
 
-proc checked(runner: adapters.Runner, ctx: TestContext) [env, fs, process, time, net, error] -> Result[accept.Report] {
+proc checked(runner: adapters.Runner, held: Held, ctx: TestContext) [env, fs, process, time, net, error] -> Result[accept.Report] {
   let loaded = inventory.load(fs.cwd()?)?
-  let directory = snapshots(test.temp_dir(ctx)?, loaded)?
+  let directory = snapshots(test.temp_dir(ctx)?, loaded, held)?
   match accept.verify(loaded, "edge", inputs_for(loaded, directory)?, runner, stuff.reach(loaded.hosts)) {
     Ok(found) => Ok(found)
     Err(failure) => {
@@ -105,7 +140,7 @@ test unknown_scope {
 }
 
 test clean_scope { |ctx|
-  let found = checked(honest, ctx)?
+  let found = checked(accept_missing, Rendered, ctx)?
   assert accept.ok(found), found.errors.join(" | ")
   assert found.plan != null
   assert found.files.len() == 3
@@ -119,8 +154,13 @@ test clean_scope { |ctx|
   assert lines[1].starts_with("  /etc/init.d/stuff-caddy "), lines[1]
 }
 
-test drifting_file { |ctx|
-  let found = checked(drifting, ctx)?
+test snapshot_holds_every_file_so_no_session_opens { |ctx|
+  let found = checked(drifting, Rendered, ctx)?
+  assert accept.ok(found), found.errors.join(" | ")
+}
+
+test drifting_file_in_the_snapshot { |ctx|
+  let found = checked(honest, Drifted, ctx)?
   assert !accept.ok(found)
   assert found.errors.len() == 3, found.errors.join(" | ")
   for message in found.errors {
@@ -128,8 +168,58 @@ test drifting_file { |ctx|
   }
 }
 
+test files_the_snapshot_lacks_are_read_in_one_session { |ctx|
+  let clean = checked(honest, Nothing, ctx)?
+  assert accept.ok(clean), clean.errors.join(" | ")
+  let found = checked(drifting, Nothing, ctx)?
+  assert !accept.ok(found)
+  assert found.errors.len() == 3, found.errors.join(" | ")
+  for message in found.errors {
+    assert "digest" in message and "expected" in message, message
+  }
+}
+
+test only_the_files_the_snapshot_lacks_are_read_live { |ctx|
+  let found = checked(honest_for_two, FirstOnly, ctx)?
+  assert accept.ok(found), found.errors.join(" | ")
+}
+
+test missing_file_among_live_reads { |ctx|
+  let found = checked(first_missing, Nothing, ctx)?
+  assert found.errors.len() == 1, found.errors.join(" | ")
+  assert found.errors[0].starts_with("/etc/init.d/stuff-caddy: missing or unreadable (lisa: command exited 1: stat: can't stat"), found.errors[0]
+}
+
+test stale_snapshot_is_read_live { |ctx|
+  let loaded = inventory.load(fs.cwd()?)?
+  let directory = snapshots(test.temp_dir(ctx)?, loaded, Drifted, "2026-11-29T00:00:00Z")?
+  let found = accept.verify(loaded, "edge", inputs_for(loaded, directory)?, honest, stuff.reach(loaded.hosts))?
+  for message in found.errors {
+    assert "digest" not in message, message
+  }
+}
+
+test the_batch_script_runs_on_a_real_shell { |ctx|
+  let loaded = inventory.load(fs.cwd()?)?
+  let local: inventory.Host = {...loaded.hosts.get("lisa")?, transport: "local", ssh: null, elevate: "none"}
+  var hosts = loaded.hosts
+  hosts["lisa"] = local
+  let dir = test.temp_dir(ctx)?
+  let kept = f"{dir}/it's kept"
+  let ids = transport.command(hosts, local, f"printf 'x' > {transport.quote(kept)} && chmod 640 {transport.quote(kept)} && echo $(id -un) $(id -gn)")?
+  let names = ids.stdout.fields()
+  let item = adapters.RenderedFile(host: "lisa", path: kept, source: "units/edge/caddy.openrc", mode: 0o640, owner: names[0], group: names[1], content: bytes.from_text("x"))
+  let changed = {...item, content: bytes.from_text("y")}
+  let absent = {...item, path: f"{dir}/absent"}
+  let errors = accept.verify_files([item, changed, absent], hosts, adapters.remote)
+  assert errors.len() == 2, errors.join(" | ")
+  assert errors[0].starts_with(f"{kept}: digest "), errors[0]
+  assert errors[1].starts_with(f"{dir}/absent: missing or unreadable (lisa: command exited 1: "), errors[1]
+  assert "No such file" in errors[1] or "can't stat" in errors[1], errors[1]
+}
+
 test unreachable_host { |ctx|
-  let found = checked(accept_missing, ctx)?
+  let found = checked(accept_missing, Nothing, ctx)?
   assert !accept.ok(found)
   assert found.errors.len() == 3
   assert "missing or unreadable (lisa: command exited 1: missing)" in found.errors[0], found.errors[0]

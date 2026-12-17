@@ -486,3 +486,44 @@ test retention_keeps_current_and_previous_stages { |ctx|
     assert (retained()? |> sort()) == [SECOND, THIRD]
   }?
 }
+
+proc container_reads(item: Case, desired: records.ContainerDesired) [env, fs, net, process, time, error] -> Result[Unit, Error] {
+  let host = fake_target.host()
+  let tally = fp"{item.work.dir}/tally"
+  tally.write("")?
+  let link = fake_container.counted_link()
+  let store = lifecycle.attach(lifecycle.new_store(link, fp"{item.work.dir}/stepwise", records.label(desired.target)), host, desired.install_root, push: false)?
+  let observed = container.observe(link, host, desired.container)?
+  let release = container.probe_release(link, host, desired.probe)?
+  let health = lifecycle.probe_error(link, host, desired.probe, release)?
+  assert fake_target.calls_counted() == 4
+  tally.write("")?
+  let read = container.read(link, host, desired)?
+  assert fake_target.calls_counted() == 1
+  let bound = lifecycle.bind(lifecycle.new_store(link, fp"{item.work.dir}/batched", records.label(desired.target)), host, desired.install_root, read.files, push: false)?
+  assert read.observed == observed
+  assert read.release == release
+  assert read.health == health, f"{read.health ?? "none"} != {health ?? "none"}"
+  assert lifecycle.journal(bound)? == lifecycle.journal(store)?
+  assert lifecycle.activations(bound)? == lifecycle.activations(store)?
+  assert lifecycle.recorded_releases(bound)? == lifecycle.recorded_releases(store)?
+  Ok()
+}
+
+test a_container_status_read_is_one_call_that_equals_the_stepwise_reads { |ctx|
+  let item = begin(test.temp_dir(ctx)?)?
+  env ({IAC_FAKE_TARGET: item.work.fake.display(), IAC_FAKE_TALLY: fp"{item.work.dir}/tally".display()}) {
+    let receipt = deployed(item.work, item.found, "run-1")?
+    assert receipt.result == "deployed", receipt.errors.join("; ")
+    let desired = fake_container.desired_of(item.plan)
+    container_reads(item, desired)?
+    let read = container.read(fake_container.link(), fake_target.host(), desired)?
+    assert read.release == RELEASE
+    assert read.health == null
+    fake_container.update("probe_output", null)?
+    container_reads(item, desired)?
+    let down = container.read(fake_container.link(), fake_target.host(), desired)?
+    assert "readiness probe failed" in (down.health ?? "")
+    assert down.release == null
+  }?
+}
