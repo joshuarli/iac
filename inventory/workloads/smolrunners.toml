@@ -22,6 +22,31 @@ owner = "root:root"
 mode = "0600"
 
 [[environments.secret]]
+path = "/etc/smolrunners/github-ghostty.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-usr.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-loc.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-vpn.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-slsk.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
 path = "/etc/smolrunners/tls/ca.pem"
 owner = "root:root"
 mode = "0600"
@@ -60,7 +85,7 @@ depend() {
 }
 
 start_pre() {
-	for f in /etc/smolrunners/pilot.toml /etc/smolrunners/github.json /etc/smolrunners/app.pem; do
+	for f in /etc/smolrunners/pilot.toml /etc/smolrunners/app.pem /etc/smolrunners/github.json /etc/smolrunners/github-ghostty.json /etc/smolrunners/github-usr.json /etc/smolrunners/github-loc.json /etc/smolrunners/github-vpn.json /etc/smolrunners/github-slsk.json; do
 		[ -r "$f" ] || { eerror "missing $f"; return 1; }
 	done
 }
@@ -72,9 +97,19 @@ mode = "0600"
 content = """state_dir = "/var/lib/smolrunners/coordinator"
 listen = "127.0.0.1:8787"
 max_concurrency = 1
+idle_timeout_secs = 900
+completion_grace_secs = 60
 
 [adapter]
 program = "/opt/smolrunners/current/bin/smolrunners-adapter"
+
+[[lanes]]
+name = "ghostty"
+github_config = "/etc/smolrunners/github-ghostty.json"
+trusted_repositories = ["joshuarli/ghostty"]
+trusted_events = ["workflow_dispatch"]
+trusted_workflows = [".github/workflows/test.yml", ".github/workflows/lint.yml", ".github/workflows/release.yml"]
+trusted_refs = []
 
 [[lanes]]
 name = "pilot"
@@ -83,6 +118,38 @@ trusted_repositories = ["joshuarli/smolrunners-pilot"]
 trusted_events = ["workflow_dispatch"]
 trusted_workflows = [".github/workflows/pilot.yml"]
 trusted_refs = []
+
+[[lanes]]
+name = "usr"
+github_config = "/etc/smolrunners/github-usr.json"
+trusted_repositories = ["joshuarli/usr"]
+trusted_events = ["workflow_dispatch", "push"]
+trusted_workflows = [".github/workflows/ci.yml", ".github/workflows/pi-code-mode.yml", ".github/workflows/pi-offline-verify.yml", ".github/workflows/pk.yml", ".github/workflows/usr-hook-release.yml"]
+trusted_refs = ["refs/heads/main"]
+
+[[lanes]]
+name = "loc"
+github_config = "/etc/smolrunners/github-loc.json"
+trusted_repositories = ["joshuarli/loc"]
+trusted_events = ["workflow_dispatch", "push"]
+trusted_workflows = [".github/workflows/ci.yml", ".github/workflows/release.yml"]
+trusted_refs = ["refs/heads/master"]
+
+[[lanes]]
+name = "vpn"
+github_config = "/etc/smolrunners/github-vpn.json"
+trusted_repositories = ["joshuarli/vpn"]
+trusted_events = ["workflow_dispatch", "push"]
+trusted_workflows = [".github/workflows/ci.yml"]
+trusted_refs = ["refs/heads/master"]
+
+[[lanes]]
+name = "slsk"
+github_config = "/etc/smolrunners/github-slsk.json"
+trusted_repositories = ["joshuarli/slsk"]
+trusted_events = ["workflow_dispatch"]
+trusted_workflows = [".github/workflows/release.yml"]
+trusted_refs = ["refs/heads/main"]
 
 [mac_worker]
 address = "100.67.125.73:18789"
