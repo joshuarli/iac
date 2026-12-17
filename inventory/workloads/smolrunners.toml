@@ -53,7 +53,6 @@ respawn_delay=10
 respawn_max=0
 retry="TERM/60/KILL/5"
 rc_cgroup_cleanup="no"
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 depend() {
 	need net
