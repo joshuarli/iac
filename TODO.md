@@ -26,8 +26,8 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md).
 
 - **Area:** smolrunners workload
 - **Where:** inventory/workloads/smolrunners.toml; inventory/services/inventory.toml
-- **Problem:** `smolrunners:pilot` selects `3c65c9f214b5` and Threadripper is prepared (runtime and Debian 13 image), but the coordinator cannot start without `/etc/smolrunners/github.json` and `/etc/smolrunners/app.pem`, which only the owner can provision. Its ledger entry is parked.
-- **Recommendation:** Once the owner provisions both files for a disposable test repository, run `bin/iac deploy smolrunners:pilot --yes`, set the ledger entry active, and run the pilot trial in niceforge `smolrunners/docs/pilot.md`. Merge niceforge `feat/smolrunners-iac-artifact` (its session's branch) before the next build.
+- **Problem:** The Linux-local pilot depended on glibc guest tooling. The remote pilot uses the controller on Threadripper and a pre-provisioned Mac. The App and TLS files are in place. Preserve session exclusivity and single-slot admission at cutover.
+- **Recommendation:** Follow the [worker activation](render/smolrunners/README.md), verify one real job, cancellation, disconnect and reconciliation. Require operational health, exact registration cleanup and one execution. Keep independent monitoring and telemetry through fleet migration.
 - **Fix with:** none
 - **Effort:** S
 

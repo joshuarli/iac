@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.smolrunners.worker</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>KeepAlive</key><true/>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/josh/.local/libexec/smolrunners/worker</string>
+    <string>serve</string>
+    <string>--mac-worker</string>
+    <string>/Users/josh/.config/smolrunners/worker.toml</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>SMOLRUNNERS_MACVM</key><string>/Users/josh/.local/libexec/smolrunners/macvm</string>
+    <key>SMOLRUNNERS_MAKE_JOB_MEDIA</key><string>/Users/josh/.local/libexec/smolrunners/make-job-media.sh</string>
+  </dict>
+  <key>StandardErrorPath</key><string>/Users/josh/.local/state/smolrunners/worker.err.log</string>
+</dict>
+</plist>
