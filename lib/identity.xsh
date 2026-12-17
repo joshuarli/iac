@@ -6,7 +6,6 @@ use check
 use inventory
 use observe
 use pyjson
-use pyrepr
 use stamp
 use tables
 
@@ -182,7 +181,7 @@ export proc from_json(document: Any, source: Str) [time, error] -> Result[Identi
   }
   let found = check.optional(table, "schema")
   if found != SCHEMA {
-    return Err(invalid(source, f"unsupported identity schema {pyrepr.show(found)}"))
+    return Err(invalid(source, f"unsupported identity schema {check.repr(found)}"))
   }
   let implementation = object_of(check.optional(table, "implementation"), "implementation", source)?
   let desired = object_of(check.optional(table, "desired"), "desired", source)?

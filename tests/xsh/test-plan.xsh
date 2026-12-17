@@ -307,6 +307,25 @@ test substituted_plan_revision_fails { |ctx|
   assert outcome.starts_with("stale: "), outcome
 }
 
+test string_schemas_are_quoted_in_messages { |ctx|
+  let root = fixture_root(test.temp_dir(ctx)?)?
+  let loaded = inventory.load(root)?
+  let directory = snapshots(root, shape())?
+  let made = planned(loaded, directory)?
+  let written = plan.write(root, fp"{root}/.work/plans", made)?
+  let text = written.read_text()?
+  assert "\"schema\": 2" in text
+  written.write(text.replace("\"schema\": 2", with: "\"schema\": \"2\""))?
+  match plan.load(written) {
+    Ok(_) => assert false, "a plan with a string schema loads"
+    Err(failure) => assert failure.message.ends_with("unsupported schema '2'"), failure.message
+  }
+  assert (match identity.from_json({schema: "2"}, "plan.json") {
+    Ok(_) => ""
+    Err(failure) => failure.message
+  }) == "plan.json: unsupported identity schema '2'"
+}
+
 test plan_revision_must_match_identity { |ctx|
   let root = fixture_root(test.temp_dir(ctx)?)?
   let loaded = inventory.load(root)?

@@ -209,7 +209,7 @@ test container_messages {
   let found = contract()?
   let mode = mode_of(found, "wine")?
   let port = compared(mode, container_text(mode, mode.user, "8080", mode.release_path))?
-  assert port == [f"{mode.container}: port 8080/tcp [{{'HostIp': '127.0.0.1', 'HostPort': '8080'}}], expected [{{'HostIp': '127.0.0.1', 'HostPort': '{mode.port}'}}]"]
+  assert port == [f"{mode.container}: port 8080/tcp [{{\"HostIp\":\"127.0.0.1\",\"HostPort\":\"8080\"}}], expected [{{\"HostIp\":\"127.0.0.1\",\"HostPort\":\"{mode.port}\"}}]"]
   let wrong_user = compared(mode, container_text(mode, "0:0", f"{mode.port}", mode.release_path))?
   assert wrong_user == [f"{mode.container}: user '0:0', expected '{mode.user}'"]
   let mount = compared(mode, container_text(mode, mode.user, f"{mode.port}", "/elsewhere"))?
@@ -242,6 +242,17 @@ test contract_rejects_unknown_schema { |ctx|
   match discover.load_contract(root) {
     Ok(_) => assert false, "an unknown schema loaded"
     Err(error) => assert error.message == "render/discover/contract.json: schema: unsupported schema 2", error.message
+  }
+}
+
+test contract_quotes_a_string_schema { |ctx|
+  let root = test.temp_dir(ctx)?
+  fp"{root}/render/discover".mkdir(parents: true)?
+  let text = fp"render/discover/contract.json".read_text()?
+  fp"{root}/render/discover/contract.json".write(text.replace("\"schema\": 1", with: "\"schema\": \"1\""))?
+  match discover.load_contract(root) {
+    Ok(_) => assert false, "a string schema loaded"
+    Err(error) => assert error.message == "render/discover/contract.json: schema: unsupported schema '1'", error.message
   }
 }
 
@@ -298,7 +309,7 @@ test schedule_drift_and_missing_are_reported { |ctx|
   let second = make_schedule(fp"{base}/preview/space/db.sqlite", 3600000)?
   second.close()?
   let errors = discover.schedule(loaded, loaded.hosts.get("lisa")?, adapters.remote, local_contract(found, base))
-  assert errors == ["discover: snapshot schedule [7200000, 7] in production, expected [3600000, 7]", "discover: snapshot schedule missing for wine"], errors.join(" | ")
+  assert errors == ["discover: snapshot schedule [7200000,7] in production, expected [3600000,7]", "discover: snapshot schedule missing for wine"], errors.join(" | ")
 }
 
 test unreadable_schedule_reports_failure { |ctx|
