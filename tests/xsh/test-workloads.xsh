@@ -278,8 +278,10 @@ test committed_workloads {
   }
   for file in fs.children(fp"{root}/inventory/workloads")? {
     let name = file.name.replace(".toml", with: "")
+    let record = records.read_workload(root, name)?
+    assert records.environments_of(record)? == records.workload_environments(root, name)?
     for environment in records.workload_environments(root, name)? {
-      let _ = records.load_workload(root, name, environment, inv)?
+      assert records.load_environment(record, environment, inv)? == records.load_workload(root, name, environment, inv)?
     }
   }
 }

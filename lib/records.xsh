@@ -956,10 +956,8 @@ proc workload_document(root: Path, name: Str) [fs, error] -> Result[Map[Any], ch
   Ok(document)
 }
 
-## The environment names a workload record declares, in document order.
-export proc workload_environments(root: Path, name: Str) [fs, error] -> Result[List[Str], check.RecordError] {
-  let document = workload_document(root, name)?
-  let file = workload_path(root, name).display()
+# The environment names a read workload record declares, in document order.
+proc environment_names(document: Map[Any], file: Str) [error] -> Result[List[Str], check.RecordError] {
   let environments = check.array(field(document, "environments"), file, "environments", "expected an array")?
   var names: List[Str] = []
   for raw in environments {
@@ -971,10 +969,35 @@ export proc workload_environments(root: Path, name: Str) [fs, error] -> Result[L
   Ok(names)
 }
 
+## The environment names a workload record declares, in document order.
+export proc workload_environments(root: Path, name: Str) [fs, error] -> Result[List[Str], check.RecordError] {
+  environment_names(workload_document(root, name)?, workload_path(root, name).display())
+}
+
 ## Load and check one environment of a workload record.
 export proc load_workload(root: Path, name: Str, environment: Str, inv: inventory.Inventory) [fs, error] -> Result[Workload, check.RecordError] {
-  let document = workload_document(root, name)?
-  let file = workload_path(root, name).display()
+  workload_environment(workload_document(root, name)?, workload_path(root, name).display(), name, environment, inv)
+}
+
+## A workload record read and checked once, to load its environments from.
+export type WorkloadFile = {name: Str, file: Str, document: Map[Any]}
+
+## Read a workload record once.
+export proc read_workload(root: Path, name: Str) [fs, error] -> Result[WorkloadFile, check.RecordError] {
+  Ok(WorkloadFile(name:, file: workload_path(root, name).display(), document: workload_document(root, name)?))
+}
+
+## The environment names of a record already read, in document order.
+export proc environments_of(record: WorkloadFile) [error] -> Result[List[Str], check.RecordError] {
+  environment_names(record.document, record.file)
+}
+
+## Load and check one environment of a record already read.
+export proc load_environment(record: WorkloadFile, environment: Str, inv: inventory.Inventory) [fs, error] -> Result[Workload, check.RecordError] {
+  workload_environment(record.document, record.file, record.name, environment, inv)
+}
+
+proc workload_environment(document: Map[Any], file: Str, name: Str, environment: Str, inv: inventory.Inventory) [fs, error] -> Result[Workload, check.RecordError] {
   let environments = check.array(field(document, "environments"), file, "environments", "expected an array")?
   var matches: List[Map[Any]] = []
   for raw in environments {
