@@ -638,39 +638,34 @@ export proc status(root: Path, inv: inventory.Inventory, spec: Str, state: Path,
   let label = records.label(target)
   let host = placed(inv, workload)?
   let life = fp"{state}/lifecycle"
-  guard let store = lifecycle.attach(lifecycle.new_store(link, life, label), host, backup.lock_root(workload), push: false) else { |error|
-    return Err(failed(error))
-  }
+  var files: Map[Map[Any]] = {}
   var observed: Map[Any] = {}
   var live: Str? = null
+  var health: Str? = null
+  var preparation: List[Str] = []
   match workload {
     records.Container(desired) => {
-      guard let found = container.observe(link, host, desired.container) else { |error|
+      guard let read = container.read(link, host, desired) else { |error|
         return Err(failed(error))
       }
-      observed = container.observed_json(found)
-      guard let release = container.probe_release(link, host, desired.probe) else { |error|
-        return Err(failed(error))
-      }
-      live = release
+      files = read.files
+      observed = container.observed_json(read.observed)
+      live = read.release
+      health = read.health
     }
     records.Native(desired) => {
-      guard let found = lifecycle.observe(link, host, desired.root, desired.config) else { |error|
+      guard let read = lifecycle.read_native(link, host, desired) else { |error|
         return Err(failed(error))
       }
-      observed = lifecycle.observed_json(found)
-      live = found.current
+      files = read.files
+      observed = lifecycle.observed_json(read.observed)
+      live = read.observed.current
+      health = read.health
+      preparation = read.preparation
     }
   }
-  guard let health = lifecycle.probe_error(link, host, backup.workload_probe(workload), live) else { |error|
+  guard let store = lifecycle.bind(lifecycle.new_store(link, life, label), host, backup.lock_root(workload), files, push: false) else { |error|
     return Err(failed(error))
-  }
-  var preparation: List[Str] = []
-  if let records.Native(desired) = workload {
-    guard let problems = lifecycle.prepare(link, host, desired.account, desired.secrets, false) else { |error|
-      return Err(failed(error))
-    }
-    preparation = problems
   }
   guard let activations = lifecycle.activations(store) else { |error|
     return Err(failed(error))

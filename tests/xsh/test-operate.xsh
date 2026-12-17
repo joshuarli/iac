@@ -228,6 +228,24 @@ test a_fetched_artifact_other_than_the_selection_is_refused { |ctx|
   }?
 }
 
+test status_reads_the_target_in_one_call { |ctx|
+  let root = fs.cwd()?
+  let inv = inventory.load(root)?
+  let work = workspace(test.temp_dir(ctx)?)?
+  env ({IAC_FAKE_TARGET: work.fake.display(), IAC_FAKE_TALLY: fp"{work.dir}/tally".display()}) {
+    fake_target.fail_on("deadline=", "command exited 1: probe refused")?
+    let found = operate.status(root, inv, "tansu:production", work.state, fake_target.counted_link())?
+    assert fake_target.calls_counted() == 1
+    assert found.release == null
+    assert "readiness probe failed" in (found.health_error ?? ""), found.health_error ?? "healthy"
+    assert found.preparation.len() > 0
+    let document = operate.status_json(found)
+    assert lifecycle.field(document, "healthy") == false
+    assert lifecycle.field(document, "release") == null
+    assert operate.render_status(found).starts_with("tansu:production")
+  }?
+}
+
 test production_needs_yes_before_contact { |ctx|
   let root = fs.cwd()?
   let inv = inventory.load(root)?

@@ -841,11 +841,174 @@ export proc run_on(link: Link, host: inventory.Host, script: Str, timeout = tran
   }
 }
 
+const BATCH_HEAD = r"""set -u
+d=$(mktemp -d) || exit 70
+trap 'rm -rf "$d"' EXIT
+rel=
+part() {
+  if [ "$4" = 1 ]; then
+    rest=$5; script=
+    while :; do
+      case $rest in
+        *'{release}'*) script=$script${rest%%'{release}'*}$rel; rest=${rest#*'{release}'} ;;
+        *) script=$script$rest; break ;;
+      esac
+    done
+  else
+    script=$5
+  fi
+  sh -c "$script" </dev/null >"$d/o" 2>"$d/e" &
+  pid=$!
+  wd=
+  if [ "$2" -gt 0 ]; then
+    ( sleep "$2"; : >"$d/t"; kill "$pid" ) >/dev/null 2>&1 &
+    wd=$!
+  fi
+  wait "$pid"; code=$?
+  if [ -n "$wd" ]; then kill "$wd" >/dev/null 2>&1; wait "$wd" >/dev/null 2>&1; fi
+  if [ -e "$d/t" ]; then code=timeout; rm -f "$d/t"; fi
+  printf '@@iac %s %s %s %s\n' "$1" "$code" "$(wc -c <"$d/o" | tr -d ' ')" "$(wc -c <"$d/e" | tr -d ' ')"
+  cat "$d/o" "$d/e"
+  printf '\n'
+  if [ "$3" = 1 ] && [ "$code" = 0 ]; then
+    link=; read -r link <"$d/o" || :
+    case $link in releases/*) rel=${link#releases/} ;; *) rel= ;; esac
+  fi
+  [ "$code" = 0 ]
+}
+"""
+
+## One script of a batch: what it runs, the seconds it may take (0 for the call's own limit), whether a failure stops the parts after it, whether its first output line names the release (releases/ID) later templated parts run for, and whether {release} in its script stands for that release.
+export type Part = {name: Str, script: Str, seconds: Int, required: Bool, observes: Bool, templated: Bool}
+
+## What one part of a batch printed, and the message its transport failure would have carried had it run alone.
+export type Ran = {name: Str, stdout: Str, failure: Str?}
+
+## A batch part that runs to the end of the call, stops the batch when it fails, and reads no release.
+export pure part(name: Str, script: Str, seconds: Int = 0, required = true, observes = false, templated = false) -> Part {
+  Part(name:, script:, seconds:, required:, observes:, templated:)
+}
+
+pure flag_of(value: Bool) -> Str {
+  if value { "1" } else { "0" }
+}
+
+## Run several scripts in one call to the target, each as it would have run alone, and return what each printed; a part that fails and is required ends the batch there.
+export proc batch(link: Link, host: inventory.Host, parts: List[Part]) [env, fs, process, time, error] -> Result[List[Ran], LifecycleError] {
+  var lines = [BATCH_HEAD]
+  var limit = transport.COMMAND_TIMEOUT
+  for item in parts {
+    limit += item.seconds
+    let stop = if item.required { " || exit 0" } else { " || :" }
+    lines += [f"part {transport.quote(item.name)} {item.seconds} {flag_of(item.observes)} {flag_of(item.templated)} {transport.quote(item.script)}{stop}\n"]
+  }
+  ran_parts(host, run_on(link, host, lines.join(""), timeout: limit)?, parts)
+}
+
+# The parts a batch script printed, in order, until its output ends.
+pure ran_parts(host: inventory.Host, printed: Str, parts: List[Part]) -> Result[List[Ran], LifecycleError] {
+  var out: List[Ran] = []
+  var at = 0
+  for item in parts {
+    if at >= printed.byte_len() {
+      return Ok(out)
+    }
+    let rest = printed.byte_slice(at, length: printed.byte_len() - at)
+    guard let end = rest.find("\n") else {
+      return Err(failure(host.id, "batch output is not framed"))
+    }
+    let head = rest.byte_slice(0, length: end).words()
+    if head.len() != 5 or head[0] != "@@iac" or head[1] != item.name {
+      return Err(failure(host.id, "batch output is not framed"))
+    }
+    guard let wrote = head[3].parse_int() else {
+      return Err(failure(host.id, "batch output is not framed"))
+    }
+    guard let errored = head[4].parse_int() else {
+      return Err(failure(host.id, "batch output is not framed"))
+    }
+    if rest.byte_len() < end + 2 + wrote + errored {
+      return Err(failure(host.id, "batch output is not framed"))
+    }
+    let stdout = rest.byte_slice(end + 1, length: wrote)
+    let stderr = rest.byte_slice(end + 1 + wrote, length: errored)
+    var problem: Str? = null
+    if head[2] == "timeout" {
+      problem = transport.failed(host.id, transport.timeout_detail(item.seconds)).message
+    } else if head[2] != "0" {
+      guard let code = head[2].parse_int() else {
+        return Err(failure(host.id, "batch output is not framed"))
+      }
+      problem = transport.failed(host.id, transport.exit_detail(code, stderr)).message
+    }
+    out += [Ran(name: item.name, stdout:, failure: problem)]
+    at += end + 2 + wrote + errored
+  }
+  Ok(out)
+}
+
+## The output of a required part that ran, or the failure of the call it would have been.
+export pure completed(host: inventory.Host, ran: List[Ran], index: Int) -> Result[Str, LifecycleError] {
+  if ran.len() <= index {
+    return Err(failure(host.id, "batch stopped before this part ran"))
+  }
+  if let message = ran[index].failure {
+    return Err(failure(host.id, message))
+  }
+  Ok(ran[index].stdout)
+}
+
+## Why a probe part fails, or null when it passes release.
+export pure probe_health(probe: records.Probe, release: Str?, ran: List[Ran], index: Int) -> Str? {
+  if ran.len() <= index {
+    return "readiness probe did not run"
+  }
+  if let message = ran[index].failure {
+    return f"readiness probe failed: {message}"
+  }
+  probe_verdict(probe, release, ran[index].stdout)
+}
+
+## What one call read from a native target: its state files, what runs now, why its probe fails and what preparation stands in the way.
+export type NativeRead = {files: Map[Map[Any]], observed: Observed, health: Str?, preparation: List[Str]}
+
+## Read a native target's state files, observation, probe and preparation in one call, each part failing as its own call would have.
+export proc read_native(link: Link, host: inventory.Host, desired: records.Desired) [env, fs, process, time, error] -> Result[NativeRead, LifecycleError] {
+  let directory = state_directory(desired.root)
+  var parts = [
+    part("state", state_script(directory)),
+    part("observe", current_script(desired.root, [entry.path for entry in desired.config]), observes: true),
+    part("probe", desired.probe.command, seconds: desired.probe.timeout, required: false, templated: true),
+  ]
+  let prepare = prepare_script(desired.account, desired.secrets, false)
+  if let script = prepare {
+    parts += [part("prepare", script)]
+  }
+  let ran = batch(link, host, parts)?
+  let files = state_files(host, directory, completed(host, ran, 0)?)?
+  let observed = observed_config(parse_current(completed(host, ran, 1)?), desired.config)
+  let health = probe_health(desired.probe, observed.current, ran, 2)
+  var problems: List[Str] = []
+  if prepare != null {
+    problems = problem_lines(completed(host, ran, 3)?)
+  }
+  Ok(NativeRead(files:, observed:, health:, preparation: problems))
+}
+
+## The script that prints the target's state files.
+export pure state_script(directory: Str) -> Str {
+  f"set -eu\n[ -d {directory} ] || exit 0\ncd {directory}\nfor f in journal.json activations.json releases/*.json; do\n  [ -f \"$f\" ] || continue\n  printf '%s ' \"$f\"; cat \"$f\"\ndone\n"
+}
+
 # The target's state files by name.
 proc read_remote(link: Link, host: inventory.Host, directory: Str) [env, fs, process, time, error] -> Result[Map[Map[Any]], LifecycleError] {
-  let script = f"set -eu\n[ -d {directory} ] || exit 0\ncd {directory}\nfor f in journal.json activations.json releases/*.json; do\n  [ -f \"$f\" ] || continue\n  printf '%s ' \"$f\"; cat \"$f\"\ndone\n"
+  state_files(host, directory, run_on(link, host, state_script(directory))?)
+}
+
+## The state files a state script printed.
+export pure state_files(host: inventory.Host, directory: Str, out: Str) -> Result[Map[Map[Any]], LifecycleError] {
   var files: Map[Map[Any]] = {}
-  for line in run_on(link, host, script)?.lines() {
+  for line in out.lines() {
     let name = before(line, " ")
     guard let document = json.decode(after(line, " ")) else { |error|
       return Err(failure(host.id, f"{directory}/{name} on the target is not JSON: {error.message}"))
@@ -860,8 +1023,12 @@ proc read_remote(link: Link, host: inventory.Host, directory: Str) [env, fs, pro
 
 ## Bind a store to the target's state and reconcile the two copies: the target copy wins, and records only this controller holds are pushed to the target unless push is false.
 export proc attach(store: Store, host: inventory.Host, root: Str, push = true) [env, fs, process, time, error] -> Result[Store, LifecycleError] {
+  bind(store, host, root, read_remote(store.link, host, state_directory(root))?, push)
+}
+
+## Bind a store to state files already read from the target, as attach does.
+export proc bind(store: Store, host: inventory.Host, root: Str, files: Map[Map[Any]], push = true) [env, fs, process, time, error] -> Result[Store, LifecycleError] {
   let directory = state_directory(root)
-  let files = read_remote(store.link, host, directory)?
   let bound = Store(link: store.link, state_dir: store.state_dir, label: store.label, name: store.name, remote: if push { Remote(host:, directory:) } else { null })
   for name in files.keys() {
     let record = files.get(name) ?? {}
@@ -1077,9 +1244,18 @@ export proc release_lock(link: Link, host: inventory.Host, root: Str, run_id: St
 
 # The current release link and the digest of each config path.
 proc read_current(link: Link, host: inventory.Host, root: Str, paths: List[Str]) [env, fs, process, time, error] -> Result[Observed, LifecycleError] {
+  Ok(parse_current(run_on(link, host, current_script(root, paths))?))
+}
+
+## The script that prints the current release link and the digest of each path.
+export pure current_script(root: Str, paths: List[Str]) -> Str {
   let wants = paths.join(" ")
-  let script = f"set -eu\nif [ -L {root}/current ]; then readlink {root}/current; else printf missing; fi\nprintf '\\n'\nfor path in {wants}; do\n  if [ -f \"$path\" ]; then digest=$(sha256sum < \"$path\" | cut -d' ' -f1); else digest=missing; fi\n  printf '%s %s\\n' \"$digest\" \"$path\"\ndone\n"
-  let out = run_on(link, host, script)?.lines()
+  f"set -eu\nif [ -L {root}/current ]; then readlink {root}/current; else printf missing; fi\nprintf '\\n'\nfor path in {wants}; do\n  if [ -f \"$path\" ]; then digest=$(sha256sum < \"$path\" | cut -d' ' -f1); else digest=missing; fi\n  printf '%s %s\\n' \"$digest\" \"$path\"\ndone\n"
+}
+
+# The current release and config digests a current script printed.
+pure parse_current(printed: Str) -> Observed {
+  let out = printed.lines()
   let current_link = if out.len() > 0 { out[0].trim() } else { "missing" }
   var current: Str? = null
   if current_link.starts_with("releases/") {
@@ -1095,18 +1271,22 @@ proc read_current(link: Link, host: inventory.Host, root: Str, paths: List[Str])
       digests = [item for item in digests if item.path != found] + [ConfigDigest(path: found, digest: before(line, " ").trim())]
     }
   }
-  Ok(Observed(current:, configs: digests))
+  Observed(current:, configs: digests)
 }
 
 ## What a native target runs now: its current release and the digest of each config file of the record.
 export proc observe(link: Link, host: inventory.Host, root: Str, config: List[records.ConfigFile]) [env, fs, process, time, error] -> Result[Observed, LifecycleError] {
-  let found = read_current(link, host, root, [entry.path for entry in config])?
+  Ok(observed_config(read_current(link, host, root, [entry.path for entry in config])?, config))
+}
+
+# An observation reduced to the record's config files, sorted by path, a file the target did not report as missing.
+pure observed_config(found: Observed, config: List[records.ConfigFile]) -> Observed {
   var configs: List[ConfigDigest] = []
   for entry in config {
     let digest = [item.digest for item in found.configs if item.path == entry.path]
     configs += [ConfigDigest(path: entry.path, digest: if digest.len() > 0 { digest[0] } else { "missing" })]
   }
-  Ok(Observed(current: found.current, configs: configs |> sort-by { |item| item.path } |> collect()))
+  Observed(current: found.current, configs: configs |> sort-by { |item| item.path } |> collect())
 }
 
 # Refuse a target whose state moved since the plan.
@@ -1310,33 +1490,35 @@ export proc services(link: Link, host: inventory.Host, names: List[Str], action:
 ## Why a probe of release fails, or null when it passes.
 export proc probe_error(link: Link, host: inventory.Host, probe: records.Probe, release: Str?, timeout: Int? = null) [env, fs, process, time, error] -> Result[Str?, LifecycleError] {
   let command = probe.command.replace("{release}", with: release ?? "")
-  let out = match link.run(link.hosts, host, command, timeout ?? probe.timeout, null) {
-    Ok(result) => result.stdout
-    Err(error) => {
-      return Ok(f"readiness probe failed: {error.message}")
-    }
+  match link.run(link.hosts, host, command, timeout ?? probe.timeout, null) {
+    Ok(result) => Ok(probe_verdict(probe, release, result.stdout))
+    Err(error) => Ok(f"readiness probe failed: {error.message}")
   }
+}
+
+## Why the output of a probe of release fails it, or null when it passes.
+export pure probe_verdict(probe: records.Probe, release: Str?, out: Str) -> Str? {
   if probe.expect not in out {
-    return Ok(f"readiness probe missed {check.quote(probe.expect)}")
+    return f"readiness probe missed {check.quote(probe.expect)}"
   }
   guard let release_field = probe.release_field else {
-    return Ok(null)
+    return null
   }
   let lines = [line for line in out.lines() if line.trim() != ""]
   var found: Any = null
   if lines.len() > 0 {
     guard let document = json.decode(lines[lines.len() - 1]) else {
-      return Ok(f"readiness probe is not JSON; cannot read {check.quote(release_field)}")
+      return f"readiness probe is not JSON; cannot read {check.quote(release_field)}"
     }
     guard let table = table_of(document) else {
-      return Ok(f"readiness probe {check.quote(release_field)} is None, not release {release ?? "None"}")
+      return f"readiness probe {check.quote(release_field)} is None, not release {release ?? "None"}"
     }
     found = field(table, release_field)
     if found == release {
-      return Ok(null)
+      return null
     }
   }
-  Ok(f"readiness probe {check.quote(release_field)} is {check.repr(found)}, not release {release ?? "None"}")
+  f"readiness probe {check.quote(release_field)} is {check.repr(found)}, not release {release ?? "None"}"
 }
 
 # Fail when the probe of release fails.
@@ -1510,12 +1692,20 @@ export proc fetch_artifact(link: Link, host: inventory.Host, root: Str, release:
 
 ## Check the host preparation a record declares; with apply, create a missing account and secret directory. Return what still stands in the way.
 export proc prepare(link: Link, host: inventory.Host, account: records.Account?, secrets: List[records.SecretFile], apply: Bool) [env, fs, process, time, error] -> Result[List[Str], LifecycleError] {
-  if account == null and secrets.len() == 0 {
+  guard let script = prepare_script(account, secrets, apply) else {
     return Ok([])
+  }
+  Ok(problem_lines(run_on(link, host, script)?))
+}
+
+## The script that checks, or with apply creates, the preparation a record declares; null when it declares none.
+export pure prepare_script(account: records.Account?, secrets: List[records.SecretFile], apply: Bool) -> Str? {
+  if account == null and secrets.len() == 0 {
+    return null
   }
   var lines = ["set -eu"]
   guard let wanted = account else {
-    return finish_prepare(link, host, lines + secret_lines(secrets, apply))
+    return (lines + secret_lines(secrets, apply)).join("\n") + "\n"
   }
   let name = wanted.name
   lines += [
@@ -1526,7 +1716,7 @@ export proc prepare(link: Link, host: inventory.Host, account: records.Account?,
     if apply { f"  adduser -S -D -H -h {wanted.home} -s /sbin/nologin -G {name} {name}" } else { f"  echo 'account {name} is missing'" },
     "fi",
   ]
-  finish_prepare(link, host, lines + secret_lines(secrets, apply))
+  (lines + secret_lines(secrets, apply)).join("\n") + "\n"
 }
 
 pure secret_lines(secrets: List[records.SecretFile], apply: Bool) -> List[Str] {
@@ -1554,9 +1744,9 @@ pure secret_lines(secrets: List[records.SecretFile], apply: Bool) -> List[Str] {
   lines
 }
 
-proc finish_prepare(link: Link, host: inventory.Host, lines: List[Str]) [env, fs, process, time, error] -> Result[List[Str], LifecycleError] {
-  let out = run_on(link, host, lines.join("\n") + "\n")?
-  Ok([line for line in out.lines() if line.trim() != ""])
+## The problems a prepare script printed, one per line.
+export pure problem_lines(out: Str) -> List[Str] {
+  [line for line in out.lines() if line.trim() != ""]
 }
 
 # Prepare the host and fail on what still stands in the way.

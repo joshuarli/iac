@@ -421,8 +421,11 @@ pure check_repr(script: Str) -> Str {
   "'" + head.replace("\n", with: "\\n") + "'"
 }
 
-## Run a script on the fake container target.
+## Run a script on the fake container target; a batch runs as its parts.
 export proc run_script(hosts: Map[inventory.Host], host: inventory.Host, script: Str, timeout: Int, stdin: Str?) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  if fake_target.is_batch(script) {
+    return fake_target.run_batch(run_script, hosts, host, script)
+  }
   var state = load_for(host)?
   if lifecycle.truthy(lifecycle.field(state, "dead")) {
     return Err(transport.failed(host.id, "the controller crashed"))
@@ -447,6 +450,19 @@ export proc run_script(hosts: Map[inventory.Host], host: inventory.Host, script:
     null => Ok(transport.CommandResult(stdout: handled.stdout, stderr: ""))
     detail => Err(transport.failed(host.id, detail ?? ""))
   }
+}
+
+## Count one transport call in the file IAC_FAKE_TALLY names, then run the script on the fake container target.
+export proc counted_run(hosts: Map[inventory.Host], host: inventory.Host, script: Str, timeout: Int, stdin: Str?) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
+  if let Err(error) = fake_target.count_call() {
+    return Err(transport.failed(host.id, error.message))
+  }
+  run_script(hosts, host, script, timeout, stdin)
+}
+
+## A link to the fake container target that counts its transport calls.
+export pure counted_link() -> lifecycle.Link {
+  lifecycle.Link(hosts: {}, run: counted_run, upload: upload, download: download, clock: fake_target.clock, pause: fake_target.pause, probe_retry_ms: lifecycle.PROBE_RETRY_MS)
 }
 
 ## Upload a local file to the fake container target.
