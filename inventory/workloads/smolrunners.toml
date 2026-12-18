@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/smolrunners"
 services = ["smolrunners"]
 retain = 3
-artifact = { release = "8b7989731bf6", sha256 = "09193b550330b8f440b458c6a72b4c15b7b94055822a8fb992e09eb8a9373176", descriptor = "c847ab8b6ada63e9911c1d332c9ca8307db25eb32aba2ce098e68ed1570b6e2a" }
+artifact = { release = "afd1e8ea7eee", sha256 = "190e3cb17130c969fb0d87d7c4b822ad496297dd5dcf2751d680e70634922478", descriptor = "d9a4c366b83175ddbc3386a7760d50585676bdf79fd19c9b1ef56f29d8d75d20" }
 
 [[environments.secret]]
 path = "/etc/smolrunners/app.pem"

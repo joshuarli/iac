@@ -471,7 +471,22 @@ kind = "native"
 root = "/opt/stats-observer"
 services = ["stats-observer"]
 retain = 3
-artifact = { release = "d43340c111f7", sha256 = "a17bb0b994e577d39c2bdaa31f875f4d385bf13eafe920930021fa60c6e39e17", descriptor = "89123d9d7201a15562348bf3264f2b2ff2a576363b5e06ea3e3e6f7eb40a14d0" }
+artifact = { release = "177c11ffc385", sha256 = "80a376147e3788772c0b9ff01b096252f78745137460f3a8a6eebb2b77d082a3", descriptor = "780706dda43faa91a3b05379665cf52e33b6fe3a267b62a6e7080503cc5db562" }
+
+[[environments.secret]]
+path = "/etc/stats-observer/apps.json"
+owner = "root:stats-observer"
+mode = "0640"
+
+[[environments.secret]]
+path = "/etc/stats-observer/joshuarli.pem"
+owner = "root:stats-observer"
+mode = "0640"
+
+[[environments.secret]]
+path = "/etc/stats-observer/laputa-systems.pem"
+owner = "root:stats-observer"
+mode = "0640"
 
 [[environments.config]]
 path = "/etc/init.d/stats-observer"
@@ -482,7 +497,7 @@ content = '''#!/sbin/openrc-run
 description="Stats independent observer"
 supervisor=supervise-daemon
 command="/opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node"
-command_args="/opt/stats-observer/current/observer.mjs --state-dir /var/lib/stats-observer --candidate-dir /var/lib/stats-recovery-vm --statsctl /opt/stats-observer/current/statsctl --hosts lisa,threadripper --health https://stats.17166969.xyz/health --interval-s 60 --http niceforge=https://niceforge.17166969.xyz/api/forge/v1/health,crates=https://crates.17166969.xyz/current/registry/config.json,npm=https://npm.17166969.xyz/current/,pypi=https://pypi.17166969.xyz/current/simple/,mirror=https://mirror.17166969.xyz/current/SHA256SUMS --smolrunners http://127.0.0.1:8787/operationalz --tcp niceforge-ssh=100.98.145.91:12222,smolrunners-worker=100.67.125.73:18789 --content-file /opt/stats-observer/current/stuff-content.json --content-interval-s 15"
+command_args="/opt/stats-observer/current/observer.mjs --state-dir /var/lib/stats-observer --candidate-dir /var/lib/stats-recovery-vm --statsctl /opt/stats-observer/current/statsctl --hosts lisa,threadripper --health https://stats.17166969.xyz/health --interval-s 60 --http niceforge=https://niceforge.17166969.xyz/api/forge/v1/health,crates=https://crates.17166969.xyz/current/registry/config.json,npm=https://npm.17166969.xyz/current/,pypi=https://pypi.17166969.xyz/current/simple/,mirror=https://mirror.17166969.xyz/current/SHA256SUMS --smolrunners http://127.0.0.1:8787/operationalz --runner-apps /etc/stats-observer/apps.json --runner-health-port 18788 --tcp niceforge-ssh=100.98.145.91:12222,smolrunners-worker=100.67.125.73:18789 --content-file /opt/stats-observer/current/stuff-content.json --content-interval-s 15"
 command_user=stats-observer:stats-observer
 output_log=/var/log/stats-observer/observer.log
 error_log=/var/log/stats-observer/observer.log
