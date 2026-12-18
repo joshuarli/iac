@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/smolrunners"
 services = ["smolrunners"]
 retain = 3
-artifact = { release = "b1d0c2415721", sha256 = "10904e65e9a369d8a42bb1f7f3209eb4476a75333fb54d794682e9d0c4f6afe2", descriptor = "54b63139c10b9619952ced3496316d5e848362716e8bda2d23ca5452b52bee1a" }
+artifact = { release = "c2cc02bb22a7", sha256 = "341d893d73aa1f3c16dfb7b0d20561353124e4d42979a20ac0775d7c8356a563", descriptor = "13b138db1c20e7279883e3b8a30db06e7ff90bbaa54eac71e31d99dba36d4a98" }
 
 [[environments.secret]]
 path = "/etc/smolrunners/app.pem"
@@ -196,7 +196,7 @@ kind = "native"
 root = "/opt/smolrunners-macos"
 services = ["smolrunners-macos"]
 retain = 3
-artifact = { release = "7124f906a235", sha256 = "e96276da4e85229f87a9fb617f69cb71433cd2c86bf4a80d3886c57cf73f5bc3", descriptor = "c075cf580ed3cf5040bf617001d1c8121f64c058108282a3385acc34a89459c3" }
+artifact = { release = "c2cc02bb22a7", sha256 = "cc0ff9877b514727692586ea540ee446627e54fdc35bc115bb15bff3e789b8c6", descriptor = "dee4609f2f15a380bd198563106f13c9617ca6334fd9d5552f66ce3ba331edf4" }
 
 [[environments.config]]
 path = "/etc/init.d/smolrunners-macos"
@@ -206,7 +206,7 @@ content = """#!/sbin/openrc-run
 description="macOS runner queue observer"
 supervisor="supervise-daemon"
 command="/usr/bin/python3"
-command_args="-u /opt/smolrunners-macos/current/observe_macos.py /etc/smolrunners-macos.json --watch"
+command_args="-u /opt/smolrunners-macos/current/observe_macos.py --watch"
 command_user="josh:josh"
 export HOME=/home/josh
 respawn_delay=5
@@ -224,115 +224,6 @@ depend() {
     after tailscale
 }
 """
-
-[[environments.config]]
-path = "/etc/smolrunners-macos.json"
-mode = "0644"
-content = '''
-{
-  "labels": [
-    "smol-macos-arm64-xcode27"
-  ],
-  "lanes": [
-    {
-      "name": "ghostty",
-      "trusted_repositories": [
-        "joshuarli/ghostty"
-      ],
-      "trusted_events": [
-        "workflow_dispatch"
-      ],
-      "trusted_refs": [],
-      "trusted_workflows": [
-        ".github/workflows/test.yml",
-        ".github/workflows/lint.yml",
-        ".github/workflows/release.yml"
-      ]
-    },
-    {
-      "name": "pilot",
-      "trusted_repositories": [
-        "joshuarli/smolrunners-pilot"
-      ],
-      "trusted_events": [
-        "workflow_dispatch"
-      ],
-      "trusted_refs": [],
-      "trusted_workflows": [
-        ".github/workflows/pilot.yml"
-      ]
-    },
-    {
-      "name": "usr",
-      "trusted_repositories": [
-        "joshuarli/usr"
-      ],
-      "trusted_events": [
-        "workflow_dispatch",
-        "push"
-      ],
-      "trusted_refs": [
-        "refs/heads/main"
-      ],
-      "trusted_workflows": [
-        ".github/workflows/ci.yml",
-        ".github/workflows/pi-code-mode.yml",
-        ".github/workflows/pi-offline-verify.yml",
-        ".github/workflows/pk.yml",
-        ".github/workflows/usr-hook-release.yml"
-      ]
-    },
-    {
-      "name": "loc",
-      "trusted_repositories": [
-        "joshuarli/loc"
-      ],
-      "trusted_events": [
-        "workflow_dispatch",
-        "push"
-      ],
-      "trusted_refs": [
-        "refs/heads/master"
-      ],
-      "trusted_workflows": [
-        ".github/workflows/ci.yml",
-        ".github/workflows/release.yml"
-      ]
-    },
-    {
-      "name": "vpn",
-      "trusted_repositories": [
-        "joshuarli/vpn"
-      ],
-      "trusted_events": [
-        "workflow_dispatch",
-        "push"
-      ],
-      "trusted_refs": [
-        "refs/heads/master"
-      ],
-      "trusted_workflows": [
-        ".github/workflows/ci.yml"
-      ]
-    },
-    {
-      "name": "slsk",
-      "trusted_repositories": [
-        "joshuarli/slsk"
-      ],
-      "trusted_events": [
-        "workflow_dispatch"
-      ],
-      "trusted_refs": [
-        "refs/heads/main"
-      ],
-      "trusted_workflows": [
-        ".github/workflows/release.yml"
-      ]
-    }
-  ]
-}
-'''
 
 [environments.probe]
 command = "curl -fsS --retry 8 --retry-connrefused --retry-delay 2 --max-time 3 http://127.0.0.1:8788/health"
