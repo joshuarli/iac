@@ -196,7 +196,7 @@ kind = "native"
 root = "/opt/smolrunners-macos"
 services = ["smolrunners-macos"]
 retain = 3
-artifact = { release = "c2cc02bb22a7", sha256 = "cc0ff9877b514727692586ea540ee446627e54fdc35bc115bb15bff3e789b8c6", descriptor = "dee4609f2f15a380bd198563106f13c9617ca6334fd9d5552f66ce3ba331edf4" }
+artifact = { release = "43ccda288f99", sha256 = "b0bfb4c0a82bc8a91e8c629e31b60b0e5ad086ebd131c61728a368405c6c3831", descriptor = "a2f78ae434424704ad65f9f9f0b16fd143ce5a7204f3242e7623cc26ad2c4f2c" }
 
 [[environments.config]]
 path = "/etc/init.d/smolrunners-macos"
