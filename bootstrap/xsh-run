@@ -1,6 +1,14 @@
 #!/bin/sh
-# Acquire a pinned XSH executable (xsh or xsht) named by a lock file, verify it, and run it.
+# Acquire a raw, pinned XSH executable before loading any XSH code.
 set -eu
+PATH=${PATH:-/usr/bin:/bin}
+for path_entry in /usr/sbin /sbin; do
+    case ":$PATH:" in
+        *":$path_entry:"*) ;;
+        *) PATH="$PATH:$path_entry" ;;
+    esac
+done
+export PATH
 fail() { printf 'xsh-run: %s\n' "$*" >&2; exit 1; }
 [ "$#" -ge 3 ] || fail 'expected TARGET LOCK ENTRY [ARGS...]'
 target=$1
@@ -25,6 +33,55 @@ while read -r row_target row_url row_size row_digest row_revision extra || [ -n 
     fi
 done < "$lock"
 [ -n "$revision" ] || fail "no runtime pinned for $target in $lock"
+cache=${IAC_XSH_CACHE:-${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}/usr-xsh}
+case "$cache" in /*) ;; *) fail 'runtime cache must be an absolute path' ;; esac
+product=$cache/$digest
+stamp=$product.stamp
+# Warm launch: shell builtins and one ls, no hash and no other process. It accepts only what
+# the full check below would, so any doubt (an unsupported test operator, a changed file, a
+# stale or odd stamp) falls through to that check. The stamp must be strictly newer than the
+# runtime (test -nt), and its recorded size and ls -il identity must equal the runtime's now.
+# The cache, runtime and stamp must be one owner, who must be the current user (test -O), and
+# the cache and runtime must not be group- or world-writable.
+warm() {
+    [ ! -L "$cache" ] && [ -d "$cache" ] || return 1
+    [ ! -L "$product" ] && [ -f "$product" ] && [ -x "$product" ] || return 1
+    [ ! -L "$stamp" ] && [ -f "$stamp" ] && [ -r "$stamp" ] || return 1
+    [ "$stamp" -nt "$product" ] || return 1
+    # shellcheck disable=SC3067 # POSIX test has no -O; a shell without it fails the test and takes the full check
+    [ -O "$cache" ] && [ -O "$product" ] && [ -O "$stamp" ] || return 1
+    {
+        IFS= read -r recorded || return 1
+        ! IFS= read -r more && [ -z "$more" ] || return 1
+    } < "$stamp"
+    listing=$(LC_ALL=C ls -ilnd -- "$cache" "$product" "$stamp") || return 1
+    seen=''
+    while read -r inode mode links owner group bytes month day year name; do
+        case "$inode:$links" in *[!0-9:]*|:*|*:) return 1 ;; esac
+        case "$name" in
+            "$cache") case "$mode" in d*) ;; *) return 1 ;; esac ;;
+            "$product") case "$mode" in -*) ;; *) return 1 ;; esac
+                current="$inode $mode $links $owner $group $bytes $month $day $year $name" ;;
+            "$stamp") case "$mode" in -*) ;; *) return 1 ;; esac ;;
+            *) return 1 ;;
+        esac
+        [ "$name" = "$stamp" ] || case "$mode" in ?????w*|????????w*) return 1 ;; esac
+        case "$seen" in *"|$name|"*) return 1 ;; esac
+        seen="$seen|$name|"
+        [ -n "${first:-}" ] || first=$owner
+        [ "$owner" = "$first" ] || return 1
+    done <<EOF
+$listing
+EOF
+    [ "$seen" = "|$cache||$product||$stamp|" ] || return 1
+    read -r stamped_digest stamped_size inode mode links owner group bytes month day year name <<EOF
+$recorded
+EOF
+    [ "$stamped_digest" = "$digest" ] && [ "$stamped_size" = "$size" ] || return 1
+    [ "$inode $mode $links $owner $group $bytes $month $day $year $name" = "$current" ]
+}
+first=''
+if warm 2>/dev/null; then exec "$product" "$@"; fi
 command -v sha256sum >/dev/null 2>&1 || fail 'need sha256sum'
 checksum() { sha256sum < "$1"; }
 verify() {
@@ -33,8 +90,6 @@ verify() {
     sum=$(checksum "$1") || return 1
     [ "${sum%% *}" = "$digest" ]
 }
-cache=${IAC_XSH_CACHE:-${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}/usr-xsh}
-case "$cache" in /*) ;; *) fail 'runtime cache must be an absolute path' ;; esac
 saved_umask=$(umask)
 umask 077
 [ ! -L "$cache" ] || fail 'runtime cache is a symlink'
@@ -55,8 +110,6 @@ EOF
 not_private() {
     fail "$1 must be owned by uid $user and not group- or world-writable: $2"
 }
-product=$cache/$digest
-stamp=$product.stamp
 identity() {
     LC_ALL=C ls -ilnd -- "$1"
 }
@@ -133,7 +186,7 @@ else
         [ -f "$IAC_XSH_ASSET" ] || fail 'preseeded XSH asset is not a regular file'
         cp "$IAC_XSH_ASSET" "$candidate"
     else
-        curl --fail --location --max-time 120 --proto '=https' --proto-redir '=https' \
+        curl -sS --fail --location --max-time 120 --proto '=https' --proto-redir '=https' \
             --max-filesize "$size" --output "$candidate" "$url" &
         fetching=$!
         wait "$fetching"
@@ -142,7 +195,7 @@ else
     verify "$candidate" || fail 'runtime size or SHA-256 mismatch'
     chmod 700 "$candidate"
     touch -t 200001010000 "$candidate"
-    "$candidate" --help >/dev/null || fail 'verified runtime failed its startup smoke check'
+    "$candidate" --startup || fail 'verified runtime failed its startup smoke check'
     # An exclusive hard link publishes only complete bytes, without replacing
     # a concurrent verified install or moving into a directory at this name.
     mv "$candidate" "$stage/$digest"
