@@ -47,6 +47,31 @@ owner = "root:root"
 mode = "0600"
 
 [[environments.secret]]
+path = "/etc/smolrunners/laputa-systems.pem"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-xsh.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-ctrs.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-kache.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
+path = "/etc/smolrunners/github-img.json"
+owner = "root:root"
+mode = "0600"
+
+[[environments.secret]]
 path = "/etc/smolrunners/tls/ca.pem"
 owner = "root:root"
 mode = "0600"
@@ -85,7 +110,7 @@ depend() {
 }
 
 start_pre() {
-	for f in /etc/smolrunners/pilot.toml /etc/smolrunners/app.pem /etc/smolrunners/github.json /etc/smolrunners/github-ghostty.json /etc/smolrunners/github-usr.json /etc/smolrunners/github-loc.json /etc/smolrunners/github-vpn.json /etc/smolrunners/github-slsk.json; do
+	for f in /etc/smolrunners/pilot.toml /etc/smolrunners/app.pem /etc/smolrunners/github.json /etc/smolrunners/github-ghostty.json /etc/smolrunners/github-usr.json /etc/smolrunners/github-loc.json /etc/smolrunners/github-vpn.json /etc/smolrunners/github-slsk.json /etc/smolrunners/laputa-systems.pem /etc/smolrunners/github-xsh.json /etc/smolrunners/github-ctrs.json /etc/smolrunners/github-kache.json /etc/smolrunners/github-img.json; do
 		[ -r "$f" ] || { eerror "missing $f"; return 1; }
 	done
 }
@@ -150,6 +175,38 @@ trusted_repositories = ["joshuarli/slsk"]
 trusted_events = ["workflow_dispatch"]
 trusted_workflows = [".github/workflows/release.yml"]
 trusted_refs = ["refs/heads/main"]
+
+[[lanes]]
+name = "xsh"
+github_config = "/etc/smolrunners/github-xsh.json"
+trusted_repositories = ["laputa-systems/xsh"]
+trusted_events = ["workflow_run", "workflow_dispatch"]
+trusted_workflows = [".github/workflows/release.yml"]
+trusted_refs = ["refs/heads/master"]
+
+[[lanes]]
+name = "ctrs"
+github_config = "/etc/smolrunners/github-ctrs.json"
+trusted_repositories = ["joshuarli/ctrs"]
+trusted_events = ["push"]
+trusted_workflows = [".github/workflows/ci.yml"]
+trusted_refs = ["refs/heads/main"]
+
+[[lanes]]
+name = "kache"
+github_config = "/etc/smolrunners/github-kache.json"
+trusted_repositories = ["joshuarli/kache"]
+trusted_events = ["workflow_run", "workflow_dispatch"]
+trusted_workflows = [".github/workflows/release.yml"]
+trusted_refs = ["refs/heads/main"]
+
+[[lanes]]
+name = "img"
+github_config = "/etc/smolrunners/github-img.json"
+trusted_repositories = ["joshuarli/img"]
+trusted_events = ["push"]
+trusted_workflows = [".github/workflows/ci.yml"]
+trusted_refs = ["refs/heads/master"]
 
 [mac_worker]
 address = "100.67.125.73:18789"
