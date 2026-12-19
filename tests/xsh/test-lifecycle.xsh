@@ -8,7 +8,7 @@ use backup
 const RELEASE = "dddddddddddd"
 const RELEASE2 = "eeeeeeeeeeee"
 const RELEASE3 = "cccccccccccc"
-const LABEL = "tansu:disposable@lisa"
+const LABEL = "tansu:disposable@threadripper"
 
 type Work = {dir: Path, state: Path, fake: Path}
 
@@ -103,7 +103,7 @@ pure timeouts_of(entries: List[Map[Any]]) -> List[Int] {
 }
 
 proc receipt_of(work: Work, run_id: Str) [fs, error] -> Result[Map[Any], Error] {
-  let decoded = json.decode(fp"{work.state}/tansu_disposable_lisa.{run_id}.receipt".read_text()?)?
+  let decoded = json.decode(fp"{work.state}/tansu_disposable_threadripper.{run_id}.receipt".read_text()?)?
   Ok(lifecycle.table_of(decoded) ?? {})
 }
 
@@ -130,7 +130,7 @@ test target_substitution_fails_before_contact { |ctx|
   env ({IAC_FAKE_TARGET: work.fake.display()}) {
     let found = fixture(work, RELEASE)?
     let inv = inventory.load(fs.cwd()?)?
-    let other = records.resolve_target("stats", "disposable", "lisa", true, inv)?
+    let other = records.resolve_target("stats", "disposable", "threadripper", true, inv)?
     let plan = {...fake_target.make_plan(RELEASE, "run-1", found.descriptor)?, target: other}
     let receipt = deploy(work, plan, found.bundle)?
     assert receipt.result == "failed"
@@ -272,7 +272,7 @@ test first_deploy_and_no_op { |ctx|
     let emitted = lifecycle.items(lifecycle.field(state()?, "emitted"))
     assert emitted.len() == 1
     let first = lifecycle.strings(emitted[0])
-    assert [first[0], first[1]] == ["disposable:lisa:run-1", RELEASE]
+    assert [first[0], first[1]] == ["disposable:threadripper:run-1", RELEASE]
   }?
 }
 
@@ -1262,9 +1262,9 @@ test a_stale_journal_does_not_revert_a_newer_deploy_by_another_controller { |ctx
     let start_calls = calls()?.len()
     let receipt = deploy(work, plan4, fourth.bundle)?
     assert receipt.result == "deployed", receipt.errors.join("; ")
-    let settled = lifecycle.table_of(json.decode(fp"{other}/tansu_disposable_lisa.run-2.receipt".read_text()?)?) ?? {}
+    let settled = lifecycle.table_of(json.decode(fp"{other}/tansu_disposable_threadripper.run-2.receipt".read_text()?)?) ?? {}
     assert lifecycle.field_text(settled, "result") == "rolled-back"
-    assert !(fp"{work.state}/tansu_disposable_lisa.run-2.receipt".exists() ?? false)
+    assert !(fp"{work.state}/tansu_disposable_threadripper.run-2.receipt".exists() ?? false)
     assert lifecycle.field_text(lifecycle.journal(lifecycle.new_store(fake_target.link(), work.state, receipt.target))?, "run") == "run-4"
     assert receipt.previous == RELEASE3
     assert fake_target.file_text("/etc/synth.env")? == ["0644", "PORT=7070\n"]
@@ -1303,7 +1303,7 @@ test legacy_journal_is_not_reverted { |ctx|
   let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
   env ({IAC_FAKE_TARGET: work.fake.display()}) {
     work.state.mkdir(parents: true)?
-    fp"{work.state}/tansu_disposable_lisa.json".write(json.encode({run: "old", steps: ["activated"]})?)?
+    fp"{work.state}/tansu_disposable_threadripper.json".write(json.encode({run: "old", steps: ["activated"]})?)?
     let _ = deployed(work, RELEASE, "run-1")?
     assert !any_contains(calls()?, "'old'")
   }?

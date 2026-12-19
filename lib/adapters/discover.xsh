@@ -1,4 +1,4 @@
-##! The discover scope: the workerd containers on lisa, their configuration and their snapshot schedule.
+##! The discover scope: the workerd containers on threadripper, their configuration and their snapshot schedule.
 
 use adapters
 use check
@@ -7,7 +7,7 @@ use pyjson
 use transport
 use tables
 
-const HOST = "lisa"
+const HOST = "threadripper"
 const CONTRACT = "render/discover/contract.json"
 ## The modes the contract describes, in the order the scope checks them.
 export const MODES = ["production", "preview", "wine"]
@@ -756,7 +756,7 @@ export pure drill_outcome(mode: Mode, stdout: Str) -> DrillReport {
   }
 }
 
-## Run the effectful replacement drill for one mode on lisa: one container and one directory, both removed on exit.
+## Run the effectful replacement drill for one mode on threadripper: one container and one directory, both removed on exit.
 export proc drill(loaded: inventory.Inventory, reach: adapters.Runner, nonce: Str, mode_name = "wine") [env, fs, process, time, error] -> DrillReport {
   guard let contract = load_contract(loaded.root) else { |error|
     return DrillReport(container: mode_name, health: null, errors: [error.message])

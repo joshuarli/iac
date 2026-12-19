@@ -2,23 +2,23 @@ schema = 1
 scope = "inventory"
 
 [[resources]]
-id = "inventory/lisa-tansu"
+id = "inventory/threadripper-tansu"
 kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "tansu"
 owner = "tansu"
 writer = "iac"
 state = "active"
 apply = false
-evidence = "obs:lisa:service:tansu"
+evidence = "obs:threadripper:service:tansu"
 
 [[resources]]
-id = "inventory/lisa-tansu-http-redirect"
+id = "inventory/threadripper-tansu-http-redirect"
 kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "tansu-http-redirect"
 owner = "tansu"
 writer = "iac"
 state = "active"
 apply = false
-evidence = "obs:lisa:service:tansu-http-redirect"
+evidence = "obs:threadripper:service:tansu-http-redirect"

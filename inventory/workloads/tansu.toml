@@ -3,7 +3,7 @@ workload = "tansu"
 
 [[environments]]
 name = "production"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/tansu"

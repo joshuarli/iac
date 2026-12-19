@@ -1,17 +1,6 @@
-{
-	admin unix//run/caddy/admin.sock
-	auto_https disable_redirects
-	grace_period 15s
-	skip_install_trust
-	log {
-		output stdout
-		format console
-	}
-}
-
 # Stuff registries (tailnet)
 stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blobs.17166969.xyz, npm.17166969.xyz, pypi.17166969.xyz, oci.17166969.xyz, oci-blobs.17166969.xyz, mirror.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
@@ -59,7 +48,7 @@ stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blob
 
 # Tansu (native)
 tansu.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
@@ -98,7 +87,7 @@ tansu.17166969.xyz {
 
 # Discover (tailnet)
 hq.17166969.xyz, research.17166969.xyz, hq-admin.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
@@ -137,7 +126,7 @@ hq.17166969.xyz, research.17166969.xyz, hq-admin.17166969.xyz {
 
 # Discover (preview) (tailnet)
 hq-preview.17166969.xyz, research-preview.17166969.xyz, hq-preview-admin.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
@@ -176,7 +165,7 @@ hq-preview.17166969.xyz, research-preview.17166969.xyz, hq-preview-admin.1716696
 
 # Nanoshop (tailnet)
 shop.17166969.xyz, shop-admin.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
@@ -215,7 +204,7 @@ shop.17166969.xyz, shop-admin.17166969.xyz {
 
 # agentctl (tailnet)
 agentctl.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
@@ -252,48 +241,9 @@ agentctl.17166969.xyz {
 	}
 }
 
-# Stats scale fixture (native)
-stats-next.17166969.xyz {
-	bind 100.68.104.43
-	tls {
-		dns cloudflare {env.CF_API_TOKEN}
-	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
-	route {
-		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
-		respond @unverifiedPeer 403
-		request_header -Tailscale-*
-		request_header -Stats-Gateway-Secret
-		request_header -Stats-Tailnet-Identity
-		request_header -X-OO-Peer
-		request_header -X-OO-Ingress
-		request_header -X-Forwarded-*
-		request_header -Forwarded
-		request_header -X-Real-Ip
-		request_header X-OO-Ingress tailnet
-		forward_auth unix//run/identity/identity.sock {
-			uri /auth
-			header_up X-OO-Peer {http.request.remote}
-			copy_headers Stats-Tailnet-Identity
-		}
-		reverse_proxy 172.31.90.2:8787 {
-			header_up Stats-Gateway-Secret {$GW_SECRET_STATS_PERF}
-		}
-	}
-}
-
 # Discover Wine (tailnet)
 wine.17166969.xyz, wine-research.17166969.xyz, wine-admin.17166969.xyz {
-	bind 100.68.104.43
+	bind 100.98.145.91
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}

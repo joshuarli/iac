@@ -133,7 +133,7 @@ test single_environment_needs_no_name {
   let root = fs.cwd()?
   let inv = inventory.load(root)?
   let workload = operate.resolve(root, inv, "tansu")?
-  assert records.label(records.workload_target(workload)) == "tansu:production@lisa"
+  assert records.label(records.workload_target(workload)) == "tansu:production@threadripper"
 }
 
 test several_environments_need_a_name {
@@ -205,7 +205,7 @@ test a_target_without_the_artifact_is_refused { |ctx|
   let case = fetch_case(test.temp_dir(ctx)?)?
   env ({IAC_FAKE_TARGET: case.work.fake.display()}) {
     if let Err(operate.OperateError.Refused {message, ..}) = operate.selected_artifact(case.work.state, records.Native(case.desired), case.host, fake_target.link()) {
-      assert "could not be fetched from lisa" in message, message
+      assert "could not be fetched from threadripper" in message, message
     } else {
       test.fail("an artifact the target does not keep was fetched")?
     }
@@ -553,7 +553,7 @@ test outages_and_throttling_stay_pending { |ctx|
 test render_shows_release_selection_rollback_and_markers {
   let activation: Map[Any] = {id: "run-1", kind: "deploy", result: "deployed", release: RELEASE, marker: "pending"}
   let found = operate.TargetStatus(
-    target: "tansu:production@lisa",
+    target: "tansu:production@threadripper",
     kind: "native",
     production: true,
     release: RELEASE,
@@ -596,7 +596,7 @@ test the_declared_restart_reaches_the_native_plan { |ctx|
   let second = fp"{work.dir}/second"
   let _ = artifact(first, environment: "disposable")?
   let _ = artifact(second, release: OTHER, environment: "disposable")?
-  let target = records.resolve_target("tansu", "disposable", "lisa", true, inv)?
+  let target = records.resolve_target("tansu", "disposable", "threadripper", true, inv)?
   let desired = records.Desired(
     target:,
     root: "/opt/synth",

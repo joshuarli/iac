@@ -58,7 +58,7 @@ proc compared(mode: discover.Mode, text: Str) [error] -> Result[List[Str]] {
 
 proc local_host(loaded: inventory.Inventory) [error] -> Result[inventory.Inventory] {
   var hosts = loaded.hosts
-  hosts["lisa"] = {...loaded.hosts.get("lisa")?, transport: "local"}
+  hosts["threadripper"] = {...loaded.hosts.get("threadripper")?, transport: "local"}
   Ok({...loaded, hosts: hosts})
 }
 
@@ -90,7 +90,7 @@ proc refuses_drill(hosts: Map[inventory.Host], host: inventory.Host, script: Str
 
 test rendered_hashes {
   let found = rendered()?
-  assert ([item.host for item in found.files] |> sort()) == ["lisa", "lisa", "lisa"]
+  assert ([item.host for item in found.files] |> sort()) == ["threadripper", "threadripper", "threadripper"]
   assert ([item.path for item in found.files] |> sort()) == (LIVE.keys() |> sort())
   for item in found.files {
     assert adapters.sha256(item) == LIVE.get(item.path)?, item.path
@@ -98,7 +98,7 @@ test rendered_hashes {
     assert item.owner == "root" and item.group == "root"
     assert fp"{item.source}".read_bytes()? == item.content
   }
-  assert found.loaded.hosts.get("lisa")?.managed
+  assert found.loaded.hosts.get("threadripper")?.managed
 }
 
 test contract_identity {
@@ -295,7 +295,7 @@ test wal_only_schedule_change_observed { |ctx|
     let other = make_schedule(fp"{base}/{name}/space/db.sqlite", 3600000)?
     other.close()?
   }
-  let errors = discover.schedule(loaded, loaded.hosts.get("lisa")?, adapters.remote, local_contract(found, base))
+  let errors = discover.schedule(loaded, loaded.hosts.get("threadripper")?, adapters.remote, local_contract(found, base))
   assert errors == [], errors.join(" | ")
   writer.close()?
 }
@@ -308,7 +308,7 @@ test schedule_drift_and_missing_are_reported { |ctx|
   first.close()?
   let second = make_schedule(fp"{base}/preview/space/db.sqlite", 3600000)?
   second.close()?
-  let errors = discover.schedule(loaded, loaded.hosts.get("lisa")?, adapters.remote, local_contract(found, base))
+  let errors = discover.schedule(loaded, loaded.hosts.get("threadripper")?, adapters.remote, local_contract(found, base))
   assert errors == ["discover: snapshot schedule [7200000,7] in production, expected [3600000,7]", "discover: snapshot schedule missing for wine"], errors.join(" | ")
 }
 
@@ -326,7 +326,7 @@ test unreadable_schedule_reports_failure { |ctx|
       db.close()?
     }
   }
-  let errors = discover.schedule(loaded, loaded.hosts.get("lisa")?, adapters.remote, local_contract(found, base))
+  let errors = discover.schedule(loaded, loaded.hosts.get("threadripper")?, adapters.remote, local_contract(found, base))
   assert !errors.is_empty()
   let joined = errors.join(" ")
   assert "snapshot schedule" in joined
@@ -380,7 +380,7 @@ test drill_reports_transport_failure_and_release_drift {
   let loaded = inventory.load(fs.cwd()?)?
   let mode = mode_of(contract()?, "wine")?
   let refused = discover.drill(loaded, refuses_drill, "abcdef123456")
-  assert refused.errors == [f"{mode.container}: replacement drill failed (lisa: a drill ran during read-only verify)"], refused.errors.join(" | ")
+  assert refused.errors == [f"{mode.container}: replacement drill failed (threadripper: a drill ran during read-only verify)"], refused.errors.join(" | ")
   let drifted = discover.drill(loaded, answers_drill, "abcdef123456")
   assert drifted.errors == [f"{mode.container}: replacement drill release '000000000000', expected '{mode.release}'"], drifted.errors.join(" | ")
   assert discover.drill(loaded, answers_drill, "abcdef123456", mode_name: "nope").errors == ["nope: no such discover mode"]

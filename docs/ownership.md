@@ -37,16 +37,16 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 
 | Workload | Environment | Kind | Host | Live release |
 | --- | --- | --- | --- | --- |
-| tansu | production | native | lisa | `448545ccf0df` |
+| tansu | production | native | threadripper | `448545ccf0df` |
 | agentctl | production (node) | native | threadripper | `85411881b8ed` |
-| agentctl | workerd | container | lisa | `85411881b8ed` |
+| agentctl | workerd | container | threadripper | `85411881b8ed` |
 | agent-mail-hub | production | native | threadripper | `685f50f5177e` |
-| discover | production, preview, wine | container | lisa | per mode |
+| discover | production, preview, wine | container | threadripper | per mode |
 | discover | iac-preview (disposable) | container | threadripper | `3b90d9219924` |
-| nanoshop | production | container | lisa | `59e87fb2b4e3` |
+| nanoshop | production | container | threadripper | `59e87fb2b4e3` |
 | stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
 
-For the disposable preview, root runs the activator using the fleet Node
+For all Discover modes, root runs the activator using the fleet Node
 pin outside the user-managed PATH. Install `bin/node` and `LICENSE` under
 `/opt/discover-workerd/node-v26.14.0-linux-x64-musl` from the mirror's
 `current/node-v26.14.0-linux-x64-musl.tar.xz` after verifying SHA-256

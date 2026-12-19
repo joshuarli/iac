@@ -153,10 +153,10 @@ test bind_and_verify { |ctx|
   let scratch = test.temp_dir(ctx)?
   let inv = inventory.load(fs.cwd()?)?
   let descriptor = load(scratch, native_document({}))?
-  let disposable = records.resolve_target("tansu", "disposable", "lisa", true, inv)?
-  assert records.label(disposable) == "tansu:disposable@lisa"
+  let disposable = records.resolve_target("tansu", "disposable", "threadripper", true, inv)?
+  assert records.label(disposable) == "tansu:disposable@threadripper"
   assert records.bind(descriptor, disposable) is Ok(_)
-  let production = records.resolve_target("tansu", "production", "lisa", false, inv)?
+  let production = records.resolve_target("tansu", "production", "threadripper", false, inv)?
   match records.bind(descriptor, production) {
     Ok(_) => assert false, "environment substitution accepted"
     Err(error) => assert "'disposable' does not match the deployment target 'production'" in error.message
@@ -187,37 +187,37 @@ pure target_refusal(result: Result[records.Target, check.RecordError]) -> Str {
 test resolve_target_rules { |ctx|
   let scratch = test.temp_dir(ctx)?
   let inv = inventory.load(fs.cwd()?)?
-  assert target_refusal(records.resolve_target("tansu", "production", "lisa", true, inv)) == "target: disposable: a production target must not be disposable"
-  assert target_refusal(records.resolve_target("nope", "disposable", "lisa", true, inv)) == "target: workload: unknown workload 'nope'"
+  assert target_refusal(records.resolve_target("tansu", "production", "threadripper", true, inv)) == "target: disposable: a production target must not be disposable"
+  assert target_refusal(records.resolve_target("nope", "disposable", "threadripper", true, inv)) == "target: workload: unknown workload 'nope'"
   assert target_refusal(records.resolve_target("tansu", "disposable", "work", true, inv)) == "target: host: host 'work' is not managed"
-  assert target_refusal(records.resolve_target("tansu", "disposable", "threadripper", true, inv)) == "target: host: host 'threadripper' serves no 'tansu' resource"
-  assert target_refusal(records.resolve_target("tansu", "Bad", "lisa", true, inv)) == "target: environment: expected a lower-case environment id"
+  assert target_refusal(records.resolve_target("tansu", "disposable", "stuff-primary", true, inv)) == "target: host: host 'stuff-primary' serves no 'tansu' resource"
+  assert target_refusal(records.resolve_target("tansu", "Bad", "threadripper", true, inv)) == "target: environment: expected a lower-case environment id"
   let source = fp"{scratch}/target.toml"
-  source.write("workload = \"tansu\"\nenvironment = \"disposable\"\nhost = \"lisa\"\ndisposable = true\n")?
-  assert records.label(records.read_toml_target(source, inv)?) == "tansu:disposable@lisa"
-  source.write("workload = \"tansu\"\nenvironment = \"disposable\"\nhost = \"lisa\"\n")?
+  source.write("workload = \"tansu\"\nenvironment = \"disposable\"\nhost = \"threadripper\"\ndisposable = true\n")?
+  assert records.label(records.read_toml_target(source, inv)?) == "tansu:disposable@threadripper"
+  source.write("workload = \"tansu\"\nenvironment = \"disposable\"\nhost = \"threadripper\"\n")?
   assert target_refusal(records.read_toml_target(source, inv)) == f"{source}: target.disposable: missing required field"
 }
 
 test ambiguous_workload {
   let inv = inventory.load(fs.cwd()?)?
-  let host = inv.hosts.get("lisa")?
+  let host = inv.hosts.get("threadripper")?
   let scopes: Map[inventory.Scope] = {
-    w: inventory.Scope(id: "w", kind: "deployment", description: "w", hosts: ["lisa"], production_apply: true),
-    s: inventory.Scope(id: "s", kind: "deployment", description: "s", hosts: ["lisa"], production_apply: true),
+    w: inventory.Scope(id: "w", kind: "deployment", description: "w", hosts: ["threadripper"], production_apply: true),
+    s: inventory.Scope(id: "s", kind: "deployment", description: "s", hosts: ["threadripper"], production_apply: true),
   }
   let resources: Map[inventory.Resource] = {
-    a: inventory.Resource(id: "a", scope: "w", kind: "service", host: "lisa", name: "a", owner: "other", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e", protocol: null),
-    b: inventory.Resource(id: "b", scope: "s", kind: "service", host: "lisa", name: "b", owner: "w", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e", protocol: null),
+    a: inventory.Resource(id: "a", scope: "w", kind: "service", host: "threadripper", name: "a", owner: "other", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e", protocol: null),
+    b: inventory.Resource(id: "b", scope: "s", kind: "service", host: "threadripper", name: "b", owner: "w", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e", protocol: null),
   }
-  let hosts: Map[inventory.Host] = {lisa: host}
+  let hosts: Map[inventory.Host] = {threadripper: host}
   let custom = inventory.Inventory(root: inv.root, hosts:, scopes:, resources:)
-  assert target_refusal(records.resolve_target("w", "disposable", "lisa", true, custom)) == "target: workload: workload 'w' names both a scope and an owner"
+  assert target_refusal(records.resolve_target("w", "disposable", "threadripper", true, custom)) == "target: workload: workload 'w' names both a scope and an owner"
 }
 
-const NATIVE_HEAD = "schema = 2\nworkload = \"tansu\"\n\n[[environments]]\nname = \"disposable\"\nhost = \"lisa\"\ndisposable = true\nkind = \"native\"\nroot = \"/opt/tansu\"\nservices = [\"tansu\"]\nretain = 2\n"
+const NATIVE_HEAD = "schema = 2\nworkload = \"tansu\"\n\n[[environments]]\nname = \"disposable\"\nhost = \"threadripper\"\ndisposable = true\nkind = \"native\"\nroot = \"/opt/tansu\"\nservices = [\"tansu\"]\nretain = 2\n"
 const NATIVE_TAIL = "[[environments.config]]\npath = \"/etc/tansu.env\"\nmode = \"0644\"\ncontent = \"\"\"PORT=8080\n\"\"\"\n[environments.probe]\ncommand = \"probe-tansu\"\nexpect = \"ok\"\ntimeout = 5\n"
-const CONTAINER_RECORD = "schema = 2\nworkload = \"discover\"\n\n[[environments]]\nname = \"iac-preview\"\nhost = \"lisa\"\ndisposable = true\nkind = \"container\"\nmode = \"iac-preview\"\ncontainer = \"discover-iac-preview-workerd\"\nport = 18466\nhealth_host = \"hq-iac-preview.17166969.xyz\"\ninstall_root = \"/home/josh/.work/discover-iac-preview\"\nstaging_root = \"/home/josh/.cache/discover-iac-preview\"\nactivator = [\"node\", \"{stage}/activate.mjs\", \"{mode}\", \"{release}\", \"{stage}\"]\nmounts = [\"/app\", \"/app/wrangler.json\", \"/state\", \"/etc/ssl/certs/ca-certificates.crt\"]\n[environments.probe]\ncommand = \"curl -fsS -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz\"\nexpect = '\"ok\":true'\ntimeout = 10\nrelease_field = \"release\"\n"
+const CONTAINER_RECORD = "schema = 2\nworkload = \"discover\"\n\n[[environments]]\nname = \"iac-preview\"\nhost = \"threadripper\"\ndisposable = true\nkind = \"container\"\nmode = \"iac-preview\"\ncontainer = \"discover-iac-preview-workerd\"\nport = 18466\nhealth_host = \"hq-iac-preview.17166969.xyz\"\ninstall_root = \"/home/josh/.work/discover-iac-preview\"\nstaging_root = \"/home/josh/.cache/discover-iac-preview\"\nactivator = [\"node\", \"{stage}/activate.mjs\", \"{mode}\", \"{release}\", \"{stage}\"]\nmounts = [\"/app\", \"/app/wrangler.json\", \"/state\", \"/etc/ssl/certs/ca-certificates.crt\"]\n[environments.probe]\ncommand = \"curl -fsS -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz\"\nexpect = '\"ok\":true'\ntimeout = 10\nrelease_field = \"release\"\n"
 
 # A native record: extra keys go before the sub-tables, tables after them.
 pure native_record(keys = "", tables = "") -> Str {
@@ -255,7 +255,7 @@ proc native_refusal(dir: Path, text: Str) [fs, error] -> Result[Str] {
 test native_workload { |ctx|
   let scratch = test.temp_dir(ctx)?
   let desired = native(scratch, native_record())?
-  assert records.label(desired.target) == "tansu:disposable@lisa"
+  assert records.label(desired.target) == "tansu:disposable@threadripper"
   assert desired.root == "/opt/tansu" and desired.services == ["tansu"] and desired.retain == 2
   assert desired.probe.expect == "ok" and desired.restart == null and desired.restart_on_release and desired.account == null
   let restarted = native(scratch, native_record(tables: "[environments.restart]\ncommand = \"stuff-restart {service}\"\ntimeout = 3600\n"))?
@@ -323,7 +323,7 @@ test native_refusals { |ctx|
   assert native_refusal(scratch, swap)? == ""
   assert native_refusal(scratch, native_record().replace("workload = \"tansu\"", with: "workload = \"stats\""))? == "workload: workload 'stats' does not match file 'tansu'"
   assert workload_refusal(scratch, "tansu", "production", native_record())? == "environments: expected exactly one 'production' environment"
-  assert native_refusal(scratch, native_record().replace("host = \"lisa\"", with: "host = \"threadripper\""))? == "host: host 'threadripper' serves no 'tansu' resource"
+  assert native_refusal(scratch, native_record().replace("host = \"threadripper\"", with: "host = \"stuff-primary\""))? == "host: host 'stuff-primary' serves no 'tansu' resource"
   assert workload_refusal(scratch, "tansu", "production", native_record().replace("name = \"disposable\"", with: "name = \"production\""))? == "disposable: a production target must not be disposable"
   assert native_refusal(scratch, native_record().replace("root = \"/opt/tansu\"", with: "root = \"/opt\""))? == "root: root must name a workload directory below a base"
   assert native_refusal(scratch, native_record().replace("path = \"/etc/tansu.env\"", with: "path = \"/opt/tansu/env\""))? == "config.path: config '/opt/tansu/env' must live outside the release root"
@@ -368,7 +368,7 @@ proc container_refusal(dir: Path, text: Str) [fs, error] -> Result[Str] {
 test container_workload { |ctx|
   let scratch = test.temp_dir(ctx)?
   let desired = container(scratch, CONTAINER_RECORD)?
-  assert records.label(desired.target) == "discover:iac-preview@lisa"
+  assert records.label(desired.target) == "discover:iac-preview@threadripper"
   assert desired.mode == "iac-preview" and desired.container == "discover-iac-preview-workerd" and desired.port == 18466
   assert desired.mounts[0] == "/app" and desired.probe.release_field == "release"
   assert desired.probe.command == "curl -fsS -H 'Host: hq-iac-preview.17166969.xyz' http://127.0.0.1:18466/healthz"

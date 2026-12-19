@@ -3,7 +3,7 @@ workload = "edge"
 
 [[environments]]
 name = "dns"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/edge-dns"
@@ -30,7 +30,7 @@ retry="TERM/10/KILL/5"
 
 depend() {
 	need ctrs net
-	after tailscale
+	need tailscale
 }
 
 start_pre() {
@@ -43,9 +43,9 @@ start_pre() {
 start_post() {
 	n=0
 	while [ "$n" -lt 10 ]; do
-		if answer=$(timeout 1 nslookup hq.17166969.xyz 100.68.104.43 2>/dev/null); then
+		if answer=$(timeout 1 nslookup hq.17166969.xyz 100.98.145.91 2>/dev/null); then
 			case "$answer" in
-				*'Address: 100.68.104.43') return 0 ;;
+				*'Address: 100.98.145.91') return 0 ;;
 			esac
 		fi
 		n=$((n + 1))
@@ -64,10 +64,10 @@ stop_post() {
 path = "/etc/stuff-native/edge/Corefile"
 mode = "0644"
 content = '''crates-blobs.17166969.xyz crates.17166969.xyz hq-preview.17166969.xyz hq.17166969.xyz mirror.17166969.xyz npm.17166969.xyz oci-blobs.17166969.xyz oci.17166969.xyz pypi.17166969.xyz research-preview.17166969.xyz research.17166969.xyz shop.17166969.xyz stuff.17166969.xyz wine-research.17166969.xyz wine.17166969.xyz {
-    bind 100.68.104.43
+    bind 100.98.145.91
     template IN A {
         match (?i)^(crates-blobs[.]17166969[.]xyz|crates[.]17166969[.]xyz|hq-preview[.]17166969[.]xyz|hq[.]17166969[.]xyz|mirror[.]17166969[.]xyz|npm[.]17166969[.]xyz|oci-blobs[.]17166969[.]xyz|oci[.]17166969[.]xyz|pypi[.]17166969[.]xyz|research-preview[.]17166969[.]xyz|research[.]17166969[.]xyz|shop[.]17166969[.]xyz|stuff[.]17166969[.]xyz|wine-research[.]17166969[.]xyz|wine[.]17166969[.]xyz)[.]$
-        answer "{{ .Name }} 60 IN A 100.68.104.43"
+        answer "{{ .Name }} 60 IN A 100.98.145.91"
         fallthrough
     }
     template IN AAAA {
@@ -109,7 +109,7 @@ timeout = 90
 
 [[environments]]
 name = "tunnel"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/edge-tunnel"
@@ -135,7 +135,7 @@ error_log="/var/log/stuff-native/tunnel.log"
 retry="TERM/30/KILL/5"
 
 depend() {
-	need ctrs net
+	need ctrs net stats-edge
 }
 
 start_pre() {

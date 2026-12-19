@@ -20,8 +20,6 @@ pure unit(host: Str, location: Str, source: Str, mode: Int) -> Slot {
 pure units() -> List[Slot] {
   [
     unit("lisa", "/etc/local.d/stats-producer-egress.start", "render/edge/stats-producer-egress.start", 0o755),
-    unit("threadripper", "/etc/init.d/stats-edge", "units/stats/stats-edge.openrc", 0o755),
-    unit("threadripper", "/etc/init.d/stats-edge-identity", "units/stats/stats-edge-identity.openrc", 0o755),
     unit("threadripper", "/etc/init.d/stats-local-tunnel", "units/stats/stats-local-tunnel.openrc", 0o755),
     unit("threadripper", "/etc/stats-edge/Caddyfile", "render/stats/stats-edge.Caddyfile", 0o644),
     unit("threadripper", "/etc/conf.d/stats-recovery-vm", "render/stats/stats-recovery-vm.conf", 0o600),

@@ -173,7 +173,7 @@ pure dns_documents(overrides: Str) -> Str {
     var proxied = true
     if name == PUBLICATION {
       kind = "A"
-      content = "100.68.104.43"
+      content = "100.98.145.91"
       proxied = false
     }
     if overrides == "route" and name == ROUTES[0] {
@@ -434,25 +434,25 @@ test tunnel_identity_drift {
 test tunnel_without_connections {
   let found = cloudflare()?
   let errors = stuff.judge_tunnel(found, f"{ACCOUNT}\n{TUNNEL}\n0\n")?
-  assert errors == ["lisa: cloudflared has no active tunnel connections"]
+  assert errors == ["threadripper: cloudflared has no active tunnel connections"]
   match stuff.judge_tunnel(found, "only\n") {
     Ok(_) => assert false, "short output was accepted"
-    Err(error) => assert error.message == "lisa: tunnel identity or metrics are missing"
+    Err(error) => assert error.message == "threadripper: tunnel identity or metrics are missing"
   }
 }
 
 test dns_route_drift {
   let found = cloudflare()?
-  let errors = stuff.judge_dns(found, "100.68.104.43", dns_documents("route"))?
+  let errors = stuff.judge_dns(found, "100.98.145.91", dns_documents("route"))?
   assert errors.len() == 1, errors.join(" | ")
   assert ROUTES[0] in errors[0]
   assert "tunnel CNAME" in errors[0]
-  assert stuff.judge_dns(found, "100.68.104.43", dns_documents(""))? == []
+  assert stuff.judge_dns(found, "100.98.145.91", dns_documents(""))? == []
 }
 
 test publication_host_proxied {
   let found = cloudflare()?
-  let errors = stuff.judge_dns(found, "100.68.104.43", dns_documents("proxied"))?
+  let errors = stuff.judge_dns(found, "100.98.145.91", dns_documents("proxied"))?
   assert errors.len() == 1, errors.join(" | ")
   assert PUBLICATION in errors[0]
   assert "direct tailnet address" in errors[0]
@@ -460,12 +460,12 @@ test publication_host_proxied {
 
 test dns_documents_are_split_and_checked {
   let found = cloudflare()?
-  let errors = stuff.judge_dns(found, "100.68.104.43", "")?
+  let errors = stuff.judge_dns(found, "100.98.145.91", "")?
   assert errors.len() == 9
   assert errors[0] == f"{ROUTES[0]}: DNS record is missing"
-  match stuff.judge_dns(found, "100.68.104.43", "{\"success\": false, \"result\": []}") {
+  match stuff.judge_dns(found, "100.98.145.91", "{\"success\": false, \"result\": []}") {
     Ok(_) => assert false, "a rejected read was accepted"
-    Err(error) => assert error.message == "lisa: Cloudflare DNS: Cloudflare rejected the DNS read"
+    Err(error) => assert error.message == "threadripper: Cloudflare DNS: Cloudflare rejected the DNS read"
   }
 }
 

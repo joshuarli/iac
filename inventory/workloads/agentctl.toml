@@ -70,7 +70,7 @@ timeout = 120
 
 [[environments]]
 name = "workerd"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "container"
 mode = "workerd"

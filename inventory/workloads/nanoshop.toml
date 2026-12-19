@@ -3,7 +3,7 @@ workload = "nanoshop"
 
 [[environments]]
 name = "production"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "container"
 mode = "native"

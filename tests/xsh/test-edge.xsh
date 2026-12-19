@@ -8,9 +8,9 @@ use rendering
 use transport
 
 const LIVE = {
-  "/etc/init.d/stuff-caddy": "a25f480937444cac25fcd488e892a35dc94b2665bc1a857b54af9370653d2b3d",
-  "/etc/init.d/stuff-identity": "117fd7b0b01e723a4beffcb7bd2554a0f3fb48214e84fe8817d84ae37fe3ec21",
-  "/etc/stuff-native/edge/Caddyfile": "4fd128c05f14969fcd2d815891ce33562b4eb3d819eb723e0ef19171a5ffc193",
+  "/etc/init.d/stats-edge": "58849ee4c2ad764265c11760525f816c251a26bf429894af12f1e7847b6270bc",
+  "/etc/init.d/stats-edge-identity": "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
+  "/etc/stuff-native/edge/Caddyfile": "658311375e47afa6a6a7c11c593c667568b8a6a98dbf2001d188e1ee01752ed4",
 }
 
 type Rendered = {loaded: inventory.Inventory, files: List[adapters.RenderedFile]}
@@ -47,20 +47,20 @@ proc owned_paths(root: Path, name: Str, loaded: inventory.Inventory) [fs, error]
 
 test rendered_hashes {
   let found = rendered()?
-  assert ([item.host for item in found.files] |> sort()) == ["lisa", "lisa", "lisa"]
+  assert ([item.host for item in found.files] |> sort()) == ["threadripper", "threadripper", "threadripper"]
   assert ([item.path for item in found.files] |> sort()) == (LIVE.keys() |> sort())
   for item in found.files {
     assert adapters.sha256(item) == LIVE.get(item.path)?, item.path
     assert item.content.len() > 0, item.path
   }
-  assert found.loaded.hosts.get("lisa")?.managed
+  assert found.loaded.hosts.get("threadripper")?.managed
 }
 
 test workload_record_owns_its_paths {
   let found = rendered()?
   let owned = owned_paths(fs.cwd()?, "edge", found.loaded)?
-  assert "lisa /etc/stuff-native/edge/Corefile" in owned
-  assert "lisa /etc/init.d/stuff-tunnel" in owned
+  assert "threadripper /etc/stuff-native/edge/Corefile" in owned
+  assert "threadripper /etc/init.d/stuff-tunnel" in owned
   for item in found.files {
     assert item.host + " " + item.path not in owned, item.path
   }
@@ -90,7 +90,7 @@ test missing_file {
   assert errors.len() == found.files.len()
   let last = found.files[found.files.len() - 1]
   assert last.path in errors[errors.len() - 1]
-  assert "missing or unreadable (lisa: command exited 1: missing)" in errors[errors.len() - 1]
+  assert "missing or unreadable (threadripper: command exited 1: missing)" in errors[errors.len() - 1]
 }
 
 test no_metadata_and_malformed_metadata {
@@ -129,7 +129,7 @@ test owner_mismatch {
 
 test write_rejects_escape { |ctx|
   let root = test.temp_dir(ctx)?
-  let item = adapters.RenderedFile(host: "lisa", path: "/../../escape", source: "units/edge/caddy.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
+  let item = adapters.RenderedFile(host: "threadripper", path: "/../../escape", source: "units/stats/stats-edge.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
   match rendering.write(root, fp"{root}/.work/render", [item]) {
     Ok(_) => assert false, "an escaping path was written"
     Err(error) => assert "rendered path escapes" in error.message, error.message
@@ -141,9 +141,9 @@ test write_rejects_symlinked_parent { |ctx|
   let root = test.temp_dir(ctx)?
   let outside = test.temp_dir(ctx)?
   let directory = fp"{root}/.work/render"
-  fp"{directory}/lisa".mkdir(parents: true)?
-  fp"{directory}/lisa/etc".symlink(to: outside)?
-  let item = adapters.RenderedFile(host: "lisa", path: "/etc/stuff", source: "units/edge/caddy.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
+  fp"{directory}/threadripper".mkdir(parents: true)?
+  fp"{directory}/threadripper/etc".symlink(to: outside)?
+  let item = adapters.RenderedFile(host: "threadripper", path: "/etc/stuff", source: "units/stats/stats-edge.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
   match rendering.write(root, directory, [item]) {
     Ok(_) => assert false, "a path through a symlink was written"
     Err(error) => assert "rendered path traverses a symlink" in error.message, error.message
@@ -155,9 +155,9 @@ test write_rejects_symlinked_target { |ctx|
   let root = test.temp_dir(ctx)?
   let outside = test.temp_dir(ctx)?
   let directory = fp"{root}/.work/render"
-  fp"{directory}/lisa/etc".mkdir(parents: true)?
-  fp"{directory}/lisa/etc/stuff".symlink(to: fp"{outside}/stuff")?
-  let item = adapters.RenderedFile(host: "lisa", path: "/etc/stuff", source: "units/edge/caddy.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
+  fp"{directory}/threadripper/etc".mkdir(parents: true)?
+  fp"{directory}/threadripper/etc/stuff".symlink(to: fp"{outside}/stuff")?
+  let item = adapters.RenderedFile(host: "threadripper", path: "/etc/stuff", source: "units/stats/stats-edge.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
   match rendering.write(root, directory, [item]) {
     Ok(_) => assert false, "a symlink was written through"
     Err(error) => assert "rendered path is a symlink" in error.message, error.message
@@ -167,7 +167,7 @@ test write_rejects_symlinked_target { |ctx|
 
 test write_rejects_output_outside_work { |ctx|
   let root = test.temp_dir(ctx)?
-  let item = adapters.RenderedFile(host: "lisa", path: "/etc/stuff", source: "units/edge/caddy.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
+  let item = adapters.RenderedFile(host: "threadripper", path: "/etc/stuff", source: "units/stats/stats-edge.openrc", mode: 0o644, owner: "root", group: "root", content: bytes.from_text("x"))
   match rendering.write(root, fp"{root}/elsewhere", [item]) {
     Ok(_) => assert false, "output outside .work was accepted"
     Err(error) => assert "snapshots must stay under .work/" in error.message, error.message
@@ -179,7 +179,7 @@ test write_separates_hosts { |ctx|
   let found = rendered()?
   let first = found.files[0]
   let second = found.files[1]
-  let shared = {...first, host: "threadripper", content: second.content}
+  let shared = {...first, host: "stuff-primary", content: second.content}
   let written = rendering.write(root, fp"{root}/.work/render/edge", [first, shared])?
   assert written.len() == 2
   assert written[0] != written[1]

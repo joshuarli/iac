@@ -2,8 +2,8 @@ schema = 1
 
 [scopes.edge]
 kind = "deployment"
-description = "Shared Lisa ingress, DNS, identity and tunnels"
-hosts = ["lisa"]
+description = "Shared Threadripper ingress, DNS, identity and tunnels"
+hosts = ["threadripper"]
 production_apply = true
 
 [scopes.stats]
@@ -21,7 +21,7 @@ production_apply = true
 [scopes.discover]
 kind = "deployment"
 description = "Discover workerd production, preview, wine and disposable IaC preview"
-hosts = ["lisa", "threadripper"]
+hosts = ["threadripper"]
 production_apply = true
 
 [scopes.usr]

@@ -985,7 +985,7 @@ export pure config(content = "PORT=8080\n") -> records.ConfigFile {
 ## A native deploy plan of the disposable tansu fixture target.
 export proc make_plan(release: Str, run_id: Str, descriptor: records.Descriptor, retain = 2, probe: records.Probe? = null, restart: records.Restart? = null, restart_on_release = true) [fs, error] -> Result[lifecycle.Plan, Error] {
   let inv = inventory.load(fs.cwd()?)?
-  let target = records.resolve_target("tansu", "disposable", "lisa", true, inv)?
+  let target = records.resolve_target("tansu", "disposable", "threadripper", true, inv)?
   Ok(lifecycle.Plan(
     target:,
     descriptor:,

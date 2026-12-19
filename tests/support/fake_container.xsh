@@ -506,7 +506,7 @@ export pure markers() -> lifecycle.Markers {
 ## A container deploy plan of the fixtures' target for one descriptor.
 export proc make_plan(descriptor: records.Descriptor, run_id = "run-1", activator: List[Str] = ACTIVATOR) [fs, error] -> Result[container.Plan, Error] {
   let inv = inventory.load(fs.cwd()?)?
-  let target = records.resolve_target("discover", "iac-preview", "lisa", true, inv)?
+  let target = records.resolve_target("discover", "iac-preview", "threadripper", true, inv)?
   Ok(container.Plan(
     target:,
     descriptor:,

@@ -9,6 +9,8 @@
 	}
 }
 
+import /etc/caddy/shared.Caddyfile
+
 (stats_tls) {
 	bind 100.98.145.91
 	tls {

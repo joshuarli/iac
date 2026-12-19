@@ -2,97 +2,89 @@ schema = 1
 scope = "edge"
 
 [[resources]]
-id = "edge/lisa-stuff-caddy"
+id = "edge/threadripper-stats-edge"
 kind = "service"
-host = "lisa"
-name = "stuff-caddy"
+host = "threadripper"
+name = "stats-edge"
 owner = "edge"
 writer = "iac"
-legacy_writer = "stuff:deploy/native/edge"
-removal_item = "owner:deploy-through-iac-stuff"
 state = "active"
 apply = true
-evidence = "obs:lisa:service:stuff-caddy"
+evidence = "obs:threadripper:service:stats-edge"
 
 [[resources]]
-id = "edge/lisa-stuff-dns"
+id = "edge/threadripper-stats-edge-container"
+kind = "container"
+host = "threadripper"
+name = "stats-edge"
+owner = "edge"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:container:stats-edge"
+
+[[resources]]
+id = "edge/threadripper-stats-edge-identity"
 kind = "service"
-host = "lisa"
+host = "threadripper"
+name = "stats-edge-identity"
+owner = "edge"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stats-edge-identity"
+
+[[resources]]
+id = "edge/threadripper-stats-edge-identity-container"
+kind = "container"
+host = "threadripper"
+name = "stats-edge-identity"
+owner = "edge"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:container:stats-edge-identity"
+
+[[resources]]
+id = "edge/threadripper-stuff-dns"
+kind = "service"
+host = "threadripper"
 name = "stuff-dns"
 owner = "edge"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:service:stuff-dns"
+evidence = "obs:threadripper:service:stuff-dns"
 
 [[resources]]
-id = "edge/lisa-stuff-dns-container"
+id = "edge/threadripper-stuff-dns-container"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "stuff-dns"
 owner = "edge"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:container:stuff-dns"
+evidence = "obs:threadripper:container:stuff-dns"
 
 [[resources]]
-id = "edge/lisa-stuff-edge"
-kind = "container"
-host = "lisa"
-name = "stuff-edge"
-owner = "edge"
-writer = "iac"
-legacy_writer = "stuff:deploy/native/edge"
-removal_item = "owner:deploy-through-iac-stuff"
-state = "active"
-apply = true
-evidence = "obs:lisa:container:stuff-edge"
-
-[[resources]]
-id = "edge/lisa-stuff-identity"
+id = "edge/threadripper-stuff-tunnel"
 kind = "service"
-host = "lisa"
-name = "stuff-identity"
-owner = "edge"
-writer = "iac"
-legacy_writer = "stuff:deploy/native/edge"
-removal_item = "owner:deploy-through-iac-stuff"
-state = "active"
-apply = true
-evidence = "obs:lisa:service:stuff-identity"
-
-[[resources]]
-id = "edge/lisa-stuff-identity-container"
-kind = "container"
-host = "lisa"
-name = "stuff-identity"
-owner = "edge"
-writer = "iac"
-legacy_writer = "stuff:deploy/native/edge"
-removal_item = "owner:deploy-through-iac-stuff"
-state = "active"
-apply = true
-evidence = "obs:lisa:container:stuff-identity"
-
-[[resources]]
-id = "edge/lisa-stuff-tunnel"
-kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "stuff-tunnel"
 owner = "edge"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:service:stuff-tunnel"
+evidence = "obs:threadripper:service:stuff-tunnel"
 
 [[resources]]
-id = "edge/lisa-stuff-tunnel-container"
+id = "edge/threadripper-stuff-tunnel-container"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "stuff-tunnel"
 owner = "edge"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:container:stuff-tunnel"
+evidence = "obs:threadripper:container:stuff-tunnel"

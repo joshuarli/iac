@@ -547,9 +547,9 @@ test edge_plan_uses_adapter_render { |ctx|
     root,
     directory,
     snapshot(
-      "lisa",
-      ["stuff-caddy", "stuff-dns", "stuff-identity", "stuff-tunnel"],
-      [container(name, f"example/{name}:1", "sha256:" + D64) for name in ["stuff-dns", "stuff-edge", "stuff-identity", "stuff-tunnel"]],
+      "threadripper",
+      ["stats-edge", "stuff-dns", "stats-edge-identity", "stuff-tunnel"],
+      [container(name, f"example/{name}:1", "sha256:" + D64) for name in ["stuff-dns", "stats-edge", "stats-edge-identity", "stuff-tunnel"]],
       records,
       OBSERVED,
       [],

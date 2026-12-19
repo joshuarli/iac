@@ -13,34 +13,34 @@ apply = true
 evidence = "obs:threadripper:container:discover-iac-preview-workerd"
 
 [[resources]]
-id = "discover/lisa-discover-preview-workerd"
+id = "discover/threadripper-discover-preview-workerd"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "discover-preview-workerd"
 owner = "discover"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:container:discover-preview-workerd"
+evidence = "obs:threadripper:container:discover-preview-workerd"
 
 [[resources]]
-id = "discover/lisa-discover-production-workerd"
+id = "discover/threadripper-discover-production-workerd"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "discover-production-workerd"
 owner = "discover"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:container:discover-production-workerd"
+evidence = "obs:threadripper:container:discover-production-workerd"
 
 [[resources]]
-id = "discover/lisa-discover-wine-workerd"
+id = "discover/threadripper-discover-wine-workerd"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "discover-wine-workerd"
 owner = "discover"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:container:discover-wine-workerd"
+evidence = "obs:threadripper:container:discover-wine-workerd"

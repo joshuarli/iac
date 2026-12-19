@@ -2,15 +2,15 @@ schema = 1
 scope = "inventory"
 
 [[resources]]
-id = "inventory/lisa-agentctl-workerd"
+id = "inventory/threadripper-agentctl-workerd"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "agentctl-workerd"
 owner = "agentctl"
 writer = "iac"
 state = "active"
 apply = false
-evidence = "obs:lisa:container:agentctl-workerd"
+evidence = "obs:threadripper:container:agentctl-workerd"
 protocol = "workerd"
 
 [[resources]]

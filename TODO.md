@@ -13,12 +13,12 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md).
 - **Fix with:** root-cause
 - **Effort:** M
 
-### IAC-2 · P2 · Move the Stuff native instances and edge Caddy and identity onto the engine
+### IAC-2 · P2 · Move the Stuff native instances onto the engine
 
 - **Area:** Stuff / edge workloads
 - **Where:** inventory/workloads/stuff.toml; inventory/workloads/edge.toml; inventory/services/{stuff,edge}.toml; lib/adapters/{stuff,edge}.xsh
-- **Problem:** Seven resources still record a legacy writer: the Stuff native publisher and readers A and B on stuff-primary (`make worker-deploy`), plus the edge `stuff-caddy` service, `stuff-edge` container, and `stuff-identity` service and container on Lisa (`stuff:deploy/native/edge`). The owner has sequenced this cutover after STUF-147.
-- **Recommendation:** After STUF-147 lands, add `stuff:native` (restart command with the reader drain, up to 900 s) and `edge:{caddy,identity}` environments from the live bytes, deploy them, drop the legacy writers and the adapters' rendered copies, and install the replica-sync scripts from a release instead of by hand.
+- **Problem:** The publisher and both readers on stuff-primary retain their legacy release writer. The shared edge now uses Threadripper's Caddy and identity services. Replica sync runs from its selected release.
+- **Recommendation:** After STUF-147, add the native workload with reader drain and the existing restart budget. Verify the live release before dropping the three legacy records.
 - **Fix with:** reference-parity
 - **Effort:** L
 

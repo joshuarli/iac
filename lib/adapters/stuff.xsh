@@ -829,7 +829,7 @@ export pure judge_reader(url: Str, found: Map[Any]) -> List[Str] {
 
 proc publisher_health(live: Live, cloudflare: Cloudflare) [env, fs, process, time, error] -> Result[List[Str], adapters.AdapterError] {
   let url = f"https://{cloudflare.publication_host}/healthz"
-  let output = live.ssh(live.hosts, "lisa", f"curl -fsS --max-time {HEALTH_TIMEOUT} {url}")?
+  let output = live.ssh(live.hosts, "threadripper", f"curl -fsS --max-time {HEALTH_TIMEOUT} {url}")?
   Ok(judge_publisher(url, document_of(output, url)?))
 }
 
@@ -948,25 +948,25 @@ export pure judge_instances(output: Str) -> Result[List[Str], adapters.AdapterEr
 }
 
 proc tunnel(live: Live, cloudflare: Cloudflare) [env, fs, process, time, error] -> Result[List[Str], adapters.AdapterError] {
-  judge_tunnel(cloudflare, live.ssh(live.hosts, "lisa", TUNNEL_SCRIPT)?)
+  judge_tunnel(cloudflare, live.ssh(live.hosts, "threadripper", TUNNEL_SCRIPT)?)
 }
 
-## What is wrong with the tunnel identity and connection count lisa reported.
+## What is wrong with the tunnel identity and connection count threadripper reported.
 export pure judge_tunnel(cloudflare: Cloudflare, output: Str) -> Result[List[Str], adapters.AdapterError] {
   let lines = [line for line in output.lines() if line.trim() != ""]
   if lines.len() < 3 {
-    return Err(adapters.failed("lisa: tunnel identity or metrics are missing"))
+    return Err(adapters.failed("threadripper: tunnel identity or metrics are missing"))
   }
   var errors: List[Str] = []
   if lines[0] != cloudflare.account {
-    errors += [f"lisa: tunnel account is {check.quote(lines[0])}, expected {check.quote(cloudflare.account)}"]
+    errors += [f"threadripper: tunnel account is {check.quote(lines[0])}, expected {check.quote(cloudflare.account)}"]
   }
   if lines[1] != cloudflare.tunnel {
-    errors += [f"lisa: tunnel id is {check.quote(lines[1])}, expected {check.quote(cloudflare.tunnel)}"]
+    errors += [f"threadripper: tunnel id is {check.quote(lines[1])}, expected {check.quote(cloudflare.tunnel)}"]
   }
   let connections = lines[2].parse_int() ?? 0
   if connections < 1 {
-    errors += ["lisa: cloudflared has no active tunnel connections"]
+    errors += ["threadripper: cloudflared has no active tunnel connections"]
   }
   Ok(errors)
 }
@@ -1079,16 +1079,16 @@ proc records_dns(live: Live, cloudflare: Cloudflare, loaded: inventory.Inventory
   let quoted = [f"'{name}'" for name in names].join(" ")
   let script = DNS_SCRIPT.replace("@NAMES@", with: quoted).replace("@ZONE@", with: cloudflare.zone_id)
   var tailnet: Str? = null
-  match loaded.hosts.get("lisa") {
-    Ok(lisa) => tailnet = lisa.tailnet
+  match loaded.hosts.get("threadripper") {
+    Ok(threadripper) => tailnet = threadripper.tailnet
     Err(_) => {}
   }
-  judge_dns(cloudflare, tailnet, live.ssh(live.hosts, "lisa", script)?)
+  judge_dns(cloudflare, tailnet, live.ssh(live.hosts, "threadripper", script)?)
 }
 
-## What is wrong with the DNS records lisa read: the tunnel CNAMEs and the direct publication address.
+## What is wrong with the DNS records threadripper read: the tunnel CNAMEs and the direct publication address.
 export pure judge_dns(cloudflare: Cloudflare, tailnet: Str?, output: Str) -> Result[List[Str], adapters.AdapterError] {
-  let records = dns_records(output, "lisa: Cloudflare DNS")?
+  let records = dns_records(output, "threadripper: Cloudflare DNS")?
   let expected_tunnel = f"{cloudflare.tunnel}.cfargotunnel.com"
   var errors: List[Str] = []
   for name in cloudflare.routes {

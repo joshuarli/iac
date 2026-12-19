@@ -49,7 +49,7 @@ proc answer(script: Str, reply: Reply, expected: Int) [env, fs, error] -> Result
     }
     Err(_) => {}
   }
-  Err(transport.failed("lisa", "command exited 1: not one session for the expected files"))
+  Err(transport.failed("threadripper", "command exited 1: not one session for the expected files"))
 }
 
 proc honest(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {
@@ -88,16 +88,16 @@ pure recorded(item: adapters.RenderedFile, held: Held) -> observe.FileRecord {
   observe.FileRecord(path: item.path, sha256: digest, mode: "0" + adapters.octal(item.mode), owner: item.owner, group: item.group, size: 1)
 }
 
-# A snapshot of lisa that holds exactly what the edge ledger lists.
+# A snapshot of threadripper that holds exactly what the edge ledger lists.
 proc snapshots(root: Path, loaded: inventory.Inventory, held: Held, taken: Str = OBSERVED) [env, fs, process, time, error] -> Result[Path] {
   let valid = observe.read(fp"{SNAPSHOT}")?
   let files = dispatch.render("edge", fs.cwd()?, loaded)?
   let made: observe.Snapshot = {
     ...valid,
-    host: "lisa",
+    host: "threadripper",
     observed_at: taken,
-    services: [observe.Service(name:, runlevel: "default", state: "started") for name in ["stuff-caddy", "stuff-dns", "stuff-identity", "stuff-tunnel"]],
-    containers: [container(name, valid.containers[0]) for name in ["stuff-dns", "stuff-edge", "stuff-identity", "stuff-tunnel"]],
+    services: [observe.Service(name:, runlevel: "default", state: "started") for name in ["stats-edge", "stuff-dns", "stats-edge-identity", "stuff-tunnel"]],
+    containers: [container(name, valid.containers[0]) for name in ["stuff-dns", "stats-edge", "stats-edge-identity", "stuff-tunnel"]],
     files: [recorded(item, held) for item in files if listed(item, files, held)],
   }
   let directory = fp"{root}/.work/obs"
@@ -151,7 +151,7 @@ test clean_scope { |ctx|
   let lines = text.lines()
   assert lines[0].starts_with("edge: ") and lines[0].ends_with(" resources, 0 changes"), lines[0]
   assert lines[lines.len() - 1] == "edge: 3 files", lines[lines.len() - 1]
-  assert lines[1].starts_with("  /etc/init.d/stuff-caddy "), lines[1]
+  assert lines[1].starts_with("  /etc/init.d/stats-edge "), lines[1]
 }
 
 test snapshot_holds_every_file_so_no_session_opens { |ctx|
@@ -187,7 +187,7 @@ test only_the_files_the_snapshot_lacks_are_read_live { |ctx|
 test missing_file_among_live_reads { |ctx|
   let found = checked(first_missing, Nothing, ctx)?
   assert found.errors.len() == 1, found.errors.join(" | ")
-  assert found.errors[0].starts_with("/etc/init.d/stuff-caddy: missing or unreadable (lisa: command exited 1: stat: can't stat"), found.errors[0]
+  assert found.errors[0].starts_with("/etc/init.d/stats-edge: missing or unreadable (threadripper: command exited 1: stat: can't stat"), found.errors[0]
 }
 
 test stale_snapshot_is_read_live { |ctx|
@@ -201,20 +201,20 @@ test stale_snapshot_is_read_live { |ctx|
 
 test the_batch_script_runs_on_a_real_shell { |ctx|
   let loaded = inventory.load(fs.cwd()?)?
-  let local: inventory.Host = {...loaded.hosts.get("lisa")?, transport: "local", ssh: null, elevate: "none"}
+  let local: inventory.Host = {...loaded.hosts.get("threadripper")?, transport: "local", ssh: null, elevate: "none"}
   var hosts = loaded.hosts
-  hosts["lisa"] = local
+  hosts["threadripper"] = local
   let dir = test.temp_dir(ctx)?
   let kept = f"{dir}/it's kept"
   let ids = transport.command(hosts, local, f"printf 'x' > {transport.quote(kept)} && chmod 640 {transport.quote(kept)} && echo $(id -un) $(id -gn)")?
   let names = ids.stdout.fields()
-  let item = adapters.RenderedFile(host: "lisa", path: kept, source: "units/edge/caddy.openrc", mode: 0o640, owner: names[0], group: names[1], content: bytes.from_text("x"))
+  let item = adapters.RenderedFile(host: "threadripper", path: kept, source: "units/stats/stats-edge.openrc", mode: 0o640, owner: names[0], group: names[1], content: bytes.from_text("x"))
   let changed = {...item, content: bytes.from_text("y")}
   let absent = {...item, path: f"{dir}/absent"}
   let errors = accept.verify_files([item, changed, absent], hosts, adapters.remote)
   assert errors.len() == 2, errors.join(" | ")
   assert errors[0].starts_with(f"{kept}: digest "), errors[0]
-  assert errors[1].starts_with(f"{dir}/absent: missing or unreadable (lisa: command exited 1: "), errors[1]
+  assert errors[1].starts_with(f"{dir}/absent: missing or unreadable (threadripper: command exited 1: "), errors[1]
   assert "No such file" in errors[1] or "can't stat" in errors[1], errors[1]
 }
 
@@ -222,7 +222,7 @@ test unreachable_host { |ctx|
   let found = checked(accept_missing, Nothing, ctx)?
   assert !accept.ok(found)
   assert found.errors.len() == 3
-  assert "missing or unreadable (lisa: command exited 1: missing)" in found.errors[0], found.errors[0]
+  assert "missing or unreadable (threadripper: command exited 1: missing)" in found.errors[0], found.errors[0]
 }
 
 proc accept_missing(hosts: Map[inventory.Host], host: inventory.Host, script: Str) [env, fs, process, time, error] -> Result[transport.CommandResult, transport.TransportError] {

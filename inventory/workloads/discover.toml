@@ -28,7 +28,7 @@ timeout = 120
 
 [[environments]]
 name = "preview"
-host = "lisa"
+host = "threadripper"
 disposable = false
 artifact = { release = "49e06adfb352", sha256 = "71b8151fbf6d528d8331d750ccde2b8bbf7117a4ddcc4b479956a54d2b239718", descriptor = "431977d511bee7eed09c88f68e124376c942ef5d64536a70c76d856c725a4c27" }
 kind = "container"
@@ -38,7 +38,7 @@ port = 18461
 health_host = "hq-preview.17166969.xyz"
 install_root = "/opt/discover-workerd"
 staging_root = "/home/josh/.cache/discover-preview"
-activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
 mounts = [
   "/app",
   "/app/wrangler.json",
@@ -75,7 +75,7 @@ timeout = 300
 
 [[environments]]
 name = "production"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "container"
 mode = "production"
@@ -85,7 +85,7 @@ port = 18462
 health_host = "hq.17166969.xyz"
 install_root = "/opt/discover-workerd"
 staging_root = "/home/josh/.cache/discover-production"
-activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
 mounts = [
   "/app",
   "/app/wrangler.json",
@@ -122,7 +122,7 @@ timeout = 300
 
 [[environments]]
 name = "wine"
-host = "lisa"
+host = "threadripper"
 disposable = false
 artifact = { release = "49e06adfb352", sha256 = "282110cfaf4576cced96ca4d1b48ccdede4e05effd7c3619bfa25760a50ff5d8", descriptor = "adb6f141bbf48ee069b84b36d0279c39e9672adca65c6dc5205df2e3cf340015" }
 kind = "container"
@@ -132,7 +132,7 @@ port = 18463
 health_host = "wine.17166969.xyz"
 install_root = "/opt/discover-workerd"
 staging_root = "/home/josh/.cache/discover-wine"
-activator = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
 mounts = [
   "/app",
   "/app/wrangler.json",

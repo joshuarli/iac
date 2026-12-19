@@ -2,12 +2,12 @@ schema = 1
 scope = "inventory"
 
 [[resources]]
-id = "inventory/lisa-nanoshop-native"
+id = "inventory/threadripper-nanoshop-native"
 kind = "container"
-host = "lisa"
+host = "threadripper"
 name = "nanoshop-native"
 owner = "nanoshop"
 writer = "iac"
 state = "active"
 apply = false
-evidence = "obs:lisa:container:nanoshop-native"
+evidence = "obs:threadripper:container:nanoshop-native"

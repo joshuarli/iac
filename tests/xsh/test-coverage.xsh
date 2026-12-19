@@ -4,15 +4,15 @@ use status
 
 const VALID = "tests/fixtures/obs/valid.json"
 const EXPECTED = [
-  "inventory/lisa-agentctl-workerd",
-  "inventory/lisa-nanoshop-native",
-  "inventory/lisa-tansu",
-  "inventory/lisa-tansu-http-redirect",
   "inventory/threadripper-agent-mail-hub",
   "inventory/threadripper-agentctl-node",
+  "inventory/threadripper-agentctl-workerd",
+  "inventory/threadripper-nanoshop-native",
   "inventory/threadripper-openorange-rollout-watchdog",
   "inventory/threadripper-smolrunners",
   "inventory/threadripper-smolrunners-macos",
+  "inventory/threadripper-tansu",
+  "inventory/threadripper-tansu-http-redirect",
 ]
 
 pure container(valid: observe.Container, name: Str) -> observe.Container {
@@ -58,7 +58,7 @@ test inventory_scope_records {
     assert !item.apply, name
     assert item.evidence.starts_with(f"obs:{item.host}:"), name
   }
-  assert loaded.resources.get("inventory/lisa-agentctl-workerd")?.protocol == "workerd"
+  assert loaded.resources.get("inventory/threadripper-agentctl-workerd")?.protocol == "workerd"
 }
 
 test removed_entry_fails { |ctx|
