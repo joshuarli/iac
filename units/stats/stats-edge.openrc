@@ -14,12 +14,17 @@ depend() {
     need ctrs tailscale stats-edge-identity stats-local-tunnel
 }
 
+producer_source() {
+    iptables -w -t nat "$1" INPUT -i ctrs0 -s 172.17.0.0/16 -d 100.98.145.91 -p tcp --dport 18467 -j SNAT --to-source 100.98.145.91
+}
+
 start_pre() {
     test -r /etc/stuff-native/edge.env || return 1
     test -r /etc/stuff-native/edge/Caddyfile || return 1
     test -r /etc/stats-edge/ingress.env || return 1
     install -d -m 0755 /var/log/stats-edge || return 1
     install -d -o 10001 -g 10001 -m 0700 /run/stats-edge/caddy /var/lib/stats-edge/data /var/lib/stats-edge/config || return 1
+    producer_source -C 2>/dev/null || producer_source -I || return 1
     /usr/local/bin/docker rm -f stats-edge >/dev/null 2>&1 || true
     command_args="run --rm --log-driver none --security-opt no-new-privileges --cap-drop ALL --cap-add NET_BIND_SERVICE --name stats-edge --network host --read-only --user 10001:10001 --stop-timeout 30 --env-file /etc/stats-edge/ingress.env --env-file /etc/stuff-native/edge.env -v /etc/stuff-native/edge/Caddyfile:/etc/caddy/shared.Caddyfile:ro -v /etc/stats-edge/Caddyfile:/etc/caddy/Caddyfile:ro -v /var/lib/stats-edge/data:/data -v /var/lib/stats-edge/config:/config -v /run/stats-edge/identity:/run/identity -v /run/stats-edge/caddy:/run/caddy --tmpfs /tmp stuff-native/caddy:2.11.9-cf0.2.4 caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"
 }
@@ -37,4 +42,7 @@ start_post() {
 
 stop_post() {
     /usr/local/bin/docker rm -f stats-edge >/dev/null 2>&1 || true
+    if producer_source -C 2>/dev/null; then
+        producer_source -D
+    fi
 }
