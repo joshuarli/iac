@@ -3,7 +3,7 @@ workload = "discover"
 
 [[environments]]
 name = "iac-preview"
-host = "lisa"
+host = "threadripper"
 disposable = true
 kind = "container"
 mode = "iac-preview"

@@ -2,6 +2,17 @@ schema = 1
 scope = "discover"
 
 [[resources]]
+id = "discover/threadripper-discover-iac-preview-workerd"
+kind = "container"
+host = "threadripper"
+name = "discover-iac-preview-workerd"
+owner = "discover"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:container:discover-iac-preview-workerd"
+
+[[resources]]
 id = "discover/lisa-discover-preview-workerd"
 kind = "container"
 host = "lisa"

@@ -164,8 +164,11 @@ test workload_containers_count_as_recorded { |ctx|
   let loaded = inventory.load(root)?
   let directory = test.temp_dir(ctx)?
   let preview = with_ports(container("discover-iac-preview-workerd"), ["127.0.0.1:18466->8080/tcp"])
-  let _ = observe.write(root, fp"{root}/.work/tmp/status-workload", {...snapshot("lisa", ["sshd"], [preview])?, host: "lisa"})?
-  let report = status.inspect(loaded, fp"{root}/.work/tmp/status-workload", null)?
+  let _ = observe.write(root, fp"{root}/.work/tmp/status-workload", {...snapshot("threadripper", ["sshd"], [preview, container("other")])?, host: "threadripper"})?
+  let id = "discover/threadripper-discover-iac-preview-workerd"
+  var resources = loaded.resources
+  resources[id] = {...resources.get(id)?, name: "other", evidence: "obs:threadripper:container:other"}
+  let report = status.inspect({...loaded, resources: resources}, fp"{root}/.work/tmp/status-workload", null)?
   assert "discover-iac-preview-workerd" not in joined(report)
   assert report.exclusions.is_empty()
 }

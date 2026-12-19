@@ -20,8 +20,8 @@ production_apply = true
 
 [scopes.discover]
 kind = "deployment"
-description = "Discover workerd production, preview and wine instances"
-hosts = ["lisa"]
+description = "Discover workerd production, preview, wine and disposable IaC preview"
+hosts = ["lisa", "threadripper"]
 production_apply = true
 
 [scopes.usr]
