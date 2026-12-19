@@ -39,12 +39,13 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 | --- | --- | --- | --- | --- |
 | tansu | production | native | threadripper | `448545ccf0df` |
 | agentctl | production (node) | native | threadripper | `85411881b8ed` |
-| agentctl | workerd | container | threadripper | `85411881b8ed` |
+| agentctl | workerd | container | threadripper | `dfc2f8bdd98d` |
 | agent-mail-hub | production | native | threadripper | `685f50f5177e` |
 | discover | production, preview, wine | container | threadripper | per mode |
 | discover | iac-preview (disposable) | container | threadripper | `3b90d9219924` |
 | nanoshop | production | container | threadripper | `59e87fb2b4e3` |
 | stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
+| stats | observer | native | threadripper | `3852cf2418bf` |
 
 For all Discover modes, root runs the activator using the fleet Node
 pin outside the user-managed PATH. Install `bin/node` and `LICENSE` under
@@ -313,8 +314,11 @@ connects to its loopback forward with the inventory's pinned guest host key.
 
 Threadripper owns the canonical DNS address and both Stats HTTPS listeners.
 The listener on port 18467 accepts application-event and deployment-marker
-POSTs. Lisa's workerd bridge uses a scoped egress rule for that listener;
-Lisa's shared ingress has no Stats site.
+POSTs. The stats-edge unit translates only the local ctrs bridge source
+for connections to this listener on the host’s tailnet address. The identity
+socket verifies the host and Stats verifies the service credential. The rule
+does not apply to 443. A request from a Workerd container without a bearer
+token must get 401 on the producer path and 403 through the private gateway.
 
 ## Proof
 

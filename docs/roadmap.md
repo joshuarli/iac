@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-**2026-12-18 · Evacuate Lisa first.** Hold FF-1. Keep Lisa online and
+**2026-12-19 · Evacuate Lisa first.** Hold FF-1. Keep Lisa online and
 recoverable until the [independence drill](#evacuate-lisa) passes. The IaC
 coordinator owns ingress, network, identity, resources and final integration.
 
@@ -53,55 +53,76 @@ release identities, client URLs, credentials, authentication and access boundari
 
 ### Evacuation checkpoint · 2026-12-19 UTC
 
-**Keep Lisa online.** The two VMs retain their original writers. Threadripper
-now owns the VM forwards, replica schedule, agent mail hub and disposable
-Discover preview. Only its physical host is required by the Stats observer.
-Leave Lisa's agent and historical series intact. Verify with `bin/iac observe`,
-`bin/iac status --check`, `bin/iac status WORKLOAD:ENV` and
-`bin/iac accept --scope SCOPE` for edge, stuff, stats and discover.
+**Do not unplug Lisa.** The first isolation attempt failed. During the
+08:57:06–09:17:19 UTC window Lisa was off Tailscale, with independent LAN
+management. Pre-cutover agent-mail processes on sentry, m1-max and
+Threadripper kept polling its literal IP. A temporary tailnet-only SSH forward
+to Threadripper restored service to those clients. The temporary LAN grant and key have been removed.
 
-- Keep the old reader forward until Lisa's Caddy drains. The old store
-  forward and replica scheduler are disabled. Require a complete six-bucket
-  cycle in /var/log/stuff-native/replica-sync.log after publication. When
-  stopping the scheduler check for an outstanding store-copy child before
-  starting another. Keep the deployed identity v1 and X-OO headers paired
-  until the STUF-147 protocol migration. The newer identity image rejected
-  the current publisher during staging.
-- Four enrolled mail clients now target Threadripper. Old sessions may cache
-  the former URL. After those processes reconnect, retire the temporary
-  tailnet-only relay on Lisa with `ssh -S ~/.s/evac-mail -O exit threadripper`.
-  Never reactivate the old hub against stale state.
-- The disposable preview has no selected predecessor in the lifecycle
-  store. Its stopped Lisa container has restart disabled. Preserve the
-  versioned mounts, including the CA and state directory. A blank state
-  passes health but breaks the homepage. Fence the destination and reconcile
-  changes before restoring the source. The current production activator
-  only supports production, preview and wine. Retain the historical preview
-  activator in recovery/disposable-activator and use the pinned runtime in
-  [ownership](ownership.md). Prove a fresh deployment and rollback.
-- Root-only recovery copies on Threadripper are in
-  /var/lib/iac-evacuation/recovery. They include application exports,
-  selected release trees, configuration and lifecycle records. Refresh them
-  after quiescence for every pending writer. Check restored SQLite files with
-  integrity_check and repeat isolated release and application probes. Keep
-  the private Git bundles, worktree changes and selected qualification
-  records in ~/qualification-evidence/lisa. Recheck active logs, detached
-  work and the legacy Stuff store before isolation.
-- Move the remaining Discover modes, Nanoshop, Tansu and Agentctl Workerd
-  behind a shared tailnet Caddy with Stats' identity socket. The Node services
-  on Threadripper and m1-max connect to Workerd and cannot replace it.
-  Keep Stats' producer port and loopback-only public connector distinct.
-  The staged TLS comparison used temporary loopback forwards to Lisa for
-  the applications. Repeat against local writers and confirm the DNS and
-  Serve clients before switching. IAC-4 still gates seven active private A
-  records. Treat stats-next separately as the failed scale fixture documented
-  in Stats bench/results/2026-11-16-campaign-closeout. Preserve its history.
-- The runner controller is drained for Niceforge Mac qualification. Preserve
-  the independent observer and check both Niceforge probes after restoration.
-  Do not promote the temporary pilot. The build and staged latency samples
-  do not qualify the final host. Repeat paired health requests during real
-  fleet builds with Lisa isolated, including cold fetches, and cover the
-  full schedule and unattended recovery before cleanup.
+### Current placement
+
+- The two guests retain their writers. Threadripper runs both guest forwards,
+  the only replica scheduler, shared Caddy and identity, CoreDNS, the public
+  connector and the agent mail hub. Preserve identity v1 and X-OO headers
+  together until STUF-147. All seven active private A records changed to
+  Threadripper under one-time owner authorization. Provider management
+  remains read-only under IAC-4. The unrelated stats-next record belongs to
+  the failed scale fixture. See Stats bench/results/2026-11-16-campaign-closeout.
+- Discover production, preview, Wine, the disposable preview, Nanoshop,
+  Tansu and Agentctl Workerd run on Threadripper. The Node uplinks on
+  Threadripper and m1-max require the hub. Both reconnected after its
+  telemetry release. Tansu's canonical HTTPS origin and passkeys are
+  unchanged. The device-specific HTTP redirect is now on threadripper:3000.
+  The old lisa:3000 alias no longer redirects.
+- Keep source disks intact. Source writers and obsolete ingress are disabled.
+  Do not start them against stale state. Fence the destination and reconcile
+  newer writes before any reversal. Threadripper holds root-only application
+  recovery copies in /var/lib/iac-evacuation/recovery and private Git bundles,
+  worktree changes and evidence in ~/qualification-evidence/lisa. Final
+  transfer archives were compared before activation. Of 153,749 old registry
+  files, 153,744 matched the guest at the same paths by SHA-256. The five old
+  pointers and 15,206 Discover archive objects are separately verified under
+  registry-pointers and discover-archive. Run sha256sum -c SHA256SUMS in each.
+- Stats retains Lisa history. Six service registrations and their marker
+  targets now use Threadripper. A Tansu configuration rollout recorded an
+  automatic marker. The local producer rule on port 18467 restored fresh
+  Agentctl and Discover ingestion after the first drill. Repeat isolation
+  with that fix. Keep port 443 closed to bridge clients.
+
+### Repeat and close
+
+1. Refresh the old mail adapters at their owning harnesses without interrupting
+   active work. Confirm authenticated delivery from those sessions and zero
+   polls to 100.68.104.43:47832 before running
+   `ssh -S ~/.s/evac-mail -O exit threadripper` on Lisa. Never restart the
+   former hub. Establish independent management again before isolating.
+2. Resolve the Tansu ingest 401. The preserved token matches Lisa's file.
+   Keep the working deploy token. Verify application events separately from
+   markers. Check the five Workerd and Nanoshop health responses against
+   Stats' required service, status and checks fields. Their 200 responses
+   currently fail decoding. Investigate the Niceforge HTTP and SSH probes
+   separately from the drained smolrunners controller. Coordinate with the
+   active Mac benchmark and qualify a real runner job after restoration.
+3. Recheck `bin/iac observe`, `bin/iac status --check`, per-environment
+   status, artifact verification and edge, stuff, discover and stats scope
+   acceptance. Discover's three observed trees still lack full provenance.
+   The disposable preview has no selected predecessor. Preserve its original
+   activator in recovery/disposable-activator until a fresh deploy and
+   rollback pass. The separate Wine replacement and disposable OpenRC
+   lifecycle drills passed. Confirm authenticated application writes,
+   backups and restores. The isolated Tansu note survived restart.
+4. Repeat cold bootstrap and registry builds. Fresh Cargo builds, npm,
+   PyPI and OCI blob checks passed during isolation. PyPI republish found
+   1,142 unchanged objects. Prove a real authenticated write and subsequent
+   complete six-bucket cycle in /var/log/stuff-native/replica-sync.log.
+   Use current Stuff for `doctor --sample-artifacts` with Alpine packages.
+5. Two loaded samples across Stats, publisher, Discover, Nanoshop and Tansu
+   returned 800/800 HTTP 200. Per-service p95 was 36–85 ms.
+   Investigate the separate OCI connection reset and PyPI probe failure
+   even though 30 retries each passed. Compare to idle. Coordinate a reboot
+   around active builds and sessions, then verify VM recovery, listeners,
+   cgroups, startup order and sustained health through scheduled jobs.
+   Do not count an enabled runlevel or a smoke test as an unattended boot.
 
 ## Maintenance baseline
 

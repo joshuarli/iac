@@ -189,6 +189,17 @@ not start until the owner resolves GitHub's billing refusal (IAC-1).
 
 ## Review
 
+The bounded review of `9a96325` on 2026-12-19 found no P1 or P2
+in the changes since the XSH review. It covered service startup, writer
+fencing, observation, credentials handling, network defaults, local producer routing, marker delivery and delegation.
+The implementation digest
+`fbfd1ae57c1d23e952915501da020315dd74e5d50557278bd21760cede930761`
+covers those changes. This source review does not certify live independence.
+See the [evacuation checkpoint](roadmap.md#evacuation-checkpoint--2026-12-19-utc)
+for runtime evidence and open gates.
+
+### Prior review
+
 The bounded reliability pass covered `41b5ec3` on 2026-12-15. It found no P1 or P2
 remaining in the file handling and lock contention paths reviewed. The owner
 accepted this scope for XSH closeout. The pass covers implementation digest
