@@ -4,11 +4,11 @@ use status
 
 const VALID = "tests/fixtures/obs/valid.json"
 const EXPECTED = [
-  "inventory/lisa-agent-mail-hub",
   "inventory/lisa-agentctl-workerd",
   "inventory/lisa-nanoshop-native",
   "inventory/lisa-tansu",
   "inventory/lisa-tansu-http-redirect",
+  "inventory/threadripper-agent-mail-hub",
   "inventory/threadripper-agentctl-node",
   "inventory/threadripper-openorange-rollout-watchdog",
   "inventory/threadripper-smolrunners",
@@ -71,5 +71,5 @@ test removed_entry_fails { |ctx|
   let reloaded = inventory.load(root)?
   let report = status.inspect(reloaded, directory, null)?
   assert !status.ok(report)
-  assert "lisa: service 'agent-mail-hub' has no ledger entry" in report.errors
+  assert "threadripper: service 'agent-mail-hub' has no ledger entry" in report.errors
 }

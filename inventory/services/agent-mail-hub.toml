@@ -2,12 +2,12 @@ schema = 1
 scope = "inventory"
 
 [[resources]]
-id = "inventory/lisa-agent-mail-hub"
+id = "inventory/threadripper-agent-mail-hub"
 kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "agent-mail-hub"
 owner = "agent-mail-hub"
 writer = "iac"
 state = "active"
 apply = false
-evidence = "obs:lisa:service:agent-mail-hub"
+evidence = "obs:threadripper:service:agent-mail-hub"

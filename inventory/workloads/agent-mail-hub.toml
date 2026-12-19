@@ -3,12 +3,13 @@ workload = "agent-mail-hub"
 
 [[environments]]
 name = "production"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "native"
 root = "/home/josh/.local/share/agent-mail"
 services = ["agent-mail-hub"]
 retain = 3
+artifact = { release = "685f50f5177e", sha256 = "1b19c0f898d0d3588aacadee3e9a881d219549741e76277235c839b53c7eab88", descriptor = "694938c6f18f67a4b55c1adb0d6cb18811a33497494908a6f04fd90ddae5033e" }
 
 [[environments.config]]
 path = "/etc/init.d/agent-mail-hub"
@@ -17,7 +18,7 @@ content = """#!/sbin/openrc-run
 description="agent-mail hub"
 supervisor=supervise-daemon
 command=/usr/bin/env
-command_args="HOME=/home/josh PATH=/usr/local/bin:/usr/bin:/bin /home/josh/.local/share/agent-mail/current/dotfiles/base/.local/bin/agent-mail hub --listen 100.68.104.43:47832 --state /var/lib/agent-mail"
+command_args="HOME=/home/josh PATH=/usr/local/bin:/usr/bin:/bin /home/josh/.local/share/agent-mail/current/dotfiles/base/.local/bin/agent-mail hub --listen 100.98.145.91:47832 --state /var/lib/agent-mail"
 command_user="josh:josh"
 directory=/home/josh
 output_log=/var/log/agent-mail-hub.log
@@ -25,8 +26,7 @@ error_log=/var/log/agent-mail-hub.log
 respawn_delay=3
 respawn_max=0
 depend() {
-  need net
-  after tailscale
+  need net tailscale
 }
 """
 
@@ -39,7 +39,7 @@ import urllib.error
 import urllib.request
 
 try:
-    urllib.request.urlopen("http://100.68.104.43:47832/", timeout=2)
+    urllib.request.urlopen("http://100.98.145.91:47832/", timeout=2)
 except urllib.error.HTTPError as error:
     if error.code == 401 and json.loads(error.read()) == {"error": "unauthorized"}:
         raise SystemExit(0)

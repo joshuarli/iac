@@ -40,7 +40,7 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 | tansu | production | native | lisa | `448545ccf0df` |
 | agentctl | production (node) | native | threadripper | `89216b431926` |
 | agentctl | workerd | container | lisa | `f1189d8a1dc7` |
-| agent-mail-hub | production | native | lisa | `685f50f5177e` |
+| agent-mail-hub | production | native | threadripper | `685f50f5177e` |
 | discover | production, preview, wine, iac-preview | container | lisa | per mode |
 | nanoshop | production | container | lisa | `59e87fb2b4e3` |
 | stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
