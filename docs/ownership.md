@@ -46,6 +46,16 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 | nanoshop | production | container | lisa | `59e87fb2b4e3` |
 | stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
 
+For the disposable preview, root runs the activator using the fleet Node
+pin outside the user-managed PATH. Install `bin/node` and `LICENSE` under
+`/opt/discover-workerd/node-v26.14.0-linux-x64-musl` from the mirror's
+`current/node-v26.14.0-linux-x64-musl.tar.xz` after verifying SHA-256
+`ef5f1552b595f6d76856934f92512460cfdd62035384e4677c79f7689ae3c141`.
+The production Discover activator accepts only production, preview and wine.
+Keep the disposable activator paired with its serve-config module in the
+private recovery archive. Confirm the activator hash against the original
+deployment receipt before using it.
+
 Each transfer started with an exact no-op deploy of the live release, with
 the process or container identity unchanged; the Stats receiver moved onto
 the engine with its first real release (see [Stats](#stats)). Edge, Stuff,
