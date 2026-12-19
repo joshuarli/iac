@@ -9,9 +9,9 @@ use tables
 use transport
 
 const LIVE = {
-  "/opt/discover-workerd/releases/production-784137fa5640/worker/worker.config.json": "33384f11bd2d22076b9a86aa2ac5c37560019a1c8bb9dc7880245bf4220c0401",
-  "/opt/discover-workerd/releases/preview-2d5966d44f45/worker/worker.config.json": "0fff40e6a9535535f29101a09cfaf9f9fe21a0f93d7f57a8d04964ff69e22c6b",
-  "/opt/discover-workerd/releases/wine-5cdec3e4639a/worker/worker.config.json": "16744b847eb32ab79eaa090d55eaa36eba417af2971659e57e11a33785aabd9d",
+  "/opt/discover-workerd/releases/production-474aa21f680b/worker/worker.config.json": "33384f11bd2d22076b9a86aa2ac5c37560019a1c8bb9dc7880245bf4220c0401",
+  "/opt/discover-workerd/releases/preview-49e06adfb352/worker/worker.config.json": "0fff40e6a9535535f29101a09cfaf9f9fe21a0f93d7f57a8d04964ff69e22c6b",
+  "/opt/discover-workerd/releases/wine-49e06adfb352/worker/worker.config.json": "16744b847eb32ab79eaa090d55eaa36eba417af2971659e57e11a33785aabd9d",
 }
 const SECRET_NAMES = ["GATEWAY_SECRET", "OPERATOR_BOOTSTRAP_SHA256", "APPLICATION_EVENTS_TOKEN"]
 
@@ -103,7 +103,7 @@ test rendered_hashes {
 
 test contract_identity {
   let found = contract()?
-  assert [found.modes.get(name)?.release for name in discover.MODES] == ["784137fa5640", "2d5966d44f45", "5cdec3e4639a"]
+  assert [found.modes.get(name)?.release for name in discover.MODES] == ["474aa21f680b", "49e06adfb352", "49e06adfb352"]
   assert [check.python_str(check.optional(found.modes.get(name)?.descriptor, "name")) for name in discover.MODES] == ["discover", "discover-preview", "discover-wine"]
   var classes: List[Str] = []
   var buckets: List[Str] = []
@@ -268,7 +268,7 @@ test contract_is_checked { |ctx|
     ["{\"schema\": 1}", "render/discover/contract.json: document.snapshot_schedule: missing required field"],
     [text.replace("\"port\": 18462", with: "\"port\": 70000"), "render/discover/contract.json: modes.production.port: expected a port between 1 and 65535"],
     [text.replace("\"port\": 18462", with: "\"port\": 0"), "render/discover/contract.json: modes.production.port: expected a positive integer"],
-    [text.replace("\"release\": \"784137fa5640\"", with: "\"release\": \"zz\""), "render/discover/contract.json: modes.production.release: expected a 12-hex release"],
+    [text.replace("\"release\": \"474aa21f680b\"", with: "\"release\": \"zz\""), "render/discover/contract.json: modes.production.release: expected a 12-hex release"],
   ]
   for pair in cases {
     target.write(pair[0])?
