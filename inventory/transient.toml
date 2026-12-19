@@ -8,6 +8,14 @@ schema = 1
 # ledger or workload record.
 
 [[classes]]
+id = "zxsh-parity"
+hosts = ["lisa", "threadripper"]
+names = ["bpoz-linux-fixtures"]
+docker_generated_names = false
+owner = "big-pile-of-zig"
+reason = "ZXSH parity fixture from docs/commands.md with a writable project checkout and read-only XSH mount"
+
+[[classes]]
 id = "buildx"
 hosts = ["lisa", "threadripper"]
 names = ["buildx_buildkit_*"]
