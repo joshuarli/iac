@@ -95,21 +95,16 @@ kind = "native"
 root = "/opt/stuff-replica-sync"
 services = ["stuff-replica-sync"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "1ea55f3baeee31406aaf8c797a3747ab1fe49a90a30f136e2abb684007ae5505" }
-restart_on_release = false
+artifact = { release = "6a1146bd1ecb", sha256 = "1345e97bc452408f6baedfc36513c1a0f5644df9f23da4216bb9f1fab643196a", descriptor = "0e13f2faba59c868c34a69daad151f5a272c226c5c6c0cd203ac19514151d1f0" }
 
 [[environments.config]]
 path = "/etc/init.d/stuff-replica-sync"
 mode = "0755"
 content = '''#!/sbin/openrc-run
-# R2 replica sync for Stuff's registry buckets, without OpenOrange tooling.
-# Install the scripts from deploy/ under /opt/stuff-native/replica-sync and
-# copy the root-only env file to /etc/stuff-native/replica-sync.env.
-
 description="Stuff registry replica sync to R2"
 supervisor=supervise-daemon
 command=/bin/sh
-command_args="/opt/stuff-native/replica-sync/replica-sync.sh --interval 300"
+command_args="/opt/stuff-replica-sync/current/replica-sync.sh --interval 300"
 respawn_delay=5
 respawn_max=0
 respawn_period=60
@@ -125,7 +120,7 @@ depend() {
 
 start_pre() {
 	[ -r /etc/stuff-native/replica-sync.env ] || { eerror "missing /etc/stuff-native/replica-sync.env"; return 1; }
-	[ -x /opt/stuff-native/replica-sync/replica-sync.sh ] || { eerror "missing replica-sync.sh"; return 1; }
+	[ -x /opt/stuff-replica-sync/current/replica-sync.sh ] || { eerror "missing replica-sync.sh"; return 1; }
 	/bin/mkdir -p /var/log/stuff-native "$REPLICA_SYNC_LEDGER_DIR"
 }
 '''
