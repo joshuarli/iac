@@ -33,6 +33,10 @@ depend() {
   need net
   after firewall tailscale
 }
+
+start_pre() {
+  checkpath --directory --owner root:josh --mode 0710 /home/josh/.local/share/agentctl
+}
 """
 
 [environments.probe]
