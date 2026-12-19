@@ -104,7 +104,7 @@ export const HELP = [
   "  iac validate",
   "  iac validate --json",
   "  iac observe",
-  "  iac observe --host lisa",
+  "  iac observe --host threadripper",
   "  iac observe --check",
   "  iac status",
   "  iac status --json",

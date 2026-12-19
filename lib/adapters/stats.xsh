@@ -1,4 +1,4 @@
-##! The stats scope: the receiver edge on threadripper and the producer egress hook on lisa.
+##! Stats receiver configuration and producer ingress on Threadripper.
 
 use adapters
 use check
@@ -19,7 +19,6 @@ pure unit(host: Str, location: Str, source: Str, mode: Int) -> Slot {
 
 pure units() -> List[Slot] {
   [
-    unit("lisa", "/etc/local.d/stats-producer-egress.start", "render/edge/stats-producer-egress.start", 0o755),
     unit("threadripper", "/etc/init.d/stats-local-tunnel", "units/stats/stats-local-tunnel.openrc", 0o755),
     unit("threadripper", "/etc/stats-edge/Caddyfile", "render/stats/stats-edge.Caddyfile", 0o644),
     unit("threadripper", "/etc/conf.d/stats-recovery-vm", "render/stats/stats-recovery-vm.conf", 0o600),
@@ -28,9 +27,7 @@ pure units() -> List[Slot] {
 
 ## Render the stats scope's files from the checkout.
 export proc render(root: Path, loaded: inventory.Inventory) [fs, error] -> Result[List[adapters.RenderedFile], adapters.AdapterError] {
-  for name in ["lisa", "threadripper"] {
-    adapters.require_managed(loaded, name)?
-  }
+  adapters.require_managed(loaded, "threadripper")?
   var rendered: List[adapters.RenderedFile] = []
   for item in units() {
     rendered += [

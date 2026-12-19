@@ -9,7 +9,7 @@ schema = 1
 
 [[classes]]
 id = "zxsh-parity"
-hosts = ["lisa", "threadripper"]
+hosts = ["threadripper"]
 names = ["bpoz-linux-fixtures"]
 docker_generated_names = false
 owner = "big-pile-of-zig"
@@ -17,7 +17,7 @@ reason = "ZXSH parity fixture from docs/commands.md with a writable project chec
 
 [[classes]]
 id = "buildx"
-hosts = ["lisa", "threadripper"]
+hosts = ["threadripper"]
 names = ["buildx_buildkit_*"]
 docker_generated_names = false
 owner = "docker buildx"
@@ -25,7 +25,7 @@ reason = "builder state container created by docker buildx"
 
 [[classes]]
 id = "agent-builds"
-hosts = ["lisa", "threadripper"]
+hosts = ["threadripper"]
 names = ["o7b-*", "chromium-*", "forge-*", "nb-crypto-*"]
 docker_generated_names = true
 owner = "agent build and probe sessions"

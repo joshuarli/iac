@@ -11,7 +11,7 @@ provisioner = { profile = "macos", revision = "2137ac89ba0a3c4478c0b3c20f03c8091
 
 [hosts.lisa]
 kind = "host"
-managed = true
+managed = false
 transport = "ssh"
 ssh = "josh@lisa"
 init = "openrc"

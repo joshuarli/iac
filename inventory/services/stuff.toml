@@ -2,17 +2,6 @@ schema = 1
 scope = "stuff"
 
 [[resources]]
-id = "stuff/lisa-stuff-reader-tunnel"
-kind = "service"
-host = "lisa"
-name = "stuff-reader-tunnel"
-owner = "stuff"
-writer = "iac"
-state = "active"
-apply = true
-evidence = "obs:lisa:service:stuff-reader-tunnel"
-
-[[resources]]
 id = "stuff/threadripper-stuff-reader-tunnel"
 kind = "service"
 host = "threadripper"

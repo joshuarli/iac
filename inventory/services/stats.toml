@@ -2,17 +2,6 @@ schema = 1
 scope = "stats"
 
 [[resources]]
-id = "stats/lisa-stats"
-kind = "service"
-host = "lisa"
-name = "stats"
-owner = "stats"
-writer = "iac"
-state = "active"
-apply = true
-evidence = "obs:lisa:service:stats"
-
-[[resources]]
 id = "stats/stats-recovery-vm-stats"
 kind = "service"
 host = "stats-recovery-vm"

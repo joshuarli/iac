@@ -1,7 +1,0 @@
-#!/bin/sh
-set -eu
-
-set -- -s 172.17.0.0/16 -o tailscale0 -d 100.98.145.91 -p tcp --dport 18467 -j MASQUERADE
-if ! iptables -w -t nat -C POSTROUTING "$@" 2>/dev/null; then
-    iptables -w -t nat -I POSTROUTING 1 "$@"
-fi

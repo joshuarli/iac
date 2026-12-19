@@ -7,7 +7,6 @@ use records
 use transport
 
 const LIVE = {
-  "lisa /etc/local.d/stats-producer-egress.start": "0ecca859cd29c51da96daae5f3ee5f7ad746b9c391719a11239c3a4124f27a3e",
   "threadripper /etc/init.d/stats-local-tunnel": "d3c793f9c38cae27fb9361b85ce8f58fbc8ea33e0d34ac94a06f4ee1c02c15ec",
   "threadripper /etc/stats-edge/Caddyfile": "a2d19d167a49b3ee5cfa427a43c12f87ea481f9b6dd1204f2b3ba4dfada531c0",
   "threadripper /etc/conf.d/stats-recovery-vm": "c299f401efc701bc21025e426d030ac0e9be45ff274a18cc86dd1c4ad3674036",
@@ -70,8 +69,8 @@ pure printed(item: adapters.RenderedFile, mode: Str, digest: Str) -> Str {
 
 test rendered_hashes {
   let found = rendered()?
-  assert ([item.host for item in found.files] |> sort()) == ["lisa", "threadripper", "threadripper", "threadripper"]
-  assert found.files.len() == 4
+  assert ([item.host for item in found.files] |> sort()) == ["threadripper", "threadripper", "threadripper"]
+  assert found.files.len() == 3
   for item in found.files {
     let key = item.host + " " + item.path
     assert adapters.sha256(item) == LIVE.get(key)?, key
@@ -87,7 +86,7 @@ test workload_record_owns_its_paths {
   let found = rendered()?
   let owned = owned_paths(fs.cwd()?, "stats", found.loaded)?
   assert "threadripper /etc/init.d/stats-observer" in owned
-  assert "lisa /etc/init.d/stats" in owned
+  assert "threadripper /etc/init.d/stats" in owned
   for item in found.files {
     assert item.host + " " + item.path not in owned, item.path
   }

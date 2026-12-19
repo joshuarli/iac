@@ -65,7 +65,7 @@ bin/iac hosts --json
 bin/iac validate
 bin/iac validate --json
 bin/iac observe
-bin/iac observe --host lisa
+bin/iac observe --host threadripper
 bin/iac observe --check
 bin/iac status
 bin/iac status --json

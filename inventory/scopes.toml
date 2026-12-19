@@ -9,13 +9,13 @@ production_apply = true
 [scopes.stats]
 kind = "deployment"
 description = "Stats ingress, producer egress, agents, observer and recovery VM"
-hosts = ["lisa", "threadripper", "stuff-primary", "stats-recovery-vm"]
+hosts = ["threadripper", "stuff-primary", "stats-recovery-vm"]
 production_apply = true
 
 [scopes.stuff]
 kind = "deployment"
 description = "Stuff store, replica, readers, publisher and tunnels"
-hosts = ["lisa", "threadripper", "stuff-primary"]
+hosts = ["threadripper", "stuff-primary"]
 production_apply = true
 
 [scopes.discover]
@@ -33,5 +33,5 @@ production_apply = false
 [scopes.inventory]
 kind = "inventory"
 description = "Inventory-only workloads: nanoshop, agentctl, tansu, agent-mail-hub"
-hosts = ["lisa", "threadripper"]
+hosts = ["threadripper"]
 production_apply = false
