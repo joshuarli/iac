@@ -51,6 +51,58 @@ release identities, client URLs, credentials, authentication and access boundari
    projections. Verify the final ledger and pushed revisions. Leave physical
    disconnection to the owner.
 
+### Evacuation checkpoint · 2026-12-19 UTC
+
+**Keep Lisa online.** The two VMs retain their original writers. Threadripper
+now owns the VM forwards, replica schedule, agent mail hub and disposable
+Discover preview. Only its physical host is required by the Stats observer.
+Leave Lisa's agent and historical series intact. Verify with `bin/iac observe`,
+`bin/iac status --check`, `bin/iac status WORKLOAD:ENV` and
+`bin/iac accept --scope SCOPE` for edge, stuff, stats and discover.
+
+- Keep the old reader forward until Lisa's Caddy drains. The old store
+  forward and replica scheduler are disabled. Require a complete six-bucket
+  cycle in /var/log/stuff-native/replica-sync.log after publication. When
+  stopping the scheduler check for an outstanding store-copy child before
+  starting another. Keep the deployed identity v1 and X-OO headers paired
+  until the STUF-147 protocol migration. The newer identity image rejected
+  the current publisher during staging.
+- Four enrolled mail clients now target Threadripper. Old sessions may cache
+  the former URL. After those processes reconnect, retire the temporary
+  tailnet-only relay on Lisa with `ssh -S ~/.s/evac-mail -O exit threadripper`.
+  Never reactivate the old hub against stale state.
+- The disposable preview has no selected predecessor in the lifecycle
+  store. Its stopped Lisa container has restart disabled. Preserve the
+  versioned mounts, including the CA and state directory. A blank state
+  passes health but breaks the homepage. Fence the destination and reconcile
+  changes before restoring the source. The current production activator
+  only supports production, preview and wine. Retain the historical preview
+  activator in recovery/disposable-activator and use the pinned runtime in
+  [ownership](ownership.md). Prove a fresh deployment and rollback.
+- Root-only recovery copies on Threadripper are in
+  /var/lib/iac-evacuation/recovery. They include application exports,
+  selected release trees, configuration and lifecycle records. Refresh them
+  after quiescence for every pending writer. Check restored SQLite files with
+  integrity_check and repeat isolated release and application probes. Keep
+  the private Git bundles, worktree changes and selected qualification
+  records in ~/qualification-evidence/lisa. Recheck active logs, detached
+  work and the legacy Stuff store before isolation.
+- Move the remaining Discover modes, Nanoshop, Tansu and Agentctl Workerd
+  behind a shared tailnet Caddy with Stats' identity socket. The Node services
+  on Threadripper and m1-max connect to Workerd and cannot replace it.
+  Keep Stats' producer port and loopback-only public connector distinct.
+  The staged TLS comparison used temporary loopback forwards to Lisa for
+  the applications. Repeat against local writers and confirm the DNS and
+  Serve clients before switching. IAC-4 still gates seven active private A
+  records. Treat stats-next separately as the failed scale fixture documented
+  in Stats bench/results/2026-11-16-campaign-closeout. Preserve its history.
+- The runner controller is drained for Niceforge Mac qualification. Preserve
+  the independent observer and check both Niceforge probes after restoration.
+  Do not promote the temporary pilot. The build and staged latency samples
+  do not qualify the final host. Repeat paired health requests during real
+  fleet builds with Lisa isolated, including cold fetches, and cover the
+  full schedule and unattended recovery before cleanup.
+
 ## Maintenance baseline
 
 **Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
