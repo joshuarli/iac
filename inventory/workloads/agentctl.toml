@@ -74,7 +74,7 @@ host = "threadripper"
 disposable = false
 kind = "container"
 mode = "workerd"
-artifact = { release = "85411881b8ed", sha256 = "be0e35c9876a3d78239f5c30720ed0efd5d2517cd51060e7089397dcbaa91fbf", descriptor = "029775b178c7af71e15dbab03cd4754d64327a9bb40ca618018fed0084dbd674" }
+artifact = { release = "dfc2f8bdd98d", sha256 = "8cf929cafef8a13984d267bb88c658a62cb5cafa8237cf4c1cca9eed2113d721", descriptor = "7b18797d9abd500d9e3b1d2362a4b22a80ac745cd0955d0a74044a145b275ebc" }
 container = "agentctl-workerd"
 port = 18465
 health_host = "agentctl.17166969.xyz"

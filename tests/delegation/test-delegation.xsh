@@ -40,9 +40,9 @@ pure scope_of(app: App) -> Str {
 # The host the accepted recipe names for the application's scope; none for a scope-only recipe.
 pure host_of(app: App) -> Str {
   match app {
-    Stats => "lisa"
+    Stats => "threadripper"
     Stuff => ""
-    Discover => "lisa"
+    Discover => "threadripper"
     Usr => ""
   }
 }
@@ -392,7 +392,7 @@ test iac_root_resolution { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let root = fp"{rig.root}/iac-root"
   let stub = shim(rig, root)?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
   assert result.code == 0, result.stderr
   assert first_line(logged(rig)?) == f"{stub} inventory --json"
 }
@@ -400,7 +400,7 @@ test iac_root_resolution { |ctx|
 test path_resolution { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let stub = shim(rig, fp"{rig.root}/path-root")?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", f"{stub.parent()}:{rig.base_path}", {})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", f"{stub.parent()}:{rig.base_path}", {})?
   assert result.code == 0, result.stderr
   assert first_line(logged(rig)?) == f"{stub} inventory --json"
 }
@@ -411,7 +411,7 @@ test iac_root_wins_over_path { |ctx|
   let stub = shim(rig, root)?
   let other = fp"{rig.root}/path-root"
   let _ = shim(rig, other)?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", f"{other}/bin:{rig.base_path}", {IAC_ROOT: f"{root}"})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", f"{other}/bin:{rig.base_path}", {IAC_ROOT: f"{root}"})?
   assert result.code == 0, result.stderr
   assert first_line(logged(rig)?) == f"{stub} inventory --json"
 }
@@ -423,7 +423,7 @@ test missing_iac_fails_closed_without_sibling_fallback { |ctx|
     decoy.parent().mkdir(parents: true)?
     decoy.write(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{rig.log}'\nexit 9\n", mode: 0o755)?
   }
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", null, {})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", null, {})?
   assert result.code != 0
   assert "set IAC_ROOT" in result.stderr
   assert logged(rig)? == ""
@@ -432,7 +432,7 @@ test missing_iac_fails_closed_without_sibling_fallback { |ctx|
 test invalid_iac_root_does_not_fall_back_to_path { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let stub = shim(rig, fp"{rig.root}/path-root")?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", f"{stub.parent()}:{rig.base_path}", {IAC_ROOT: f"{rig.root}/absent"})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", f"{stub.parent()}:{rig.base_path}", {IAC_ROOT: f"{rig.root}/absent"})?
   assert result.code != 0
   assert "set IAC_ROOT" in result.stderr
   assert logged(rig)? == ""
@@ -443,7 +443,7 @@ test schema_mismatch_fails_closed { |ctx|
   rig.inventory_file.write(json.encode(inventory_json(rig.loaded, 2))?)?
   let root = fp"{rig.root}/iac-root"
   let _ = shim(rig, root)?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
   assert result.code == 1
   assert "schema is not 1" in result.stderr
 }
@@ -453,7 +453,7 @@ test malformed_inventory_fails_closed { |ctx|
   rig.inventory_file.write("{not json")?
   let root = fp"{rig.root}/iac-root"
   let _ = shim(rig, root)?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
   assert result.code == 1
   assert "schema is not 1" in result.stderr
 }
@@ -462,7 +462,7 @@ test inventory_failure_fails_closed { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let root = fp"{rig.root}/iac-root"
   let _ = shim(rig, root)?
-  let result = run_contract(rig, "stats", "lisa", "/bin/sh", null, {IAC_ROOT: f"{root}", IAC_TEST_STATUS: "3"})?
+  let result = run_contract(rig, "stats", "threadripper", "/bin/sh", null, {IAC_ROOT: f"{root}", IAC_TEST_STATUS: "3"})?
   assert result.code == 1
   assert "cannot read the inventory" in result.stderr
 }
@@ -522,7 +522,7 @@ test contract_under_dash { |ctx|
   let root = fp"{rig.root}/iac-root"
   let _ = shim(rig, root)?
   let shell = f"{dash?}"
-  let result = run_contract(rig, "stats", "lisa", shell, null, {IAC_ROOT: f"{root}"})?
+  let result = run_contract(rig, "stats", "threadripper", shell, null, {IAC_ROOT: f"{root}"})?
   assert result.code == 0, result.stderr
   let refused_host = run_contract(rig, "stats", "ghost", shell, null, {IAC_ROOT: f"{root}"})?
   assert refused_host.code == 1
@@ -543,7 +543,7 @@ test makefile_recipe_delegates { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let root = fp"{rig.root}/iac-root"
   let stub = shim(rig, root)?
-  let fixture = recipe_makefile(rig, "discover", "lisa")?
+  let fixture = recipe_makefile(rig, "discover", "threadripper")?
   let result = execute(rig.root, pairs_of(rig_env(rig, null, {IAC_ROOT: f"{root}"})), ["make", "-f", f"{fixture}", "deploy"])?
   assert result.code == 0, result.stderr
   assert "deployed" in result.stdout
@@ -556,10 +556,6 @@ type HostFields = {
 
 pure expected_hosts() -> List[HostFields] {
   [
-    HostFields(
-      host: "lisa", transport: "ssh", login: "josh@lisa", ssh_config: "", ssh_host: "", init: "openrc", elevate: "doas",
-      elevate_raw: "doas", placement: "",
-    ),
     HostFields(
       host: "threadripper", transport: "ssh", login: "josh@threadripper", ssh_config: "", ssh_host: "", init: "openrc",
       elevate: "doas", elevate_raw: "doas", placement: "",
@@ -593,7 +589,6 @@ test stats_field_mapping { |ctx|
   let manifest = fp"{rig.root}/hosts.json"
   manifest.write(json.encode({
     hosts: {
-      lisa: {target: musl},
       threadripper: {target: musl},
       "stuff-primary": {target: musl},
       "stats-recovery-vm": {target: musl},
@@ -912,9 +907,9 @@ test stats_agent_rollback_goes_through_iac { |ctx|
     TMPDIR: f"{dir}",
     LC_ALL: "C",
   }
-  let result = execute(worktree, pairs_of(values), ["sh", "deploy/deploy-host.sh", "lisa", "--rollback"])?
+  let result = execute(worktree, pairs_of(values), ["sh", "deploy/deploy-host.sh", "threadripper", "--rollback"])?
   assert result.code == 0, result.stderr
-  assert log.read_text()? == "rollback stats:agent-lisa --yes\n"
+  assert log.read_text()? == "rollback stats:agent-threadripper --yes\n"
 }
 
 type AppCheck = {app: App, commands: List[List[Str]]}

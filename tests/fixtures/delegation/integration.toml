@@ -2,9 +2,9 @@ schema = 1
 
 [scopes.stats]
 repository = "stats"
-worktree = "iac-13-stats"
+worktree = "iac-stats-3852cf24"
 remote = "https://github.com/joshuarli/stats.git"
-revision = "101c68b995ba65f12a8052797e84f827116386b9"
+revision = "3852cf2418bf8b39b2a778a09d95d1597f6c2066"
 
 [scopes.stuff]
 repository = "laputa-systems/stuff"

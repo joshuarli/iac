@@ -385,7 +385,7 @@ kind = "native"
 root = "/opt/stats-observer"
 services = ["stats-observer"]
 retain = 3
-artifact = { release = "177c11ffc385", sha256 = "80a376147e3788772c0b9ff01b096252f78745137460f3a8a6eebb2b77d082a3", descriptor = "780706dda43faa91a3b05379665cf52e33b6fe3a267b62a6e7080503cc5db562" }
+artifact = { release = "3852cf2418bf", sha256 = "d8a71d849da47f8d183457c37105bc4c9b47acc528953a9785b867fb7cfbde29", descriptor = "07603e77d950f78300bdc432395978f8453fcd4163420ac215736ac94af68951" }
 
 [[environments.secret]]
 path = "/etc/stats-observer/apps.json"

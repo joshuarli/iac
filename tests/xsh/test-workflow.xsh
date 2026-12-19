@@ -174,10 +174,11 @@ test checkout_exports_per_scope_paths { |ctx|
 
 test wrong_revision_fails { |ctx|
   let dir = test.temp_dir(ctx)?
-  let git = fake_git(dir, workflow.load_contract(fixture()?)?, true)?
+  let contracts = workflow.load_contract(fixture()?)?
+  let git = fake_git(dir, contracts, true)?
   let refused = sibling_message(workflow.checkout_siblings(fixture()?, f"{dir}/out", git, false))
   assert "expected" in refused
-  assert refused == f"stats: {dir}/out/stats is at 0000000000000000000000000000000000000000, expected 101c68b995ba65f12a8052797e84f827116386b9"
+  assert refused == f"stats: {dir}/out/stats is at 0000000000000000000000000000000000000000, expected {contracts[0].revision}"
 }
 
 test failing_git_names_the_command { |ctx|
