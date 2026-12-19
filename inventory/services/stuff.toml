@@ -13,15 +13,15 @@ apply = true
 evidence = "obs:threadripper:service:stuff-reader-tunnel"
 
 [[resources]]
-id = "stuff/lisa-stuff-replica-sync"
+id = "stuff/threadripper-stuff-replica-sync"
 kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "stuff-replica-sync"
 owner = "stuff"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:service:stuff-replica-sync"
+evidence = "obs:threadripper:service:stuff-replica-sync"
 
 [[resources]]
 id = "stuff/threadripper-stuff-store-tunnel"

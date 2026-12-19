@@ -1113,10 +1113,10 @@ export pure judge_dns(cloudflare: Cloudflare, tailnet: Str?, output: Str) -> Res
 
 proc buckets(live: Live, cloudflare: Cloudflare) [env, fs, process, time, error] -> Result[List[Str], adapters.AdapterError] {
   let script = BUCKET_SCRIPT.replace("@BUCKETS@", with: cloudflare.buckets.join(" "))
-  Ok(judge_buckets(cloudflare, live.ssh(live.hosts, "lisa", script)?))
+  Ok(judge_buckets(cloudflare, live.ssh(live.hosts, "threadripper", script)?))
 }
 
-## What is wrong with the replica buckets lisa probed.
+## What is wrong with the replica buckets the sync host probed.
 export pure judge_buckets(cloudflare: Cloudflare, output: Str) -> List[Str] {
   var errors: List[Str] = []
   var seen: List[Str] = []

@@ -199,7 +199,7 @@ proc ssh_good(hosts: Map[inventory.Host], host: Str, script: Str) [env, fs, proc
   if "dns_records" in script {
     return Ok(dns_documents(""))
   }
-  if "aws-sigv4" in script {
+  if "aws-sigv4" in script and host == "threadripper" {
     return Ok(bucket_lines(stuff.BUCKETS))
   }
   if "TUNNEL_TOKEN" in script {
@@ -346,6 +346,7 @@ test workload_record_owns_its_paths {
   assert "threadripper /etc/init.d/stuff-primary-vm" in owned
   assert "threadripper /etc/init.d/stuff-reader-tunnel" in owned
   assert "threadripper /etc/init.d/stuff-store-tunnel" in owned
+  assert "threadripper /etc/init.d/stuff-replica-sync" in owned
   assert "stuff-primary /etc/init.d/stuff-store" in owned
   for item in found.files {
     assert item.host + " " + item.path not in owned, item.path

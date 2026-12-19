@@ -89,7 +89,7 @@ timeout = 90
 
 [[environments]]
 name = "replica-sync"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/stuff-replica-sync"
@@ -120,7 +120,7 @@ export REPLICA_SYNC_ENV=/etc/stuff-native/replica-sync.env
 export REPLICA_SYNC_LEDGER_DIR=/var/lib/stuff-native/replica-sync
 
 depend() {
-	need net
+	need net stuff-store-tunnel
 }
 
 start_pre() {
