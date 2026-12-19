@@ -2,15 +2,15 @@ schema = 1
 scope = "stuff"
 
 [[resources]]
-id = "stuff/lisa-stuff-reader-tunnel"
+id = "stuff/threadripper-stuff-reader-tunnel"
 kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "stuff-reader-tunnel"
 owner = "stuff"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:service:stuff-reader-tunnel"
+evidence = "obs:threadripper:service:stuff-reader-tunnel"
 
 [[resources]]
 id = "stuff/lisa-stuff-replica-sync"
@@ -24,15 +24,15 @@ apply = true
 evidence = "obs:lisa:service:stuff-replica-sync"
 
 [[resources]]
-id = "stuff/lisa-stuff-store-tunnel"
+id = "stuff/threadripper-stuff-store-tunnel"
 kind = "service"
-host = "lisa"
+host = "threadripper"
 name = "stuff-store-tunnel"
 owner = "stuff"
 writer = "iac"
 state = "active"
 apply = true
-evidence = "obs:lisa:service:stuff-store-tunnel"
+evidence = "obs:threadripper:service:stuff-store-tunnel"
 
 [[resources]]
 id = "stuff/stuff-primary-stuff-store-container"

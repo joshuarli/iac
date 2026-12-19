@@ -3,7 +3,7 @@ workload = "stuff"
 
 [[environments]]
 name = "tunnels"
-host = "lisa"
+host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/stuff-tunnels"
@@ -17,15 +17,15 @@ path = "/etc/init.d/stuff-store-tunnel"
 mode = "0755"
 content = '''#!/sbin/openrc-run
 
-description="Forward Lisa's Stuff replica source to the Threadripper VM store"
+description="Forward Stuff replica source to the Threadripper VM store"
 supervisor=supervise-daemon
 command=/usr/bin/ssh
 command_user=josh
 directory=/home/josh
 export HOME=/home/josh
 key_dir=/home/josh/.local/share/stuff-primary
-# 18492 is the VM's store for the Lisa replica sync.
-command_args="-J threadripper -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18492:172.29.80.10:7070 root@127.0.0.1"
+# 18492 is the VM's store for the local replica sync.
+command_args="-o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18492:172.29.80.10:7070 root@127.0.0.1"
 output_log="$key_dir/tunnel.log"
 error_log="$key_dir/tunnel.log"
 respawn_delay=3
@@ -33,7 +33,7 @@ respawn_max=0
 respawn_period=60
 
 depend() {
-    need net tailscale
+    need net stuff-primary-vm
 }
 '''
 
@@ -42,7 +42,7 @@ path = "/etc/init.d/stuff-reader-tunnel"
 mode = "0755"
 content = '''#!/sbin/openrc-run
 
-description="Forward Lisa's Stuff route to the native host in the Threadripper VM"
+description="Forward Stuff route to the native host in the Threadripper VM"
 supervisor=supervise-daemon
 command=/usr/bin/ssh
 command_user=josh
@@ -51,7 +51,7 @@ export HOME=/home/josh
 key_dir=/home/josh/.local/share/stuff-primary
 # 18493 and 18494 are the guest readers stuff-native.reader-a and reader-b. The forward key must list
 # permitopen for 127.0.0.1:8090 and 127.0.0.1:8092; stuff-store-tunnel keeps 18492.
-command_args="-J threadripper -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18493:127.0.0.1:8090 -L 127.0.0.1:18494:127.0.0.1:8092 root@127.0.0.1"
+command_args="-o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18493:127.0.0.1:8090 -L 127.0.0.1:18494:127.0.0.1:8092 root@127.0.0.1"
 output_log="$key_dir/native-tunnel.log"
 error_log="$key_dir/native-tunnel.log"
 respawn_delay=3
@@ -59,7 +59,7 @@ respawn_max=0
 respawn_period=60
 
 depend() {
-    need net tailscale
+    need net stuff-primary-vm
 }
 '''
 

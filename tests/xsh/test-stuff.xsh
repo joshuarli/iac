@@ -344,6 +344,8 @@ test workload_record_owns_its_paths {
   let found = rendered()?
   let owned = owned_paths(fs.cwd()?, "stuff", found.loaded)?
   assert "threadripper /etc/init.d/stuff-primary-vm" in owned
+  assert "threadripper /etc/init.d/stuff-reader-tunnel" in owned
+  assert "threadripper /etc/init.d/stuff-store-tunnel" in owned
   assert "stuff-primary /etc/init.d/stuff-store" in owned
   for item in found.files {
     assert item.host + " " + item.path not in owned, item.path
