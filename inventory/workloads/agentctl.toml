@@ -88,6 +88,9 @@ mounts = [
   "/etc/ssl/certs/ca-certificates.crt",
 ]
 
+[environments.marker]
+service = "agentctl"
+
 [environments.probe]
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"

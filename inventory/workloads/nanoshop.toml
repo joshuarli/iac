@@ -20,6 +20,9 @@ mounts = [
   "/state",
 ]
 
+[environments.marker]
+service = "nanoshop"
+
 [environments.probe]
 release_field = "code"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz && curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/ >/dev/null"

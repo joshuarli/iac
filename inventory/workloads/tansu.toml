@@ -99,6 +99,8 @@ path = "/etc/conf.d/tansu"
 mode = "0644"
 content = """TANSU_PORT=3001
 TANSU_HOME=/var/lib/tansu
+TANSU_STATS_ENDPOINT=https://stats.17166969.xyz:18467
+TANSU_STATS_HOST=threadripper
 """
 
 [[environments.config]]
@@ -116,6 +118,9 @@ home = "/var/lib/tansu"
 path = "/etc/tansu/stats.env"
 owner = "root:tansu"
 mode = "0640"
+
+[environments.marker]
+service = "tansu"
 
 [environments.probe]
 command = '''deadline=$(( $(date +%s) + 120 ))

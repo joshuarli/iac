@@ -47,6 +47,9 @@ mounts = [
   "/etc/ssl/certs/ca-certificates.crt",
 ]
 
+[environments.marker]
+service = "discover-preview"
+
 [environments.probe]
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
@@ -94,6 +97,9 @@ mounts = [
   "/etc/ssl/certs/ca-certificates.crt",
 ]
 
+[environments.marker]
+service = "discover"
+
 [environments.probe]
 release_field = "release"
 command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
@@ -139,6 +145,9 @@ mounts = [
   "/state",
   "/etc/ssl/certs/ca-certificates.crt",
 ]
+
+[environments.marker]
+service = "discover-wine"
 
 [environments.probe]
 release_field = "release"

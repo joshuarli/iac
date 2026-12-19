@@ -8,7 +8,7 @@ use transport
 const RELEASE = "dddddddddddd"
 const OTHER = "eeeeeeeeeeee"
 const CONTENT = "#!/bin/sh\n"
-const STATS_URL = "http://threadripper.tailcf741.ts.net:18790/ingest/services/tansu/deployments"
+const STATS_URL = "https://stats.17166969.xyz:18467/ingest/services/tansu/deployments"
 const IMPORTER = "use operate\n\nproc main(...argv: List[Str]) [env, fs, io, process, time, error] {\n  let again = operate.import_artifact(fp\"{argv[0]}\", fp\"{argv[1]}\")?\n  print f\"built_at={again.built_at}\"\n  print f\"port={again.variables.get(\"PORT\") ?? \"\"}\"\n}\n"
 
 type Context = {core_dir: Path, file: Path, name: Str, temp_root: Path, xsh_bin: Path}
@@ -458,8 +458,10 @@ proc emitted(sink: lifecycle.Markers) [env, fs, net, process, time, error] -> Re
 test no_marker_service_means_no_emitter {
   let root = fs.cwd()?
   let inv = inventory.load(root)?
-  let workload = operate.resolve(root, inv, "tansu")?
+  let workload = operate.resolve(root, inv, "discover:iac-preview")?
   assert operate.markers(root, workload, operate.post_marker)?.service == null
+  let production = operate.resolve(root, inv, "tansu")?
+  assert operate.markers(root, production, operate.post_marker)?.service == "tansu"
 }
 
 test missing_credential_keeps_the_marker_pending { |ctx|
