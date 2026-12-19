@@ -28,6 +28,10 @@ respawn_max=0
 depend() {
   need net tailscale
 }
+
+start_pre() {
+  checkpath --file --owner josh:josh --mode 0600 "$output_log"
+}
 """
 
 [environments.probe]
