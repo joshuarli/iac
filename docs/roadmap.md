@@ -4,6 +4,55 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**2026-12-18 · Evacuate Lisa first.** Hold FF-1. Keep Lisa online and
+recoverable until the [independence drill](#evacuate-lisa) passes. The IaC
+coordinator owns ingress, network, identity, resources and final integration.
+
+## Evacuate Lisa
+
+Threadripper is the only required physical server. Keep the publisher, both
+readers and store in stuff-primary and Stats in stats-recovery-vm. Preserve
+release identities, client URLs, credentials, authentication and access boundaries.
+
+1. Reconcile `bin/iac observe`, `bin/iac status --check`, scope acceptance,
+   listeners, Serve, DNS, jobs, volumes, local Git refs and sessions. Classify
+   bpoz-linux-fixtures on both hosts from the owning build and writable mounts.
+   Preserve unique work, qualification evidence, journals and recovery points
+   off Lisa with digest and restore checks. Leave source disks intact.
+2. Stage CoreDNS on the destination tailnet address and qualify Caddy and
+   identity beside Stats. Resolve the shared 443 listener before promotion.
+   Keep tunnel origins loopback-only. Test untrusted headers, peer identity,
+   certs, private routes and denial from public ingress. IAC-4 governs DNS
+   writes. Check A records for stuff-publish, hq-admin, hq-preview-admin,
+   wine-admin, shop-admin, agentctl, tansu and stats-next. Account for the
+   old Tansu Serve redirect and mail clients using a literal IP.
+3. Move reader/store forwards and the public connector. Transfer replica
+   checkpoints and schedule with one sync owner. Verify origin and replica
+   freshness, authenticated publication, blobs, mirrors, Cargo, npm, PyPI,
+   OCI and independent cold builds. Never duplicate the publisher.
+4. In parallel prepare Discover production, preview, Wine and disposable
+   preview, Nanoshop, Tansu, agent mail and the Agentctl Workerd hub.
+   Keep the Node uplink. Prove mailbox delivery, registration, callbacks,
+   sessions and application reads and writes. For each writer qualify an
+   isolated restore, verify a backup, quiesce, copy and compare final state,
+   activate one writer, route, probe and disable source startup. Rollback
+   fences the target and reconciles new writes before routing back.
+5. Replace required Lisa builds, Docker contexts, harnesses, runners,
+   bootstrap, deployment, backups and health checks. Keep historical Stats
+   and benchmark data. Verify ingestion, queries, markers and VM supervision.
+6. With an independent management path and active work accounted for, isolate
+   Lisa reversibly. Repeat all service and supply checks, IaC observation,
+   validation, deployment and rollback, runner jobs and a fresh bootstrap.
+   Compare errors and latency at idle and under concurrent fleet builds,
+   recording CPU, memory, swap, disk and I/O pressure. Prove unattended
+   startup and recovery. Observe continuously through every relevant job
+   interval and investigate failed checks or attempted Lisa connections.
+   Only then drop mandatory placement, obsolete units, routes, defaults and
+   projections. Verify the final ledger and pushed revisions. Leave physical
+   disconnection to the owner.
+
+## Maintenance baseline
+
 **Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
 
 **Fewer and faster (owner-authorized 2026-12-17):** a bounded [simplification investigation](#campaign-fewer-and-faster) of transport amplification, duplicated state and Python compatibility artifacts. FF-0 is done (baseline and ranked candidates recorded); FF-1 starts with its top-ranked high-confidence candidates. It adds no engine capability.
