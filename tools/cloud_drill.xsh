@@ -18,7 +18,7 @@ proc die(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 proc world(after: cloud.AfterStep) -> cloud.World {
-  cloud.World(call: cloud_google.call, pause: cloud_google.pause, after:)
+  cloud.World(call: cloud_google.call, pause: cloud_google.pause, uptime: cloud_google.uptime, after:)
 }
 
 proc schema_of(root: Path) -> Result[Map[Any], Error] {

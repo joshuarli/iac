@@ -322,7 +322,9 @@ Highest benefit for lowest regression risk first. Complexity (what stops existin
 
 ### Goal
 
-Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, its Google provider, `gcloud` and the Python that `gcloud` needs are no longer installed. No resource is recreated on the way. The consumer is boxes' six resources; the reason is owning the tool, not a failing of OpenTofu.
+Boxes is the first milestone, not the goal. The goal is that `iac` makes and changes the fleet's cloud resources itself, with one small XSH module for each provider that other repositories can use. A provider is added when something we run lives there, not before.
+
+At the first milestone, boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, its Google provider, `gcloud` and the Python that `gcloud` needs are no longer installed. No resource is recreated on the way. The consumer is boxes' six resources; the reason is owning the tool, not a failing of OpenTofu.
 
 ### What the trial showed
 
@@ -360,7 +362,8 @@ These go on beside the steps. Each ends in something that a step uses.
 | Recorded answers as test data | A recorder keeps each answer with its request, and replaces project, account, addresses, IDs, links, fingerprints, keys and times with stand-ins that stay the same within a recording. A check refuses to commit a file that still holds one. The engine's tests replay the create, update, delete, failure and lost-answer cases from real answers. It records only what the engine itself sends: no proxy |
 | Generated types | XSH types for the five kinds come from the pinned description, a change of its revision shows as a diff of those types, and a mistake in a declaration is found by the checker. What only prose says stays written by hand |
 | Terraform beside OpenTofu | For the same declarations, the plans of the engine, OpenTofu and Terraform are compared by machine, and every difference is explained |
-| A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model |
+| A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model. The model is checked; what is left is a drill that waits long enough to abandon a change, and one in which the machine sleeps |
+| A second copy of the state | The state is kept encrypted on a second machine after every change, and the engine goes on from that copy after the first is deleted. Until then it is rebuilt by adopting, which loses what drifted and what was given up. Where the copy and its key are kept is the owner's choice |
 | Cost policy (done) | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
 
 Two rules hold meanwhile:
@@ -388,6 +391,7 @@ Each of these waits for the consumer or finding named here.
 ### Needs the owner
 
 - CE-2 runs a second instance for some minutes, which the free tier does not cover.
+- The second copy of the state needs a place and a key.
 - CE-5 ends a working setup.
 
 ## Campaign: Infrastructure adoption

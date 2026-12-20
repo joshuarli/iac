@@ -33,7 +33,7 @@ proc access_token(project: Str) -> Result[Str, Error] {
 }
 
 proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory: Path) -> Result[Unit, Error] {
-  let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, after: nothing)
+  let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, uptime: cloud_google.uptime, after: nothing)
   match action {
     "plan" => {
       let found = cloud.plan(schema, wanted, cloud.load(directory, wanted.project)?, cloud.observe(world, wanted)?)?

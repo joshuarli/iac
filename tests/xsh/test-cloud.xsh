@@ -1,4 +1,5 @@
 use cloud
+use cloud_google
 use fake_google
 
 const PROJECT = "trial-project"
@@ -47,6 +48,7 @@ const DISK = """
 kind = "disk"
 location = "zones/z-1"
 name = "iac-trial-disk"
+protected = false
 costs = ["10 GB pd-standard"]
 [resources.fields]
 type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/diskTypes/pd-standard"
@@ -98,7 +100,7 @@ proc stop(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 pure world() -> cloud.World {
-  cloud.World(call: fake_google.call, pause:, after: stop)
+  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop)
 }
 
 proc schema() -> Result[Map[Any], Error] {
@@ -178,7 +180,7 @@ test resources_are_made_changed_and_deleted_in_order { |ctx|
   assert planned(at, wider)?.steps.is_empty()
   assert summary(planned(at, NETWORK)?) == ["delete firewall"] and summary(planned(at, "")?) == ["delete firewall", "delete network"]
   make(at, "")?
-  assert known(at)?.resources.is_empty() and cloud.load(at.state, PROJECT)? == cloud.State(project: PROJECT, resources: [], intent: null)
+  assert known(at)?.resources.is_empty() and cloud.load(at.state, PROJECT)? == cloud.State(project: PROJECT, resources: [], intent: null, abandoned: [])
 }
 
 test a_change_interrupted_anywhere_is_settled_without_acting_twice { |ctx|
@@ -257,6 +259,13 @@ test a_plan_is_found_by_its_digest_only { |ctx|
   }
 }
 
+pure failed(result: Result[Any, Error]) -> Str {
+  match result {
+    Ok(_) => "accepted"
+    Err(failure) => failure.message
+  }
+}
+
 pure message(result: Result[Unit, Error]) -> Str {
   match result {
     Ok(_) => "accepted"
@@ -315,12 +324,10 @@ test nothing_else_is_changed_even_if_the_state_says_so { |ctx|
   }
 }
 
-# Make the interrupted change look as if it was sent in 1970.
-proc age(at: Trial) -> Result[Unit, Error] {
-  let state = cloud.load(at.state, PROJECT)?
-  let intent = state.intent
-  if intent == null { test.fail("nothing was interrupted") } else { (at.state / "state.json").write(json.encode({...state, intent: {...intent, at: 0}})?)? }
-  Ok()
+# Let minutes pass by Google's clock, which is the only one that counts.
+proc later(at: Trial, minutes: Int) -> Result[Unit, Error] {
+  let now = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.clock()? }?
+  (at.google / "clock").write(f"{now + minutes * 60000}")
 }
 
 test an_old_change_is_finished_only_if_google_knows_it { |ctx|
@@ -330,7 +337,7 @@ test an_old_change_is_finished_only_if_google_knows_it { |ctx|
       let plan = planned(at, wanted)?
       let before = writes(at)?
       assert applied(at, wanted, plan, stop_at: case.step) is Err(_)
-      age(at)?
+      later(at, 11)?
       # What Google still knows has to be settled, however old it is.
       if case.known { assert abandoned(at) is Err(_) }
       match settled(at) {
@@ -338,15 +345,19 @@ test an_old_change_is_finished_only_if_google_knows_it { |ctx|
         Err(failure) => {
           assert !case.known and "too old to send again safely" in failure.message
           assert "settle it first" in problem(planned(at, wanted)) and settled(at) is Err(_)
+          # What was sent again just before may still be on its way.
+          assert "may still be on its way" in failed(abandoned(at))
+          later(at, 10)?
           let given_up = abandoned(at)?
           assert json.encode(given_up.intent.step)? == json.encode(plan.steps[0])? and given_up.found == plan.steps[0].id
-          let kept = json.decode((at.state / f"abandoned-{given_up.intent.request}.json").read_text()?)?.require(cloud.Abandoned)?
-          assert json.encode(kept)? == json.encode(given_up)? and planned(at, wanted)? == plan
+          let state = cloud.load(at.state, PROJECT)?
+          assert state.intent == null and json.encode(state.abandoned[-1])? == json.encode(given_up)? and planned(at, wanted)? == plan
           make(at, wanted)?
         }
       }
       assert writes(at)? == before + 1
     }
+    assert cloud.load(at.state, PROJECT)?.abandoned.len() == (if case.known { 0 } else { 3 })
   }
 }
 
@@ -360,7 +371,7 @@ test a_replacement_is_accepted_only_by_adopting_it { |ctx|
   let made = known(at)?
   env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...made, operations: []})? }?
   assert abandoned(at) is Err(_)
-  age(at)?
+  later(at, 21)?
   assert settled(at) is Err(_) and abandoned(at)?.found != ""
   assert abandoned(at) is Err(_)
   assert "someone replaced it; adopt it to accept that" in problem(planned(at, NETWORK))
@@ -390,6 +401,54 @@ test someone_elses_newer_change_is_not_overwritten { |ctx|
     Err(failure) => { assert "someone changed allowed since this was planned" in failure.message }
   }
   assert writes(at)? == before and summary(planned(at, wanted)?) == ["update firewall"]
+  # It was not sent again, but what was sent before the interruption may still arrive.
+  let state = cloud.load(at.state, PROJECT)?
+  assert state.intent == null and [given_up.intent.step.name for given_up in state.abandoned] == ["iac-trial-ssh"]
+}
+
+test a_change_is_not_sent_when_its_age_is_unknown { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let plan = planned(at, NETWORK)?
+  (at.google / "clock").write("0")?
+  assert "did not say what time it is" in message(applied(at, NETWORK, plan)) and cloud.load(at.state, PROJECT)?.intent == null
+  (at.google / "clock").write("5000")?
+  # The machine sleeps between hearing from Google and sending, the first time and when it is sent again.
+  (at.google / "nap").write("61000")?
+  assert "slept or stalled" in message(applied(at, NETWORK, plan)) and "slept or stalled" in failed(settled(at))
+  (at.google / "nap").write("0")?
+  for clock in ["0", "4000"] {
+    (at.google / "clock").write(clock)?
+    assert settled(at) is Err(_) and abandoned(at) is Err(_)
+  }
+  assert writes(at)? == 0
+  (at.google / "clock").write("5000")?
+  assert settled(at)? and writes(at)? == 1 and planned(at, NETWORK)?.steps.is_empty()
+}
+
+pure records(state: cloud.State) -> Result[List[Str], Error] {
+  Ok([json.encode(item)? for item in state.resources] |> sort())
+}
+
+test a_lost_state_is_rebuilt_by_adopting { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  # The disk is protected again because nothing says that it is not.
+  let all = NETWORK + FIREWALL + DISK.replace("protected = false\n", with: "")
+  make(at, all)?
+  let before = cloud.load(at.state, PROJECT)?
+  let count = writes(at)?
+  (at.state / "state.json").remove()?
+  assert "exists, but was not made here" in problem(planned(at, all))
+  let _ = adopted(at, all)?
+  let found = cloud.load(at.state, PROJECT)?
+  assert records(found)? == records(before)? and [item.name for item in found.resources if item.protected] == ["iac-trial-disk"]
+  assert planned(at, all)?.steps.is_empty() and writes(at)? == count
+}
+
+test googles_dates_are_read { |ctx|
+  assert cloud_google.date("Sun, 20 Dec 2026 09:32:28 GMT") == 1797759148000
+  for wrong in ["", "20 Dec 2026 09:32:28 GMT", "Sun, 20 Dez 2026 09:32:28 GMT", "Sun, 20 Dec 2026 25:32:28 GMT", "Sun, 20 Dec 2026 09:32:28 CET"] {
+    assert cloud_google.date(wrong) == 0
+  }
 }
 
 test a_resource_cannot_move { |ctx|
@@ -517,7 +576,7 @@ pure altered() -> Str {
 }
 
 pure protected(body: Str) -> Str {
-  body.replace("costs =", with: "protected = true\ncosts =")
+  body.replace("protected = false\n", with: "").replace("costs =", with: "protected = true\ncosts =")
 }
 
 test what_google_can_change_in_place_is_not_replaced { |ctx|

@@ -19,6 +19,7 @@ ipCidrRange = "192.168.77.0/24"
 kind = "disk"
 location = "zones/us-west1-b"
 name = "iac-trial-disk"
+protected = false
 costs = ["10 GB pd-standard"]
 [resources.fields]
 type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"

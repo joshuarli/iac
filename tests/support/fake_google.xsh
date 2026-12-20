@@ -35,7 +35,25 @@ export proc writes() [env, fs, error] -> Result[Int, Error] {
 }
 
 pure answer(status: Int, body: Map[Any]) -> cloud.Response {
-  cloud.Response(status:, body:)
+  cloud.Response(status:, body:, at: 0)
+}
+
+proc number(name: Str, otherwise: Int) [env, fs, error] -> Result[Int, Error] {
+  let source = directory() / name
+  if source.exists()? { Ok(source.read_text()?.parse_int()?) } else { Ok(otherwise) }
+}
+
+## What its clock shows, in milliseconds. A test moves it by writing the file `clock`; at zero it does not say.
+export proc clock() [env, fs, error] -> Result[Int, Error] {
+  number("clock", 1000)
+}
+
+## How long this machine has been up. A test that has written a number of milliseconds to the file `nap` lets it sleep for that
+## long before every look.
+export proc uptime() [env, fs, time, error] -> Result[Int, Error] {
+  let shown = number("uptime", 0)? + number("nap", 0)?
+  (directory() / "uptime").write(f"{shown}")?
+  Ok(shown)
 }
 
 pure refusal(status: Int, message: Str) -> cloud.Response {
@@ -160,7 +178,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   }
   let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else if "/networks" in path { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} } else { {} }
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
-  let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..(if words[2] == "global" { 3 } else { 4 })].join("/")}
+  let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
   let full = if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
   var resources = before.resources
@@ -172,7 +190,11 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
 }
 
 ## Answer one request.
-export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
+export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  Ok({...respond(method, url, body)?, at: clock()?})
+}
+
+proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
   let parts = url.split("compute/v1/")[1].split("?")
   var query: Map[Str] = {}
   if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }

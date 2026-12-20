@@ -15,18 +15,21 @@ export enum Kind: Str { Network = "network", Subnetwork = "subnetwork", Firewall
 ## What can be done to one.
 export enum Action: Str { Create = "create", Update = "update", Delete = "delete" }
 
-## What Google answered.
-export type Response = {status: Int, body: Map[Any]}
+## What Google answered, and when by its own clock, in milliseconds since 1970. Zero means that it did not say.
+export type Response = {status: Int, body: Map[Any], at: Int}
 
 ## Send one request. An error means that nobody knows whether it arrived.
-export type Call = proc(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[Response, Error]
+export type Call = proc(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[Response, Error]
 ## Wait between two looks at a running operation.
 export type Pause = proc(ms: Int) [env, fs, time, error] -> Result[Unit, Error]
 ## Called as each step of a change is complete, so that a test can stop there.
 export type AfterStep = proc(step: Str) [env, fs, process, error] -> Result[Unit, Error]
 
+## Milliseconds since this machine started, including the time it slept.
+export type Uptime = proc() [env, fs, time, error] -> Result[Int, Error]
+
 ## The outside world.
-export type World = {call: Call, pause: Pause, after: AfterStep}
+export type World = {call: Call, pause: Pause, uptime: Uptime, after: AfterStep}
 
 ## The steps of one change, in order.
 export const STEPS = ["intended", "sent", "finished", "recorded"]
@@ -54,14 +57,14 @@ export type Plan = {project: Str, protection: List[Protection], steps: List[Step
 ## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen.
 export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, protected: Bool, fields: Map[Any], settled: Map[Any]}
 
-## A change that was about to be sent, when, in milliseconds since 1970, and the ID it was sent under.
+## A change that was about to be sent, when by Google's clock, and the ID it was sent under.
 export type Intent = {request: Str, at: Int, step: Step}
 ## A change that was given up without knowing whether it happened: when, and the ID of the resource that then had its name, or an empty text.
 export type Abandoned = {intent: Intent, at: Int, found: Str}
 ## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out.
 export type Live = Map[Map[Any]]
-## Everything made or adopted here, and the change that was interrupted, if any.
-export type State = {project: Str, resources: List[Recorded], intent: Intent?}
+## Everything made or adopted here, the change that was interrupted, if any, and the changes that were given up.
+export type State = {project: Str, resources: List[Recorded], intent: Intent?, abandoned: List[Abandoned]}
 
 const API = "https://compute.googleapis.com/compute/v1/"
 const LINK = "https://www.googleapis.com/compute/v1/"
@@ -74,6 +77,10 @@ const DEVICE = rx"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 # Google ignores a request whose ID it has seen, but does not say for how long it remembers one.
 const REPEATABLE_MS = 600000
+# A request that was sent again at the last moment may still be on its way after that.
+const ARRIVED_MS = 1200000
+# How long what Google said about a change may be relied on before it is sent.
+const FRESH_MS = 60000
 const POLL_MS = 1000
 const POLLS = 300
 
@@ -368,11 +375,12 @@ pure vague_links(kind: Kind, fields: Map[Any], at: Str) -> List[Str] {
 
 type Document = {project: Str, resources: List[Resource]}
 
-# Fill in what the resources of a document may leave out. What was put together here becomes a typed record only by way of its text.
+# Fill in what the resources of a document may leave out. A disk holds what cannot be made again, so it is protected unless
+# the document says otherwise. What was put together here becomes a typed record only by way of its text.
 pure filled_in(document: Map[Any], defaults: Map[Any]) -> Result[Any, Error] {
   let given = document.get("resources") ?? null
   if !(given is List[Any]) { return Ok(document) }
-  let filled = [merged(defaults, object(item)) for item in items_of(given)]
+  let filled = [merged(defaults.set("protected", text(object(item).get("kind") ?? null) == "disk"), object(item)) for item in items_of(given)]
   json.decode(json.encode(document.set("resources", filled))?)
 }
 
@@ -400,7 +408,7 @@ pure linked(links: Map[Str], value: Any) -> Result[Any, CloudError] {
 
 ## Read a declaration and check it against Google's description, without asking Google.
 export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] {
-  let unspoken: Map[Any] = {protected: false, costs: []}
+  let unspoken: Map[Any] = {costs: []}
   let document = filled_in(toml.decode(body)?.require(Map[Any])?, unspoken)?.require(Document)?
   let names = [f"{item.kind}/{item.name}" for item in document.resources]
   var links: Map[Str] = {}
@@ -675,10 +683,10 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
 ## The state kept in a directory, or an empty one.
 export proc load(directory: Path, project: Str) -> Result[State, Error] {
   let source = directory / "state.json"
-  if !source.exists()? { return Ok(State(project:, resources: [], intent: null)) }
-  # Records from before there was protection say nothing about it.
-  let unspoken: Map[Any] = {protected: false}
-  let state = filled_in(json.decode(source.read_text()?)?.require(Map[Any])?, unspoken)?.require(State)?
+  if !source.exists()? { return Ok(State(project:, resources: [], intent: null, abandoned: [])) }
+  # The first records say nothing about protection, nor the first states about changes that were given up.
+  let unspoken: Map[Any] = {abandoned: []}
+  let state = filled_in(merged(unspoken, json.decode(source.read_text()?)?.require(Map[Any])?), {})?.require(State)?
   if state.project != project { return Err(CloudError.Invalid(f"the state is for project {state.project}, not {project}")) }
   Ok(state)
 }
@@ -716,10 +724,12 @@ export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory
     state = save(directory, {...state, resources: resources})?
   }
   for step in reviewed.steps {
-    let intent = Intent(request: request_id()?, at: time.now(), step:)
+    let id = request_id()?
+    let before = look_up(world, wanted.project, step.location, id)?
+    let intent = Intent(request: id, at: before.at, step:)
     state = save(directory, {...state, intent: intent})?
     world.after("intended")?
-    state = carry_out(world, schema, directory, state, intent, false)?
+    state = carry_out(world, schema, directory, state, intent, before)?
   }
   Ok()
 }
@@ -730,7 +740,7 @@ export proc settle(world: World, schema: Map[Any], directory: Path, project: Str
   let state = load(directory, project)?
   let intent = state.intent
   if intent == null { return Ok(false) }
-  let _ = carry_out(world, schema, directory, state, intent, true)?
+  let _ = carry_out(world, schema, directory, state, intent, null)?
   Ok(true)
 }
 
@@ -741,13 +751,24 @@ export proc abandon(world: World, directory: Path, project: Str) -> Result[Aband
   let intent = state.intent
   if intent == null { return Err(CloudError.Refused("nothing was interrupted")) }
   let step = intent.step
-  let age = time.now() - intent.at
-  if (age >= 0 and age <= REPEATABLE_MS) or started(world, project, step.location, intent.request)? != null { return Err(CloudError.Refused("this change can still be settled")) }
-  let live = read(world, project, step.kind, step.location, step.name)?
-  let given_up = Abandoned(intent:, at: time.now(), found: if live == null { "" } else { text(live.get("id") ?? null) })
-  let _ = files.write_atomic(directory, f"abandoned-{intent.request}.json", json.encode(given_up, pretty: true)? + "\n")?
-  let _ = save(directory, {...state, intent: null})?
+  let found = look_up(world, project, step.location, intent.request)?
+  if found.operation != null { return Err(CloudError.Refused("Google did this change; settle it")) }
+  match standing(intent.at, found.at) {
+    Over => {}
+    else => return Err(CloudError.Refused("this change may still be on its way, or can still be settled"))
+  }
+  let given_up = Abandoned(intent:, at: found.at, found: identity(read(world, project, step.kind, step.location, step.name)?))
+  let _ = save(directory, gave_up(state, given_up))?
   Ok(given_up)
+}
+
+# Forgetting the interrupted change and keeping what is known of it are one write, so that a crash leaves either both or neither.
+pure gave_up(state: State, given_up: Abandoned) -> State {
+  {...state, intent: null, abandoned: state.abandoned + [given_up]}
+}
+
+pure identity(live: Map[Any]?) -> Str {
+  if live == null { "" } else { text(live.get("id") ?? null) }
 }
 
 ## Save a plan for review under the SHA-256 of its text, and return that.
@@ -768,13 +789,33 @@ export proc saved_plan(directory: Path, digest: Str) -> Result[Plan, Error] {
   json.decode(body.utf8()?)?.require(Plan)
 }
 
-# The operation that Google started for a request, or null if the request never arrived.
-proc started(world: World, project: Str, location: Str, request: Str) -> Result[Map[Any]?, Error] {
+## What may be done about a change that Google has no record of: wait until its age is known, send it again, wait until it cannot
+## be on its way any more, or give it up.
+export enum Standing: Str { Unclear = "unclear", Repeatable = "repeatable", Waiting = "waiting", Over = "over" }
+
+## What may be done about a change that was written down at one time by Google's clock, at a later one.
+export pure standing(written: Int, now: Int) -> Standing {
+  if now < written { return Unclear }
+  if now - written <= REPEATABLE_MS { return Repeatable }
+  if now - written <= ARRIVED_MS { Waiting } else { Over }
+}
+
+## Whether what Google said is too old to act on, by the times since this machine started.
+export pure outdated(asked: Int, now: Int) -> Bool {
+  now - asked > FRESH_MS
+}
+
+# What Google knew of a request, when by its clock, and how long this machine had then been up.
+type Found = {operation: Map[Any]?, at: Int, asked: Int}
+
+proc look_up(world: World, project: Str, location: Str, request: Str) -> Result[Found, Error] {
+  let asked = world.uptime()?
   let reply = world.call("GET", f"{API}projects/{project}/{location}/operations?filter=clientOperationId%3D%22{request}%22", null)?
   if reply.status != 200 { return Err(CloudError.Unfinished(f"looking for the interrupted change: {reason(reply)}")) }
+  if reply.at == 0 { return Err(CloudError.Unfinished("Google did not say what time it is, so the age of a change cannot be known")) }
   match reply.body.get("items") ?? null {
-    items is List[Any] if !items.is_empty() => Ok(object(items[0]))
-    else => Ok(null)
+    items is List[Any] if !items.is_empty() => Ok(Found(operation: object(items[0]), at: reply.at, asked:))
+    else => Ok(Found(operation: null, at: reply.at, asked:))
   }
 }
 
@@ -808,7 +849,8 @@ pure request(project: Str, step: Step, id: Str) -> Result[Request, CloudError] {
   }
 }
 
-proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, intent: Intent, resumed: Bool) -> Result[State, Error] {
+# Make a change, or finish one that was interrupted. What Google knew before the change was written down is null for the latter.
+proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, intent: Intent, before: Found?) -> Result[State, Error] {
   let step = intent.step
   let label = f"{step.action} {step.kind} {step.name}"
   let without = {...state, intent: null}
@@ -816,38 +858,43 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {ONLY}")) }
   if step.action == Delete and true in [item.protected for item in state.resources if item.kind == step.kind and item.name == step.name] { return Err(CloudError.Refused(f"{label}: it is protected")) }
   let sending = request(state.project, step, intent.request)?
-  var operation = if resumed { started(world, state.project, step.location, intent.request)? } else { null }
+  let found = if before == null { look_up(world, state.project, step.location, intent.request)? } else { before }
+  var operation = found.operation
   if operation == null {
-    let age = time.now() - intent.at
-    if resumed and (age < 0 or age > REPEATABLE_MS) {
-      return Err(CloudError.Unsettled(f"{label}: Google has no record of this change, so nobody knows whether it happened, and it is too old to send again safely. Nothing was sent. Look at {step.name} in Google Cloud, then abandon the change"))
+    match standing(intent.at, found.at) {
+      Repeatable => {}
+      Unclear => return Err(CloudError.Unfinished(f"{label}: Google's clock is behind the time at which this was written down; settle it later"))
+      else => return Err(CloudError.Unsettled(f"{label}: Google has no record of this change, so nobody knows whether it happened, and it is too old to send again safely. Nothing was sent. Look at {step.name} in Google Cloud, then abandon the change, which is possible twenty minutes after it was written down"))
     }
     let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.location, step.name)? }
-    if live != null and text(live.get("id") ?? null) != step.id {
+    # What was sent before the interruption may still arrive, so a change that is not sent again is not forgotten either.
+    let dropped = if before == null { gave_up(state, Abandoned(intent:, at: found.at, found: identity(live))) } else { without }
+    if live != null and identity(live) != step.id {
       # The recorded one is gone, so there is nothing left to delete.
-      let _ = save(directory, if step.action == Delete { {...without, resources: others} } else { without })?
+      let _ = save(directory, if step.action == Delete { {...dropped, resources: others} } else { dropped })?
       return Err(CloudError.Refused(f"{label}: someone replaced it; plan again"))
     }
     let changed = if live == null { [] } else { [change.path for change in step.changes if canonical(value_at(live, change.path)) != canonical(change.from)] }
     if !changed.is_empty() {
-      let _ = save(directory, without)?
+      let _ = save(directory, dropped)?
       return Err(CloudError.Stale(f"{label}: someone changed {changed.join(", ")} since this was planned; plan again"))
     }
-    if live == null and step.action == Delete { return save(directory, {...without, resources: others}) }
+    if live == null and step.action == Delete { return save(directory, {...dropped, resources: others}) }
     let blocked = if live != null and step.action == Delete { obstacles(live) } else { [] }
     if !blocked.is_empty() {
-      let _ = save(directory, without)?
+      let _ = save(directory, dropped)?
       return Err(CloudError.Refused(f"{label}: {blocked.join("; ")}"))
     }
+    if outdated(found.asked, world.uptime()?) { return Err(CloudError.Unfinished(f"{label}: this machine slept or stalled just before sending; settle it")) }
     # Google ignores a request whose ID it has already seen, so sending one again is safe.
     let reply = world.call(sending.method, sending.url, sending.body)?
     # The fingerprint that was sent is no longer the resource's.
     if reply.status == 412 {
-      let _ = save(directory, without)?
+      let _ = save(directory, dropped)?
       return Err(CloudError.Stale(f"{label}: someone changed it since this was planned; plan again"))
     }
     if reply.status >= 400 and reply.status < 500 and reply.status != 408 {
-      let _ = save(directory, without)?
+      let _ = save(directory, dropped)?
       return Err(CloudError.Refused(f"{label}: {reason(reply)}"))
     }
     if reply.status != 200 { return Err(CloudError.Unfinished(f"{label}: {reason(reply)}; settle it")) }
@@ -868,7 +915,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   }
   let live = read(world, state.project, step.kind, step.location, step.name)?
   let id = text(finished.get("targetId") ?? null)
-  if live == null or text(live.get("id") ?? null) != id {
+  if live == null or identity(live) != id {
     let _ = save(directory, without)?
     return Err(CloudError.Refused(f"{label}: it was done, but someone has removed or replaced it since"))
   }
