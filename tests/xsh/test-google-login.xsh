@@ -30,7 +30,7 @@ proc browser(address: Str) [env, fs, net, process, error] -> Result[Unit, Error]
 proc google(url: Str, form: Map[Str]) [env, fs, net, error] -> Result[google_login.Answer, Error] {
   let forms = directory() / "forms"
   forms.write((if forms.exists()? { forms.read_text()? } else { "" }) + json.encode({url: url, form: form})? + "\n")?
-  if url.ends_with("/revoke") { return Ok(google_login.Answer(status: 200, body: {})) }
+  if url.ends_with("/revoke") { return Ok(google_login.Answer(status: if (directory() / "down").exists()? { 503 } else { 200 }, body: {})) }
   json.decode((directory() / "answer").read_text()?)?.require(google_login.Answer)
 }
 
@@ -98,6 +98,9 @@ test a_sign_in_that_is_not_as_asked_is_withdrawn { |ctx|
     assert sent(dir)?[1].form.get("token")? == "refresh-1" and !(dir / "private").exists()?
   }
   let dir = test.temp_dir(ctx)?
+  (dir / "down").write("")?
+  assert "withdraw that access yourself at https://myaccount.google.com/connections" in message(sign_in(dir, granted("work@example.com", COMPUTE)))
+  (dir / "forms").remove()?
   assert message(sign_in(dir, granted("me@example.com", COMPUTE), comes_back: "error=access_denied")) == "Google did not allow it: access_denied"
   assert !(dir / "forms").exists()?
 }

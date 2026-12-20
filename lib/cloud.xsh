@@ -349,8 +349,8 @@ pure reason(reply: Response) -> Str {
   f"HTTP {reply.status} {text(object(reply.body.get("error") ?? null).get("message") ?? null)}".trim()
 }
 
-pure recorded_as(state: State, kind: Kind, name: Str) -> Recorded? {
-  for item in state.resources { if item.kind == kind and item.name == name { return item } }
+pure recorded_as(resources: List[Recorded], kind: Kind, name: Str) -> Recorded? {
+  for item in resources { if item.kind == kind and item.name == name { return item } }
   null
 }
 
@@ -394,7 +394,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
   var problems: List[Str] = []
   for item in wanted.resources {
     let live = seen(observed, item.kind, item.name)
-    let known = recorded_as(state, item.kind, item.name)
+    let known = recorded_as(state.resources, item.kind, item.name)
     let label = f"{item.kind} {item.name}"
     if known != null and known.location != item.location {
       problems += [f"{label} is recorded in {known.location}, not {item.location}, and cannot move"]
@@ -415,7 +415,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
       continue
     }
     if known.id != id {
-      problems += [f"{label} is not the one recorded here: someone replaced it"]
+      problems += [f"{label} is not the one recorded here: someone replaced it; adopt it to accept that"]
       continue
     }
     for gone in differences(known.fields, item.fields, false) {
@@ -451,13 +451,13 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
   while i > 0 {
     i -= 1
     let item = deleted[i]
-    let known = recorded_as(state, item.kind, item.name)
+    let known = recorded_as(state.resources, item.kind, item.name)
     steps += [Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id: if known == null { "" } else { known.id }, body: {}, fields: {}, changes: [])]
   }
   Ok(Plan(project: wanted.project, steps:, drift:))
 }
 
-## Record declared resources that exist but were not made here. Changes nothing in Google Cloud. Refuses, recording
+## Record declared resources that exist but were not made here, or that replaced the recorded ones. Changes nothing in Google Cloud. Refuses, recording
 ## nothing, unless all are as declared. Returns what Google reports that the declaration leaves open.
 export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory: Path) -> Result[List[Drift], Error] {
   let _held = locked(directory)?
@@ -468,9 +468,10 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   var problems: List[Str] = []
   let observed = observe(world, wanted)?
   for item in wanted.resources {
-    if recorded_as(state, item.kind, item.name) != null { continue }
+    let known = recorded_as(state.resources, item.kind, item.name)
     let label = f"{item.kind} {item.name}"
     let live = seen(observed, item.kind, item.name)
+    if known != null and (live == null or text(live.get("id") ?? null) == known.id) { continue }
     if live == null {
       problems += [f"{label} does not exist"]
       continue
@@ -483,7 +484,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
     }
   }
   if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
-  let _ = save(directory, {...state, resources: state.resources + added})?
+  let _ = save(directory, {...state, resources: [item for item in state.resources if recorded_as(added, item.kind, item.name) == null] + added})?
   Ok(found)
 }
 

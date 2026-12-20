@@ -9,7 +9,7 @@ const USAGE = """usage: cloud.xsh plan|apply|settle|adopt|show DECLARATION STATE
   plan    show what would change, and save that plan in the state directory
   apply   carry out exactly the saved plan; refuses if anything has changed since
   settle  find out what became of an interrupted change, and finish it
-  adopt   record declared resources that exist but were not made here, if they are as declared;
+  adopt   record declared resources that were not made here, or that replaced recorded ones, if they are as declared;
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
 
@@ -25,7 +25,7 @@ proc nothing(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 proc access_token() -> Result[Str, Error] {
   let given = env.get_or(cloud_google.TOKEN, "")?
   if given != "" { return Ok(given) }
-  google_login.access(Path(env.get_or("HOME", "")?) / ".config/iac", google_login.post)
+  google_login.access(google_login.private_place()?, google_login.post)
 }
 
 proc perform(action: Str, source: Path, directory: Path) -> Result[Unit, Error] {

@@ -23,6 +23,7 @@ export type Saved = {account: Str, client_id: Str, client_secret: Str, refresh_t
 const AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth"
 const TOKEN = "https://oauth2.googleapis.com/token"
 const REVOKE = "https://oauth2.googleapis.com/revoke"
+const CONNECTIONS = "https://myaccount.google.com/connections"
 const COMPUTE = "https://www.googleapis.com/auth/compute"
 const SCOPES = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/compute"
 const NAME = "google.json"
@@ -135,6 +136,13 @@ proc awaited(listener: TcpListener, state: Str) -> Result[Str, Error] {
   Err(LoginError.Failed("nobody signed in within five minutes"))
 }
 
+## Where a sign-in is kept.
+export proc private_place() -> Result[Path, Error] {
+  let home = env.get_or("HOME", "")?
+  if !home.starts_with("/") { return Err(LoginError.Failed("HOME is not set")) }
+  Ok(Path(home) / ".config/iac")
+}
+
 ## Sign in as one account and keep what is needed to renew access in a private directory.
 export proc login(client: Client, account: Str, directory: Path, send: Send, show: Show) -> Result[Unit, Error] {
   let verifier = url_safe(random.bytes(32)?.base64())
@@ -162,8 +170,11 @@ export proc login(client: Client, account: Str, directory: Path, send: Send, sho
   } else if refresh == "" { "Google sent no refresh token" } else { "" }
   if problem != "" {
     # Do not leave a grant behind that nobody keeps.
-    let _ = send(REVOKE, {token: if refresh == "" { text(answer.body.get("access_token") ?? null) } else { refresh }})
-    return Err(LoginError.Failed(problem))
+    let withdrawn = match send(REVOKE, {token: if refresh == "" { text(answer.body.get("access_token") ?? null) } else { refresh }}) {
+      Ok(found) => found.status == 200
+      Err(_) => false
+    }
+    return Err(LoginError.Failed(problem + (if withdrawn { "" } else { f"; withdraw that access yourself at {CONNECTIONS}" })))
   }
   let saved = Saved(account:, client_id: client.client_id, client_secret: client.client_secret, refresh_token: refresh)
   let _ = files.write_atomic(directory, NAME, json.encode(saved, pretty: true)? + "\n")?

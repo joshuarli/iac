@@ -284,6 +284,22 @@ test an_old_change_is_finished_only_if_google_knows_it { |ctx|
   }
 }
 
+test a_replacement_is_accepted_only_by_adopting_it { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK)?
+  # Someone deletes it, and making it again is interrupted and given up although Google did it.
+  let now = known(at)?
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, resources: {}})? }?
+  assert applied(at, NETWORK, planned(at, NETWORK)?, stop_at: "sent") is Err(_)
+  let made = known(at)?
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...made, operations: []})? }?
+  age(at)?
+  assert settled(at) is Err(_)
+  assert "someone replaced it; adopt it to accept that" in problem(planned(at, NETWORK))
+  let _ = adopted(at, NETWORK)?
+  assert planned(at, NETWORK)?.steps.is_empty() and cloud.load(at.state, PROJECT)?.resources.len() == 1
+}
+
 test a_resource_cannot_move { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   machine(at)?

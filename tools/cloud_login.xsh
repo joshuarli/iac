@@ -26,9 +26,7 @@ proc client_in(source: Path) -> Result[google_login.Client, Error] {
 }
 
 proc perform(words: List[Str]) -> Result[Unit, Error] {
-  let home = env.get_or("HOME", "")?
-  if home == "" { return Err(google_login.LoginError.Failed("HOME is not set")) }
-  let directory = Path(home) / ".config/iac"
+  let directory = google_login.private_place()?
   match words[0] {
     "login" => {
       google_login.login(client_in(Path(words[2]))?, words[1], directory, google_login.post, show)?
