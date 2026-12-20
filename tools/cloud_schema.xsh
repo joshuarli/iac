@@ -4,7 +4,8 @@
 ##!   bootstrap/pinned xsh tools/cloud_schema.xsh -- reduce COMPUTE_JSON >tools/cloud_types.json
 ##!   bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >lib/cloud_types.xsh
 ##! They are https://www.googleapis.com/discovery/v1/apis/compute/v1/rest and https://iam.googleapis.com/$discovery/rest?version=v1.
-##! The first output records their revisions and digests, and lists the requests for those kinds, to which the tests hold the engine.
+##! The first output records their revisions and the SHA-256 of what they say in canonical order, because Google sends the fields in another
+##! order each time. It also lists the requests for those kinds, to which the tests hold the engine.
 ##! The second is the part of COMPUTE_JSON that the types are made from, so that they can be made again without Google. `types` takes either.
 
 pure object(value: Any) -> Map[Any] {
@@ -174,6 +175,11 @@ proc decoded(source: Path) -> Result[Map[Any], Error] {
   json.decode(source.read_text()?)?.require(Map[Any])
 }
 
+# Encoding a map puts its keys in order.
+pure digest(document: Map[Any]) -> Result[Str, Error] {
+  Ok(hash.sha256(bytes.from_text(json.encode(document)?)).hex())
+}
+
 cli main reduce(compute: Path) {
   let document = decoded(compute)?
   let part: Map[Any] = {revision: document.get("revision")?, schemas: reduced(object(document.get("schemas")?))?}
@@ -185,12 +191,10 @@ cli main types(compute: Path) {
 }
 
 cli main schema(compute: Path, iam: Path) {
-  let body = compute.read_text()?
-  let account = iam.read_text()?
-  let accounts = json.decode(account)?.require(Map[Any])?
-  let document = json.decode(body)?.require(Map[Any])?
+  let accounts = decoded(iam)?
+  let document = decoded(compute)?
   let schemas = object(document.get("schemas") ?? null)
-  var found: Map[Any] = {revision: document.get("revision")?, sha256: hash.sha256(bytes.from_text(body)).hex(), iam: {revision: accounts.get("revision")?, sha256: hash.sha256(bytes.from_text(account)).hex()}}
+  var found: Map[Any] = {revision: document.get("revision")?, sha256: digest(document)?, iam: {revision: accounts.get("revision")?, sha256: digest(accounts)?}}
   for kind in ["network", "subnetwork", "firewall", "disk", "instance", "image"] {
     found[kind] = described(schemas, object(schemas.get(kind[0..1].upper() + kind[1..])?))
   }

@@ -224,7 +224,7 @@ sh bootstrap/pinned xsh tools/cloud_schema.xsh -- reduce COMPUTE_JSON >tools/clo
 sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >lib/cloud_types.xsh
 ```
 
-`tools/cloud_types.json` is the part of the description that the types need. With it, `make xsh-check` makes the file again without Google, and fails if a single byte differs or if `lib/cloud_compute.json` is of another revision. `types` also takes COMPUTE_JSON itself, and gives the same. Google sends its description with the fields in another order each time. That changes nothing here, but the digests in `lib/cloud_compute.json` are of the bytes as they were sent, so nobody can reproduce those.
+`tools/cloud_types.json` is the part of the description that the types need. With it, `make xsh-check` makes the file again without Google, and fails if a single byte differs or if `lib/cloud_compute.json` is of another revision. `types` also takes COMPUTE_JSON itself, and gives the same. Google sends its description with the fields in another order each time. That changes nothing: the digests in `lib/cloud_compute.json` are of the description with its fields in order, so a later fetch of the same revision gives the same ones.
 
 ## Limits
 

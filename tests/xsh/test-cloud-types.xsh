@@ -1,10 +1,14 @@
 use cloud
 
-# What `types` of tools/cloud_schema.xsh makes of a description, or what it says if it makes nothing.
-proc made(source: Path) -> Result[Str, Error] {
+# What a command of tools/cloud_schema.xsh prints, or what it says if it fails.
+proc said(command: Str, sources: List[Path]) -> Result[Str, Error] {
   let root = fs.cwd()?
-  let out = run.capture --text sh ${root / "bootstrap/pinned"} xsh ${root / "tools/cloud_schema.xsh"} -- types $source ?
+  let out = run.capture --text sh ${root / "bootstrap/pinned"} xsh ${root / "tools/cloud_schema.xsh"} -- $command @sources ?
   Ok(if out.status.ok { out.stdout } else { out.stderr })
+}
+
+proc made(source: Path) -> Result[Str, Error] {
+  said("types", [source])
 }
 
 proc read(name: Str) -> Result[Map[Any], Error] {
@@ -52,6 +56,25 @@ test a_description_that_cannot_give_the_types_is_refused { |ctx|
     let said = made(place)?
     assert case.says in said, said
   }
+}
+
+# Google sends the fields of its description in another order each time.
+test the_digest_is_of_what_a_description_says { |ctx|
+  let place = test.temp_dir(ctx)?
+  let source = read("tools/cloud_types.json")?
+  var resources: Map[Any] = {}
+  for name in ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "globalOperations", "regionOperations", "zoneOperations"] { resources[name] = {methods: {}} }
+  let rest = json.encode(source.remove("revision").set("resources", resources))?
+  let iam = place / "iam.json"
+  iam.write(json.encode({revision: "1", schemas: {ServiceAccount: {type: "object"}}})?)?
+  var found: List[Str] = []
+  for index, body in [f"{"{"}\"revision\": \"1\", {rest.byte_slice(1)}", f"{rest.byte_slice(0, rest.byte_len() - 1)}, \"revision\": \"1\"{"}"}", f"{"{"}\"revision\": \"2\", {rest.byte_slice(1)}"] {
+    let compute = place / f"{index}.json"
+    compute.write(body)?
+    let schema = json.decode(said("schema", [compute, iam])?)?.require(Map[Any])?
+    found += [schema.get("sha256")?.require(Str)?]
+  }
+  assert found[0] == found[1] and found[0] != found[2]
 }
 
 test a_value_that_google_does_not_list_is_refused { |_ctx|
