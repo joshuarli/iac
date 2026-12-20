@@ -157,7 +157,7 @@ pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] 
   }
   if now.at == "ready" and ticket.coming.len() < 2 and !cloud.outdated(0, now.told * STEP_MS) {
     let changed = if flaw == "not compared before sending" { [] } else { cloud.changed_since(ticket.step, now.machine) }
-    let blocked = if flaw == "not untied first" { [] } else { cloud.blocking(ticket.step, now.machine) }
+    let blocked = if flaw in ["not compared before sending", "not untied first"] { [] } else { cloud.blocking(ticket.step, now.machine) }
     if (changed + blocked).is_empty() {
       found += [Event(name: f"it is sent: {ticket.step.verb}", then: with_ticket({...now, at: "sent", told: 0}, index, {...ticket, coming: ticket.coming + [0]}))]
     } else { found += [Event(name: "it is not sent", then: if now.again { {...now, at: "idle", told: 0} } else { closed(now) })] }

@@ -80,6 +80,7 @@ costs = ["e2-micro"]
 machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/machineTypes/e2-micro"
 disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = true}]
 networkInterfaces = [{subnetwork = "@subnetwork/iac-trial-subnet"}]
+shieldedInstanceConfig = {enableSecureBoot = true}
 deletionProtection = true
 labels = {use = "web"}
 tags = {items = ["web"]}

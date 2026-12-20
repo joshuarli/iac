@@ -70,6 +70,7 @@
       "compute.instances.setTags",
       "compute.instances.start",
       "compute.instances.stop",
+      "compute.instances.updateShieldedInstanceConfig",
       "storage.buckets.create",
       "storage.buckets.delete",
       "storage.objects.create",

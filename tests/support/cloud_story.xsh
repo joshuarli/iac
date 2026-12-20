@@ -53,13 +53,15 @@ export pure chapters(made: Str) -> List[Str] {
 ## A declaration for a machine. `keeps` says that the machine must still be the one of the declaration before, and run.
 export type Chapter = {body: Str, keeps: Bool}
 
-## The declarations for a machine: it is made, held fast and let go, gets another boot disk and goes back, is replaced, and is deleted.
+## The declarations for a machine: it is made, held fast and let go, gets another boot disk, Secure Boot and a data disk and goes back, is replaced, and
+## is deleted.
 export pure machine_chapters(made: Str) -> List[Chapter] {
   let disk = [part for part in made.split("[[resources]]") if "kind = \"disk\"" in part][0]
-  let both = f"{made.trim()}\n\n[[resources]]\n{disk.replace("iac-trial-disk", with: "iac-trial-next").trim()}\n"
+  let more = [f"[[resources]]\n{disk.replace("iac-trial-disk", with: name).trim()}\n" for name in ["iac-trial-next", "iac-trial-data"]].join("\n")
+  let both = f"{made.trim()}\n\n{more}"
   let held = made.replace("autoDelete = false", with: "autoDelete = true").replace("deletionProtection = false", with: "deletionProtection = true")
-  let swapped = both.replace("@disk/iac-trial-disk", with: "@disk/iac-trial-next")
-  let replaced = made.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
+  let swapped = both.replace("@disk/iac-trial-disk", with: "@disk/iac-trial-next").replace("autoDelete = false}]", with: "autoDelete = false}, {source = \"@disk/iac-trial-data\"}]").replace("enableSecureBoot = false", with: "enableSecureBoot = true")
+  let replaced = both.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
   let nothing = made.split("[[resources]]")[0] + "resources = []\n"
   [
     Chapter(body: made, keeps: false), Chapter(body: held, keeps: true), Chapter(body: made, keeps: true), Chapter(body: both, keeps: true),

@@ -705,11 +705,11 @@ test the_live_drill_covers_every_kind_of_change { |ctx|
     ["create iac-trial-net", "create iac-trial-disk", "create iac-trial-subnet", "create iac-trial-vm"],
     ["setDeletionProtection iac-trial-vm", "setDiskAutoDelete iac-trial-vm"],
     ["setDeletionProtection iac-trial-vm", "setDiskAutoDelete iac-trial-vm"],
-    ["create iac-trial-next"],
-    SWAP_STEPS,
-    SWAP_STEPS,
-    ["delete iac-trial-vm", "setLabels iac-trial-disk", "create iac-trial-vm", "delete iac-trial-next"],
-    ["delete iac-trial-vm", "delete iac-trial-subnet", "delete iac-trial-disk", "delete iac-trial-net"],
+    ["create iac-trial-next", "create iac-trial-data"],
+    ["stop iac-trial-vm", "detachDisk iac-trial-vm", "attachDisk iac-trial-vm", "attachDisk iac-trial-vm", "updateShieldedInstanceConfig iac-trial-vm", "start iac-trial-vm"],
+    ["stop iac-trial-vm", "detachDisk iac-trial-vm", "detachDisk iac-trial-vm", "attachDisk iac-trial-vm", "updateShieldedInstanceConfig iac-trial-vm", "start iac-trial-vm"],
+    ["delete iac-trial-vm", "setLabels iac-trial-disk", "setLabels iac-trial-next", "setLabels iac-trial-data", "create iac-trial-vm"],
+    ["delete iac-trial-vm", "delete iac-trial-subnet", "delete iac-trial-data", "delete iac-trial-next", "delete iac-trial-disk", "delete iac-trial-net"],
   ]
   assert known(at)?.resources.is_empty()
 }
@@ -1024,7 +1024,7 @@ test a_protected_instance_gives_up_only_the_disk_that_is_named { |ctx|
   assert "declare detach = \"@disk/iac-trial-next\"" in problem(planned(at, naming(kept, "iac-trial-disk")))
   make(at, naming(kept, "iac-trial-next"))?
   assert booted_from(machine_now(at)?) == "iac-trial-disk"
-  assert "instance/iac-trial-vm.detach: must be the boot disk of an instance" in failed(declared(at, naming(kept, "iac-trial-next").replace("\"@disk/iac-trial-next\"\n", with: "\"iac-trial-next\"\n")))
+  assert "instance/iac-trial-vm.detach: must be a disk of an instance" in failed(declared(at, naming(kept, "iac-trial-next").replace("\"@disk/iac-trial-next\"\n", with: "\"iac-trial-next\"\n")))
   assert "@disk/gone is not declared" in failed(declared(at, naming(kept, "gone")))
 }
 
@@ -1032,15 +1032,21 @@ test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   make(at, wired())?
   let wanted = from_next(wired())
-  # Another instance has taken the disk since.
-  let plan = planned(at, wanted)?
-  meddle(at, BOX, {id: "51", disks: [{source: LINKED_NEXT, boot: true}]})?
-  assert "attach a boot disk to instance iac-trial-vm: HTTP 400" in message(applied(at, wanted, plan))
+  for _step in [1, 2] { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
   let state = "instance iac-trial-vm is TERMINATED, without a boot disk; it ran before it was stopped here"
   let left = planned(at, wanted)?
   assert cloud.render(left).lines()[0] == state and doings(left) == SWAP_STEPS[2..]
   # It is said too if something else keeps it from going on.
   assert state in problem(planned(at, wanted.replace("costs = [\"e2-micro\", \"external IPv4 address\"]", with: ""))).lines()
+  # Another instance takes the disk, before the next plan or after it.
+  meddle(at, BOX, {id: "51", disks: [{source: LINKED_NEXT, boot: true}]})?
+  let taken = problem(planned(at, wanted)).lines()
+  assert state in taken and "instance iac-trial-vm: its disk iac-trial-next is in use by instance box" in taken
+  meddle(at, BOX, {id: "51", disks: []})?
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+  meddle(at, BOX, {id: "51", disks: [{source: LINKED_NEXT, boot: true}]})?
+  assert "attach a boot disk to instance iac-trial-vm: HTTP 400" in failed(settled(at))
+  give_up(at)?
   # Going back is the same with the old disk.
   assert doings(planned(at, wired())?) == SWAP_STEPS[2..]
   (at.google / "fault").write("operation")?
@@ -1113,9 +1119,7 @@ test what_someone_else_did_to_the_disks_meanwhile_is_not_undone { |ctx|
   give_up(at)?
   assert doings(planned(at, wanted)?) == ["start iac-trial-vm"]
   make(at, wanted)?
-  assert "only record, because Google has it: instance iac-trial-vm" in cloud.render(planned(at, wanted)?)
-  make(at, wanted)?
-  assert cloud.size(planned(at, wanted)?) == 0
+  assert cloud.render(planned(at, wanted)?) == "nothing to change"
 }
 
 test a_new_disk_is_made_before_anything_stops_and_the_old_one_is_kept { |ctx|
@@ -1146,8 +1150,143 @@ test the_other_disks_stay_where_they_are { |ctx|
     }
     assert cloud.size(planned(at, wanted)?) == 0 and machine_now(at)?.get("status")? == "RUNNING" and cloud.items_of(machine_now(at)?.get("disks") ?? null).len() == 2
   }
-  # If anything else about the disks is to change, the instance is replaced as before.
-  assert summary(planned(at, from_next(body).replace(", {source = \"@disk/iac-trial-data\"}", with: ""))?) == ["delete instance", "create instance"]
+  # If anything else about a disk that stays is to change, the instance is replaced as before.
+  assert summary(planned(at, from_next(body).replace("data\"}", with: "data\", deviceName = \"other\"}"))?) == ["delete instance", "create instance"]
+}
+
+# A machine with a second disk, which it does not start from.
+pure filled(body: Str, more: Str = "") -> Str {
+  body.replace("autoDelete = false}]", with: f"autoDelete = false}}, {"{"}source = \"@disk/iac-trial-data\"{more}{"}"}]")
+}
+
+const DATA_LINK = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/iac-trial-data"
+
+pure three() -> Str {
+  wired() + DISK.replace("iac-trial-disk", with: "iac-trial-data")
+}
+
+pure kept(body: Str) -> Str {
+  body.replace("costs = [\"e2-micro\"", with: "protected = true\ncosts = [\"e2-micro\"")
+}
+
+test a_data_disk_is_attached_to_a_protected_instance_that_runs { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, kept(three()))?
+  let before = machine_now(at)?
+  let wanted = kept(filled(three()))
+  let plan = planned(at, wanted)?
+  assert doings(plan) == ["attachDisk iac-trial-vm"] and "attach the disk iac-trial-data to instance iac-trial-vm" in cloud.render(plan), cloud.render(plan)
+  make(at, wanted)?
+  let now = machine_now(at)?
+  assert cloud.items_of(now.get("disks") ?? null).len() == 2 and booted_from(now) == "iac-trial-disk" and now.get("id")? == before.get("id")? and now.get("status")? == "RUNNING"
+  assert json.encode(now.get("networkInterfaces")?)? == json.encode(before.get("networkInterfaces")?)? and cloud.render(planned(at, wanted)?) == "nothing to change"
+  # Taking it off again is not done without being asked for by name.
+  let refusal = "instance iac-trial-vm: it is protected; declare detach = \"@disk/iac-trial-data\" for it to allow that that disk is taken off"
+  for body in [kept(three()), naming(kept(three()), "iac-trial-disk")] { assert problem(planned(at, body)) == refusal, problem(planned(at, body)) }
+  let off = naming(kept(three()), "iac-trial-data")
+  assert doings(planned(at, off)?) == ["detachDisk iac-trial-vm"] and "detach the disk iac-trial-data of instance iac-trial-vm" in cloud.render(planned(at, off)?)
+  make(at, off)?
+  assert cloud.items_of(machine_now(at)?.get("disks") ?? null).len() == 1 and machine_now(at)?.get("status")? == "RUNNING" and cloud.size(planned(at, off)?) == 0
+  # What someone else attached, and nobody declared, is not taken off.
+  meddle(at, MACHINE_AT, {disks: cloud.items_of(machine_now(at)?.get("disks") ?? null) + [{source: DATA_LINK.replace("data", with: "theirs"), index: 1, deviceName: "theirs"}]})?
+  assert "disks cannot change without replacing it, and it is protected" in problem(planned(at, kept(three())))
+}
+
+const SECURE = "shieldedInstanceConfig = {enableSecureBoot = true, enableVtpm = true, enableIntegrityMonitoring = true}"
+
+# The same machine with Secure Boot, or without it.
+pure secured(body: Str, on: Bool) -> Str {
+  body.replace("networkInterfaces = [{stack", with: f"{if on { SECURE } else { SECURE.replace("enableSecureBoot = true", with: "enableSecureBoot = false") }}\nnetworkInterfaces = [{"{"}stack")
+}
+
+test a_protected_instance_moves_to_another_system_in_one_plan { |ctx|
+  for step in cloud.STEPS {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    let start = secured(kept(three()), true)
+    make(at, start)?
+    let id = machine_now(at)?.get("id")?
+    let wanted = naming(secured(filled(from_next(kept(three()))), false), "iac-trial-disk")
+    let plan = planned(at, wanted)?
+    assert doings(plan) == [
+      "stop iac-trial-vm", "detachDisk iac-trial-vm", "attachDisk iac-trial-vm", "attachDisk iac-trial-vm", "updateShieldedInstanceConfig iac-trial-vm", "start iac-trial-vm",
+    ], doings(plan).join(", ")
+    var left = 6
+    while left > 0 {
+      assert applied(at, wanted, planned(at, wanted)?, stop_at: step) is Err(_)
+      let _ = settled(at)?
+      left -= 1
+      let next = planned(at, wanted)?
+      assert next.steps.len() == left and next.drift.is_empty(), cloud.render(next)
+    }
+    let now = machine_now(at)?
+    assert booted_from(now) == "iac-trial-next" and cloud.items_of(now.get("disks") ?? null).len() == 2 and now.get("status")? == "RUNNING" and now.get("id")? == id
+    assert "enableSecureBoot" not in cloud.object(now.get("shieldedInstanceConfig")?) and cloud.size(planned(at, wanted)?) == 0
+    # And back, which has to name both disks, one after the other.
+    let back = secured(kept(filled(three())), true)
+    make(at, naming(back, "iac-trial-next"))?
+    assert booted_from(machine_now(at)?) == "iac-trial-disk" and cloud.object(machine_now(at)?.get("shieldedInstanceConfig")?).get("enableSecureBoot")? == true
+    make(at, naming(start, "iac-trial-data"))?
+    assert cloud.size(planned(at, start)?) == 0 and machine_now(at)?.get("status")? == "RUNNING"
+  }
+}
+
+test secure_boot_changes_only_while_an_instance_is_stopped { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, secured(wired(), true))?
+  let wanted = secured(wired(), false)
+  assert doings(planned(at, wanted)?) == ["stop iac-trial-vm", "updateShieldedInstanceConfig iac-trial-vm", "start iac-trial-vm"]
+  make(at, wanted)?
+  assert cloud.size(planned(at, wanted)?) == 0 and machine_now(at)?.get("status")? == "RUNNING"
+  # A protected one is not stopped for this alone.
+  make(at, kept(wanted))?
+  let back = kept(secured(wired(), true))
+  assert problem(planned(at, back)) == "instance iac-trial-vm: it is protected, and shieldedInstanceConfig can change only while it is stopped; change that together with its boot disk, or stop it first"
+  meddle(at, MACHINE_AT, {status: "TERMINATED"})?
+  assert doings(planned(at, back)?) == ["updateShieldedInstanceConfig iac-trial-vm"]
+  make(at, back)?
+  assert cloud.size(planned(at, back)?) == 0 and machine_now(at)?.get("status")? == "TERMINATED"
+}
+
+# The disks of an instance, with the device names of the first two exchanged.
+pure exchanged(machine: Map[Any]) -> List[Any] {
+  let disks = [cloud.object(disk) for disk in cloud.items_of(machine.get("disks") ?? null)]
+  [disks[0].set("deviceName", disks[1].get("deviceName") ?? null), disks[1].set("deviceName", disks[0].get("deviceName") ?? null)]
+}
+
+test only_the_disk_that_was_planned_is_taken_off { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let tied = filled(three(), more: ", autoDelete = true")
+  make(at, tied)?
+  for wanted in [filled(three(), more: ", autoDelete = false"), three()] {
+    assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+    # Someone takes both off and attaches them in the other order.
+    meddle(at, MACHINE_AT, {disks: exchanged(machine_now(at)?)})?
+    let before = writes(at)?
+    let why = failed(settled(at))
+    assert "is no longer iac-trial-data; plan again" in why and writes(at)? == before, why
+    give_up(at)?
+    make(at, wanted)?
+    assert cloud.size(planned(at, wanted)?) == 0 and booted_from(machine_now(at)?) == "iac-trial-disk"
+  }
+}
+
+test what_would_keep_a_swap_from_finishing_is_found_before_it_begins { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let second = MACHINE.replace("iac-trial-vm", with: "iac-trial-two").replace("iac-trial-disk", with: "iac-trial-next")
+  let both = from_next(wired()) + second
+  let says = problem(planned(at, both))
+  assert "instance iac-trial-vm: its disk iac-trial-next is declared for instance iac-trial-two too" in says and "instance iac-trial-two: its disk iac-trial-next is declared for instance iac-trial-vm too" in says, says
+  # One that is not known here has it.
+  meddle(at, BOX, {id: "51", disks: [{source: LINKED_NEXT, boot: true}]})?
+  for body in [from_next(wired()), wired() + second] { assert "its disk iac-trial-next is in use by instance box" in problem(planned(at, body)), problem(planned(at, body)) }
+  meddle(at, BOX, {id: "51", disks: []})?
+  # A device name that this engine would not put into an address.
+  let disk = cloud.object(cloud.items_of(machine_now(at)?.get("disks") ?? null)[0]).set("deviceName", "boot disk:1")
+  meddle(at, MACHINE_AT, {disks: [disk]})?
+  let refused = "instance iac-trial-vm: its disk iac-trial-disk has the device name \"boot disk:1\", which cannot be asked for here"
+  assert problem(planned(at, from_next(wired()))) == refused, problem(planned(at, from_next(wired())))
+  assert machine_now(at)?.get("status")? == "RUNNING"
 }
 
 test the_order_of_an_instances_disks_is_not_a_change { |ctx|

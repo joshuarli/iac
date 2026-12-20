@@ -48,6 +48,7 @@ export const REQUESTS: Map[List[Str]] = {
   "POST projects/*/zones/*/instances/*/setTags": ["compute.instances.setTags"],
   "POST projects/*/zones/*/instances/*/stop": ["compute.instances.stop"],
   "POST projects/*/zones/*/instances/*/detachDisk": ["compute.instances.detachDisk"],
+  "PATCH projects/*/zones/*/instances/*/updateShieldedInstanceConfig": ["compute.instances.updateShieldedInstanceConfig"],
   "POST projects/*/zones/*/instances/*/attachDisk": ["compute.disks.use", "compute.instances.attachDisk"],
   "POST projects/*/zones/*/instances/*/start": ["compute.instances.start"],
   "DELETE projects/*/zones/*/instances/*": ["compute.instances.delete"],
