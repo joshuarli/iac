@@ -2041,7 +2041,7 @@ test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
 }
 
 
-proc crashed(at: Trial, body: Str, step: Str) -> Result[Unit, Error] {
+proc crashed(at: Trial, body: Str, step: Str) -> Result[Bool, Error] {
   let source = at.google.parent() / "here.toml"
   source.write(f"project = \"{PROJECT}\"\n{body}")?
   env ({IAC_FAKE_GOOGLE: at.google}) { crash.interrupted(fs.cwd()? / "tools/cloud_drill.xsh", at.state, source, step)? }
@@ -2051,13 +2051,23 @@ proc crashed(at: Trial, body: Str, step: Str) -> Result[Unit, Error] {
 test a_change_that_ends_on_its_own_is_not_taken_for_one_that_died { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   make(at, DISK)?
-  crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
+  assert crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
   assert !settled(at)? and cloud.size(planned(at, DISK.replace("use = \"web\"", with: "use = \"db\""))?) == 0
   (at.google / "fault").write("operation")?
   match crashed(at, DISK.replace("use = \"web\"", with: "use = \"mail\""), "recorded") {
     Ok(_) => { assert false, "a change that failed was taken for one that died" }
     Err(failure) => { assert "ended on its own" in failure.message and "QUOTA_EXCEEDED" in failure.message, failure.message }
   }
+}
+
+# A change whose answer is lost, or that Google has not finished when the engine stops waiting, is left for settle. The drill settles it
+# instead of stopping, as it did when Google took more than five minutes to delete an instance.
+test a_change_left_for_settle_is_told_apart_from_a_failure { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK)?
+  (at.google / "fault").write("answer")?
+  assert !crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
+  assert settled(at)? and cloud.size(planned(at, DISK.replace("use = \"web\"", with: "use = \"db\""))?) == 0
 }
 
 # Google answers a deletion of an instance while it is still stopping it, and finishes later.

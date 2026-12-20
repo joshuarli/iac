@@ -61,20 +61,23 @@ proc machine(at: At, source: Path) -> Result[Machine?, Error] {
   Ok(null)
 }
 
-# Kill the next change of a declaration at a step, and settle it. Returns whether there was one.
-proc one_change(at: At, source: Path, step: Str) -> Result[Bool, Error] {
+# How the next change ended before it was settled: killed, or left unfinished by Google, which can take longer than the engine waits.
+enum Ending: Str { Killed = "killed", LeftUnfinished = "left unfinished by Google" }
+
+# Kill the next change of a declaration at a step, and settle it. Returns how it ended, or null if there was none.
+proc one_change(at: At, source: Path, step: Str) -> Result[Ending?, Error] {
   let before = planned(at, source)?
-  if before.steps.is_empty() { return Ok(false) }
-  crash.interrupted(process.script_path()?.resolve()?, at.work / "state", source, step)?
+  if before.steps.is_empty() { return Ok(null) }
+  let ending = if crash.interrupted(process.script_path()?.resolve()?, at.work / "state", source, step)? { Killed } else { LeftUnfinished }
   let project = declared(at.schema, source)?.project
   let pending = cloud.load(at.work / "state", project)?.intent != null
-  if pending != (step != "recorded") { fail f"after dying at {step}, an unfinished change was {if pending { "" } else { "not " }}recorded" }
+  if pending != (ending == LeftUnfinished or step != "recorded") { fail f"after ending at {step}, an unfinished change was {if pending { "" } else { "not " }}recorded" }
   let _ = cloud.settle(world(no_stop), at.schema, at.work / "state", project)?
   let after = planned(at, source)?
   if after.steps.len() != before.steps.len() - 1 { fail f"after dying at {step}, {before.steps.len()} changes became {after.steps.len()}" }
   if !after.drift.is_empty() { fail f"after dying at {step}: {cloud.render(after)}" }
-  print f"{step}: {if before.steps[0].verb == "" { f"{before.steps[0].action}" } else { before.steps[0].verb }} {before.steps[0].kind} killed and settled"
-  Ok(true)
+  print f"{step}: {if before.steps[0].verb == "" { f"{before.steps[0].action}" } else { before.steps[0].verb }} {before.steps[0].kind} {ending} and settled"
+  Ok(ending)
 }
 
 # An access token lasts an hour, and the drill with a machine takes longer, so each change gets one of its own from the sign-in, unless one is given.
@@ -83,22 +86,25 @@ proc access(at: At, source: Path) -> Result[Map[Str], Error] {
   Ok({[cloud_google.TOKEN]: cloud_google.access_token(declared(at.schema, source)?.project)?})
 }
 
-proc drill(at: At, step: Str) -> Result[Int, Error] {
+type Tally = {killed: Int, unfinished: Int}
+
+proc drill(at: At, step: Str) -> Result[Tally, Error] {
   var killed = 0
+  var unfinished = 0
   var last: Machine? = null
   for chapter in at.sources {
     let source = chapter.place
     while true {
-      let changed = env (access(at, source)?) { one_change(at, source, step)? }?
-      if !changed { break }
-      killed += 1
+      let ending = env (access(at, source)?) { one_change(at, source, step)? }?
+      if ending == null { break }
+      if ending == Killed { killed += 1 } else { unfinished += 1 }
     }
     let now = env (access(at, source)?) { machine(at, source)? }?
     if now != null and now.status != "RUNNING" { fail f"after dying at {step}, the machine is {now.status}" }
     if chapter.keeps and now != last { fail f"after dying at {step}, it is another machine: {json.encode(last)?} became {json.encode(now)?}" }
     last = now
   }
-  Ok(killed)
+  Ok(Tally(killed:, unfinished:))
 }
 
 proc perform() -> Result[Unit, Error] {
@@ -108,7 +114,14 @@ proc perform() -> Result[Unit, Error] {
     let directory = Path(args[1])
     let wanted = declared(schema, Path(args[2]))?
     let state = cloud.load(directory, wanted.project)?
-    return cloud.apply(world(die), schema, wanted, directory, cloud.plan(schema, wanted, state, cloud.observe(world(no_stop), wanted, state)?)?)
+    let outcome = cloud.apply(world(die), schema, wanted, directory, cloud.plan(schema, wanted, state, cloud.observe(world(no_stop), wanted, state)?)?)
+    if let Err(failure) = outcome {
+      if failure is cloud.CloudError.Unfinished {
+        eprint f"drill: {failure.message}"
+        exit crash.UNFINISHED
+      }
+    }
+    return outcome
   }
   let work = Path(args[0])
   work.mkdir(parents: true)?
@@ -124,8 +137,13 @@ proc perform() -> Result[Unit, Error] {
   }
   let at = At(schema:, work:, sources:)
   var killed = 0
-  for step in cloud.STEPS + ["midway"] { killed += drill(at, step)? }
-  print f"{killed} changes killed, all settled; nothing is left"
+  var unfinished = 0
+  for step in cloud.STEPS + ["midway"] {
+    let tally = drill(at, step)?
+    killed += tally.killed
+    unfinished += tally.unfinished
+  }
+  print f"{killed} changes killed and {unfinished} left unfinished by Google, all settled; nothing is left"
   Ok()
 }
 
