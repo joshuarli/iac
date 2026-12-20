@@ -1,8 +1,8 @@
 # An experiment: changing Google Cloud resources without OpenTofu
 
-`lib/cloud.xsh` plans and applies changes to networks and firewall rules. It can also adopt and compare subnetworks, disks and instances. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
+`lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks and instances, and adopts those that others made. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
 
-It changes only networks and firewall rules whose names start with `iac-trial-`. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
+It changes only resources whose names start with `iac-trial-`. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
 
 ## Use
 
@@ -17,7 +17,7 @@ $X plan inventory/cloud/boxes.toml ~/.local/state/iac/cloud/boxes     # compare;
 sh bootstrap/pinned xsh tools/cloud_drill.xsh -- .work/drill    # kills real changes at every step
 ```
 
-Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them.
+Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine and its disk. That costs money, so ask the owner first. It has not been run yet.
 
 ### Signing in
 
@@ -38,7 +38,12 @@ If `GOOGLE_OAUTH_ACCESS_TOKEN` is set, for example from `gcloud auth print-acces
 
 `inventory/cloud/boxes.toml` repeats what `infra/main.tf` in boxes declares. Change both together. If a value changes only there, `plan` refuses and names the field; a field added only there shows up as drift.
 
-A resource that the declaration no longer has is deleted, if it may be changed at all. `@network/NAME` in a field links to a declared resource, and these links decide the order.
+A resource that the declaration no longer has is deleted, if it may be changed at all. `@network/NAME` in a field links to a declared resource, and these links decide the order. Links to anything else, such as a machine type, must be complete, because Google answers with complete ones.
+
+Beside `kind`, a resource can have:
+
+- `protected = true`: no plan deletes or replaces it. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` and apply that plan first; only a later plan can then delete or replace the resource.
+- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know. It knows no prices, and says nothing about traffic.
 
 ## How it works
 
@@ -47,7 +52,10 @@ A resource that the declaration no longer has is deleted, if it may be changed a
 - **Google adds details inside lists,** such as a disk's device name. A list that is declared as before matches if Google has everything in it; a change to the added details is drift. A list that is now declared differently must match exactly, because leaving out a detail can be the change: a firewall rule without ports opens all of them.
 - **Google's description decides what is valid.** `lib/cloud_compute.json` holds the fields of each kind, their types, and which ones only Google sets. `tools/cloud_schema.xsh` extracts it from Google's published API description and records that document's revision and digest. The published address serves only the newest revision.
 - **Signing in follows Google's procedure for desktop programs,** with a one-time listener on this machine. It is refused if another account signed in, if the answer was not made by Google for this client or has expired, or if Compute Engine was not allowed. Access that is not kept is withdrawn, and the message says so if that fails. The refresh token is in one file for each project that only its owner can read, an access token stays in the process that asked for it, and no message contains either.
-- **What can change in place is written by hand,** because the description says it only in prose. Anything else is refused, since it would need a replacement. Replacing is not implemented.
+- **What can change in place is written by hand,** because the description says it only in prose. For an instance these are labels, tags, metadata, its deletion protection and whether a disk is deleted with it. Each is a request of its own, and is recorded on its own.
+- **An instance is replaced when something else about it changes.** The plan says so, and shows a deletion and a creation. These are two changes: after a crash between them, the next plan makes the instance. Other kinds are never replaced; declare a new one with another name, and link to that.
+- **A disk is never deleted as a side effect.** An instance that would take a disk with it, or whose deletion protection at Google is on, is neither deleted nor replaced. This is looked at again just before the request. An instance cannot bring its own disks either: each is a declared resource.
+- **Google's fingerprints are used where it has them:** for labels, tags, metadata and subnetworks. The plan holds the one that was read, and Google refuses the change if the resource has another one by then.
 - **Every change is written down before it is sent,** with a random request ID. Google ignores a second request with the same ID, and lets a client look up the operation that an ID started. So `settle` asks what happened, sends the request again only if Google has no trace of it, and finishes the record. Google does not say for how long it remembers an ID. After ten minutes `settle` therefore sends nothing, and nothing else can be planned until someone has looked and run `abandon`. That keeps the change, and what then had the resource's name, in `abandoned-REQUEST.json`.
 - **Planning judges only what was read before.** `observe` reads the declared resources, and `plan` is a pure function of the declaration, the state and those answers.
 - **Only the reviewed plan is applied.** Each plan is saved under the SHA-256 of its text, and `apply` must be given that digest. It checks the file against it, reads and plans again, and stops if the result differs. A later plan never takes the place of an earlier one.
@@ -55,11 +63,14 @@ A resource that the declaration no longer has is deleted, if it may be changed a
 
 ## Limits
 
-- Google has no conditional update for these two kinds. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that would go unnoticed until the next plan.
+- Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that would go unnoticed until the next plan.
 - Google keeps operations for a limited time. If a resource was made by a change that is looked into after that, the engine cannot tell: after `abandon`, `plan` says that the resource exists, and `adopt` records it.
 - Two machines with a state directory each could both change the same resource. Use one machine; for boxes it is the Mac.
 - The ten minutes are measured with this machine's clock. If it is set back after an interruption, a change that Google has forgotten could be sent twice.
 - An interrupted change is finished even if the declaration has changed since, because its plan was reviewed.
 - Signing in, renewing access and reading with it have been done against Google itself. Withdrawing access and the refusals have been tested against a pretended Google only.
-- The engine cannot replace a resource, or read the service account of boxes, which belongs to another API.
+- While an instance is being replaced there is none. If Google then refuses to make the new one, only its disks are left.
+- A new instance is made from the declaration only. What someone else added to the old one, and nobody declared, is lost.
+- Changing and replacing subnetworks, disks and instances has been tested against a pretended Google only. It accepts just the requests that Google's description lists, but what it answers was written by hand.
+- The engine cannot read the service account of boxes, which belongs to another API.
 - The state directory is the only record of what was made or adopted here. If it is lost, adopt again; drift from before is then no longer visible.

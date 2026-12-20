@@ -342,7 +342,7 @@ Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, it
 | Step | Done when |
 | --- | --- |
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
-| CE-2 Protect and replace | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
+| CE-2 Protect and replace (written, not yet shown live) | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step. All of this passes against a pretended Google; what is left is `cloud_drill.xsh -- .work/drill instance` against the real one, which needs the owner |
 | CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
 | CE-4 Sign in without `gcloud` (done) | A token is obtained and renewed by `iac`, and stored only in a private file. Shown on 2026-12-20: after signing in to Google in a browser, the boxes plan was empty with no `gcloud` and no token in the environment |
 | CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Replacing the Ubuntu host with the Alpine image is the intended change, if CE-2 and CE-3 are done by then; OpenTofu remains the way to do it if they are not. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
@@ -361,7 +361,7 @@ These go on beside the steps. Each ends in something that a step uses.
 | Generated types | XSH types for the five kinds come from the pinned description, a change of its revision shows as a diff of those types, and a mistake in a declaration is found by the checker. What only prose says stays written by hand |
 | Terraform beside OpenTofu | For the same declarations, the plans of the engine, OpenTofu and Terraform are compared by machine, and every difference is explained |
 | A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model |
-| Cost policy | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
+| Cost policy (done) | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
 
 Two rules hold meanwhile:
 
