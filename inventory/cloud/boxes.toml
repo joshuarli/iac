@@ -1,6 +1,13 @@
 # The Google Cloud resources of boxes, as its infra/main.tf declares them. OpenTofu still owns them; see docs/cloud-engine.md.
-# The service account is missing: it belongs to another API.
+# Reading the service account needs access that the sign-in does not ask for; without it, a plan says so.
 project = "default-512823"
+
+[[resources]]
+kind = "service-account"
+location = "global"
+name = "boxes-compute"
+[resources.fields]
+displayName = "Unprivileged boxes VM"
 
 [[resources]]
 kind = "network"

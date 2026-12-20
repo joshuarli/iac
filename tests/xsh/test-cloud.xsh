@@ -489,11 +489,11 @@ proc machine(at: Trial) -> Result[Unit, Error] {
   meddle(at, BOX, {id: "51", name: "box", status: "RUNNING", labels: {use: "web", owner: "them"}, disks: [attached]})
 }
 
-proc adopted(at: Trial, body: Str) -> Result[List[cloud.Drift], Error] {
+proc adopted(at: Trial, body: Str) -> Result[cloud.Adopted, Error] {
   env ({IAC_FAKE_GOOGLE: at.google}) { cloud.adopt(world(), at.schema, declared(at, body)?, at.state)? }
 }
 
-pure adoption_problem(result: Result[List[cloud.Drift], Error]) -> Str {
+pure adoption_problem(result: Result[cloud.Adopted, Error]) -> Str {
   match result {
     Ok(_) => "accepted"
     Err(failure) => failure.message
@@ -555,7 +555,7 @@ test leaving_a_detail_out_of_a_list_is_a_change { |ctx|
 
 test a_declaration_is_checked_without_google { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
-  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 5
+  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 6
   for wrong in [
     {body: NETWORK.replace("iac-trial-net", with: "a/b"), says: "network/a/b: not a name that Google accepts"},
     {body: NETWORK.replace("kind = \"network\"", with: "kind = \"instance\""), says: "instance/iac-trial-net.location: must start with zones/\ninstance/iac-trial-net.autoCreateSubnetworks: Google has no such field\ninstance/iac-trial-net.routingConfig: Google has no such field"},
@@ -956,4 +956,89 @@ test nothing_that_costs_money_is_planned_unless_declared { |ctx|
   # A change can add a cost as well.
   make(at, NETWORK + FIREWALL)?
   assert "firewall logs" in problem(planned(at, NETWORK + FIREWALL.replace("sourceRanges", with: "logConfig = {enable = true}\nsourceRanges")))
+}
+
+const ACCOUNT = """
+[[resources]]
+kind = "service-account"
+location = "global"
+name = "trial-robot"
+[resources.fields]
+displayName = "Robot"
+
+"""
+const ACCOUNT_AT = "trial-robot@trial-project.iam.gserviceaccount.com"
+
+# A service account made by other means.
+proc robot(at: Trial, name: Str, id: Str = "77") -> Result[Unit, Error] {
+  let found: Map[Any] = {name: f"projects/{PROJECT}/serviceAccounts/{ACCOUNT_AT}", projectId: PROJECT, uniqueId: id, email: ACCOUNT_AT, displayName: name, etag: "MDEwMjE5MjA=", oauth2ClientId: "77"}
+  let accounts: Map[Map[Any]] = {[ACCOUNT_AT]: found}
+  (at.google / "accounts").write(json.encode(accounts)?)
+}
+
+test a_service_account_is_adopted_and_compared_but_never_changed { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let both = NETWORK + ACCOUNT
+  make(at, NETWORK)?
+  let never = "service accounts are only compared, never made, changed or deleted here"
+  assert problem(planned(at, both)) == f"service-account trial-robot does not exist; {never}"
+  robot(at, "Someone")?
+  assert adoption_problem(adopted(at, both)) == "service-account trial-robot: displayName is \"Someone\", not \"Robot\""
+  robot(at, "Robot")?
+  assert "was not made here; adopt it first" in problem(planned(at, both))
+  assert cloud.render_adopted(adopted(at, both)?) == "adopted service-account trial-robot"
+  assert cloud.render(planned(at, both)?) == "nothing to change"
+  robot(at, "Someone")?
+  assert problem(planned(at, both)) == f"service-account trial-robot: displayName is \"Someone\", not \"Robot\"; {never}"
+  assert problem(planned(at, NETWORK)) == f"service-account trial-robot is no longer declared; {never}"
+  robot(at, "Robot", id: "78")?
+  assert "someone replaced it" in problem(planned(at, both))
+  # Not even one whose name would allow that, and not if the state says so.
+  assert "never made" in problem(planned(at, both.replace("trial-robot", with: "iac-trial-robot")))
+  let alone = trial(test.temp_dir(ctx)? / "alone")?
+  make(alone, NETWORK)?
+  assert applied(alone, "", planned(alone, "")?, stop_at: "intended") is Err(_)
+  (alone.state / "state.json").write(json.encode(cloud.load(alone.state, PROJECT)?)?.replace("\"network\"", with: "\"service-account\""))?
+  assert never in failed(settled(alone)) and writes(alone)? == 1
+}
+
+test an_account_that_cannot_be_read_is_not_taken_for_missing { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let both = NETWORK + ACCOUNT
+  robot(at, "Robot")?
+  (at.google / "access").write("ACCESS_TOKEN_SCOPE_INSUFFICIENT")?
+  let unseen = "not looked at, because this access does not cover it: service-account trial-robot"
+  assert unseen in cloud.render(planned(at, both)?).lines() and summary(planned(at, both)?) == ["create network"]
+  make(at, both)?
+  assert cloud.render(planned(at, both)?) == f"{unseen}\nnothing to change"
+  assert cloud.render_adopted(adopted(at, both)?) == f"nothing to adopt\n{unseen}" and cloud.load(at.state, PROJECT)?.resources.len() == 1
+  # The same once it is recorded, also when it is no longer declared.
+  (at.google / "access").remove()?
+  let _ = adopted(at, both)?
+  (at.google / "access").write("ACCESS_TOKEN_SCOPE_INSUFFICIENT")?
+  assert cloud.render(planned(at, both)?) == f"{unseen}\nnothing to change" and "no longer declared" in problem(planned(at, NETWORK))
+  # A refusal for any other reason is one.
+  (at.google / "access").write("IAM_PERMISSION_DENIED")?
+  assert problem(planned(at, both)) == "reading service-account trial-robot: HTTP 403 The caller may not do this."
+}
+
+proc without_token(method: Str, url: Str) -> Result[cloud.Response, Error] {
+  env ({GOOGLE_OAUTH_ACCESS_TOKEN: ""}) { cloud_google.call(method, url, null)? }
+}
+
+proc refused_address(method: Str, url: Str) -> Str {
+  match without_token(method, url) {
+    Ok(_) => "accepted"
+    Err(failure) => failure.message
+  }
+}
+
+test nothing_else_is_asked_of_google { |_ctx|
+  let account = "https://iam.googleapis.com/v1/projects/p/serviceAccounts/a@p.iam.gserviceaccount.com"
+  for right in [["GET", account], ["DELETE", "https://compute.googleapis.com/compute/v1/projects/p/global/networks/n"]] {
+    assert refused_address(right[0], right[1]) == "GOOGLE_OAUTH_ACCESS_TOKEN is not set"
+  }
+  for wrong in [["DELETE", account], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
+    assert "not a request that is needed here" in refused_address(wrong[0], wrong[1]), wrong[1]
+  }
 }

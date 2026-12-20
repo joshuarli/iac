@@ -404,6 +404,10 @@
     },
     "type": "object"
   },
+  "iam": {
+    "revision": "20261214",
+    "sha256": "f4463fd02ec2d3da9e597d25fa35ecf4d8e68f0399fbbe7249a7a278efcecde4"
+  },
   "instance": {
     "fields": {
       "advancedMachineFeatures": {
@@ -2077,7 +2081,44 @@
     ]
   },
   "revision": "20261210",
-  "sha256": "cc71cdd2570cd10963831885d1db6fe7bfabe89860e19cffd564e99f18686704",
+  "service-account": {
+    "fields": {
+      "description": {
+        "type": "string"
+      },
+      "disabled": {
+        "output": true,
+        "type": "boolean"
+      },
+      "displayName": {
+        "type": "string"
+      },
+      "email": {
+        "output": true,
+        "type": "string"
+      },
+      "etag": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "oauth2ClientId": {
+        "output": true,
+        "type": "string"
+      },
+      "projectId": {
+        "output": true,
+        "type": "string"
+      },
+      "uniqueId": {
+        "output": true,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "sha256": "995a5b3cd6f7b5af026fdb16bca117e515eca092ff79f7a99c7e2923c25d2c12",
   "subnetwork": {
     "fields": {
       "allowSubnetCidrRoutesOverlap": {

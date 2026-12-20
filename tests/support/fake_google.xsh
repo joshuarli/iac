@@ -1,4 +1,4 @@
-##! A pretended Compute API. It keeps everything in the directory IAC_FAKE_GOOGLE names, and fails as `fault` there says.
+##! A pretended Compute API, and what IAM says of service accounts. It keeps everything in the directory IAC_FAKE_GOOGLE names, and fails as `fault` there says.
 
 use cloud
 
@@ -216,7 +216,25 @@ export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, er
   Ok({...reply, body: if items.is_empty() { reply.body.remove("place") } else { reply.body.set("items", items) }, at: clock()?})
 }
 
+# What IAM answers. The file `accounts` holds its service accounts, by their addresses. The file `access` holds the reason for which it
+# refuses every request, in the form that https://docs.cloud.google.com/apis/design/errors#error_info describes.
+proc account(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, Error] {
+  if method != "GET" { fail f"nothing may change a service account: {method} {url}" }
+  let access = directory() / "access"
+  if access.exists()? {
+    let why: Map[Any] = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: access.read_text()?, domain: "googleapis.com"}
+    return Ok(answer(403, {error: {code: 403, message: "The caller may not do this.", status: "PERMISSION_DENIED", details: [why]}}))
+  }
+  let source = directory() / "accounts"
+  let accounts = if source.exists()? { json.decode(source.read_text()?)?.require(Map[Map[Any]])? } else { {} }
+  match accounts.get(url.split("/serviceAccounts/")[1]) {
+    Ok(found) => Ok(answer(200, found))
+    Err(_) => Ok(refusal(404, "Unknown service account"))
+  }
+}
+
 proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
+  if url.starts_with("https://iam.googleapis.com/v1/projects/") { return account(method, url) }
   let parts = url.split("compute/v1/")[1].split("?")
   var query: Map[Str] = {}
   if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }

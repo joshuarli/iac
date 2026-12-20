@@ -1,6 +1,6 @@
 # An experiment: changing Google Cloud resources without OpenTofu
 
-`lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks and instances, and adopts those that others made. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
+`lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks and instances, and adopts those that others made. Service accounts it only adopts and compares. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
 
 It changes only resources whose names start with `iac-trial-`. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
 
@@ -86,5 +86,5 @@ Beside `kind`, a resource can have:
 - A label can be changed but not removed, and what only others declared as labels stays.
 - Anything that others attach to an instance, such as another disk, makes the plan replace it, unless it is declared too. The plan says so, and is refused if the instance is protected.
 - Changing and replacing subnetworks, disks and instances has been tested against a pretended Google only. It accepts just the requests that Google's description lists, but what it answers for these kinds was written by hand.
-- The engine cannot read the service account of boxes, which belongs to another API.
+- A service account is only compared. Google's IAM API lets it be read only with the scope `cloud-platform`, which opens everything that the account may do, so signing in does not ask for it. A plan without it says that the account was not looked at. To adopt or compare it, set `GOOGLE_OAUTH_ACCESS_TOKEN` to a token that has that scope. Whether the account is disabled is not compared.
 - The state directory is the only record of what was made or adopted here. If it is lost, adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.

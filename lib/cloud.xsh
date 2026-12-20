@@ -8,10 +8,10 @@
 use files
 
 ## Why cloud resources could not be planned or changed.
-export error CloudError = Invalid | Refused | Stale | Unsettled | Unfinished
+export error CloudError = Invalid | Refused | Stale | Unsettled | Unfinished | Uncovered
 
 ## The kinds of resource that can be declared.
-export enum Kind: Str { Network = "network", Subnetwork = "subnetwork", Firewall = "firewall", Disk = "disk", Instance = "instance" }
+export enum Kind: Str { Network = "network", Subnetwork = "subnetwork", Firewall = "firewall", Disk = "disk", Instance = "instance", ServiceAccount = "service-account" }
 ## What can be done to one.
 export enum Action: Str { Create = "create", Update = "update", Delete = "delete" }
 
@@ -53,8 +53,11 @@ export type Redeclared = {kind: Kind, name: Str, fields: Map[Any], settled: Map[
 
 ## What Google reports, or has changed, although nobody declared it. It is only reported.
 export type Drift = {kind: Kind, name: Str, changes: List[Change]}
-## What would make Google match a declaration, and what else has changed.
-export type Plan = {project: Str, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], drift: List[Drift]}
+## What would make Google match a declaration, and what else has changed. `unseen` names, as KIND/NAME, what the access in use does not let
+## us read, so that nothing is known about it.
+export type Plan = {project: Str, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], drift: List[Drift], unseen: List[Str]}
+## What adopting recorded, with what Google reports beyond the declaration, and what could not be read.
+export type Adopted = {added: List[Drift], unseen: List[Str]}
 
 ## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen.
 export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, protected: Bool, fields: Map[Any], settled: Map[Any]}
@@ -63,12 +66,13 @@ export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, protected
 export type Intent = {request: Str, at: Int, step: Step}
 ## A change that was given up without knowing whether it happened, or whose result someone replaced before it was recorded: when, and the ID of the resource that then had its name, or an empty text.
 export type Abandoned = {intent: Intent, at: Int, found: Str}
-## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out.
-export type Live = Map[Map[Any]]
+## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out. What could not be read is named in `unseen`.
+export type Live = {resources: Map[Map[Any]], unseen: List[Str]}
 ## Everything made or adopted here, the change that was interrupted, if any, and the changes that were given up.
 export type State = {project: Str, resources: List[Recorded], intent: Intent?, abandoned: List[Abandoned]}
 
 const API = "https://compute.googleapis.com/compute/v1/"
+const IAM = "https://iam.googleapis.com/v1/"
 const LINK = "https://www.googleapis.com/compute/v1/"
 const PREFIX = "iac-trial-"
 const ONLY = "this experiment changes only what is named iac-trial-..."
@@ -125,7 +129,12 @@ const LINKS = ["machineType", "network", "source", "sourceImage", "subnetwork"]
 
 # Whether this experiment may change a resource. The name and location must also be safe as part of an address.
 pure allowed(kind: Kind, location: Str, name: Str) -> Bool {
-  LOCATION.matches(location) and location.starts_with(scope(kind)) and NAME.matches(name) and name.starts_with(PREFIX)
+  kind != ServiceAccount and LOCATION.matches(location) and location.starts_with(scope(kind)) and NAME.matches(name) and name.starts_with(PREFIX)
+}
+
+# Why a resource is not changed.
+pure limit(kind: Kind) -> Str {
+  if kind == ServiceAccount { "service accounts are only compared, never made, changed or deleted here" } else { ONLY }
 }
 
 # The fields that Google can change in place. Changing anything else needs a replacement.
@@ -150,7 +159,7 @@ pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
   ] } else { [] }
   let problems = [f"{field}: whether this costs something is not known here" for field in [name for name in fields.keys() if name not in priced] + inside]
   match kind {
-    Network | Subnetwork => Charges(costs: [], problems:)
+    Network | Subnetwork | ServiceAccount => Charges(costs: [], problems:)
     Firewall => Charges(costs: if value_at(fields, "logConfig.enable") == true { ["firewall logs"] } else { [] }, problems:)
     Disk => {
       let size = text(fields.get("sizeGb") ?? null)
@@ -189,13 +198,14 @@ pure collection(kind: Kind) -> Str {
     Firewall => "firewalls"
     Disk => "disks"
     Instance => "instances"
+    ServiceAccount => "serviceAccounts"
   }
 }
 
 # How the location of a kind starts.
 pure scope(kind: Kind) -> Str {
   match kind {
-    Network | Firewall => "global"
+    Network | Firewall | ServiceAccount => "global"
     Subnetwork => "regions/"
     Disk | Instance => "zones/"
   }
@@ -203,10 +213,12 @@ pure scope(kind: Kind) -> Str {
 
 ## How Google names a resource in another one's fields.
 export pure link(project: Str, kind: Kind, location: Str, name: Str) -> Str {
+  if kind == ServiceAccount { return f"{name}@{project}.iam.gserviceaccount.com" }
   f"{LINK}projects/{project}/{location}/{collection(kind)}/{name}"
 }
 
 pure address(project: Str, kind: Kind, location: Str, name: Str) -> Str {
+  if kind == ServiceAccount { return f"{IAM}projects/{project}/{collection(kind)}/{link(project, kind, location, name)}" }
   f"{API}projects/{project}/{location}/{collection(kind)}/{name}"
 }
 
@@ -334,7 +346,7 @@ pure holds(wanted: Map[Any], before: Map[Any], path: Str, have: Any) -> Bool {
 }
 
 # Google changes these with every change, and its description does not say that only Google sets them.
-const PRINTS = ["fingerprint", "labelFingerprint"]
+const PRINTS = ["etag", "fingerprint", "labelFingerprint"]
 
 # A part of Google's API description: {type, output, fields, values, items}, as tools/cloud_schema.xsh writes it.
 pure chosen(schema: Any, value: Any) -> Any {
@@ -488,8 +500,16 @@ proc read(world: World, project: Str, kind: Kind, location: Str, name: Str) -> R
   match reply.status {
     200 => Ok(reply.body)
     404 => Ok(null)
+    _ if kind == ServiceAccount and uncovered(reply) => Err(CloudError.Uncovered(f"this access does not cover {kind} {name}"))
     else => Err(CloudError.Refused(f"reading {kind} {name}: {reason(reply)}"))
   }
+}
+
+## Whether Google refused because the token was not made for this API, which says nothing about the resource:
+## https://docs.cloud.google.com/docs/authentication/troubleshoot-adc
+export pure uncovered(reply: Response) -> Bool {
+  let details = items_of(object(reply.body.get("error") ?? null).get("details") ?? null)
+  reply.status == 403 and "ACCESS_TOKEN_SCOPE_INSUFFICIENT" in [text(object(detail).get("reason") ?? null) for detail in details]
 }
 
 pure reason(reply: Response) -> Str {
@@ -516,23 +536,26 @@ pure decides(fields: Map[Any], path: Str) -> Bool {
   true
 }
 
+type Place = {kind: Kind, location: Str, name: Str}
+
 ## Read every resource that is declared or recorded.
 export proc observe(world: World, wanted: Declaration, state: State) -> Result[Live, Error] {
-  var found: Live = {}
-  for item in wanted.resources {
-    let live = read(world, wanted.project, item.kind, item.location, item.name)?
-    if live != null { found[f"{item.kind}/{item.name}"] = live }
+  var found: Map[Map[Any]] = {}
+  var unseen: List[Str] = []
+  let places = [Place(kind: item.kind, location: item.location, name: item.name) for item in wanted.resources]
+  let others = [Place(kind: item.kind, location: item.location, name: item.name) for item in state.resources if true not in [item.kind == other.kind and item.name == other.name for other in places]]
+  for item in places + others {
+    match read(world, wanted.project, item.kind, item.location, item.name) {
+      Ok(live) => { if live != null { found[f"{item.kind}/{item.name}"] = live } }
+      Err(CloudError.Uncovered {..}) => { unseen += [f"{item.kind}/{item.name}"] }
+      Err(failure) => { return Err(failure) }
+    }
   }
-  for item in state.resources {
-    if true in [item.kind == other.kind and item.name == other.name for other in wanted.resources] { continue }
-    let live = read(world, wanted.project, item.kind, item.location, item.name)?
-    if live != null { found[f"{item.kind}/{item.name}"] = live }
-  }
-  Ok(found)
+  Ok(Live(resources: found, unseen:))
 }
 
 pure seen(observed: Live, kind: Kind, name: Str) -> Map[Any]? {
-  match observed.get(f"{kind}/{name}") {
+  match observed.resources.get(f"{kind}/{name}") {
     Ok(live) => live
     Err(_) => null
   }
@@ -643,6 +666,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
   # Nothing links to an instance, so deleting instances comes first: another one may need their disks.
   var first: List[Step] = []
   for declared_item in wanted.resources {
+    if f"{declared_item.kind}/{declared_item.name}" in observed.unseen { continue }
     let live = seen(observed, declared_item.kind, declared_item.name)
     let known = recorded_as(state.resources, declared_item.kind, declared_item.name)
     let item = if known == null { declared_item } else { {...declared_item, fields: as_recorded(known.fields, declared_item.fields)} }
@@ -654,14 +678,14 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     if known != null and known.protected != item.protected { protection += [Protection(kind: item.kind, name: item.name, protected: item.protected)] }
     if live == null {
       if !allowed(item.kind, item.location, item.name) {
-        problems += [f"{label} does not exist; {ONLY}"]
+        problems += [f"{label} does not exist; {limit(item.kind)}"]
         continue
       }
       problems += unpaid(wanted.project, item)
       steps += [creation(item)]
       continue
     }
-    let id = text(live.get("id") ?? null)
+    let id = identity(live)
     if known == null {
       problems += [f"{label} exists, but was not made here; adopt it first"]
       continue
@@ -682,7 +706,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let now = object(chosen(schema.get(f"{item.kind}") ?? null, live))
     let planned = steps.len()
     if !changes.is_empty() and !allowed(item.kind, item.location, item.name) {
-      problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {ONLY}" for change in changes]
+      problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {limit(item.kind)}" for change in changes]
     } else if !changes.is_empty() {
       problems += unpaid(wanted.project, item)
       let parts = updates(item, known, live, changes)
@@ -714,7 +738,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     if f"{item.kind}/{item.name}" in names { continue }
     surplus += [Resource(kind: item.kind, location: item.location, name: item.name, protected: item.protected, costs: [], fields: item.fields)]
     let label = f"{item.kind} {item.name} is no longer declared"
-    if !allowed(item.kind, item.location, item.name) { problems += [f"{label}; {ONLY}"] }
+    if !allowed(item.kind, item.location, item.name) { problems += [f"{label}; {limit(item.kind)}"] }
     if item.protected { problems += [f"{label}, but it is protected; declare it as not protected and apply that first"] }
     let live = seen(observed, item.kind, item.name)
     if live != null { problems += [f"{label}: {obstacle}" for obstacle in obstacles(live)] }
@@ -730,7 +754,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let step = Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id: if known == null { "" } else { known.id }, verb: "", body: {}, fields: {}, protected: false, costs: [], changes: [])
     if item.kind == Instance { first += [step] } else { steps += [step] }
   }
-  Ok(Plan(project: wanted.project, protection:, redeclared:, steps: first + steps, drift:))
+  Ok(Plan(project: wanted.project, protection:, redeclared:, steps: first + steps, drift:, unseen: observed.unseen))
 }
 
 pure creation(item: Resource) -> Step {
@@ -755,8 +779,8 @@ export pure size(plan: Plan) -> Int {
 }
 
 ## Record declared resources that exist but were not made here, or that replaced the recorded ones. Changes nothing in Google Cloud. Refuses, recording
-## nothing, unless all are as declared. Returns what Google reports that the declaration leaves open.
-export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory: Path) -> Result[List[Drift], Error] {
+## nothing, unless all that can be read are as declared.
+export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory: Path) -> Result[Adopted, Error] {
   let _held = locked(directory)?
   let state = load(directory, wanted.project)?
   if state.intent != null { return Err(CloudError.Unsettled(INTERRUPTED)) }
@@ -767,6 +791,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   for item in wanted.resources {
     let known = recorded_as(state.resources, item.kind, item.name)
     let label = f"{item.kind} {item.name}"
+    if f"{item.kind}/{item.name}" in observed.unseen { continue }
     let live = seen(observed, item.kind, item.name)
     if known != null and known.location != item.location {
       problems += [f"{label} is recorded in {known.location}, not {item.location}, and cannot move"]
@@ -787,7 +812,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   }
   if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
   let _ = save(directory, {...state, resources: [item for item in state.resources if recorded_as(added, item.kind, item.name) == null] + added})?
-  Ok(found)
+  Ok(Adopted(added: found, unseen: observed.unseen))
 }
 
 ## The state kept in a directory, or an empty one.
@@ -884,7 +909,7 @@ pure gave_up(state: State, given_up: Abandoned) -> State {
 }
 
 pure identity(live: Map[Any]?) -> Str {
-  if live == null { "" } else { text(live.get("id") ?? null) }
+  if live == null { "" } else { text(live.get("id") ?? live.get("uniqueId") ?? null) }
 }
 
 ## Save a plan for review under the SHA-256 of its text, and return that.
@@ -983,7 +1008,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   let label = f"{step.action} {step.kind} {step.name}"
   let without = {...state, intent: null}
   let others = [item for item in state.resources if item.kind != step.kind or item.name != step.name]
-  if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {ONLY}")) }
+  if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {limit(step.kind)}")) }
   if step.action == Delete and true in [item.protected for item in state.resources if item.kind == step.kind and item.name == step.name] { return Err(CloudError.Refused(f"{label}: it is protected")) }
   let sending = request(state.project, step, intent.request)?
   let found = if before == null { look_up(world, state.project, step.location, intent.request)? } else { before }
@@ -1065,13 +1090,18 @@ pure shown(value: Any) -> Str {
 }
 
 ## What was adopted, as text.
-export pure render_adopted(found: List[Drift]) -> Str {
+export pure render_adopted(found: Adopted) -> Str {
   var lines: List[Str] = []
-  for item in found {
+  for item in found.added {
     lines += [f"adopted {item.kind} {item.name}"]
     for change in item.changes { lines += [f"  not declared: {change.path} = {shown(change.to)}"] }
   }
-  if lines.is_empty() { "nothing to adopt" } else { lines.join("\n") }
+  if lines.is_empty() { lines = ["nothing to adopt"] }
+  (lines + not_seen(found.unseen)).join("\n")
+}
+
+pure not_seen(names: List[Str]) -> List[Str] {
+  [f"not looked at, because this access does not cover it: {name.replace("/", with: " ")}" for name in names]
 }
 
 ## The plan as text.
@@ -1091,6 +1121,7 @@ export pure render(plan: Plan) -> Str {
     lines += [f"not declared, but changed: {item.kind} {item.name}"]
     for change in item.changes { lines += [f"  {change.path}: {shown(change.from)} -> {shown(change.to)}"] }
   }
+  lines += not_seen(plan.unseen)
   if size(plan) == 0 { lines += ["nothing to change"] }
   lines.join("\n")
 }

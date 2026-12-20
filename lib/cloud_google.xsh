@@ -1,9 +1,10 @@
-##! Send requests to Google's Compute API with a token from the environment.
+##! Send requests to Google's APIs with a token from the environment.
 
 use cloud
 use stamp
 
-const API = "https://compute.googleapis.com/compute/v1/projects/"
+const COMPUTE = "https://compute.googleapis.com/compute/v1/projects/"
+const ACCOUNT = rx"^https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"
 
 ## The variable that holds the access token. The OpenTofu provider reads the same one.
 export const TOKEN = "GOOGLE_OAUTH_ACCESS_TOKEN"
@@ -27,9 +28,14 @@ export pure headers(method: Str, token: Str, body: Map[Any]?) -> List[Header] {
     + (if method == "POST" and body == null { [Header(name: "Content-Length", value: "0")] } else { [] })
 }
 
+# The exact requests that the engine needs. Of service accounts it only reads one.
+pure known(method: Str, url: Str) -> Bool {
+  url.starts_with(COMPUTE) or (method == "GET" and ACCOUNT.matches(url))
+}
+
 ## Send one request, following no redirect.
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
-  if !url.starts_with(API) { return Err(cloud.CloudError.Refused(f"not a Compute address: {url}")) }
+  if !known(method, url) { return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}")) }
   let token = env.get(TOKEN) ?? ""
   if token == "" { return Err(cloud.CloudError.Invalid(f"{TOKEN} is not set")) }
   let payload = bytes.from_text(if body == null { "" } else { json.encode(body)? })

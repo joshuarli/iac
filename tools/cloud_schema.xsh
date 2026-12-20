@@ -1,7 +1,8 @@
-##! Extract from Google's API description what lib/cloud.xsh needs to know about its kinds of resource.
+##! Extract from Google's API descriptions what lib/cloud.xsh needs to know about its kinds of resource.
 ##! It also lists the requests for those kinds, to which the tests hold the engine.
-##! Usage: bootstrap/pinned xsh tools/cloud_schema.xsh -- DISCOVERY_JSON >lib/cloud_compute.json
-##! DISCOVERY_JSON is https://www.googleapis.com/discovery/v1/apis/compute/v1/rest. The output records its revision and digest.
+##! Usage: bootstrap/pinned xsh tools/cloud_schema.xsh -- COMPUTE_JSON IAM_JSON >lib/cloud_compute.json
+##! They are https://www.googleapis.com/discovery/v1/apis/compute/v1/rest and https://iam.googleapis.com/$discovery/rest?version=v1.
+##! The output records their revisions and digests.
 
 pure object(value: Any) -> Map[Any] {
   let none: Map[Any] = {}
@@ -50,14 +51,18 @@ pure requests(resources: Map[Any], names: List[Str]) -> Result[Map[Any], Error] 
   Ok(found)
 }
 
-cli main(source: Path) {
-  let body = source.read_text()?
+cli main(compute: Path, iam: Path) {
+  let body = compute.read_text()?
+  let account = iam.read_text()?
+  let accounts = json.decode(account)?.require(Map[Any])?
   let document = json.decode(body)?.require(Map[Any])?
   let schemas = object(document.get("schemas") ?? null)
-  var found: Map[Any] = {revision: document.get("revision")?, sha256: hash.sha256(bytes.from_text(body)).hex()}
+  var found: Map[Any] = {revision: document.get("revision")?, sha256: hash.sha256(bytes.from_text(body)).hex(), iam: {revision: accounts.get("revision")?, sha256: hash.sha256(bytes.from_text(account)).hex()}}
   for kind in ["network", "subnetwork", "firewall", "disk", "instance"] {
     found[kind] = described(schemas, object(schemas.get(kind[0..1].upper() + kind[1..])?))
   }
+  let named = object(accounts.get("schemas") ?? null)
+  found["service-account"] = described(named, object(named.get("ServiceAccount")?))
   let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "globalOperations", "regionOperations", "zoneOperations"]
   found["requests"] = requests(object(document.get("resources") ?? null), collections)?
   print (json.encode(found, pretty: true)?)
