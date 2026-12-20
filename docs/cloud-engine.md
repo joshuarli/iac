@@ -1,6 +1,6 @@
 # An experiment: changing Google Cloud resources without OpenTofu
 
-`lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks and instances, and adopts those that others made. Service accounts it only adopts and compares. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
+`lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks, images and instances, and adopts those that others made. Service accounts it only adopts and compares. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
 
 It changes only resources whose names start with `iac-trial-`. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
 
@@ -32,6 +32,7 @@ This makes and deletes the same free resources as the drill. Project, people, ID
 ```sh
 L="sh bootstrap/pinned xsh tools/cloud_login.xsh --"
 $L login ACCOUNT ~/Downloads/client.json    # opens nothing itself: it prints the address to open
+$L login ACCOUNT ~/Downloads/client.json storage    # the same, with access to Cloud Storage for `upload` and `remove`
 $L status PROJECT
 $L logout PROJECT                           # withdraws the access at Google too
 ```
@@ -51,7 +52,19 @@ A resource that the declaration no longer has is deleted, if it may be changed a
 Beside `kind`, a resource can have:
 
 - `protected = true`: no plan deletes or replaces it. A disk is protected unless it is declared with `protected = false`. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` (for anything but a disk, leaving it out is the same) and apply that plan first; only a later plan can then delete or replace the resource. Adopting never lifts it.
-- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. That keeps out the fields with which Google deletes an instance by itself after some time. It knows no prices, and says nothing about traffic, or about a licence that an image of the same project may have inherited.
+- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. That keeps out the fields with which Google deletes an instance by itself after some time. It knows no prices, and says nothing about traffic, or about a licence that an image of the same project may have inherited.
+
+### Making an image
+
+Compute Engine makes an image from an archive in Cloud Storage. `tests/fixtures/cloud/trial-image.toml` shows a declaration with both the image and, in `[upload]`, the bucket for its archive. A bucket's name is taken for everyone, and must start with `iac-trial-`.
+
+```sh
+$X upload DECLARATION image.tar.gz      # prints the address that the image's rawDisk.source needs
+$X plan DECLARATION STATE_DIRECTORY     # then apply, as above
+$X remove DECLARATION image.tar.gz      # deletes the archive and then the bucket; the image stays
+```
+
+`upload` and `remove` can be interrupted anywhere and started again. Make the image within a day: after that Cloud Storage deletes the archive by itself. Keep the archive on this machine until it is removed there, because its checksums say what may be deleted. This needs a sign-in with `storage`, as above.
 
 ## How it works
 
@@ -68,6 +81,13 @@ Beside `kind`, a resource can have:
 - **Every change is written down before it is sent,** with a random request ID. Google ignores a second request with the same ID, and lets a client look up the operation that an ID started. So `settle` asks what happened, sends the request again only if Google has no trace of it, and finishes the record. Google does not say for how long it remembers an ID. After ten minutes `settle` therefore sends nothing. Ten minutes later, when nothing can be on its way any more, someone can look and run `abandon`; until then nothing else can be planned.
 - **Google's clock measures those minutes.** The engine asks Google for the time before it writes a change down and before it sends one again. Without an answer that has a time, it does neither. It also sends nothing if this machine slept for more than a minute since the answer.
 - **Giving up is one write.** The state file holds both the interrupted change and the list of those given up, so a crash leaves a change in one or the other. - **What may still arrive blocks everything else.** If `settle` finds that an interrupted change cannot be sent again, for example because someone else has changed the resource since, the change stays pending until it can be abandoned. A deletion names a resource, not its ID, so one that arrives late would otherwise delete whatever has been made under that name since.
+- **An image is made anew when its declaration changes,** because nothing about one changes in place. Disks made from it stay. Google does not say from which archive an image was made, so `rawDisk` is compared with the earlier declaration only. Adopting an image takes `rawDisk` from the declaration, and says so.
+- **Uploading and removing keep no record,** because Cloud Storage takes no request ID. Each step follows from what Cloud Storage has now, is tried once, and is then looked at again, whether an answer came or not. What makes this safe is in the requests:
+  - The archive is named by its SHA-256, and is written only if nothing has that name. What is there must have the size and MD5 of the local archive, or it is left alone.
+  - It is deleted by the number that Cloud Storage gave this very copy, so a deletion that comes late cannot hit a later one.
+  - The bucket is public to nobody, keeps nothing of what is deleted, and deletes everything after a day. An upload that arrives after the clean-up therefore disappears too. A bucket that differs, or that belongs to another project, is refused and left alone.
+  - The address that Google gives for an upload lets anyone write there for a week. It is kept in memory only, and no message contains it. An interrupted upload starts from the beginning.
+- **The order of uploading and removing is a checked model too.** `tests/xsh/test-cloud-upload-model.xsh` takes the engine's own decisions and requests, and lets them arrive late, get lost or be interrupted in every order, with one deed of someone else in between. It finds none in which another archive is replaced or deleted, or ours stays for good, unless someone else takes the rule off the bucket. Leaving out any one rule makes it find a failure.
 - **The order of these steps is a checked model.** `tests/xsh/test-cloud-model.xsh` visits every order of crashes, lost and late requests, waiting and forgetting for one change, and finds none in which it is done twice, done after it was given up, or done without a trace. It decides by age with the engine's own functions. Leaving out any one of the rules makes it find a failure. It assumes that Google remembers an ID for twenty minutes and that a request arrives within eight; with five minutes of memory it finds a change that is done twice.
 - **Planning judges only what was read before.** `observe` reads the declared resources, and `plan` is a pure function of the declaration, the state and those answers.
 - **Only the reviewed plan is applied.** Each plan is saved under the SHA-256 of its text, and `apply` must be given that digest. It checks the file against it, reads and plans again, and stops if the result differs. A later plan never takes the place of an earlier one.
@@ -87,4 +107,7 @@ Beside `kind`, a resource can have:
 - Anything that others attach to an instance, such as another disk, makes the plan replace it, unless it is declared too. The plan says so, and is refused if the instance is protected.
 - Changing and replacing subnetworks, disks and instances has been tested against a pretended Google only. It accepts just the requests that Google's description lists, but what it answers for these kinds was written by hand.
 - A service account is only compared. Google's IAM API lets it be read only with the scope `cloud-platform`, which opens everything that the account may do, so signing in does not ask for it. A plan without it says that the account was not looked at. To adopt or compare it, set `GOOGLE_OAUTH_ACCESS_TOKEN` to a token that has that scope. Whether the account is disabled is not compared.
+- Images, uploads and service accounts have been tested against a pretended Google only. What it answers was written from Google's documentation. If Google reports a bucket or an image in another form than expected, the engine refuses to go on, or wants to make the image anew; it does not change anything by mistake.
+- A bucket can be named in a request only by its name. If a deletion of the bucket arrives late, and the same account has by then made another empty one of that name, also in another project, that one is deleted. The model shows this.
+- Cloud Storage begins to apply the rule that empties a bucket within a day, so an archive that nobody removes can be there for two days. Google does not charge for the second.
 - The state directory is the only record of what was made or adopted here. If it is lost, adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.

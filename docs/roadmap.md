@@ -345,7 +345,7 @@ At the first milestone, boxes' Google Cloud resources are planned and changed by
 | --- | --- |
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
 | CE-2 Protect and replace (written, not yet shown live) | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step. Disks are protected unless declared otherwise. All of this passes against a pretended Google; what is left is `cloud_drill.xsh -- .work/drill instance` against the real one, which needs the owner |
-| CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
+| CE-3 Other APIs (written, not yet shown live) | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there follows from names and preconditions, with a checked model of its own. All of this passes against a pretended Google. What is left needs the owner: a trial with `tests/fixtures/cloud/trial-image.toml`, which costs a little storage and needs a wider sign-in, and adopting the service account with a token for `cloud-platform` |
 | CE-4 Sign in without `gcloud` (done) | A token is obtained and renewed by `iac`, and stored only in a private file. Shown on 2026-12-20: after signing in to Google in a browser, the boxes plan was empty with no `gcloud` and no token in the environment |
 | CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Replacing the Ubuntu host with the Alpine image is the intended change, if CE-2 and CE-3 are done by then; OpenTofu remains the way to do it if they are not. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
 
@@ -371,7 +371,7 @@ These rules hold meanwhile:
 - **One controller.** The Mac holds the only state directory for boxes. A second machine may not change cloud resources until there is a reason to let it.
 - **Google enforces the limits too, before CE-5.** The engine's own rule about names protects only against the engine's mistakes: today its token may do to Compute Engine whatever the owner may. Before the switch, it acts as an account of its own that has a role with just the methods the engine sends, limited to the names of boxes' resources where Google's conditions allow that. A request outside the role is shown to be refused. Until then `GOOGLE_OAUTH_ACCESS_TOKEN` stays, for the drill and the recorder only.
 - **Every merge has a check on a second machine.** GitHub starts no jobs while its billing is unsettled. Instead, `make xsh-check` runs on Threadripper in a fresh clone of the exact commit, and the pull request names the result.
-- **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. CE-3 adds `devstorage.read_write` for the image. The service account needs `cloud-platform`, which opens everything the owner can do, so it is asked for separately, for adopting only, and not kept.
+- **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. `cloud_login.xsh login ... storage` also asks for `devstorage.read_write`, for archives of images; without that word the sign-in stays as narrow as before. The service account needs `cloud-platform`, the only scope that IAM accepts for reading one. It opens everything the owner can do, so `iac` never asks for it: for adopting, the owner gives a token in `GOOGLE_OAUTH_ACCESS_TOKEN`, which is not kept. A plan without it says that the account was not looked at.
 
 ### After boxes
 
@@ -393,6 +393,7 @@ Each of these waits for the consumer or finding named here.
 ### Needs the owner
 
 - CE-2 runs a second instance for some minutes, which the free tier does not cover.
+- CE-3 keeps an archive and an image for some minutes, and needs signing in again with access to Cloud Storage. Reading the service account needs a token for `cloud-platform`.
 - The second copy of the state needs a place and a key.
 - Whether an instance can get another boot disk without being replaced: Google has `stop`, `detachDisk`, `attachDisk` and `start`, each with a request ID. If that works, the Ubuntu host becomes Alpine with the same instance, addresses and ID, and goes back by attaching the old disk, which nothing deletes. Trying it on a throwaway instance costs as much as the CE-2 drill, so both can be one trial. If it works, these become changes that the engine makes in place.
 - CE-5 ends a working setup.
