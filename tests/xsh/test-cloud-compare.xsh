@@ -49,8 +49,11 @@ test every_case_can_be_declared_and_every_reviewed_difference_belongs_to_one { |
     for before in [true, false] { let _ = cloud_compare.declared(known, base, case, before)? }
   }
   for group in table.reviewed { for item in group.differences { assert item.case in names, item.case } }
-  let lost = {...unchanged(), edits: [cloud_compare.Edit(resource: "disk/none", fields: {}, without: [], beside: {})]}
-  assert "edits a resource that is not declared" in failed(cloud_compare.declared(known, base, lost, false))
+  # A name that is not declared would be a case that compares nothing.
+  for lost in [
+    {...unchanged(), edits: [cloud_compare.Edit(resource: "disk/none", fields: {}, without: [], beside: {})]}, {...unchanged(), deeds: [cloud_compare.Deed(resource: "disk/none", fields: {})]},
+    {...unchanged(), created: ["disk/none"]}, {...unchanged(), unrecorded: ["disk/none"]}, {...unchanged(), undeclared: ["disk/none"]}, {...unchanged(), gone: ["disk/none"]},
+  ] { for before in [true, false] { assert failed(cloud_compare.declared(known, base, lost, before)) == "a case: disk/none is not declared" } }
 }
 
 test a_declaration_is_told_to_the_others_in_their_words { |_ctx|

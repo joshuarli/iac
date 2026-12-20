@@ -301,6 +301,10 @@ export pure refusals(message: Str) -> Result[Map[Outcome], Error] {
 ## The common beginning with the changes of one case, as a declaration. With `before`, as it was when the state was recorded.
 export pure declared(schema: Map[Any], base: Str, case: Case, before: Bool) -> Result[cloud.Declaration, Error] {
   let document = toml.decode(base)?.require(Map[Any])?
+  let names = [f"{cloud.text(cloud.object(item).get("kind") ?? null)}/{cloud.text(cloud.object(item).get("name") ?? null)}" for item in cloud.items_of(document.get("resources") ?? null)]
+  for name in [edit.resource for edit in case.edits] + [deed.resource for deed in case.deeds] + case.created + case.unrecorded + case.undeclared + case.gone {
+    if name not in names { fail f"{case.name}: {name} is not declared" }
+  }
   var resources: List[Any] = []
   var edited = 0
   for entry in cloud.items_of(document.get("resources") ?? null) {
