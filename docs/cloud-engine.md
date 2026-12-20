@@ -50,24 +50,33 @@ The engine's rule about names protects only against its own mistakes. For Google
 ```sh
 R="sh bootstrap/pinned xsh tools/cloud_role.xsh --"
 $R commands PROJECT MEMBER SERVICE_ACCOUNT    # prints the gcloud commands that make and grant the roles; runs nothing
-$R probe inventory/cloud/boxes.toml           # asks Google what the access in use may do; changes nothing
+$R undo PROJECT MEMBER SERVICE_ACCOUNT        # prints those that take the grants back and delete the roles; runs nothing
+$R probe DECLARATION...                       # asks Google what the access in use may do; changes nothing
 $R show >inventory/cloud/roles.json           # after the engine's requests or its rule about names have changed
 ```
 
-`MEMBER` is the engine's account, as `user:ADDRESS` or `serviceAccount:ADDRESS`. `SERVICE_ACCOUNT` is the address of the account that instances run as. If a role exists already, replace `create` by `update` in its command.
+`MEMBER` is the engine's account, as `user:ADDRESS` or `serviceAccount:ADDRESS`. `SERVICE_ACCOUNT` is the address of the account that instances run as. The commands ask no questions. `gcloud` would otherwise warn that Google still tests two of the permissions in roles like these: `compute.networks.update` and `compute.instances.setDeletionProtection`.
+
+If only the permissions change, run the new `gcloud iam roles create` commands with `update` in place of `create`; the grants stay. Do not delete a role for that: its ID stays blocked for weeks.
+
+**Before changing the rule about names, take the old grants back.** A grant belongs to its condition, so granting again with a new one leaves the old one in place. While the old rule is still in the code, run the four `remove-iam-policy-binding` commands that `undo` prints. Then change the rule and grant again, with `update` as above.
 
 | Role | What it allows | Where |
 | --- | --- | --- |
-| `iacCloudRead` | reading each kind of resource; planning and adopting need nothing else | the whole project |
+| `iacCloudRead` | reading each kind of resource but the service account, and listing those that `probe` asks about | the whole project |
 | `iacCloudChange` | changing networks and subnetworks, looking up operations, listing buckets | the whole project |
 | `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them | only what is named `iac-trial-...` |
-| `iacCloudActAs` | giving an instance its service account | only that service account |
+| `iacCloudActAs` | reading the service account of the instances, and giving it to an instance | only that service account |
 
-Applying needs all four. They follow from one table in `lib/cloud_role.xsh`, which has the permissions that Google's reference names for each request. A test sends every request to the pretended Google, and fails if one is missing there or if one there is never sent.
+Applying needs all four. Planning and adopting need the first, and the last if a service account is declared. The roles follow from one table in `lib/cloud_role.xsh`. A test sends every request to the pretended Google, and fails if one has no entry there or if an entry is never used. It cannot tell whether the permissions in an entry are right: those come from Google's reference, and only a trial proves them.
 
-**Names limit only some of it.** Google's conditions cannot look at the name of a network, a subnetwork, an operation or a service account. So the account can change every network and subnetwork of the project, and delete those that nothing uses. It can also attach firewall rules of its own, named `iac-trial-...`, to any network. It can read every resource of these kinds, including the metadata of instances.
+**Names limit only some of it.** Google's conditions cannot look at the name of a network, a subnetwork, an operation or a service account. So the account can change every network and subnetwork of the project, and delete those that nothing uses. It can also attach firewall rules of its own, named `iac-trial-...`, to any network. It can read every resource of these kinds except service accounts, including the metadata of instances.
 
-`probe` asks about the project and about each declared disk, image, instance, firewall rule and service account. It fails if something needed is refused, if something is allowed that should not be, or if a question stays open. Questions about the project and about service accounts need a token with the scope `cloud-platform`, and the Cloud Resource Manager API turned on.
+Two narrower ways were not taken: conditions on tags, because attaching tags needs further requests and permissions, and IAM policies on single subnetworks, because they would have to be set on each one after it is made and so cannot cover those that the engine makes.
+
+`probe` asks about the project and about each declared disk, image, instance, firewall rule and service account. It fails if something needed is refused, if something is allowed that should not be, or if a question stays open. It also fails if nothing declared is named `iac-trial-...`, because then it has not asked about `iacCloudChangeNamed`. So give it a declaration with something of ours beside the one for boxes. Whatever is declared must exist. Questions about the project and about service accounts need a token with the scope `cloud-platform`, and the Cloud Resource Manager API turned on.
+
+A probe that passes does not show that the account may do nothing else. What should be refused is only a sample; only reading the IAM policies of the project and of its service accounts shows everything that is granted. A condition that is too wide is noticed only if it covers a declared name that is not ours, such as those of boxes. With `i` in place of `iac-trial-` it covers none of them, and the probe passes.
 
 **Signing in as that account.** Make a Google account that is used for nothing else, grant it the roles, and sign in as it with `cloud_login.xsh`. That needs no new code and no wider scope, and what is then kept on this machine opens only what the roles allow.
 
@@ -81,8 +90,13 @@ gcloud iam service-accounts create iac-engine --project=PROJECT
 gcloud iam service-accounts add-iam-policy-binding $E --project=PROJECT --member=user:OWNER --role=roles/iam.serviceAccountTokenCreator --condition=None
 $R commands PROJECT serviceAccount:$E SERVICE_ACCOUNT    # read these, then run them, and wait some minutes
 export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token --impersonate-service-account=$E)"
-$R probe inventory/cloud/boxes.toml
+S=.work/tmp/trial-state
+$X plan tests/fixtures/cloud/trial.toml $S               # a network and a firewall rule, both free
+$X apply tests/fixtures/cloud/trial.toml $S DIGEST
+$R probe inventory/cloud/boxes.toml tests/fixtures/cloud/trial.toml
 ```
+
+To clean up, plan and apply a declaration that has only the line `project = "PROJECT"`, with the same state directory. `undo` then takes the roles back.
 
 ### Declarations
 
@@ -93,7 +107,7 @@ A resource that the declaration no longer has is deleted, if it may be changed a
 Beside `kind`, a resource can have:
 
 - `protected = true`: no plan deletes or replaces it. A disk or an image is protected unless it is declared with `protected = false`. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` (for anything but a disk or an image, leaving it out is the same) and apply that plan first; only a later plan can then delete or replace the resource. Adopting never lifts it.
-- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. That keeps out the fields with which Google deletes an instance by itself after some time. It knows no prices, and says nothing about traffic, or about a licence that an image of the same project may have inherited.
+- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. That keeps out the fields with which Google deletes an instance by itself after some time. It knows no prices, and says nothing about traffic, or about a licence that an image of the same project may have inherited.
 
 ### Making an image
 

@@ -126,12 +126,19 @@ proc declared(body: Str) -> Result[cloud.Declaration, Error] {
   cloud.declared(json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?, body)
 }
 
+# Google's answer to the probe does not matter here.
+proc asked_about(url: Str, permissions: List[Str]) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  assert !permissions.is_empty()
+  noted("POST", url.replace("/v3/", with: "/v1/"))?
+  Ok(cloud.Response(status: 200, body: {}, at: 0))
+}
+
 # The entry of the table for a request, or an empty text.
 pure entry(sent: Str) -> Str {
   let parts = sent.split("/")
   for known in cloud_role.REQUESTS.keys() {
     let wanted = known.split("/")
-    if wanted.len() == parts.len() and false not in [wanted[i] == parts[i] or wanted[i] == "*" for i in range(parts.len())] { return known }
+    if wanted.len() == parts.len() and false not in [wanted[i] == parts[i] or (wanted[i].starts_with("*") and parts[i].ends_with(wanted[i][1..])) for i in range(parts.len())] { return known }
   }
   ""
 }
@@ -179,15 +186,18 @@ test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
       let _ = cloud_upload.upload(cloud_storage, PROJECT, PLACE, archive)?
       cloud_upload.remove(cloud_storage, PROJECT, PLACE, archive)?
     }?
+    env ({IAC_ASKED: dir / "probed"}) { let _ = cloud_role.probe(asked_about, [declared(ALL)?])? }?
   }?
   let for_looking = entries(looked)?
-  let sent = for_looking + entries(dir / "changed")?
+  let for_probing = entries(dir / "probed")?
+  let sent = for_looking + entries(dir / "changed")? + for_probing
   assert [known for known in cloud_role.REQUESTS.keys() if known not in sent] == []
   let verbs = [verb for {key: _kind, value: fields} in cloud.VERBS for verb in fields.values() if verb != ""]
   assert [verb for verb in verbs if true not in [known.ends_with(f"/{verb}") for known in sent]] == []
-  # Planning and adopting need the first role only.
+  # Planning, adopting and probing need the first role only, and to look at the service account.
   let reading = cloud_role.roles()[0]
-  assert reading.role == cloud_role.Read and ([permission for known in for_looking for permission in cloud_role.REQUESTS.get(known)?] |> sort) == reading.permissions
+  let looking = [permission for known in for_looking + for_probing for permission in cloud_role.REQUESTS.get(known)?]
+  assert reading.role == cloud_role.Read and (looking |> sort) == (reading.permissions + ["iam.serviceAccounts.get"] |> sort)
 }
 
 test each_permission_is_in_one_role_and_limited_where_google_can { |_ctx|
@@ -195,11 +205,11 @@ test each_permission_is_in_one_role_and_limited_where_google_can { |_ctx|
   let needed = [permission for {key: _request, value: permissions} in cloud_role.REQUESTS for permission in permissions]
   let given = [permission for role in roles for permission in role.permissions]
   assert [permission for permission in needed if permission not in given] == [] and [given[i] for i in range(given.len()) if given[i] not in needed or given[i] in given[..i]] == []
-  assert false not in [permission.ends_with(".get") for permission in roles[0].permissions]
+  assert false not in [permission.starts_with("compute.") and (permission.ends_with(".get") or permission.ends_with(".list")) for permission in roles[0].permissions]
   for role in roles {
     for permission in role.permissions {
-      # Running something as an account is never granted for the whole project.
-      assert permission == "iam.serviceAccounts.actAs" == (role.on == cloud_role.Account), permission
+      # Nothing about service accounts is granted for the whole project.
+      assert permission.starts_with("iam.") == (role.on == cloud_role.Account), permission
       let words = permission.split(".")
       let nameless = words[1] in ["networks", "subnetworks", "serviceAccounts", "globalOperations", "regionOperations", "zoneOperations"] or words[2] == "list"
       let reading = words[0] == "compute" and words[2] == "get"
@@ -215,12 +225,17 @@ test the_committed_roles_are_current { |_ctx|
 
 test the_commands_hold_nothing_that_a_shell_would_run { |_ctx|
   let robot = "robot@trial-project.iam.gserviceaccount.com"
-  let lines = cloud_role.commands(PROJECT, "user:me@example.com", robot)?
-  assert lines.len() == 8 and lines[7] == f"gcloud iam service-accounts add-iam-policy-binding {robot} --project=trial-project --member=user:me@example.com --role=projects/trial-project/roles/iacCloudActAs --condition=None"
+  let lines = cloud_role.granting(PROJECT, "user:me@example.com", robot)?
+  assert lines.len() == 8 and lines[7] == f"gcloud iam service-accounts add-iam-policy-binding {robot} --project=trial-project --member=user:me@example.com --role=projects/trial-project/roles/iacCloudActAs --condition=None --quiet"
+  # Every grant is taken back with the same words, before any role is deleted.
+  let back = cloud_role.revoking(PROJECT, "user:me@example.com", robot)?
+  assert back[..4] == [line.replace("add-iam-policy-binding", with: "remove-iam-policy-binding") for line in lines if "add-iam-policy-binding" in line]
+  assert back[4..] == [f"gcloud iam roles delete {role.role} --project=trial-project --quiet" for role in cloud_role.roles()]
+  assert false not in [line.ends_with(" --quiet") for line in lines + back]
   # gcloud splits a condition at each comma.
   assert true not in ["," in role.condition or "'" in role.condition for role in cloud_role.roles()]
   for wrong in [["p; id", "user:me@example.com", robot], [PROJECT, "allUsers", robot], [PROJECT, "user:me@example.com$(id)", robot], [PROJECT, "user:me@example.com", "me@example.com"]] {
-    assert cloud_role.commands(wrong[0], wrong[1], wrong[2]) is Err(_)
+    assert cloud_role.granting(wrong[0], wrong[1], wrong[2]) is Err(_) and cloud_role.revoking(wrong[0], wrong[1], wrong[2]) is Err(_)
   }
 }
 
@@ -275,6 +290,11 @@ proc google(url: Str, permissions: List[Str]) [env, fs, net, time, error] -> Res
   let sorts: Map[Str] = {disks: "Disk", firewalls: "Firewall", images: "Image", instances: "Instance"}
   let sort_of = if name == "" { "" } else { f"compute.googleapis.com/{sorts.get(name.split("/")[-2])?}" }
   let roles = json.decode((directory / "roles").read_text()?)?.require(List[cloud_role.Role])?
+  let everywhere = [permission for role in roles if role.on == cloud_role.Project and role.condition == "" for permission in role.permissions]
+  if sort_of != "" and f"compute.{name.split("/")[-2]}.list" not in everywhere {
+    let body = json.decode("{\"error\": {\"message\": \"may not list\"}}")?.require(Map[Any])?
+    return Ok(cloud.Response(status: 403, body:, at: 0))
+  }
   let given = [
     permission for role in roles
     if (role.on == cloud_role.Project or "/serviceAccounts/" in url) and (role.condition == "" or fulfilled(role.condition, sort_of, name))
@@ -294,7 +314,11 @@ pure failed(result: Result[cloud.Response, Error]) -> Str {
 
 proc probed(directory: Path, roles: List[cloud_role.Role], body: Str) -> Result[List[cloud_role.Finding], Error] {
   (directory / "roles").write(json.encode(roles)?)?
-  env ({IAC_FAKE_POLICY: directory}) { cloud_role.probe(google, declared(body)?)? }
+  asked(directory, [body])
+}
+
+proc asked(directory: Path, bodies: List[Str]) -> Result[List[cloud_role.Finding], Error] {
+  env ({IAC_FAKE_POLICY: directory}) { cloud_role.probe(google, [declared(body)? for body in bodies])? }
 }
 
 pure theirs() -> Str {
@@ -305,7 +329,9 @@ test the_probe_accepts_exactly_the_roles { |ctx|
   let dir = test.temp_dir(ctx)?
   for body in [ALL, theirs()] {
     let found = probed(dir, cloud_role.roles(), body)?
-    assert [item.text for item in found if !item.as_expected] == [] and [item.text.split(":")[0] for item in found].len() == 6
+    assert [item.text for item in found if !item.as_expected] == [] and found.len() == 8
+    assert "not asked about: " in found[6].text and "compute.disks.create" in found[6].text and "compute.disks.delete" not in found[6].text
+    assert "only a sample" in found[7].text
   }
   # Any permission that is missing, and any that is too much, is named.
   for role in cloud_role.roles() {
@@ -316,9 +342,58 @@ test the_probe_accepts_exactly_the_roles { |ctx|
       assert true in [f"refused, but needed: {permission}" in item.text and !item.as_expected for item in probed(dir, without, ALL)?], permission
     }
   }
+  let grave = [
+    "compute.instances.osAdminLogin", "iam.roles.create", "iam.serviceAccounts.implicitDelegation", "iam.serviceAccounts.signBlob",
+    "iam.serviceAccounts.signJwt", "secretmanager.versions.access", "storage.objects.update",
+  ]
+  assert [permission for permission in grave if permission not in cloud_role.OUTSIDE] == []
   for permission in cloud_role.OUTSIDE {
     let more = cloud_role.roles() + [cloud_role.Role(role: cloud_role.Read, on: cloud_role.Project, condition: "", permissions: [permission])]
     assert true in [f"allowed, but should not be: {permission}" in item.text and !item.as_expected for item in probed(dir, more, ALL)?], permission
+    # The same if it is granted on the service account only, or on what is not ours.
+    if permission.starts_with("iam.serviceAccounts.") and permission != "iam.serviceAccounts.create" {
+      let there = cloud_role.roles() + [cloud_role.Role(role: cloud_role.ActAs, on: cloud_role.Account, condition: "", permissions: [permission])]
+      assert [item.text for item in probed(dir, there, ALL)? if !item.as_expected] == [f"service-account robot: allowed, but should not be: {permission}"]
+    }
+  }
+}
+
+test the_probe_fails_if_it_asks_about_nothing_of_ours { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let others = ALL.replace("iac-trial-", with: "boxes-")
+  let without = [role for role in cloud_role.roles() if role.role != cloud_role.ChangeNamed]
+  for roles in [cloud_role.roles(), without] {
+    let wrong = [item.text for item in probed(dir, roles, others)? if !item.as_expected]
+    assert wrong.len() == 1 and wrong[0].starts_with("iacCloudChangeNamed: not asked about"), wrong.join("\n")
+  }
+  # A second declaration with something of ours makes up for it, and finds that the role is missing.
+  let ours = ALL.split("[[resources]]\nkind = \"image\"")[0]
+  (dir / "roles").write(json.encode(cloud_role.roles())?)?
+  let both = asked(dir, [others, ours])?
+  assert [item.text for item in both if !item.as_expected] == [] and both.len() == 10
+  (dir / "roles").write(json.encode(without)?)?
+  let missing = asked(dir, [others, ours])?
+  assert [item.text.split(":")[0] for item in missing if !item.as_expected] == ["firewall iac-trial-ssh"]
+  let elsewhere = match asked(dir, [others, ours.replace("trial-project", with: "other-project")]) {
+    Ok(_) => "accepted"
+    Err(failure) => failure.message
+  }
+  assert "different projects" in elsewhere, elsewhere
+}
+
+test the_probe_finds_a_condition_that_covers_what_is_not_ours { |ctx|
+  for start in ["", "b"] {
+    let wide = [{...role, condition: if role.condition == "" { "" } else { f"{role.condition} || {role.condition.replace("iac-trial-", with: start)}" }} for role in cloud_role.roles()]
+    let found = probed(test.temp_dir(ctx)?, wide, theirs())?
+    assert [item.text.split(", but should not be")[0] for item in found if !item.as_expected] == ["firewall boxes-ssh: allowed", "instance boxes: allowed"]
+  }
+}
+
+test the_probe_cannot_ask_about_what_it_may_not_list { |ctx|
+  let dir = test.temp_dir(ctx)?
+  for kind in ["disk", "firewall", "image", "instance"] {
+    let without = [{...role, permissions: [permission for permission in role.permissions if permission != f"compute.{kind}s.list"]} for role in cloud_role.roles()]
+    assert true in [item.text.starts_with(f"{kind} iac-trial-") and "HTTP 403 may not list" in item.text and !item.as_expected for item in probed(dir, without, ALL)?], kind
   }
 }
 
@@ -345,7 +420,7 @@ test no_answer_is_not_taken_for_a_good_one { |ctx|
   # Somebody without any role is not taken for somebody who may not touch what is not ours.
   let nobody = test.temp_dir(ctx)? / "nobody"
   nobody.mkdir()?
-  assert true not in [item.as_expected for item in probed(nobody, [], theirs())?]
+  assert true not in [item.as_expected for item in probed(nobody, [], theirs())?[..6]]
   let gone = [item for item in probed(dir, cloud_role.roles(), ALL.replace("iac-trial-vm", with: "gone"))? if "does not exist" in item.text]
   assert gone.len() == 1 and !gone[0].as_expected
 }

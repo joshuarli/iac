@@ -4,12 +4,15 @@
     "on": "project",
     "permissions": [
       "compute.disks.get",
+      "compute.disks.list",
       "compute.firewalls.get",
+      "compute.firewalls.list",
       "compute.images.get",
+      "compute.images.list",
       "compute.instances.get",
+      "compute.instances.list",
       "compute.networks.get",
-      "compute.subnetworks.get",
-      "iam.serviceAccounts.get"
+      "compute.subnetworks.get"
     ],
     "role": "iacCloudRead"
   },
@@ -75,7 +78,8 @@
     "condition": "",
     "on": "service-account",
     "permissions": [
-      "iam.serviceAccounts.actAs"
+      "iam.serviceAccounts.actAs",
+      "iam.serviceAccounts.get"
     ],
     "role": "iacCloudActAs"
   }

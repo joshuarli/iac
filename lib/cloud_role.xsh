@@ -65,6 +65,16 @@ export const REQUESTS: Map[List[Str]] = {
   "DELETE b/*/o/*": ["storage.objects.delete"],
   # The address of an upload is enough by itself: https://docs.cloud.google.com/storage/docs/resumable-uploads#session-uris
   "PUT b/*/o": [],
+  # What `probe` sends. Compute Engine answers only those who may list resources of the kind:
+  # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/testIamPermissions, and the same for the other kinds
+  "POST projects/*/zones/*/disks/*/testIamPermissions": ["compute.disks.list"],
+  "POST projects/*/global/firewalls/*/testIamPermissions": ["compute.firewalls.list"],
+  "POST projects/*/global/images/*/testIamPermissions": ["compute.images.list"],
+  "POST projects/*/zones/*/instances/*/testIamPermissions": ["compute.instances.list"],
+  # https://docs.cloud.google.com/resource-manager/reference/rest/v3/projects/testIamPermissions
+  "POST projects/*:testIamPermissions": [],
+  # https://docs.cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts/testIamPermissions
+  "POST projects/*/serviceAccounts/*:testIamPermissions": [],
 }
 
 # The kinds of resource whose names Google can look at in a condition, besides buckets and objects:
@@ -82,9 +92,10 @@ export type Role = {role: Grant, on: Place, condition: Str, permissions: List[St
 # name there: https://docs.cloud.google.com/iam/docs/configuring-resource-based-access#parent-only_permissions
 pure grant_of(permission: Str) -> Grant {
   let words = permission.split(".")
-  if permission == "iam.serviceAccounts.actAs" { return ActAs }
-  if words[0] != "storage" and !words[1].ends_with("Operations") and words[2] == "get" { return Read }
-  if (words[0] == "storage" or words[1] in NAMED) and words[2] != "list" { ChangeNamed } else { Change }
+  if words[0] == "iam" { return ActAs }
+  if words[0] == "storage" { return if words[2] == "list" { Change } else { ChangeNamed } }
+  if !words[1].ends_with("Operations") and words[2] in ["get", "list"] { return Read }
+  if words[1] in NAMED { ChangeNamed } else { Change }
 }
 
 # Only what the engine may change. The types are needed because the name of an object can look like anything.
@@ -113,30 +124,47 @@ const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 const MEMBER = rx"^(user|serviceAccount):[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"
 const RUNS_AS = rx"^[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"
 
-## The commands with which the owner makes the roles and grants them to a member such as `user:...` or `serviceAccount:...`. `runs_as` is the
-## address of the service account that instances run as.
-export pure commands(project: Str, member: Str, runs_as: Str) -> Result[List[Str], cloud.CloudError] {
+# The end of a gcloud command that grants a role, or takes it back. gcloud needs the condition for both.
+pure binding(project: Str, member: Str, runs_as: Str, role: Role, change: Str) -> Str {
+  let condition = if role.condition == "" { "None" } else { f"'title={role.role},expression={role.condition}'" }
+  let where = if role.on == Project { f"projects {change} {project}" } else { f"iam service-accounts {change} {runs_as} --project={project}" }
+  f"gcloud {where} --member={member} --role=projects/{project}/roles/{role.role} --condition={condition} --quiet"
+}
+
+pure checked(project: Str, member: Str, runs_as: Str) -> Result[Unit, cloud.CloudError] {
   if !PROJECT.matches(project) { return Err(cloud.CloudError.Invalid(f"not a project ID: {project}")) }
   if !MEMBER.matches(member) { return Err(cloud.CloudError.Invalid(f"not user:ADDRESS or serviceAccount:ADDRESS: {member}")) }
   if !RUNS_AS.matches(runs_as) { return Err(cloud.CloudError.Invalid(f"not the address of a service account: {runs_as}")) }
-  var out: List[Str] = []
-  for role in roles() {
-    let condition = if role.condition == "" { "None" } else { f"'title={role.role},expression={role.condition}'" }
-    let where = if role.on == Project { f"projects add-iam-policy-binding {project}" } else { f"iam service-accounts add-iam-policy-binding {runs_as} --project={project}" }
-    out += [
-      f"gcloud iam roles create {role.role} --project={project} --title={role.role} --stage=GA --permissions={role.permissions.join(",")}",
-      f"gcloud {where} --member={member} --role=projects/{project}/roles/{role.role} --condition={condition}",
-    ]
-  }
-  Ok(out)
+  Ok()
 }
 
-## Things that the engine never does, some of which would let it give itself more.
+## The commands with which the owner makes the roles and grants them to a member such as `user:...` or `serviceAccount:...`. `runs_as` is the
+## address of the service account that instances run as. No command asks anything, because a question would swallow the next pasted line.
+export pure granting(project: Str, member: Str, runs_as: Str) -> Result[List[Str], cloud.CloudError] {
+  checked(project, member, runs_as)?
+  Ok([
+    line for role in roles()
+    for line in [
+      f"gcloud iam roles create {role.role} --project={project} --title={role.role} --stage=GA --permissions={role.permissions.join(",")} --quiet",
+      binding(project, member, runs_as, role, "add-iam-policy-binding"),
+    ]
+  ])
+}
+
+## The commands that take back what `granting` grants: first every grant, then the roles.
+export pure revoking(project: Str, member: Str, runs_as: Str) -> Result[List[Str], cloud.CloudError] {
+  checked(project, member, runs_as)?
+  Ok([binding(project, member, runs_as, role, "remove-iam-policy-binding") for role in roles()] + [f"gcloud iam roles delete {role.role} --project={project} --quiet" for role in roles()])
+}
+
+## Things that the engine never does, some of which would let it give itself more. Only a sample: Google has thousands.
 export const OUTSIDE = [
-  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.attachDisk", "compute.instances.setIamPolicy",
-  "compute.instances.stop", "compute.projects.setCommonInstanceMetadata", "compute.routes.create", "iam.roles.update", "iam.serviceAccountKeys.create",
-  "iam.serviceAccounts.create", "iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.setIamPolicy",
-  "serviceusage.services.enable", "storage.buckets.setIamPolicy", "storage.buckets.update",
+  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.attachDisk", "compute.instances.osAdminLogin",
+  "compute.instances.setIamPolicy", "compute.instances.stop", "compute.projects.setCommonInstanceMetadata", "compute.routes.create", "iam.roles.create",
+  "iam.roles.update", "iam.serviceAccountKeys.create", "iam.serviceAccounts.create", "iam.serviceAccounts.getAccessToken",
+  "iam.serviceAccounts.implicitDelegation", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",
+  "resourcemanager.projects.setIamPolicy", "secretmanager.versions.access", "serviceusage.services.enable", "storage.buckets.setIamPolicy",
+  "storage.buckets.update", "storage.objects.update",
 ]
 
 ## Ask Google which of some permissions the access in use has for the thing at an address. Changes nothing.
@@ -150,26 +178,30 @@ pure held(role: Grant) -> List[Str] {
   [permission for item in roles() if item.role == role for permission in item.permissions]
 }
 
+# What can be asked about a resource that exists, which is not whether it may be made.
+pure about_existing(permissions: List[Str], start: Str) -> List[Str] {
+  [permission for permission in permissions if permission.starts_with(start) and !permission.ends_with(".create")]
+}
+
 ## What to ask about a project and about each declared resource whose name a condition or a grant of its own can limit.
-export pure questions(wanted: cloud.Declaration) -> List[Question] {
+export pure questions(project: Str, resources: List[cloud.Resource]) -> List[Question] {
   # Google looks at no name when it is asked about the project, so there it must refuse what the condition limits.
   var out = [Question(
-    about: f"project {wanted.project}", url: f"https://cloudresourcemanager.googleapis.com/v3/projects/{wanted.project}:testIamPermissions",
+    about: f"project {project}", url: f"https://cloudresourcemanager.googleapis.com/v3/projects/{project}:testIamPermissions",
     allowed: held(Read) + held(Change), refused: held(ChangeNamed) + held(ActAs) + OUTSIDE,
   )]
-  for item in wanted.resources {
-    let target = cloud.address(wanted.project, item.kind, item.location, item.name)
+  for item in resources {
+    let target = cloud.address(project, item.kind, item.location, item.name)
     let about = f"{item.kind} {item.name}"
     match item.kind {
       cloud.Network | cloud.Subnetwork => {}
       cloud.ServiceAccount => {
-        out += [Question(about:, url: f"{target}:testIamPermissions", allowed: ["iam.serviceAccounts.get"] + held(ActAs), refused: ["iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.setIamPolicy"])]
+        out += [Question(about:, url: f"{target}:testIamPermissions", allowed: held(ActAs), refused: about_existing(OUTSIDE, "iam.serviceAccounts."))]
       }
       cloud.Disk | cloud.Firewall | cloud.Image | cloud.Instance => {
         let start = f"compute.{target.split("/")[-2]}."
-        # Making one says nothing about one that is there.
-        let changes = [permission for permission in held(ChangeNamed) if permission.starts_with(start) and !permission.ends_with(".create")]
-        let never = [permission for permission in OUTSIDE if permission.starts_with(start)]
+        let changes = about_existing(held(ChangeNamed), start)
+        let never = about_existing(OUTSIDE, start)
         let ours = cloud.allowed(item.kind, item.location, item.name)
         # Reading is always allowed, so an answer that says nothing at all is never taken for a refusal.
         out += [Question(about:, url: f"{target}/testIamPermissions", allowed: [f"{start}get"] + (if ours { changes } else { [] }), refused: if ours { never } else { changes + never })]
@@ -190,9 +222,23 @@ pure judged(question: Question, reply: cloud.Response) -> Finding {
   Finding(as_expected: wrong.is_empty(), text: f"{question.about}: {if wrong.is_empty() { f"{question.allowed.len()} allowed and {question.refused.len()} refused, as they should be" } else { wrong.join("; ") }}")
 }
 
-## Ask Google all of it.
-export proc probe(ask: Ask, wanted: cloud.Declaration) -> Result[List[Finding], Error] {
+## Ask Google all of it, about what one or more declarations of the same project name. The last findings say what the others leave open.
+export proc probe(ask: Ask, declarations: List[cloud.Declaration]) -> Result[List[Finding], Error] {
+  let project = declarations[0].project
+  for other in declarations { fail f"the declarations are for different projects: {project} and {other.project}" if other.project != project }
   var out: List[Finding] = []
-  for question in questions(wanted) { out += [judged(question, ask(question.url, question.allowed + question.refused)?)] }
-  Ok(out)
+  var asked: List[Str] = []
+  for question in questions(project, [item for wanted in declarations for item in wanted.resources]) {
+    out += [judged(question, ask(question.url, question.allowed + question.refused)?)]
+    asked += question.allowed
+  }
+  let open = [permission for permission in held(ChangeNamed) if permission not in asked]
+  let none = open.len() == held(ChangeNamed).len()
+  Ok(out + [
+    Finding(
+      as_expected: !none,
+      text: if none { f"{ChangeNamed}: not asked about, because nothing declared is ours to change; declare something named {cloud.PREFIX}... too" } else { f"not asked about: {open.join(", ")}" },
+    ),
+    Finding(as_expected: true, text: "what should be refused is only a sample; only reading the IAM policies of the project and of its service accounts shows everything that is granted"),
+  ])
 }
