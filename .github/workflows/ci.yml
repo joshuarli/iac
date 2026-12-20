@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main, master]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -15,6 +16,12 @@ defaults:
   run:
     shell: bash -euo pipefail {0}
 
+env:
+  JAQ_VERSION: "3.2.0"
+  JAQ_RELEASE: "release-477b0407d558e61531336f9ac5040d200cf5d728"
+  JAQ_SHA256_X86_64: "47ab25725dd0dc99643bd3151b88fed7105a1ff45da247619f6debde17bd6765"
+  JAQ_SHA256_AARCH64: "27e723b7c95775511070d9e9c88206ed1b3fbec8ef1bc35d7b083d357b1a28ed"
+
 jobs:
   ci:
     name: ci
@@ -25,5 +32,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Install jaq ${{ env.JAQ_VERSION }}
+        run: sh bootstrap/pinned xsh tools/workflow.xsh -- jaq
       - name: test
         run: make test
