@@ -274,10 +274,12 @@ Which fields there are is decided in `FIELDS` in `tools/cloud_schema.xsh`: for s
 
 The engine reads each declaration as such a record. A value that Google does not list is refused at once, and so is a field that the record does not have when a change is planned, because nobody knows whether it costs something. If Google adds a value, the file has to be made again before that value can be declared. What Google answers is not held to these lists.
 
-To make the file again from the newest description:
+To make all three files again from the newest descriptions, always together, because their revisions have to agree:
 
 ```sh
 curl -fsS 'https://www.googleapis.com/discovery/v1/apis/compute/v1/rest' >COMPUTE_JSON
+curl -fsS 'https://iam.googleapis.com/$discovery/rest?version=v1' >IAM_JSON
+sh bootstrap/pinned xsh tools/cloud_schema.xsh -- schema COMPUTE_JSON IAM_JSON >lib/cloud_compute.json
 sh bootstrap/pinned xsh tools/cloud_schema.xsh -- reduce COMPUTE_JSON >tools/cloud_types.json
 sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >lib/cloud_types.xsh
 ```
