@@ -1,0 +1,1946 @@
+[
+  {
+    "answer": {
+      "error": {
+        "code": 404,
+        "errors": [
+          {
+            "domain": "global",
+            "message": "The resource 'projects/trial-project/global/networks/iac-trial-net' was not found",
+            "reason": "notFound"
+          }
+        ],
+        "message": "The resource 'projects/trial-project/global/networks/iac-trial-net' was not found"
+      }
+    },
+    "at": 1000,
+    "body": null,
+    "method": "GET",
+    "status": 404,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "error": {
+        "code": 404,
+        "errors": [
+          {
+            "domain": "global",
+            "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found",
+            "reason": "notFound"
+          }
+        ],
+        "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found"
+      }
+    },
+    "at": 1000,
+    "body": null,
+    "method": "GET",
+    "status": 404,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "error": {
+        "code": 404,
+        "errors": [
+          {
+            "domain": "global",
+            "message": "The resource 'projects/trial-project/global/networks/iac-trial-net' was not found",
+            "reason": "notFound"
+          }
+        ],
+        "message": "The resource 'projects/trial-project/global/networks/iac-trial-net' was not found"
+      }
+    },
+    "at": 2000,
+    "body": null,
+    "method": "GET",
+    "status": 404,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "error": {
+        "code": 404,
+        "errors": [
+          {
+            "domain": "global",
+            "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found",
+            "reason": "notFound"
+          }
+        ],
+        "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found"
+      }
+    },
+    "at": 2000,
+    "body": null,
+    "method": "GET",
+    "status": 404,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 2000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-1%22"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 3000,
+    "body": {
+      "autoCreateSubnetworks": false,
+      "name": "iac-trial-net",
+      "routingConfig": {
+        "routingMode": "REGIONAL"
+      }
+    },
+    "method": "POST",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks?requestId=request-1"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "items": [
+        {
+          "clientOperationId": "request-1",
+          "id": "9001",
+          "insertTime": "time-1",
+          "kind": "compute#operation",
+          "name": "operation-1",
+          "operationType": "insert",
+          "progress": 0,
+          "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+          "startTime": "time-2",
+          "status": "RUNNING",
+          "targetId": "9002",
+          "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+          "user": "person-1"
+        }
+      ],
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 3000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-1%22"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 4000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 5000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 7000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 8000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 9000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-1",
+      "endTime": "time-3",
+      "id": "9001",
+      "insertTime": "time-1",
+      "kind": "compute#operation",
+      "name": "operation-1",
+      "operationType": "insert",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1",
+      "startTime": "time-2",
+      "status": "DONE",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 11000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-1"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 11000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 11000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "error": {
+        "code": 404,
+        "errors": [
+          {
+            "domain": "global",
+            "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found",
+            "reason": "notFound"
+          }
+        ],
+        "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found"
+      }
+    },
+    "at": 11000,
+    "body": null,
+    "method": "GET",
+    "status": 404,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 11000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "error": {
+        "code": 404,
+        "errors": [
+          {
+            "domain": "global",
+            "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found",
+            "reason": "notFound"
+          }
+        ],
+        "message": "The resource 'projects/trial-project/global/firewalls/iac-trial-ssh' was not found"
+      }
+    },
+    "at": 12000,
+    "body": null,
+    "method": "GET",
+    "status": 404,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 12000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-2%22"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-2",
+      "id": "9003",
+      "insertTime": "time-5",
+      "kind": "compute#operation",
+      "name": "operation-2",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2",
+      "startTime": "time-6",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 13000,
+    "body": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "method": "POST",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls?requestId=request-2"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "items": [
+        {
+          "clientOperationId": "request-2",
+          "id": "9003",
+          "insertTime": "time-5",
+          "kind": "compute#operation",
+          "name": "operation-2",
+          "operationType": "insert",
+          "progress": 0,
+          "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2",
+          "startTime": "time-6",
+          "status": "RUNNING",
+          "targetId": "9004",
+          "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+          "user": "person-1"
+        }
+      ],
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 13000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-2%22"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-2",
+      "id": "9003",
+      "insertTime": "time-5",
+      "kind": "compute#operation",
+      "name": "operation-2",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2",
+      "startTime": "time-6",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 14000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-2",
+      "id": "9003",
+      "insertTime": "time-5",
+      "kind": "compute#operation",
+      "name": "operation-2",
+      "operationType": "insert",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2",
+      "startTime": "time-6",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 15000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-2",
+      "endTime": "time-7",
+      "id": "9003",
+      "insertTime": "time-5",
+      "kind": "compute#operation",
+      "name": "operation-2",
+      "operationType": "insert",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2",
+      "startTime": "time-6",
+      "status": "DONE",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 17000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-2"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 17000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 17000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 17000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 17000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 18000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 18000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 18000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 18000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-3%22"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "REGIONAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 18000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-3",
+      "id": "9005",
+      "insertTime": "time-9",
+      "kind": "compute#operation",
+      "name": "operation-3",
+      "operationType": "compute.networks.patch",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3",
+      "startTime": "time-10",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 19000,
+    "body": {
+      "routingConfig": {
+        "routingMode": "GLOBAL"
+      }
+    },
+    "method": "PATCH",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net?requestId=request-3"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-3",
+      "id": "9005",
+      "insertTime": "time-9",
+      "kind": "compute#operation",
+      "name": "operation-3",
+      "operationType": "compute.networks.patch",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3",
+      "startTime": "time-10",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 21000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-3",
+      "id": "9005",
+      "insertTime": "time-9",
+      "kind": "compute#operation",
+      "name": "operation-3",
+      "operationType": "compute.networks.patch",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3",
+      "startTime": "time-10",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 22000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-3",
+      "endTime": "time-11",
+      "id": "9005",
+      "insertTime": "time-9",
+      "kind": "compute#operation",
+      "name": "operation-3",
+      "operationType": "compute.networks.patch",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3",
+      "startTime": "time-10",
+      "status": "DONE",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 23000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-3"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 23000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 24000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-4%22"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 24000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-4",
+      "id": "9006",
+      "insertTime": "time-12",
+      "kind": "compute#operation",
+      "name": "operation-4",
+      "operationType": "patch",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4",
+      "startTime": "time-13",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 25000,
+    "body": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22",
+            "2222"
+          ]
+        }
+      ]
+    },
+    "method": "PATCH",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh?requestId=request-4"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-4",
+      "id": "9006",
+      "insertTime": "time-12",
+      "kind": "compute#operation",
+      "name": "operation-4",
+      "operationType": "patch",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4",
+      "startTime": "time-13",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 26000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-4",
+      "id": "9006",
+      "insertTime": "time-12",
+      "kind": "compute#operation",
+      "name": "operation-4",
+      "operationType": "patch",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4",
+      "startTime": "time-13",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 27000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-4",
+      "endTime": "time-14",
+      "id": "9006",
+      "insertTime": "time-12",
+      "kind": "compute#operation",
+      "name": "operation-4",
+      "operationType": "patch",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4",
+      "startTime": "time-13",
+      "status": "DONE",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 28000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-4"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22",
+            "2222"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 28000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 29000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22",
+            "2222"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 29000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-5",
+      "id": "9007",
+      "insertTime": "time-15",
+      "kind": "compute#operation",
+      "name": "operation-5",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5",
+      "startTime": "time-16",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 29000,
+    "body": null,
+    "method": "DELETE",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net?requestId=request-5"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-5",
+      "id": "9007",
+      "insertTime": "time-15",
+      "kind": "compute#operation",
+      "name": "operation-5",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5",
+      "startTime": "time-16",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 30000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-5",
+      "id": "9007",
+      "insertTime": "time-15",
+      "kind": "compute#operation",
+      "name": "operation-5",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5",
+      "startTime": "time-16",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 32000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-5",
+      "error": {
+        "errors": [
+          {
+            "code": "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE",
+            "message": "The network resource 'projects/trial-project/global/networks/iac-trial-net' is already being used by 'projects/trial-project/global/firewalls/iac-trial-ssh'"
+          }
+        ]
+      },
+      "httpErrorMessage": "BAD REQUEST",
+      "httpErrorStatusCode": 400,
+      "id": "9007",
+      "insertTime": "time-15",
+      "kind": "compute#operation",
+      "name": "operation-5",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5",
+      "startTime": "time-16",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 33000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-5",
+      "endTime": "time-17",
+      "error": {
+        "errors": [
+          {
+            "code": "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE",
+            "message": "The network resource 'projects/trial-project/global/networks/iac-trial-net' is already being used by 'projects/trial-project/global/firewalls/iac-trial-ssh'"
+          }
+        ]
+      },
+      "httpErrorMessage": "BAD REQUEST",
+      "httpErrorStatusCode": 400,
+      "id": "9007",
+      "insertTime": "time-15",
+      "kind": "compute#operation",
+      "name": "operation-5",
+      "operationType": "delete",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5",
+      "startTime": "time-16",
+      "status": "DONE",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 34000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-5"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 34000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22",
+            "2222"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 34000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 35000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22",
+            "2222"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 35000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 35000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-6%22"
+  },
+  {
+    "answer": {
+      "allowed": [
+        {
+          "IPProtocol": "tcp",
+          "ports": [
+            "22",
+            "2222"
+          ]
+        }
+      ],
+      "creationTimestamp": "time-8",
+      "description": "",
+      "direction": "INGRESS",
+      "disabled": false,
+      "id": "9004",
+      "kind": "compute#firewall",
+      "logConfig": {
+        "enable": false
+      },
+      "name": "iac-trial-ssh",
+      "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "priority": 1000,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "sourceRanges": [
+        "192.0.2.0/24",
+        "198.51.100.0/24"
+      ],
+      "targetTags": [
+        "iac-trial"
+      ]
+    },
+    "at": 35000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-6",
+      "id": "9008",
+      "insertTime": "time-18",
+      "kind": "compute#operation",
+      "name": "operation-6",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6",
+      "startTime": "time-19",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 44000,
+    "body": null,
+    "method": "DELETE",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh?requestId=request-6"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "items": [
+        {
+          "clientOperationId": "request-6",
+          "id": "9008",
+          "insertTime": "time-18",
+          "kind": "compute#operation",
+          "name": "operation-6",
+          "operationType": "delete",
+          "progress": 0,
+          "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6",
+          "startTime": "time-19",
+          "status": "RUNNING",
+          "targetId": "9004",
+          "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+          "user": "person-1"
+        }
+      ],
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 44000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-6%22"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-6",
+      "id": "9008",
+      "insertTime": "time-18",
+      "kind": "compute#operation",
+      "name": "operation-6",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6",
+      "startTime": "time-19",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 45000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-6",
+      "id": "9008",
+      "insertTime": "time-18",
+      "kind": "compute#operation",
+      "name": "operation-6",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6",
+      "startTime": "time-19",
+      "status": "RUNNING",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 47000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-6",
+      "endTime": "time-20",
+      "id": "9008",
+      "insertTime": "time-18",
+      "kind": "compute#operation",
+      "name": "operation-6",
+      "operationType": "delete",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6",
+      "startTime": "time-19",
+      "status": "DONE",
+      "targetId": "9004",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+      "user": "person-1"
+    },
+    "at": 48000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-6"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 48000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 48000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 49000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-7%22"
+  },
+  {
+    "answer": {
+      "autoCreateSubnetworks": false,
+      "creationTimestamp": "time-4",
+      "id": "9002",
+      "kind": "compute#network",
+      "name": "iac-trial-net",
+      "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+      "routingConfig": {
+        "bgpBestPathSelectionMode": "LEGACY",
+        "routingMode": "GLOBAL"
+      },
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+    },
+    "at": 49000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 49000,
+    "body": null,
+    "method": "DELETE",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net?requestId=request-7"
+  },
+  {
+    "answer": {
+      "id": "projects/trial-project/global/operations",
+      "items": [
+        {
+          "clientOperationId": "request-7",
+          "id": "9009",
+          "insertTime": "time-21",
+          "kind": "compute#operation",
+          "name": "operation-7",
+          "operationType": "delete",
+          "progress": 0,
+          "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+          "startTime": "time-22",
+          "status": "RUNNING",
+          "targetId": "9002",
+          "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+          "user": "person-1"
+        }
+      ],
+      "kind": "compute#operationList",
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations"
+    },
+    "at": 50000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations?filter=clientOperationId%3D%22request-7%22"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 51000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 52000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 53000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 55000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 56000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 57000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 58000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 60000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 61000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 62000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 0,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "RUNNING",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 63000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  },
+  {
+    "answer": {
+      "clientOperationId": "request-7",
+      "endTime": "time-23",
+      "id": "9009",
+      "insertTime": "time-21",
+      "kind": "compute#operation",
+      "name": "operation-7",
+      "operationType": "delete",
+      "progress": 100,
+      "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7",
+      "startTime": "time-22",
+      "status": "DONE",
+      "targetId": "9002",
+      "targetLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+      "user": "person-1"
+    },
+    "at": 64000,
+    "body": null,
+    "method": "GET",
+    "status": 200,
+    "url": "https://compute.googleapis.com/compute/v1/projects/trial-project/global/operations/operation-7"
+  }
+]

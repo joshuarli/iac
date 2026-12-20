@@ -16,7 +16,7 @@ const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STA
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
 
-Only networks and firewall rules named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
+Only resources named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
 and else from the sign-in for the declared project; see tools/cloud_login.xsh.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""
@@ -33,17 +33,18 @@ proc access_token(project: Str) -> Result[Str, Error] {
 }
 
 proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory: Path) -> Result[Unit, Error] {
-  let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, after: nothing)
+  let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, uptime: cloud_google.uptime, after: nothing)
   match action {
     "plan" => {
-      let found = cloud.plan(schema, wanted, cloud.load(directory, wanted.project)?, cloud.observe(world, wanted)?)?
+      let state = cloud.load(directory, wanted.project)?
+      let found = cloud.plan(schema, wanted, state, cloud.observe(world, wanted, state)?)?
       print (cloud.render(found))
-      if !found.steps.is_empty() { print f"plan {cloud.save_plan(directory, found)?}" }
+      if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, found)?}" }
     }
     "apply" => {
       let reviewed = cloud.saved_plan(directory, args[3])?
       cloud.apply(world, schema, wanted, directory, reviewed)?
-      print f"{reviewed.steps.len()} changes made"
+      print f"{cloud.size(reviewed)} changes made"
     }
     "adopt" => { print (cloud.render_adopted(cloud.adopt(world, schema, wanted, directory)?)) }
     "settle" => { print (if cloud.settle(world, schema, directory, wanted.project)? { "finished the interrupted change" } else { "nothing was interrupted" }) }

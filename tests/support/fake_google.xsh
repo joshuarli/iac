@@ -35,7 +35,25 @@ export proc writes() [env, fs, error] -> Result[Int, Error] {
 }
 
 pure answer(status: Int, body: Map[Any]) -> cloud.Response {
-  cloud.Response(status:, body:)
+  cloud.Response(status:, body:, at: 0)
+}
+
+proc number(name: Str, otherwise: Int) [env, fs, error] -> Result[Int, Error] {
+  let source = directory() / name
+  if source.exists()? { Ok(source.read_text()?.parse_int()?) } else { Ok(otherwise) }
+}
+
+## What its clock shows, in milliseconds. A test moves it by writing the file `clock`; at zero it does not say.
+export proc clock() [env, fs, error] -> Result[Int, Error] {
+  number("clock", 1000)
+}
+
+## How long this machine has been up. A test that has written a number of milliseconds to the file `nap` lets it sleep for that
+## long before every look.
+export proc uptime() [env, fs, time, error] -> Result[Int, Error] {
+  let shown = number("uptime", 0)? + number("nap", 0)?
+  (directory() / "uptime").write(f"{shown}")?
+  Ok(shown)
 }
 
 pure refusal(status: Int, message: Str) -> cloud.Response {
@@ -49,6 +67,17 @@ pure text(value: Any) -> Str {
   }
 }
 
+pure object(value: Any) -> Map[Any] {
+  cloud.object(value)
+}
+
+pure items_of(value: Any) -> List[Any] {
+  match value {
+    items is List[Any] => items
+    else => []
+  }
+}
+
 # Google leaves out what is false.
 pure reported(fields: Map[Any]) -> Map[Any] {
   var out: Map[Any] = {}
@@ -56,37 +85,143 @@ pure reported(fields: Map[Any]) -> Map[Any] {
   out
 }
 
-proc change(method: Str, path: Str, request: Str, body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
+pure print_of(value: Any) -> Str {
+  hash.sha256(bytes.from_text(json.encode(value) ?? "")).hex()[0..12]
+}
+
+# A resource as Google shows it, with the fingerprints of what it has now.
+pure shown(target: Str, fields: Map[Any]) -> Map[Any] {
+  if "/subnetworks/" in target { return fields.set("fingerprint", print_of(fields.remove("fingerprint"))) }
+  if "/disks/" not in target and "/instances/" not in target { return fields }
+  var out = fields.set("labelFingerprint", print_of(fields.get("labels") ?? null))
+  if "/instances/" in target {
+    for part in ["tags", "metadata"] {
+      let have = object(fields.get(part) ?? null)
+      out = out.set(part, have.set("fingerprint", print_of(have.get("items") ?? null)))
+    }
+  }
+  out
+}
+
+## Whether Google's description has a request, with nothing unknown in its address.
+export pure described(requests: Map[Any], method: Str, path: Str, names: List[Str]) -> Bool {
+  let parts = path.split("/")
+  for {key: known, value: inner} in requests {
+    let words = known.split(" ")
+    let wanted = words[1].split("/")
+    if words[0] != method or wanted.len() != parts.len() { continue }
+    if false in [wanted[i] == parts[i] or (wanted[i].starts_with("{") and parts[i] != "") for i in range(parts.len())] { continue }
+    let allowed = [text(name) for name in items_of(inner)]
+    return false not in [name in allowed for name in names]
+  }
+  false
+}
+
+# What a method makes of a resource.
+pure changed(target: Str, verb: Str, before: Map[Any], body: Map[Any], query: Map[Str]) -> Map[Any] {
+  match verb {
+    "setLabels" => before.set("labels", body.get("labels") ?? null)
+    "setTags" => before.set("tags", {items: body.get("items") ?? null})
+    "setMetadata" => before.set("metadata", {items: body.get("items") ?? null})
+    "setDeletionProtection" => before.set("deletionProtection", query.get("deletionProtection") == Ok("true"))
+    "setDiskAutoDelete" => before.set("disks", [
+      if object(item).get("deviceName") == query.get("deviceName") { reported(object(item).set("autoDelete", query.get("autoDelete") == Ok("true"))) } else { object(item) }
+      for item in items_of(before.get("disks") ?? null)
+    ])
+    else => patched(before, body)
+  }
+}
+
+# Google merges a patch at any depth, and replaces lists.
+pure patched(before: Map[Any], body: Map[Any]) -> Map[Any] {
+  var out = before
+  for {key: name, value: inner} in body { out[name] = if inner is Map[Any] { patched(object(before.get(name) ?? null), object(inner)) } else { inner } }
+  out
+}
+
+# The fingerprint that a change must name, and the one it names. Both are empty when Google checks none.
+pure fingerprints(target: Str, verb: Str, before: Map[Any], body: Map[Any]) -> List[Str] {
+  let now = shown(target, before)
+  match verb {
+    "setLabels" => [text(now.get("labelFingerprint") ?? null), text(body.get("labelFingerprint") ?? null)]
+    "setTags" => [text(object(now.get("tags") ?? null).get("fingerprint") ?? null), text(body.get("fingerprint") ?? null)]
+    "setMetadata" => [text(object(now.get("metadata") ?? null).get("fingerprint") ?? null), text(body.get("fingerprint") ?? null)]
+    else => if "/subnetworks/" in target and verb == "" { [text(now.get("fingerprint") ?? null), text(body.get("fingerprint") ?? null)] } else { [] }
+  }
+}
+
+# Every disk of a new instance gets a name in the guest.
+pure attached(disks: List[Any]) -> List[Any] {
+  [object(disks[index]).set("index", index).set("deviceName", object(disks[index]).get("deviceName") ?? f"persistent-disk-{index}") for index in range(disks.len())]
+}
+
+proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
   let before = known()?
+  let request = query.get("requestId")?
   if request in before.seen {
     let name = before.seen.get(request)?
     for operation in before.operations { if operation.get("name")? == name { return Ok(answer(200, operation)) } }
   }
-  let name = if method == "POST" { text(body.get("name") ?? null) } else { path.split("/")[-1] }
-  let target = if method == "POST" { f"{path}/{name}" } else { path }
-  if method == "POST" and target in before.resources { return Ok(refusal(409, f"The resource '{name}' already exists")) }
-  if method != "POST" and target not in before.resources { return Ok(refusal(404, f"The resource '{name}' was not found")) }
+  let words = path.split("/")
+  let making = method == "POST" and words[-1] in ["networks", "subnetworks", "firewalls", "disks", "instances"]
+  let verb = if method == "POST" and !making { words[-1] } else { "" }
+  let target = if making { f"{path}/{text(body.get("name") ?? null)}" } else if verb != "" { words[..words.len() - 1].join("/") } else { path }
+  let name = target.split("/")[-1]
+  if making and target in before.resources { return Ok(refusal(409, f"The resource '{name}' already exists")) }
+  if !making and target not in before.resources { return Ok(refusal(404, f"The resource '{name}' was not found")) }
+  let now = before.resources.get(target) ?? {}
+  let prints = fingerprints(target, verb, now, body)
+  if method != "DELETE" and !making and !prints.is_empty() and prints[0] != prints[1] { return Ok(refusal(412, "Labels or resource fingerprint either invalid or resource was changed")) }
+  var doomed = [target]
   if method == "DELETE" {
     for {key: other, value: fields} in before.resources {
-      if text(fields.get("network") ?? null) == f"{LINK}{target}" { return Ok(refusal(400, f"The network is already being used by '{other}'")) }
+      # Google accepts this, and then the operation fails.
+      if text(fields.get("network") ?? null) == f"{LINK}{target}" {
+        let failing: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: text(now.get("id") ?? null), place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
+        let failed: Map[Any] = {...failing, status: "DONE", error: {errors: [{code: "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE", message: f"The network resource is already being used by '{other}'"}]}}
+        know({...before, operations: before.operations + [failed], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1})?
+        return Ok(answer(200, failing))
+      }
+      if f"{LINK}{target}" in [text(object(item).get("source") ?? null) for item in items_of(fields.get("disks") ?? null)] { return Ok(refusal(400, f"The disk is already being used by '{other}'")) }
+    }
+    if (now.get("deletionProtection") ?? false) == true { return Ok(refusal(400, "Resource cannot be deleted if it's protected against deletion")) }
+    for item in items_of(now.get("disks") ?? null) {
+      if (object(item).get("autoDelete") ?? false) == true { doomed += [text(object(item).get("source") ?? null).split("compute/v1/")[1]] }
     }
   }
-  let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} }
-  let id = if method == "POST" { f"{9000 + before.next}" } else { text(before.resources.get(target)?.get("id") ?? null) }
-  let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id}
-  let finished: Map[Any] = {...operation, status: "DONE"}
-  let resources = match method {
-    "POST" => before.resources.set(target, reported({...defaults, ...body, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
-    "PATCH" => before.resources.set(target, reported({...before.resources.get(target)?, ...body}))
-    else => before.resources.remove(target)
+  if making {
+    for {key: other, value: fields} in before.resources { for item in items_of(fields.get("disks") ?? null) {
+      let source = object(item).get("source") ?? null
+      if source != null and source in [object(own).get("source") ?? null for own in items_of(body.get("disks") ?? null)] { return Ok(refusal(400, f"The disk is already being used by '{other}'")) }
+    } }
   }
+  let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else if "/networks" in path { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} } else { {} }
+  let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
+  let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
+  let finished: Map[Any] = {...operation, status: "DONE"}
+  let full = if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
+  var resources = before.resources
+  if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
+    resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
+  } else { resources = resources.set(target, reported(changed(target, verb, now, body, query))) }
   know(Known(resources:, operations: before.operations + [finished], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1))?
   Ok(answer(200, operation))
 }
 
 ## Answer one request.
-export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
+export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  let reply = respond(method, url, body)?
+  # Where an operation belongs is kept with it, but only its address tells that.
+  let items = [object(item).remove("place") for item in items_of(reply.body.get("items") ?? null)]
+  Ok({...reply, body: if items.is_empty() { reply.body.remove("place") } else { reply.body.set("items", items) }, at: clock()?})
+}
+
+proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
   let parts = url.split("compute/v1/")[1].split("?")
+  var query: Map[Str] = {}
+  if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }
+  let requests = object(json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?.get("requests")?)
+  if !described(requests, method, parts[0], query.keys()) { fail f"Google has no such request: {method} {url}" }
   let fault = directory() / "fault"
   if method != "GET" {
     let log = directory() / "writes"
@@ -98,22 +233,23 @@ export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -
     # Google accepts the request, and fails later.
     if spoiled == "operation" {
       let before = known()?
-      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: parts[1].split("=")[1], targetId: "0", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
+      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId")?, targetId: "0", place: "", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
       know({...before, operations: before.operations + [operation], next: before.next + 1})?
       return Ok(answer(200, {...operation, status: "RUNNING"}))
     }
-    let reply = change(method, parts[0], parts[1].split("=")[1], body ?? {})?
+    let reply = change(method, parts[0], query, body ?? {})?
     if spoiled == "answer" { return Err(cloud.CloudError.Unfinished("connection reset")) }
     return Ok(reply)
   }
   let now = known()?
   if "/operations" in parts[0] {
+    let place = parts[0].split("/operations")[0].split("/")[2..].join("/")
     if parts.len() > 1 {
       let request = parts[1].split("%22")[1]
-      return Ok(answer(200, {items: [operation for operation in now.operations if operation.get("clientOperationId")? == request]}))
+      return Ok(answer(200, {items: [operation for operation in now.operations if operation.get("clientOperationId")? == request and operation.get("place")? in [place, ""]]}))
     }
-    for operation in now.operations { if operation.get("name")? == parts[0].split("/")[-1] { return Ok(answer(200, operation)) } }
+    for operation in now.operations { if operation.get("name")? == parts[0].split("/")[-1] and operation.get("place")? in [place, ""] { return Ok(answer(200, operation)) } }
     return Ok(refusal(404, "no such operation"))
   }
-  if parts[0] in now.resources { Ok(answer(200, now.resources.get(parts[0])?)) } else { Ok(refusal(404, "not found")) }
+  if parts[0] in now.resources { Ok(answer(200, shown(parts[0], now.resources.get(parts[0])?))) } else { Ok(refusal(404, "not found")) }
 }

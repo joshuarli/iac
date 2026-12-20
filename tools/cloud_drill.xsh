@@ -1,5 +1,6 @@
 ##! Kill the cloud engine at every step of real changes, and check that it recovers. Makes and deletes iac-trial resources.
-##! Usage: GOOGLE_OAUTH_ACCESS_TOKEN=... bootstrap/pinned xsh tools/cloud_drill.xsh -- WORK_DIRECTORY
+##! Usage: GOOGLE_OAUTH_ACCESS_TOKEN=... bootstrap/pinned xsh tools/cloud_drill.xsh -- WORK_DIRECTORY [instance]
+##! With `instance` it also makes, replaces and deletes a virtual machine and its disk, which costs money.
 
 use lib.cloud
 use lib.cloud_google
@@ -17,7 +18,7 @@ proc die(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 proc world(after: cloud.AfterStep) -> cloud.World {
-  cloud.World(call: cloud_google.call, pause: cloud_google.pause, after:)
+  cloud.World(call: cloud_google.call, pause: cloud_google.pause, uptime: cloud_google.uptime, after:)
 }
 
 proc schema_of(root: Path) -> Result[Map[Any], Error] {
@@ -30,7 +31,8 @@ proc declared(schema: Map[Any], source: Path) -> Result[cloud.Declaration, Error
 
 proc planned(at: At, source: Path) -> Result[cloud.Plan, Error] {
   let wanted = declared(at.schema, source)?
-  Ok(cloud.plan(at.schema, wanted, cloud.load(at.work / "state", wanted.project)?, cloud.observe(world(no_stop), wanted)?)?)
+  let state = cloud.load(at.work / "state", wanted.project)?
+  Ok(cloud.plan(at.schema, wanted, state, cloud.observe(world(no_stop), wanted, state)?)?)
 }
 
 # Let another process make the next change and die at a step, or at a moment while its request is on its way.
@@ -76,17 +78,21 @@ proc perform() -> Result[Unit, Error] {
   let root = process.script_path()?.resolve()?.parent().parent()
   let schema = schema_of(root)?
   if args[0] == "crash" {
-    let state = Path(args[1])
+    let directory = Path(args[1])
     let wanted = declared(schema, Path(args[2]))?
-    return cloud.apply(world(die), schema, wanted, state, cloud.plan(schema, wanted, cloud.load(state, wanted.project)?, cloud.observe(world(no_stop), wanted)?)?)
+    let state = cloud.load(directory, wanted.project)?
+    return cloud.apply(world(die), schema, wanted, directory, cloud.plan(schema, wanted, state, cloud.observe(world(no_stop), wanted, state)?)?)
   }
   let work = Path(args[0])
   work.mkdir(parents: true)?
-  let made = (root / "tests/fixtures/cloud/trial.toml").read_text()?
-  let changed = made.replace("REGIONAL", with: "GLOBAL").replace("\"22\"", with: "\"22\", \"2222\"")
-  let project = declared(schema, root / "tests/fixtures/cloud/trial.toml")?.project
+  let fixture = root / "tests/fixtures/cloud" / (if args.len() == 2 { "trial-instance.toml" } else { "trial.toml" })
+  let made = fixture.read_text()?
+  let changed = if args.len() == 2 { made.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"") } else { made.replace("REGIONAL", with: "GLOBAL").replace("\"22\"", with: "\"22\", \"2222\"") }
+  # What keeps an instance from being replaced is switched on, and off again, before it is replaced.
+  let held = if args.len() == 2 { [made.replace("autoDelete = false", with: "autoDelete = true").replace("deletionProtection = false", with: "deletionProtection = true"), made] } else { [] }
+  let project = declared(schema, fixture)?.project
   var sources: List[Path] = []
-  for index, body in [made, changed, f"project = \"{project}\"\nresources = []\n"] {
+  for index, body in [made] + held + [changed, f"project = \"{project}\"\nresources = []\n"] {
     let source = work / f"{index}.toml"
     source.write(body)?
     sources += [source]
@@ -98,8 +104,8 @@ proc perform() -> Result[Unit, Error] {
   Ok()
 }
 
-if args.is_empty() {
-  eprint "usage: cloud_drill.xsh WORK_DIRECTORY"
+if args.is_empty() or (args[0] != "crash" and (args.len() > 2 or (args.len() == 2 and args[1] != "instance"))) {
+  eprint "usage: cloud_drill.xsh WORK_DIRECTORY [instance]"
   exit 2
 }
 if let Err(failure) = perform() {

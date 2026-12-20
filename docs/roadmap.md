@@ -322,7 +322,9 @@ Highest benefit for lowest regression risk first. Complexity (what stops existin
 
 ### Goal
 
-Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, its Google provider, `gcloud` and the Python that `gcloud` needs are no longer installed. No resource is recreated on the way. The consumer is boxes' six resources; the reason is owning the tool, not a failing of OpenTofu.
+Boxes is the first milestone, not the goal. The goal is that `iac` makes and changes the fleet's cloud resources itself, with one small XSH module for each provider that other repositories can use. A provider is added when something we run lives there, not before.
+
+At the first milestone, boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, its Google provider, `gcloud` and the Python that `gcloud` needs are no longer installed. No resource is recreated on the way. The consumer is boxes' six resources; the reason is owning the tool, not a failing of OpenTofu.
 
 ### What the trial showed
 
@@ -342,7 +344,7 @@ Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, it
 | Step | Done when |
 | --- | --- |
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
-| CE-2 Protect and replace | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
+| CE-2 Protect and replace (written, not yet shown live) | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step. Disks are protected unless declared otherwise. All of this passes against a pretended Google; what is left is `cloud_drill.xsh -- .work/drill instance` against the real one, which needs the owner |
 | CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
 | CE-4 Sign in without `gcloud` (done) | A token is obtained and renewed by `iac`, and stored only in a private file. Shown on 2026-12-20: after signing in to Google in a browser, the boxes plan was empty with no `gcloud` and no token in the environment |
 | CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Replacing the Ubuntu host with the Alpine image is the intended change, if CE-2 and CE-3 are done by then; OpenTofu remains the way to do it if they are not. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
@@ -357,15 +359,18 @@ These go on beside the steps. Each ends in something that a step uses.
 
 | Foundation | Done when |
 | --- | --- |
-| Recorded answers as test data | A recorder keeps each answer with its request, and replaces project, account, addresses, IDs, links, fingerprints, keys and times with stand-ins that stay the same within a recording. A check refuses to commit a file that still holds one. The engine's tests replay the create, update, delete, failure and lost-answer cases from real answers. It records only what the engine itself sends: no proxy |
+| Recorded answers as test data (networks and firewall rules done; the other kinds with the CE-2 drill) | A recorder keeps each answer with its request, and replaces project, account, addresses, IDs, links, fingerprints, keys and times with stand-ins that stay the same within a recording. A check refuses to commit a file that still holds one. The engine's tests replay the create, update, delete, failure and lost-answer cases from real answers. It records only what the engine itself sends: no proxy |
 | Generated types | XSH types for the five kinds come from the pinned description, a change of its revision shows as a diff of those types, and a mistake in a declaration is found by the checker. What only prose says stays written by hand |
 | Terraform beside OpenTofu | For the same declarations, the plans of the engine, OpenTofu and Terraform are compared by machine, and every difference is explained |
-| A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model |
-| Cost policy | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
+| A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model. The model is checked; what is left is a drill that waits long enough to abandon a change, and one in which the machine sleeps |
+| A second copy of the state | The state is kept encrypted on a second machine after every change, and the engine goes on from that copy after the first is deleted. Until then it is rebuilt by adopting, which loses what drifted and what was given up. Where the copy and its key are kept is the owner's choice |
+| Cost policy (done) | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
 
-Two rules hold meanwhile:
+These rules hold meanwhile:
 
 - **One controller.** The Mac holds the only state directory for boxes. A second machine may not change cloud resources until there is a reason to let it.
+- **Google enforces the limits too, before CE-5.** The engine's own rule about names protects only against the engine's mistakes: today its token may do to Compute Engine whatever the owner may. Before the switch, it acts as an account of its own that has a role with just the methods the engine sends, limited to the names of boxes' resources where Google's conditions allow that. A request outside the role is shown to be refused. Until then `GOOGLE_OAUTH_ACCESS_TOKEN` stays, for the drill and the recorder only.
+- **Every merge has a check on a second machine.** GitHub starts no jobs while its billing is unsettled. Instead, `make xsh-check` runs on Threadripper in a fresh clone of the exact commit, and the pull request names the result.
 - **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. CE-3 adds `devstorage.read_write` for the image. The service account needs `cloud-platform`, which opens everything the owner can do, so it is asked for separately, for adopting only, and not kept.
 
 ### After boxes
@@ -388,6 +393,8 @@ Each of these waits for the consumer or finding named here.
 ### Needs the owner
 
 - CE-2 runs a second instance for some minutes, which the free tier does not cover.
+- The second copy of the state needs a place and a key.
+- Whether an instance can get another boot disk without being replaced: Google has `stop`, `detachDisk`, `attachDisk` and `start`, each with a request ID. If that works, the Ubuntu host becomes Alpine with the same instance, addresses and ID, and goes back by attaching the old disk, which nothing deletes. Trying it on a throwaway instance costs as much as the CE-2 drill, so both can be one trial. If it works, these become changes that the engine makes in place.
 - CE-5 ends a working setup.
 
 ## Campaign: Infrastructure adoption

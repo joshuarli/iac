@@ -1,0 +1,38 @@
+project = "default-512823"
+
+[[resources]]
+kind = "network"
+location = "global"
+name = "iac-trial-net"
+[resources.fields]
+autoCreateSubnetworks = false
+
+[[resources]]
+kind = "subnetwork"
+location = "regions/us-west1"
+name = "iac-trial-subnet"
+[resources.fields]
+network = "@network/iac-trial-net"
+ipCidrRange = "192.168.77.0/24"
+
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-disk"
+protected = false
+costs = ["10 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"
+sizeGb = "10"
+labels = {purpose = "drill"}
+
+[[resources]]
+kind = "instance"
+location = "zones/us-west1-b"
+name = "iac-trial-vm"
+costs = ["e2-micro"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-micro"
+deletionProtection = false
+disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = false}]
+networkInterfaces = [{subnetwork = "@subnetwork/iac-trial-subnet"}]
