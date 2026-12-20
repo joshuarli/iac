@@ -170,6 +170,20 @@ If the message of a refusal in `lib/cloud.xsh` changes, the table has to follow,
 
 The answers for the network and the firewall rule are real ones, from `recorded.json`. Those for the other kinds were written by hand, after what the provider recorded for boxes. Only plans are compared, not what applying them does. For a resource that is created or deleted, the fields are not compared, and for one that is replaced, only those that force it. The comparison has run on macOS only.
 
+## Types made from Google's description
+
+`lib/cloud_types.xsh` has a record for each kind that this engine can change: the fields that a declaration may have, and the values of those for which Google lists them. None of the fields is required, because Google's description requires only the name. Service accounts have no record: nothing about them has listed values or costs money.
+
+Which fields there are is decided in `FIELDS` in `tools/cloud_schema.xsh`: for subnetworks, disks, images and instances those that cost nothing or whose cost the engine names, and for networks and firewall rules all that a client can set. The rest comes from Google. To make the file again from the newest description:
+
+```sh
+curl -fsS 'https://www.googleapis.com/discovery/v1/apis/compute/v1/rest' >COMPUTE_JSON
+sh bootstrap/pinned xsh tools/cloud_schema.xsh -- reduce COMPUTE_JSON >tools/cloud_types.json
+sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >lib/cloud_types.xsh
+```
+
+`tools/cloud_types.json` is the part of the description that the types need. With it, `make xsh-check` makes the file again without Google, and fails if a single byte differs or if `lib/cloud_compute.json` is of another revision. `types` also takes COMPUTE_JSON itself, and gives the same. Google sends its description with the fields in another order each time. That changes nothing here, but the digests in `lib/cloud_compute.json` are of the bytes as they were sent, so nobody can reproduce those.
+
 ## Limits
 
 - Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that is overwritten if it is to the same field. If it is to another one, the next plan reports it.
