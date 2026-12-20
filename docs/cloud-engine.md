@@ -115,14 +115,14 @@ Beside `kind`, a resource can have:
 
 ### What it costs
 
-`plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more. The limit is saved with the plan, and `apply` holds everything declared against it once more before it asks Google anything.
+`plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more. Disks that are no longer declared but [not deleted yet](#another-boot-disk) count too, as they are recorded; `plan` knows them only after it has asked Google, and then refuses. The limit is saved with the plan, and `apply` holds all of this against it once more before it asks Google anything.
 
 The prices are in `lib/cloud_prices.xsh`, each with its day and page. Look them up again before relying on them; nothing does that by itself. They are for Oregon (`us-west1`) only. Anything without a price there is refused, with or without a limit: other regions and machine types, images of other projects, firewall logs, and an image without `archive`, because that says how large it is. To add one, add a line to the table. An archive in Cloud Storage counts with the size in `[upload]`, such as `costs = ["1 GB Cloud Storage in US-WEST1"]`, which `upload` insists on, or with what the declared images are made from, if that is more. So a declaration without an image yet can be planned too.
 
 Where something is in doubt, the higher amount counts: a month is the longest one, amounts are rounded up, an instance counts as running all the time, and an archive as if it stayed. The free allowance is printed but not subtracted, because it is for all projects of a billing account together, and boxes may already use it up. Not in the sum are:
 
 - traffic to the internet, and the requests to Cloud Storage;
-- what is deleted by the plan or replaced, for the short time until then;
+- what this plan deletes or replaces, for the short time until it is applied;
 - what is not declared, including what a change that was given up may have left.
 
 ### Another boot disk
