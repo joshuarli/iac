@@ -1,10 +1,21 @@
 ##! Send requests to Google's APIs with a token from the environment.
 
 use cloud
+use cloud_upload
 use stamp
 
 const COMPUTE = "https://compute.googleapis.com/compute/v1/projects/"
 const ACCOUNT = rx"^https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"
+# The requests to Cloud Storage. Each that changes something is for a name starting with iac-trial-, and says what it expects to find.
+const STORAGE = [
+  rx"^GET https://storage[.]googleapis[.]com/storage/v1/b[?]project=[a-z0-9-]+&prefix=iac-trial-[a-z0-9-]+$",
+  rx"^GET https://storage[.]googleapis[.]com/storage/v1/b/iac-trial-[a-z0-9-]+/o/[0-9a-f]{64}[.]tar[.]gz$",
+  rx"^POST https://storage[.]googleapis[.]com/storage/v1/b[?]project=[a-z0-9-]+$",
+  rx"^POST https://storage[.]googleapis[.]com/upload/storage/v1/b/iac-trial-[a-z0-9-]+/o[?]uploadType=resumable&ifGenerationMatch=0&name=[0-9a-f]{64}[.]tar[.]gz$",
+  rx"^DELETE https://storage[.]googleapis[.]com/storage/v1/b/iac-trial-[a-z0-9-]+/o/[0-9a-f]{64}[.]tar[.]gz[?]ifGenerationMatch=[1-9][0-9]*$",
+  rx"^DELETE https://storage[.]googleapis[.]com/storage/v1/b/iac-trial-[a-z0-9-]+[?]ifMetagenerationMatch=[1-9][0-9]*$",
+]
+const SESSION = rx"^https://storage[.]googleapis[.]com/upload/storage/v1/b/iac-trial-[a-z0-9-]+/o[?][A-Za-z0-9_=&%.-]+$"
 
 ## The variable that holds the access token. The OpenTofu provider reads the same one.
 export const TOKEN = "GOOGLE_OAUTH_ACCESS_TOKEN"
@@ -33,16 +44,66 @@ pure known(method: Str, url: Str) -> Bool {
   url.starts_with(COMPUTE) or (method == "GET" and ACCOUNT.matches(url))
 }
 
-## Send one request, following no redirect.
-export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
-  if !known(method, url) { return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}")) }
+type Reply = {status: Int, headers: List[Header], body: Bytes}
+
+proc sent(method: Str, url: Str, body: Map[Any]?) -> Result[Reply, Error] {
   let token = env.get(TOKEN) ?? ""
   if token == "" { return Err(cloud.CloudError.Invalid(f"{TOKEN} is not set")) }
   let payload = bytes.from_text(if body == null { "" } else { json.encode(body)? })
   let reply = net.request({method: method, url: url, headers: headers(method, token, body), body: payload, timeout: 30s, max_body_bytes: 4194304, redirects: 0})?
+  Ok(Reply(status: reply.status, headers: reply.headers, body: reply.body))
+}
+
+pure decoded(body: Bytes) -> Map[Any] {
+  cloud.object(json.decode(body.utf8() ?? "") ?? null)
+}
+
+pure header(headers: List[Header], name: Str) -> Str {
+  for item in headers { if item.name.lower() == name { return item.value } }
+  ""
+}
+
+pure answer(reply: Reply) -> cloud_upload.Answer {
+  cloud_upload.Answer(status: reply.status, body: decoded(reply.body), location: header(reply.headers, "location"), range: header(reply.headers, "range"))
+}
+
+## Send one request to Cloud Storage, following no redirect.
+export proc ask(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud_upload.Answer, Error] {
+  let named = cloud.text(cloud.object(body).get("name") ?? null)
+  if true not in [pattern.matches(f"{method} {url}") for pattern in STORAGE] or (body != null and !named.starts_with("iac-trial-")) {
+    return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}"))
+  }
+  Ok(answer(sent(method, url, body)?))
+}
+
+type Part = {method: Str, url: Str, headers: List[Header], body: Bytes, timeout: Duration, max_body_bytes: Int, redirects: Int, redirect_limit: Str}
+
+## The request with a part of an archive. The last one has the checksum of the whole, which Google compares before it makes the object:
+## https://docs.cloud.google.com/storage/docs/data-validation
+export pure part_request(session: Str, data: Bytes, offset: Int, archive: cloud_upload.Archive) -> Part {
+  let end = offset + data.len()
+  let headers = [Header(name: "Content-Range", value: f"bytes {offset}-{end - 1}/{archive.size}")]
+    + (if end == archive.size { [Header(name: "X-Goog-Hash", value: f"md5={archive.md5}")] } else { [] })
+  # Cloud Storage says 308 for "send more", which the runtime otherwise takes for a redirect that it may not follow.
+  Part(method: "PUT", url: session, headers:, body: data, timeout: 300s, max_body_bytes: 4194304, redirects: 0, redirect_limit: "return")
+}
+
+## Send part of an archive. The address is enough to be let in, so the token stays here.
+export proc put(session: Str, data: Bytes, offset: Int, archive: cloud_upload.Archive) [env, fs, net, time, error] -> Result[cloud_upload.Answer, Error] {
+  if !SESSION.matches(session) { return Err(cloud.CloudError.Refused("the upload was given an address that is not one of Cloud Storage's")) }
+  match net.request(part_request(session, data, offset, archive)) {
+    Ok(reply) => Ok(answer(Reply(status: reply.status, headers: reply.headers, body: reply.body)))
+    Err(_) => Err(cloud.CloudError.Unfinished(f"the connection failed while sending the bytes from {offset}"))
+  }
+}
+
+## Send one request to Compute Engine or IAM, following no redirect.
+export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  if !known(method, url) { return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}")) }
+  let reply = sent(method, url, body)?
   let dates = [header.value for header in reply.headers if header.name.lower() == "date"]
   # An error from a proxy in between need not be JSON.
-  Ok(cloud.Response(status: reply.status, body: cloud.object(json.decode(reply.body.utf8() ?? "") ?? null), at: if dates.len() == 1 { date(dates[0]) } else { 0 }))
+  Ok(cloud.Response(status: reply.status, body: decoded(reply.body), at: if dates.len() == 1 { date(dates[0]) } else { 0 }))
 }
 
 ## Send one request, if it is one that changes nothing.

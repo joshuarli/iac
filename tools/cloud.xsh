@@ -2,10 +2,12 @@
 
 use lib.cloud
 use lib.cloud_google
+use lib.cloud_upload
 use lib.google_login
 
 const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STATE_DIRECTORY
        cloud.xsh apply DECLARATION STATE_DIRECTORY PLAN
+       cloud.xsh upload|remove DECLARATION ARCHIVE
 
   plan    show what would change, save that plan in the state directory, and print its digest
   apply   carry out exactly the plan with the digest PLAN; refuses if anything has changed since
@@ -15,6 +17,9 @@ const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STA
   adopt   record declared resources that were not made here, or that replaced recorded ones, if they are as declared;
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
+  upload  put the .tar.gz archive of a disk image into the bucket that the declaration names, making that if needed, and print
+          the address for the image's declaration; Cloud Storage deletes the archive after a day
+  remove  delete that archive from the bucket, and then the bucket; both commands can be repeated after an interruption
 
 Only resources named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
 and else from the sign-in for the declared project; see tools/cloud_login.xsh.
@@ -22,6 +27,22 @@ Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""
 
 proc nothing(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
+  Ok()
+}
+
+proc carry(action: Str, wanted: cloud.Declaration, source: Path) -> Result[Unit, Error] {
+  let place = wanted.upload
+  if place == null { return Err(cloud.CloudError.Invalid("the declaration has no [upload]")) }
+  let world = cloud_upload.World(ask: cloud_google.ask, put: cloud_google.put, after: nothing)
+  let archive = cloud_upload.measured(source)?
+  if action == "remove" {
+    cloud_upload.remove(world, wanted.project, place, archive)?
+    print f"nothing is left of {source} in Cloud Storage"
+    return Ok()
+  }
+  let there = cloud_upload.upload(world, wanted.project, place, archive)?
+  print f"uploaded at {cloud.text(there.get("timeCreated") ?? null)}; Cloud Storage deletes it a day later"
+  print (cloud_upload.address(place, archive))
   Ok()
 }
 
@@ -58,7 +79,7 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
   Ok()
 }
 
-if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "adopt", "show"] or args.len() != (if args[0] == "apply" { 4 } else { 3 }) {
+if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "adopt", "show", "upload", "remove"] or args.len() != (if args[0] == "apply" { 4 } else { 3 }) {
   eprint (USAGE)
   exit 2
 }
@@ -67,7 +88,9 @@ proc with_access() -> Result[Unit, Error] {
   let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let wanted = cloud.declared(schema, Path(args[1]).read_text()?)?
   if args[0] == "show" { return perform(args[0], schema, wanted, Path(args[2])) }
-  env ({GOOGLE_OAUTH_ACCESS_TOKEN: access_token(wanted.project)?}) { perform(args[0], schema, wanted, Path(args[2]))? }
+  env ({GOOGLE_OAUTH_ACCESS_TOKEN: access_token(wanted.project)?}) {
+    if args[0] in ["upload", "remove"] { carry(args[0], wanted, Path(args[2]))? } else { perform(args[0], schema, wanted, Path(args[2]))? }
+  }
 }
 
 if let Err(failure) = with_access() {

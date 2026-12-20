@@ -37,8 +37,10 @@ export const STEPS = ["intended", "sent", "finished", "recorded"]
 ## A resource as declared. Links to other resources are complete. `location` is global, regions/NAME or zones/NAME.
 ## No plan deletes or replaces it while it is `protected`. `costs` names everything about it that Google may charge for.
 export type Resource = {kind: Kind, location: Str, name: Str, protected: Bool, costs: List[Str], fields: Map[Any]}
+## Where archives of disk images are put. `costs` is as in a resource.
+export type Upload = {bucket: Str, location: Str, costs: List[Str]}
 ## Everything that should exist in a project, each resource after the ones it links to.
-export type Declaration = {project: Str, resources: List[Resource]}
+export type Declaration = {project: Str, resources: List[Resource], upload: Upload?}
 
 ## A value that differs. Null means absent.
 export type Change = {path: Str, from: Any, to: Any}
@@ -246,7 +248,8 @@ pure merged(base: Map[Any], over: Map[Any]) -> Map[Any] {
   out
 }
 
-pure text(value: Any) -> Str {
+## A JSON value as text. Anything else is empty.
+export pure text(value: Any) -> Str {
   match value {
     found is Str => found
     else => ""
@@ -295,7 +298,8 @@ pure covers(want: Any, have: Any) -> Bool {
   !wanted.is_empty() and wanted.len() == found.len() and false not in [covers(wanted[i], found[i]) for i in range(wanted.len())]
 }
 
-pure items_of(value: Any) -> List[Any] {
+## A JSON value as a list. Anything else is an empty one.
+export pure items_of(value: Any) -> List[Any] {
   match value {
     items is List[Any] => items
     else => []
@@ -441,7 +445,7 @@ pure linking(kind: Kind) -> List[Str] {
   }
 }
 
-type Document = {project: Str, resources: List[Resource]}
+type Document = {project: Str, resources: List[Resource], upload: Upload?}
 
 # Fill in what the resources of a document may leave out. A disk holds what cannot be made again, so it is protected unless
 # the document says otherwise. What was put together here becomes a typed record only by way of its text.
@@ -477,7 +481,8 @@ pure linked(links: Map[Str], value: Any) -> Result[Any, CloudError] {
 ## Read a declaration and check it against Google's description, without asking Google.
 export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] {
   let unspoken: Map[Any] = {costs: []}
-  let document = filled_in(toml.decode(body)?.require(Map[Any])?, unspoken)?.require(Document)?
+  let without: Map[Any] = {resources: [], upload: null}
+  let document = filled_in(merged(without, toml.decode(body)?.require(Map[Any])?), unspoken)?.require(Document)?
   let names = [f"{item.kind}/{item.name}" for item in document.resources]
   var links: Map[Str] = {}
   for item in document.resources { links[f"{item.kind}/{item.name}"] = link(document.project, item.kind, item.location, item.name) }
@@ -494,8 +499,13 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
     if item.kind == Image and !archive.starts_with(ARCHIVES) { found += [f"{names[index]}.rawDisk.source: must be the address of an archive, starting with {ARCHIVES}"] }
     resources += [{...item, fields: fields}]
   }
+  let upload = document.upload
+  if upload != null {
+    if !NAME.matches(upload.bucket) or !upload.bucket.starts_with(PREFIX) { found += [f"upload.bucket: {ONLY}"] }
+    if !rx"^[A-Z0-9-]+$".matches(upload.location) { found += ["upload.location: must be written as Google reports it, such as US-WEST1"] }
+  }
   if !found.is_empty() { return Err(CloudError.Invalid(found.join("\n"))) }
-  Ok(Declaration(project: document.project, resources: ordered(document.project, resources)?))
+  Ok(Declaration(project: document.project, resources: ordered(document.project, resources)?, upload:))
 }
 
 pure mentions(value: Any, wanted: Str) -> Bool {
@@ -538,7 +548,8 @@ export pure uncovered(reply: Response) -> Bool {
   reply.status == 403 and "ACCESS_TOKEN_SCOPE_INSUFFICIENT" in [text(object(detail).get("reason") ?? null) for detail in details]
 }
 
-pure reason(reply: Response) -> Str {
+## Google's own words for a refusal.
+export pure reason(reply: Response) -> Str {
   f"HTTP {reply.status} {text(object(reply.body.get("error") ?? null).get("message") ?? null)}".trim()
 }
 
