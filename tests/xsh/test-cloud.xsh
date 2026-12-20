@@ -329,6 +329,30 @@ test a_replacement_is_accepted_only_by_adopting_it { |ctx|
   assert planned(at, NETWORK)?.steps.is_empty() and cloud.load(at.state, PROJECT)?.resources.len() == 1
 }
 
+test a_replaced_resource_is_forgotten_and_not_deleted { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK)?
+  let plan = planned(at, "")?
+  meddle(at, NET, {id: "someone-elses"})?
+  let before = writes(at)?
+  assert "someone replaced it" in message(applied(at, "", plan))
+  assert writes(at)? == before and cloud.load(at.state, PROJECT)?.resources.is_empty() and planned(at, "")?.steps.is_empty()
+}
+
+test someone_elses_newer_change_is_not_overwritten { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK + FIREWALL)?
+  let wanted = NETWORK + FIREWALL.replace("\"22\"", with: "\"2222\"")
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+  let before = writes(at)?
+  meddle(at, RULE, {allowed: [{IPProtocol: "tcp", ports: ["9999"]}]})?
+  match settled(at) {
+    Ok(_) => test.fail("accepted")
+    Err(failure) => { assert "someone changed allowed since this was planned" in failure.message }
+  }
+  assert writes(at)? == before and summary(planned(at, wanted)?) == ["update firewall"]
+}
+
 test a_resource_cannot_move { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   machine(at)?

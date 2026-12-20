@@ -601,8 +601,14 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
     }
     let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.location, step.name)? }
     if live != null and text(live.get("id") ?? null) != step.id {
+      # The recorded one is gone, so there is nothing left to delete.
+      let _ = save(directory, if step.action == Delete { {...without, resources: others} } else { without })?
+      return Err(CloudError.Refused(f"{label}: someone replaced it; plan again"))
+    }
+    let changed = if live == null { [] } else { [change.path for change in step.changes if canonical(value_at(live, change.path)) != canonical(change.from)] }
+    if !changed.is_empty() {
       let _ = save(directory, without)?
-      return Err(CloudError.Refused(f"{label}: someone replaced it"))
+      return Err(CloudError.Stale(f"{label}: someone changed {changed.join(", ")} since this was planned; plan again"))
     }
     if live == null and step.action == Delete { return save(directory, {...without, resources: others}) }
     let target = address(state.project, step.kind, step.location, step.name)
