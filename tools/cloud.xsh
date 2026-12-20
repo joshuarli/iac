@@ -13,7 +13,8 @@ const USAGE = """usage: cloud.xsh plan|apply|settle|adopt|show DECLARATION STATE
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
 
-Only networks and firewall rules named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set, and else from tools/cloud_login.xsh.
+Only networks and firewall rules named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
+and else from the sign-in for the declared project; see tools/cloud_login.xsh.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""
 
@@ -22,16 +23,13 @@ proc nothing(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 # An access token, for this process only.
-proc access_token() -> Result[Str, Error] {
+proc access_token(project: Str) -> Result[Str, Error] {
   let given = env.get_or(cloud_google.TOKEN, "")?
   if given != "" { return Ok(given) }
-  google_login.access(google_login.private_place()?, google_login.post)
+  google_login.access(google_login.private_place()?, project, google_login.post)
 }
 
-proc perform(action: Str, source: Path, directory: Path) -> Result[Unit, Error] {
-  let root = process.script_path()?.resolve()?.parent().parent()
-  let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
-  let wanted = cloud.declared(schema, source.read_text()?)?
+proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory: Path) -> Result[Unit, Error] {
   let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, after: nothing)
   let saved = directory / "plan.json"
   match action {
@@ -60,8 +58,11 @@ if args.len() != 3 or args[0] not in ["plan", "apply", "settle", "adopt", "show"
   exit 2
 }
 proc with_access() -> Result[Unit, Error] {
-  if args[0] == "show" { return perform(args[0], Path(args[1]), Path(args[2])) }
-  env ({GOOGLE_OAUTH_ACCESS_TOKEN: access_token()?}) { perform(args[0], Path(args[1]), Path(args[2]))? }
+  let root = process.script_path()?.resolve()?.parent().parent()
+  let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
+  let wanted = cloud.declared(schema, Path(args[1]).read_text()?)?
+  if args[0] == "show" { return perform(args[0], schema, wanted, Path(args[2])) }
+  env ({GOOGLE_OAUTH_ACCESS_TOKEN: access_token(wanted.project)?}) { perform(args[0], schema, wanted, Path(args[2]))? }
 }
 
 if let Err(failure) = with_access() {
