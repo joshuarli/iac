@@ -1262,7 +1262,8 @@ proc save(directory: Path, state: State) -> Result[State, Error] {
   Ok(state)
 }
 
-proc locked(directory: Path) -> Result[FsLock, Error] {
+## Make a state directory if there is none, and hold the lock that every command takes before it changes the state. Fails at once if another has it.
+export proc locked(directory: Path) -> Result[FsLock, Error] {
   files.private_directory(directory)?
   match fs.lock(directory / "lock", nonblocking: true) {
     Ok(held) => Ok(held)
