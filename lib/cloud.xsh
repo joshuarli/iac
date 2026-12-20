@@ -52,6 +52,8 @@ export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, fields: M
 
 ## A change that was about to be sent, when, in milliseconds since 1970, and the ID it was sent under.
 export type Intent = {request: Str, at: Int, step: Step}
+## A change that was given up without knowing whether it happened: when, and the ID of the resource that then had its name, or an empty text.
+export type Abandoned = {intent: Intent, at: Int, found: Str}
 ## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out.
 export type Live = Map[Map[Any]]
 ## Everything made or adopted here, and the change that was interrupted, if any.
@@ -541,6 +543,40 @@ export proc settle(world: World, schema: Map[Any], directory: Path, project: Str
   Ok(true)
 }
 
+## Give up an interrupted change that can no longer be settled, and keep what is known of it. Changes nothing in Google Cloud.
+export proc abandon(world: World, directory: Path, project: Str) -> Result[Abandoned, Error] {
+  let _held = locked(directory)?
+  let state = load(directory, project)?
+  let intent = state.intent
+  if intent == null { return Err(CloudError.Refused("nothing was interrupted")) }
+  let step = intent.step
+  let age = time.now() - intent.at
+  if (age >= 0 and age <= REPEATABLE_MS) or started(world, project, intent.request)? != null { return Err(CloudError.Refused("this change can still be settled")) }
+  let live = read(world, project, step.kind, step.location, step.name)?
+  let given_up = Abandoned(intent:, at: time.now(), found: if live == null { "" } else { text(live.get("id") ?? null) })
+  let _ = files.write_atomic(directory, f"abandoned-{intent.request}.json", json.encode(given_up, pretty: true)? + "\n")?
+  let _ = save(directory, {...state, intent: null})?
+  Ok(given_up)
+}
+
+## Save a plan for review under the SHA-256 of its text, and return that.
+export proc save_plan(directory: Path, plan: Plan) -> Result[Str, Error] {
+  let body = json.encode(plan, pretty: true)? + "\n"
+  let digest = hash.sha256(bytes.from_text(body)).hex()
+  let _ = files.write_atomic(directory, f"plan-{digest}.json", body)?
+  Ok(digest)
+}
+
+## The plan that was saved under a digest.
+export proc saved_plan(directory: Path, digest: Str) -> Result[Plan, Error] {
+  if !rx"^[0-9a-f]{64}$".matches(digest) { return Err(CloudError.Invalid(f"not the digest of a plan: {digest}")) }
+  let source = directory / f"plan-{digest}.json"
+  if !source.exists()? { return Err(CloudError.Stale(f"there is no plan {digest}; run plan first")) }
+  let body = source.read_bytes()?
+  if hash.sha256(body).hex() != digest { return Err(CloudError.Stale(f"{source} is not what was planned; plan again")) }
+  json.decode(body.utf8()?)?.require(Plan)
+}
+
 # The operation that Google started for a request, or null if the request never arrived.
 proc started(world: World, project: Str, request: Str) -> Result[Map[Any]?, Error] {
   let reply = world.call("GET", f"{API}projects/{project}/global/operations?filter=clientOperationId%3D%22{request}%22", null)?
@@ -561,13 +597,18 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   if operation == null {
     let age = time.now() - intent.at
     if resumed and (age < 0 or age > REPEATABLE_MS) {
-      let _ = save(directory, without)?
-      return Err(CloudError.Refused(f"{label}: Google has no record of this change, and it is too old to send again safely. Nothing was sent; plan again"))
+      return Err(CloudError.Unsettled(f"{label}: Google has no record of this change, so nobody knows whether it happened, and it is too old to send again safely. Nothing was sent. Look at {step.name} in Google Cloud, then abandon the change"))
     }
     let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.location, step.name)? }
     if live != null and text(live.get("id") ?? null) != step.id {
+      # The recorded one is gone, so there is nothing left to delete.
+      let _ = save(directory, if step.action == Delete { {...without, resources: others} } else { without })?
+      return Err(CloudError.Refused(f"{label}: someone replaced it; plan again"))
+    }
+    let changed = if live == null { [] } else { [change.path for change in step.changes if canonical(value_at(live, change.path)) != canonical(change.from)] }
+    if !changed.is_empty() {
       let _ = save(directory, without)?
-      return Err(CloudError.Refused(f"{label}: someone replaced it"))
+      return Err(CloudError.Stale(f"{label}: someone changed {changed.join(", ")} since this was planned; plan again"))
     }
     if live == null and step.action == Delete { return save(directory, {...without, resources: others}) }
     let target = address(state.project, step.kind, step.location, step.name)

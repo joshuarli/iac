@@ -1,14 +1,14 @@
 ##! Sign in to Google as a desktop program, without gcloud: https://developers.google.com/identity/protocols/oauth2/native-app
 ##!
-##! The refresh token and the client's secret are kept in one private file. No message contains either, nor an access token.
+##! The refresh token and the client's secret are kept in one private file for each Google Cloud project. No message contains either, nor an access token.
 
 use files
 
 ## Why signing in or renewing access did not work.
 export error LoginError = Failed
 
-## An OAuth client for desktop programs. Google's console offers it as a file.
-export type Client = {client_id: Str, client_secret: Str}
+## An OAuth client for desktop programs, and the project it was made in. Google's console offers it as a file.
+export type Client = {project: Str, client_id: Str, client_secret: Str}
 
 ## What Google's token or revocation address answered.
 export type Answer = {status: Int, body: Map[Any]}
@@ -26,7 +26,8 @@ const REVOKE = "https://oauth2.googleapis.com/revoke"
 const CONNECTIONS = "https://myaccount.google.com/connections"
 const COMPUTE = "https://www.googleapis.com/auth/compute"
 const SCOPES = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/compute"
-const NAME = "google.json"
+const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+const ISSUERS = ["https://accounts.google.com", "accounts.google.com"]
 const PATIENCE_MS = 300000
 const REQUEST_BYTES = 16384
 const UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
@@ -86,6 +87,15 @@ pure refusal(answer: Answer) -> Str {
   f"HTTP {answer.status} {text(answer.body.get("error") ?? null)} {text(answer.body.get("error_description") ?? null)}".trim()
 }
 
+# 32 bytes that nobody can guess. The random module is not meant for secrets.
+proc secret() -> Result[Str, Error] {
+  let source = unix.open_fd(p"/dev/urandom")?
+  defer { let _ = unix.close_fd(source) }
+  let data = unix.read_fd(source, 32)?
+  if data.len() != 32 { return Err(LoginError.Failed("the system gave too few random bytes")) }
+  Ok(url_safe(data.base64()))
+}
+
 # The claims of an ID token. It came straight from Google over TLS, so its signature needs no check.
 pure claims(id_token: Str) -> Map[Any] {
   let parts = id_token.split(".")
@@ -93,6 +103,21 @@ pure claims(id_token: Str) -> Map[Any] {
   let padding = ["", "", "==", "="][parts[1].byte_len() % 4]
   let body = (parts[1].replace("-", with: "+").replace("_", with: "/") + padding).base64_decode() ?? b""
   fields_of(json.decode(body.utf8() ?? "") ?? null)
+}
+
+# What is wrong with who signed in, or an empty text.
+pure mistaken(who: Map[Any], client: Client, account: Str, now_ms: Int) -> Str {
+  let email = text(who.get("email") ?? null)
+  let expires = match who.get("exp") ?? null {
+    found is Int => found
+    else => 0
+  }
+  if text(who.get("iss") ?? null) not in ISSUERS { return "the answer does not say that it is Google's" }
+  if text(who.get("aud") ?? null) != client.client_id { return "the answer is for another program" }
+  if expires * 1000 <= now_ms { return "the answer has expired; is this machine's clock right?" }
+  if email != account { return f"signed in as {email}, not {account}" }
+  if (who.get("email_verified") ?? false) != true { return f"{email} is not a verified address" }
+  ""
 }
 
 proc reply(connection: TcpConnection, status: Str, message: Str) -> Result[Unit, Error] {
@@ -136,17 +161,24 @@ proc awaited(listener: TcpListener, state: Str) -> Result[Str, Error] {
   Err(LoginError.Failed("nobody signed in within five minutes"))
 }
 
-## Where a sign-in is kept.
+## The directory that sign-ins are kept in.
 export proc private_place() -> Result[Path, Error] {
   let home = env.get_or("HOME", "")?
   if !home.starts_with("/") { return Err(LoginError.Failed("HOME is not set")) }
-  Ok(Path(home) / ".config/iac")
+  Ok(Path(home) / ".config/iac/google")
 }
 
-## Sign in as one account and keep what is needed to renew access in a private directory.
+pure file_of(project: Str) -> Result[Str, LoginError] {
+  if PROJECT.matches(project) { Ok(f"{project}.json") } else { Err(LoginError.Failed(f"not a project ID: {project}")) }
+}
+
+## Sign in as one account and keep what is needed to renew access in a private directory, for the client's project only.
 export proc login(client: Client, account: Str, directory: Path, send: Send, show: Show) -> Result[Unit, Error] {
-  let verifier = url_safe(random.bytes(32)?.base64())
-  let state = url_safe(random.bytes(32)?.base64())
+  let name = file_of(client.project)?
+  let before = signed_in(directory, client.project)?
+  if before != null { return Err(LoginError.Failed(f"already signed in as {before.account} for {client.project}; log out first")) }
+  let verifier = secret()?
+  let state = secret()?
   let listener = net.listen("127.0.0.1", 0)?
   let back = f"http://127.0.0.1:{listener.port}"
   let asked = encoded({
@@ -160,44 +192,47 @@ export proc login(client: Client, account: Str, directory: Path, send: Send, sho
     client_id: client.client_id, client_secret: client.client_secret, code: code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: back,
   })?
   if answer.status != 200 { return Err(LoginError.Failed(refusal(answer))) }
-  let who = claims(text(answer.body.get("id_token") ?? null))
-  let email = text(who.get("email") ?? null)
+  let wrong = mistaken(claims(text(answer.body.get("id_token") ?? null)), client, account, time.now())
   let refresh = text(answer.body.get("refresh_token") ?? null)
-  let problem = if email != account or (who.get("email_verified") ?? false) != true {
-    f"signed in as {email}, not {account}"
+  let problem = if wrong != "" {
+    wrong
   } else if COMPUTE not in text(answer.body.get("scope") ?? null).split(" ") {
     "access to Compute Engine was not granted; tick its box"
   } else if refresh == "" { "Google sent no refresh token" } else { "" }
-  if problem != "" {
-    # Do not leave a grant behind that nobody keeps.
-    let withdrawn = match send(REVOKE, {token: if refresh == "" { text(answer.body.get("access_token") ?? null) } else { refresh }}) {
-      Ok(found) => found.status == 200
-      Err(_) => false
-    }
-    return Err(LoginError.Failed(problem + (if withdrawn { "" } else { f"; withdraw that access yourself at {CONNECTIONS}" })))
-  }
+  let granted = if refresh == "" { text(answer.body.get("access_token") ?? null) } else { refresh }
+  if problem != "" { return Err(LoginError.Failed(problem + withdrawn(granted, send))) }
   let saved = Saved(account:, client_id: client.client_id, client_secret: client.client_secret, refresh_token: refresh)
-  let _ = files.write_atomic(directory, NAME, json.encode(saved, pretty: true)? + "\n")?
-  Ok()
+  match files.write_atomic(directory, name, json.encode(saved, pretty: true)? + "\n") {
+    Ok(_) => Ok()
+    Err(failure) => Err(LoginError.Failed(failure.message + withdrawn(granted, send)))
+  }
 }
 
-## Who is signed in, or null.
-export proc signed_in(directory: Path) -> Result[Saved?, Error] {
-  let source = directory / NAME
+# Do not leave a grant behind that nobody keeps. Returns what to add to the message if it is still there.
+proc withdrawn(token: Str, send: Send) -> Str {
+  match send(REVOKE, {token: token}) {
+    Ok(found) if found.status == 200 => ""
+    else => f"; withdraw that access yourself at {CONNECTIONS}"
+  }
+}
+
+## Who is signed in for a project, or null.
+export proc signed_in(directory: Path, project: Str) -> Result[Saved?, Error] {
+  let source = directory / file_of(project)?
   if !source.exists()? { return Ok(null) }
   let mode = fs.stat(source)?.mode % 512
   if mode % 64 != 0 { return Err(LoginError.Failed(f"others can read {source}; run: chmod 600 {source}")) }
   Ok(json.decode(source.read_text()?)?.require(Saved)?)
 }
 
-proc kept(directory: Path) -> Result[Saved, Error] {
-  let saved = signed_in(directory)?
-  if saved == null { Err(LoginError.Failed("not signed in; see tools/cloud_login.xsh")) } else { Ok(saved) }
+proc kept(directory: Path, project: Str) -> Result[Saved, Error] {
+  let saved = signed_in(directory, project)?
+  if saved == null { Err(LoginError.Failed(f"not signed in for {project}; see tools/cloud_login.xsh")) } else { Ok(saved) }
 }
 
-## A new access token, good for about an hour. The caller must not print or keep it.
-export proc access(directory: Path, send: Send) -> Result[Str, Error] {
-  let saved = kept(directory)?
+## A new access token for a project, good for about an hour. The caller must not print or keep it.
+export proc access(directory: Path, project: Str, send: Send) -> Result[Str, Error] {
+  let saved = kept(directory, project)?
   let answer = send(TOKEN, {client_id: saved.client_id, client_secret: saved.client_secret, refresh_token: saved.refresh_token, grant_type: "refresh_token"})?
   let token = text(answer.body.get("access_token") ?? null)
   if answer.status == 200 and token != "" { return Ok(token) }
@@ -206,12 +241,12 @@ export proc access(directory: Path, send: Send) -> Result[Str, Error] {
 }
 
 ## Withdraw the access at Google, then forget it here.
-export proc logout(directory: Path, send: Send) -> Result[Unit, Error] {
-  let saved = kept(directory)?
+export proc logout(directory: Path, project: Str, send: Send) -> Result[Unit, Error] {
+  let saved = kept(directory, project)?
   let answer = send(REVOKE, {token: saved.refresh_token})?
   # Google says this of a token that has already ended.
   if answer.status != 200 and text(answer.body.get("error") ?? null) != "invalid_token" { return Err(LoginError.Failed(refusal(answer))) }
-  (directory / NAME).remove()?
+  (directory / file_of(project)?).remove()?
   Ok()
 }
 
