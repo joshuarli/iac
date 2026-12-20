@@ -524,6 +524,22 @@ test what_others_made_is_adopted_by_reading_only { |ctx|
   assert cloud.render_adopted(adopted(at, VM)?) == "nothing to adopt" and writes(at)? == 0
 }
 
+test others_disks_are_compared_whatever_their_order { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  machine(at)?
+  let disk = VM.split("[[resources]]")[1]
+  let both = VM.replace("boot = true}", with: "boot = true}, {source = \"@disk/data\"}") + f"[[resources]]{disk.replace("\"box\"", with: "\"data\"")}"
+  meddle(at, BOX.replace("instances/box", with: "disks/data"), {id: "52", name: "data", sizeGb: "30"})?
+  let boot: Map[Any] = {source: "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/box", boot: true, deviceName: "root"}
+  let data: Map[Any] = {source: boot.get("source")?.require(Str)?.replace("disks/box", with: "disks/data"), deviceName: "data"}
+  meddle(at, BOX, {disks: [data, boot]})?
+  let _ = adopted(at, both)?
+  for listed in [[data, boot], [boot, data]] {
+    meddle(at, BOX, {disks: listed})?
+    assert cloud.render(planned(at, both)?) == "nothing to change", cloud.render(planned(at, both)?)
+  }
+}
+
 test a_detail_that_google_added_to_a_list_is_watched { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   machine(at)?
@@ -1446,6 +1462,10 @@ test the_order_of_an_instances_disks_is_not_a_change { |ctx|
   let both = disks + MACHINE.replace(parts[0], with: parts.join(", "))
   make(at, both)?
   assert cloud.size(planned(at, disks + MACHINE.replace(parts[0], with: f"{parts[1]}, {parts[0]}"))?) == 0
+  # Nor is it reported if Google lists them the other way round.
+  let listed = cloud.items_of(machine_now(at)?.get("disks") ?? null)
+  meddle(at, MACHINE_AT, {disks: [listed[1], listed[0]]})?
+  assert cloud.render(planned(at, both)?) == "nothing to change", cloud.render(planned(at, both)?)
 }
 
 pure length(method: Str, body: Map[Any]?) -> List[Str] {
