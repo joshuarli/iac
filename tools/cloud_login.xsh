@@ -2,11 +2,12 @@
 
 use lib.google_login
 
-const USAGE = """usage: cloud_login.xsh login ACCOUNT CLIENT_FILE | status PROJECT | logout PROJECT
+const USAGE = """usage: cloud_login.xsh login ACCOUNT CLIENT_FILE [storage] | status PROJECT | logout PROJECT
 
   login   sign in as ACCOUNT in a browser on this machine. CLIENT_FILE is the file that Google's console offers for an
           OAuth client of the type "Desktop app"; what it holds is copied, so it can be deleted afterwards.
-          The sign-in is used only for the project that the client was made in
+          The sign-in is used only for the project that the client was made in. With "storage" it also covers reading and
+          writing Cloud Storage, which uploading the archive of a disk image needs; to change that, log out first
   status  say who is signed in for PROJECT, after asking Google whether that still works
   logout  withdraw that access at Google and forget it here
 
@@ -32,7 +33,7 @@ proc perform(words: List[Str]) -> Result[Unit, Error] {
   match words[0] {
     "login" => {
       let client = client_in(Path(words[2]))?
-      google_login.login(client, words[1], directory, google_login.post, show)?
+      google_login.login(client, words[1], directory, google_login.post, show, storage: words.len() == 4)?
       print f"signed in as {words[1]} for {client.project}"
     }
     "status" => {
@@ -48,7 +49,7 @@ proc perform(words: List[Str]) -> Result[Unit, Error] {
   Ok()
 }
 
-if args.is_empty() or args.len() != (if args[0] == "login" { 3 } else { 2 }) or args[0] not in ["login", "status", "logout"] {
+if args.is_empty() or args[0] not in ["login", "status", "logout"] or args.len() not in (if args[0] == "login" { [3, 4] } else { [2] }) or (args.len() == 4 and args[3] != "storage") {
   eprint (USAGE)
   exit 2
 }

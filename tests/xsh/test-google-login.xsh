@@ -58,10 +58,10 @@ pure granted(who: Claims, scope: Str) -> google_login.Answer {
   google_login.Answer(status: 200, body:)
 }
 
-proc sign_in(dir: Path, answer: google_login.Answer, comes_back: Str = "code=4%2Fcode") -> Result[Unit, Error] {
+proc sign_in(dir: Path, answer: google_login.Answer, comes_back: Str = "code=4%2Fcode", storage: Bool = false) -> Result[Unit, Error] {
   (dir / "browser").write(comes_back)?
   (dir / "answer").write(json.encode(answer)?)?
-  env ({IAC_FAKE_OAUTH: dir}) { google_login.login(CLIENT, "me@example.com", dir / "private", google, browser)? }
+  env ({IAC_FAKE_OAUTH: dir}) { google_login.login(CLIENT, "me@example.com", dir / "private", google, browser, storage:)? }
 }
 
 proc renewed(dir: Path, answer: google_login.Answer) -> Result[Str, Error] {
@@ -119,6 +119,20 @@ test a_sign_in_that_cannot_be_kept_is_withdrawn { |ctx|
   (dir / "spoil").write("")?
   assert message(sign_in(dir, granted(ME, COMPUTE))) != "accepted"
   assert sent(dir)?.len() == 2 and sent(dir)?[1].form.get("token")? == "refresh-1"
+}
+
+test access_to_cloud_storage_is_asked_for_only_when_wanted { |ctx|
+  let storage = "https://www.googleapis.com/auth/devstorage.read_write"
+  let narrow = test.temp_dir(ctx)?
+  sign_in(narrow, granted(ME, COMPUTE))?
+  assert json.decode((narrow / "asked").read_text()?)?.require(Map[Str])?.get("scope")? == f"openid https://www.googleapis.com/auth/userinfo.email {COMPUTE}"
+  let wide = test.temp_dir(ctx)?
+  sign_in(wide, granted(ME, f"{COMPUTE} {storage}"), storage: true)?
+  assert json.decode((wide / "asked").read_text()?)?.require(Map[Str])?.get("scope")? == f"openid https://www.googleapis.com/auth/userinfo.email {COMPUTE} {storage}"
+  # Google lets the user leave it out.
+  let partial = test.temp_dir(ctx)?
+  assert message(sign_in(partial, granted(ME, COMPUTE), storage: true)) == "access to Cloud Storage was not granted; tick its box"
+  assert sent(partial)?[1].form.get("token")? == "refresh-1" and !(partial / "private").exists()?
 }
 
 test signing_in_twice_is_refused { |ctx|
