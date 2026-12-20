@@ -8,6 +8,7 @@
 use lib.cloud
 use lib.files
 use tests.support.cloud_compare
+use tests.support.fake_google
 
 type Pins = {provider: Str, archives: List[cloud_compare.Archive]}
 # Who makes a program, and the name that the provider goes by in their registry.
@@ -16,12 +17,15 @@ const OPENTOFU = Maker(name: "opentofu", executable: "tofu", registry: "registry
 const TERRAFORM = Maker(name: "terraform", executable: "terraform", registry: "registry.terraform.io")
 # A program to compare with: its executable, the directory in which it was set up, one for its sockets, and the state in which every case begins.
 type Program = {executable: Path, home: Path, sockets: Path, state: Map[Any]}
+# What a program plans: the outcomes, and what the resources will have. Nothing, if it refuses.
+type Planned = {outcomes: Map[cloud_compare.Outcome], foreseen: Map[cloud_compare.Foreseen]}
+# What the engine plans, and what Google has once it has done that, by the paths in live.json.
+type Done = {outcomes: Map[cloud_compare.Outcome], left: Map[Map[Any]]}
 type Ran = {ok: Bool, stdout: Str, stderr: Str}
 type Places = {work: Path, cache: Path, sockets: Path, port: Int}
 # Everything that a case is compared with.
 type Bench = {places: Places, schema: Map[Any], version: Str, base: Str, live: Map[Map[Any]], opentofu: Program, terraform: Program}
 
-const LIVE = "IAC_COMPARE_LIVE"
 const PROJECT = "trial-project"
 const REQUEST_BYTES = 65536
 
@@ -148,7 +152,7 @@ proc ready(pins: Pins, maker: Maker, places: Places, beginning: cloud.Declaratio
 }
 
 # What a program plans in a case.
-proc judgement(bench: Bench, one: Program, case: cloud_compare.Case, place: Path, wanted: cloud.Declaration) -> Result[Map[cloud_compare.Outcome], Error] {
+proc judgement(bench: Bench, one: Program, case: cloud_compare.Case, place: Path, wanted: cloud.Declaration) -> Result[Planned, Error] {
   let here = place / one.home.name()
   here.mkdir()?
   write_json(here / "provider.tf.json", provider(bench.version, bench.places.port, place.name()))?
@@ -156,32 +160,60 @@ proc judgement(bench: Bench, one: Program, case: cloud_compare.Case, place: Path
   write_json(here / "terraform.tfstate", cloud_compare.forgetting(one.state, case.created + case.unrecorded))?
   (one.home / ".terraform.lock.hcl").copy(to: here / ".terraform.lock.hcl")?
   let ran = program(one, here, ["plan", "-input=false", "-json", "-out=saved"])?
-  if !ran.ok { return cloud_compare.diagnosed(ran.stdout) }
-  cloud_compare.planned(bench.schema, json.decode(succeeded(one, here, ["show", "-json", "saved"])?)?.require(Map[Any])?)
+  if !ran.ok { return Ok(Planned(outcomes: cloud_compare.diagnosed(ran.stdout)?, foreseen: {})) }
+  let plan = json.decode(succeeded(one, here, ["show", "-json", "saved"])?)?.require(Map[Any])?
+  Ok(Planned(outcomes: cloud_compare.planned(bench.schema, plan)?, foreseen: cloud_compare.foreseen(plan)))
 }
 
-proc look(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
-  if method != "GET" { fail f"a plan may only read: {method} {url}" }
-  let live = json.decode(Path(env.get(LIVE)?).read_text()?)?.require(Map[Map[Any]])?
-  let target = url.split(f"projects/{PROJECT}/")[1]
-  if target not in live { return Ok(cloud.Response(status: 404, body: {}, at: 0)) }
-  Ok(cloud.Response(status: 200, body: live.get(target)?, at: 0))
+# Let the pretended Google of the tests have what is live, and the archives that the declared images are made from.
+proc pretend(live: Map[Map[Any]], wanted: cloud.Declaration) -> Result[Unit, Error] {
+  var resources: Map[Map[Any]] = {}
+  var accounts: Map[Map[Any]] = {}
+  for {key: name, value: fields} in live {
+    if name.starts_with("serviceAccounts/") { accounts[name.split("/")[1]] = fields } else { resources[f"projects/{PROJECT}/{name}"] = fields }
+  }
+  var archives: Map[Map[Any]] = {}
+  for item in wanted.resources {
+    if item.kind != cloud.Image { continue }
+    let made = item.archive
+    archives[cloud.text(cloud.object(item.fields.get("rawDisk") ?? null).get("source") ?? null)] = if made == null { {} } else { {size: f"{made.bytes}", md5Hash: made.md5} }
+  }
+  let place = Path(env.get(fake_google.VARIABLE)?)
+  place.mkdir(parents: true)?
+  write_json(place / "accounts", accounts)?
+  write_json(place / "archives", archives)?
+  fake_google.know(fake_google.Known(resources:, operations: [], seen: {}, next: 100))
 }
 
 proc pause(ms: Int) [env, fs, time, error] -> Result[Unit, Error] { Ok() }
-proc awake() [env, fs, time, error] -> Result[Int, Error] { Ok(0) }
 proc after(step: Str) [env, fs, process, error] -> Result[Unit, Error] { Ok() }
 
-# What the engine plans in a case, from a state that it has recorded itself by adopting the beginning.
-proc engine(bench: Bench, case: cloud_compare.Case, place: Path, wanted: cloud.Declaration) -> Result[Map[cloud_compare.Outcome], Error] {
-  let world = cloud.World(call: look, pause:, uptime: awake, after:)
+# What the engine plans in a case, from a state that it has recorded itself by adopting the beginning, and what it then does.
+proc engine(bench: Bench, case: cloud_compare.Case, place: Path, live: Map[Map[Any]], wanted: cloud.Declaration) -> Result[Done, Error] {
+  let world = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after:)
   let before = cloud_compare.declared(bench.schema, bench.base, case, true)?
-  env ({IAC_COMPARE_LIVE: bench.places.work / "cases/beginning/live.json"}) { let _ = cloud.adopt(world, bench.schema, before, place / "engine")? }?
-  let state = cloud.load(place / "engine", PROJECT)?
-  let observed = env ({IAC_COMPARE_LIVE: place / "live.json"}) { cloud.observe(world, wanted, state)? }?
-  match cloud.plan(bench.schema, wanted, state, observed) {
-    Ok(found) => Ok(cloud_compare.steps(found))
-    Err(failure) => cloud_compare.refusals(failure.message)
+  let directory = place / "engine"
+  env ({IAC_FAKE_GOOGLE: place / "google"}) {
+    pretend(bench.live, wanted)?
+    let _ = cloud.adopt(world, bench.schema, before, directory)?
+    pretend(live, wanted)?
+    let state = cloud.load(directory, PROJECT)?
+    match cloud.plan(bench.schema, wanted, state, cloud.observe(world, wanted, state)?) {
+      Ok(found) => {
+        if fake_google.writes()? != 0 { fail f"{case.name}: the engine's plan changed something" }
+        cloud.apply(world, bench.schema, wanted, directory, found)?
+        Done(outcomes: cloud_compare.steps(found), left: fake_google.known()?.resources)
+      }
+      Err(failure) => Done(outcomes: cloud_compare.refusals(failure.message)?, left: {})
+    }
+  }
+}
+
+# Whether a resource is made or changed, so that its values can be compared.
+pure changes(outcome: cloud_compare.Outcome) -> Bool {
+  match outcome {
+    cloud_compare.Create | cloud_compare.Update(_) | cloud_compare.Replace(_) => true
+    else => false
   }
 }
 
@@ -198,11 +230,22 @@ proc compared(bench: Bench, case: cloud_compare.Case) -> Result[List[cloud_compa
   }
   write_json(place / "live.json", live)?
   let wanted = cloud_compare.declared(bench.schema, bench.base, case, false)?
-  let ours = engine(bench, case, place, wanted)?
+  let ours = engine(bench, case, place, live, wanted)?
   let theirs = [judgement(bench, one, case, place, wanted)? for one in [bench.opentofu, bench.terraform]]
   if (place / "refused").exists()? { fail f"{case.name}: a plan asked for something else:\n{(place / "refused").read_text()?}" }
-  let names = [f"{item.kind}/{item.name}" for item in beginning.resources]
-  Ok([cloud_compare.Verdict(case: case.name, resource: name, engine: ours.get(name) ?? .Nothing, opentofu: theirs[0].get(name) ?? .Nothing, terraform: theirs[1].get(name) ?? .Nothing) for name in names])
+  var verdicts: List[cloud_compare.Verdict] = []
+  for item in beginning.resources {
+    let name = f"{item.kind}/{item.name}"
+    let plans = [ours.outcomes.get(name) ?? .Nothing, theirs[0].outcomes.get(name) ?? .Nothing, theirs[1].outcomes.get(name) ?? .Nothing]
+    var apart: List[Str] = []
+    for index, maker in [OPENTOFU, TERRAFORM] {
+      if !changes(plans[0]) or !changes(plans[index + 1]) { continue }
+      let left = ours.left.get(f"projects/{PROJECT}/{cloud_compare.place(wanted, name)?}")?
+      for declared in wanted.resources { if declared.kind == item.kind and declared.name == item.name { apart += [f"{problem} as {maker.name} plans" for problem in cloud_compare.apart(declared, left, theirs[index].foreseen.get(name)?)] } }
+    }
+    verdicts += [cloud_compare.Verdict(case: case.name, resource: name, engine: plans[0], opentofu: plans[1], terraform: plans[2], apart:)]
+  }
+  Ok(verdicts)
 }
 
 proc compare(root: Path) -> Result[Unit, Error] {

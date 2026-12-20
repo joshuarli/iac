@@ -46,8 +46,10 @@ export type Case = {name: Str, edits: List[Edit], deeds: List[Deed], created: Li
 ## What a program plans for a resource. A replacement names the fields that force it, and a refusal says why. Only the engine reports that
 ## someone else has changed a field which nobody declared, or leaves a disk that is no longer declared to a later plan.
 export enum Outcome { Nothing, Report(List[Str]), Create, Delete, Update(List[Str]), Replace(List[Str]), Refuse(Str), Later }
-## What each program plans for one resource in a case.
-export type Verdict = {case: Str, resource: Str, engine: Outcome, opentofu: Outcome, terraform: Outcome}
+## What OpenTofu or Terraform says that a resource will have: its arguments, and which of them it knows only once the change is made.
+export type Foreseen = {after: Map[Any], unknown: Map[Any]}
+## What each program plans for one resource in a case. `apart` says where they would leave it with different values.
+export type Verdict = {case: Str, resource: Str, engine: Outcome, opentofu: Outcome, terraform: Outcome, apart: List[Str]}
 ## A difference as the table has it: what the engine, OpenTofu and Terraform plan, in this order, as `said` writes it.
 export type Difference = {case: Str, resource: Str, plans: List[Str]}
 ## Differences that have been looked at, and why they are right.
@@ -237,6 +239,82 @@ export pure planned(schema: Map[Any], plan: Map[Any]) -> Result[Map[Outcome], Er
   Ok(out)
 }
 
+## What OpenTofu or Terraform says that the resources will have, by KIND/NAME, from the plan as they print it in JSON.
+export pure foreseen(plan: Map[Any]) -> Map[Foreseen] {
+  var out: Map[Foreseen] = {}
+  for entry in cloud.items_of(plan.get("resource_changes") ?? null) {
+    let item = cloud.object(entry)
+    let change = cloud.object(item.get("change") ?? null)
+    for {key: kind, value: name} in TYPES {
+      if item.get("type") != Ok(name) { continue }
+      out[f"{kind}/{cloud.text(item.get("name") ?? null)}"] = Foreseen(after: cloud.object(change.get("after") ?? null), unknown: cloud.object(change.get("after_unknown") ?? null))
+    }
+  }
+  out
+}
+
+# The provider leaves out where a type of machine or disk is.
+const TYPE = rx"^projects/[^/]+/zones/[^/]+/(diskTypes|machineTypes)/"
+
+# One value in the same words for all: without the start that all links have, and a number as a text. What is false or empty may be left out.
+pure plain(value: Any) -> Str {
+  match value {
+    word is Str => TYPE.replace(word.replace("https://www.googleapis.com/compute/v1/", with: ""), with: "")
+    flag is Bool => if flag { "true" } else { "" }
+    null => ""
+    else => json.encode(value) ?? ""
+  }
+}
+
+# Where `ours` is not `theirs`, at each place that is `declared`. The provider has a single block as a list of one.
+pure departs(declared: Any, ours: Any, theirs: Any, unknown: Any, at: Str) -> List[Str] {
+  if decided(unknown) { return [] }
+  if declared is Map[Any] {
+    let other = cloud.object(if theirs is List[Any] and cloud.items_of(theirs).len() == 1 { cloud.items_of(theirs)[0] } else { theirs })
+    let open = cloud.object(if unknown is List[Any] and cloud.items_of(unknown).len() == 1 { cloud.items_of(unknown)[0] } else { unknown })
+    return [
+      problem for {key: name, value: inner} in cloud.object(declared)
+      for problem in departs(inner, cloud.object(ours).get(name) ?? null, other.get(name) ?? null, open.get(name) ?? null, f"{at}.{name}")
+    ]
+  }
+  if declared is List[Any] {
+    let want = cloud.items_of(declared)
+    let have = cloud.items_of(ours)
+    let other = cloud.items_of(theirs)
+    let open = cloud.items_of(unknown)
+    if have.len() == want.len() and other.len() == want.len() and true in [item is Map[Any] for item in want] {
+      return [problem for i in range(want.len()) for problem in departs(want[i], have[i], other[i], if i < open.len() { open[i] } else { null }, f"{at}[{i}]")]
+    }
+    let lists = [[plain(item) for item in list] |> sort for list in [have, other]]
+    return if lists[0] == lists[1] { [] } else { [f"{at}: {lists[0].join(", ")}, not {lists[1].join(", ")}"] }
+  }
+  if plain(ours) == plain(theirs) { [] } else { [f"{at}: {plain(ours)}, not {plain(theirs)}"] }
+}
+
+## Where a declared resource has another value once the engine has changed it, as Google then shows it, than another program plans. All labels and
+## metadata count, also what nobody declared.
+export pure apart(item: cloud.Resource, left: Map[Any], other: Foreseen) -> List[Str] {
+  var reported: Map[Any] = {}
+  for field in item.fields.keys() { reported[field] = left.get(field) ?? null }
+  let ours = arguments({}, {...item, fields: reported})
+  var declared = arguments({}, item).remove("lifecycle")
+  # Google does not report it. One that does not exist makes the pretended Google refuse the image.
+  if item.kind == cloud.Image { declared = declared.remove("raw_disk") }
+  var found: List[Str] = []
+  for {key: name, value: inner} in declared {
+    let there = if name == "labels" { "effective_labels" } else { name }
+    let theirs = other.after.get(there) ?? null
+    var wanted = inner
+    if name in ["labels", "metadata"] {
+      var all = cloud.object(theirs)
+      for {key: entry, value: one} in cloud.object(ours.get(name) ?? null) { all[entry] = one }
+      wanted = all
+    }
+    found += departs(wanted, ours.get(name) ?? null, theirs, other.unknown.get(there) ?? null, name)
+  }
+  found
+}
+
 ## What OpenTofu or Terraform refuses, by KIND/NAME, from what `plan -json` prints. The only refusal that is known here is that of
 ## `prevent_destroy`, which they name in prose alone. Anything else is a mistake in a case.
 export pure diagnosed(lines: Str) -> Result[Map[Outcome], Error] {
@@ -356,7 +434,8 @@ export pure table(cases: Str, differences: Str) -> Result[Table, Error] {
   json.decode(json.encode(whole)?)?.require_exact(Table)
 }
 
-## The differences between the programs that nobody has looked at, and the entries of the reviewed table that do not occur.
+## The differences between the programs that nobody has looked at, the entries of the reviewed table that do not occur, and other values, which no
+## review can excuse.
 export pure judged(verdicts: List[Verdict], reviewed: List[Reviewed]) -> List[Str] {
   let all = [Difference(case: item.case, resource: item.resource, plans: [said(item.engine), said(item.opentofu), said(item.terraform)]) for item in verdicts]
   let found = [item for item in all if item.plans != [item.plans[0], item.plans[0], item.plans[0]]]
@@ -365,6 +444,7 @@ export pure judged(verdicts: List[Verdict], reviewed: List[Reviewed]) -> List[St
     + [f"reviewed, but does not occur: {shown(item)}" for item in known if item not in found]
     + [f"reviewed twice: {shown(known[i])}" for i in range(known.len()) if known[i] in known[..i]]
     + [f"no reason given: {shown(item)}" for group in reviewed if group.reason.trim() == "" for item in group.differences]
+    + [f"other values: {item.case}: {item.resource} {problem}" for item in verdicts for problem in item.apart]
 }
 
 pure shown(item: Difference) -> Str {

@@ -14,7 +14,7 @@ pure unchanged() -> cloud_compare.Case {
 }
 
 pure agreed() -> cloud_compare.Verdict {
-  cloud_compare.Verdict(case: "a case", resource: "disk/d", engine: .Create, opentofu: .Create, terraform: .Create)
+  cloud_compare.Verdict(case: "a case", resource: "disk/d", engine: .Create, opentofu: .Create, terraform: .Create, apart: [])
 }
 
 pure failed(result: Result[Any, Error]) -> Str {
@@ -36,6 +36,7 @@ test a_difference_passes_only_as_it_was_reviewed { |_ctx|
     {verdicts: [{...differs, opentofu: cloud_compare.Update(["labels"])}], reviewed: reviewed, says: ["not reviewed", "reviewed, but does not occur"]},
     {verdicts: [differs], reviewed: reviewed + reviewed, says: ["reviewed twice"]},
     {verdicts: [differs], reviewed: [{...reviewed[0], reason: " "}], says: ["no reason given"]},
+    {verdicts: [{...differs, apart: ["size: 10, not 12"]}], reviewed: reviewed, says: ["other values"]},
   ] { assert [problem.split(":")[0] for problem in cloud_compare.judged(case.verdicts, case.reviewed)] == case.says }
 }
 
@@ -91,6 +92,42 @@ test what_the_others_plan_is_read_with_googles_names { |_ctx|
     {plan: entry(["delete"], old, none, none, []), says: "delete"},
   ] { assert cloud_compare.said(cloud_compare.planned(known, case.plan)?.get("disk/d")?) == case.says }
   assert "unknown actions" in failed(cloud_compare.planned(known, entry(["forget"], old, none, none, [])))
+}
+
+type Left = {left: Map[Any], says: List[Str]}
+
+test other_values_are_found_where_something_is_declared { |_ctx|
+  let wanted = cloud_compare.declared(schema()?, fixture("declared.toml")?, unchanged(), false)?
+  let machine = [item for item in wanted.resources if item.kind == cloud.Instance][0]
+  let link = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-disk"
+  let labels: Map[Any] = {purpose: "trial", theirs: "yes"}
+  let disk: Map[Any] = {source: link, boot: true, index: 0}
+  let pair: Map[Any] = {key: "a", value: "1"}
+  let other: Map[Any] = {key: "b", value: "2"}
+  let left: Map[Any] = {
+    machineType: "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-micro", labels: labels, tags: {items: ["a", "b"]},
+    metadata: {items: [pair]}, disks: [disk],
+  }
+  # Google adds details that nobody declared.
+  let item = {...machine, fields: left.set("disks", [disk.remove("index")])}
+  let open: Map[Any] = {machine_type: true}
+  let boot: Map[Any] = {source: link, auto_delete: false}
+  let after: Map[Any] = {name: "iac-trial-vm", zone: "us-west1-b", machine_type: "e2-micro", effective_labels: labels, tags: ["b", "a"], metadata: {a: "1"}, boot_disk: [boot]}
+  let none: Map[Any] = {}
+  assert cloud_compare.apart(item, left, cloud_compare.Foreseen(after:, unknown: none)) == []
+  for case in [
+    Left(left: left.set("machineType", "e2-small"), says: ["machine_type: e2-small, not e2-micro"]),
+    Left(left: left.set("tags", {items: ["a"]}), says: ["tags: a, not a, b"]),
+    Left(left: left.remove("tags"), says: ["tags: , not a, b"]),
+    # Also where nobody declared anything.
+    Left(left: left.set("labels", {purpose: "trial"}), says: ["labels.theirs: , not yes"]),
+    Left(left: left.set("metadata", {items: [pair, other]}), says: ["metadata.b: 2, not "]),
+    Left(left: left.set("disks", [disk.set("autoDelete", true)]), says: []),
+    Left(left: left.set("disks", [disk.set("source", "other")]), says: ["boot_disk.source: other, not projects/trial-project/zones/us-west1-b/disks/iac-trial-disk"]),
+  ] { assert cloud_compare.apart(item, case.left, cloud_compare.Foreseen(after:, unknown: none)) == case.says }
+  # What the other program does not know yet cannot be compared.
+  let later: Map[Any] = after.remove("machine_type")
+  assert cloud_compare.apart(item, left.set("machineType", "e2-small"), cloud_compare.Foreseen(after: later, unknown: open)) == []
 }
 
 test only_the_pinned_archive_is_used { |ctx|

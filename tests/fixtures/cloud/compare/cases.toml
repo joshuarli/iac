@@ -444,6 +444,21 @@ resource = "instance/iac-trial-vm"
 fields = {labels = {purpose = "trial", theirs = "yes"}}
 
 [[cases]]
+name = "label changed after someone added one"
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {labels = {purpose = "other"}}
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {labels = {purpose = "other"}}
+[[cases.deeds]]
+resource = "disk/iac-trial-disk"
+fields = {labels = {purpose = "trial", theirs = "yes"}}
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {labels = {purpose = "trial", theirs = "yes"}}
+
+[[cases]]
 name = "someone added a tag"
 [[cases.deeds]]
 resource = "instance/iac-trial-vm"
