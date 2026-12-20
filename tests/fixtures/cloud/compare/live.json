@@ -1,0 +1,219 @@
+{
+  "global/networks/iac-trial-net": {
+    "autoCreateSubnetworks": false,
+    "creationTimestamp": "time-4",
+    "id": "9002",
+    "kind": "compute#network",
+    "name": "iac-trial-net",
+    "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
+    "routingConfig": {
+      "bgpBestPathSelectionMode": "LEGACY",
+      "routingMode": "REGIONAL"
+    },
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+    "selfLinkWithId": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/9002"
+  },
+  "global/firewalls/iac-trial-ssh": {
+    "allowed": [
+      {
+        "IPProtocol": "tcp",
+        "ports": [
+          "22"
+        ]
+      }
+    ],
+    "creationTimestamp": "time-8",
+    "description": "",
+    "direction": "INGRESS",
+    "disabled": false,
+    "id": "9004",
+    "kind": "compute#firewall",
+    "logConfig": {
+      "enable": false
+    },
+    "name": "iac-trial-ssh",
+    "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+    "priority": 1000,
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/firewalls/iac-trial-ssh",
+    "sourceRanges": [
+      "192.0.2.0/24",
+      "198.51.100.0/24"
+    ],
+    "targetTags": [
+      "iac-trial"
+    ]
+  },
+  "regions/us-west1/subnetworks/iac-trial-subnet": {
+    "kind": "compute#subnetwork",
+    "id": "9011",
+    "creationTimestamp": "2026-01-01T00:00:00.000-08:00",
+    "name": "iac-trial-subnet",
+    "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+    "ipCidrRange": "10.42.0.0/24",
+    "gatewayAddress": "10.42.0.1",
+    "region": "https://www.googleapis.com/compute/v1/projects/trial-project/regions/us-west1",
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/regions/us-west1/subnetworks/iac-trial-subnet",
+    "privateIpGoogleAccess": false,
+    "fingerprint": "c3VibmV0LTE=",
+    "privateIpv6GoogleAccess": "DISABLE_GOOGLE_ACCESS",
+    "purpose": "PRIVATE",
+    "stackType": "IPV4_ONLY"
+  },
+  "global/images/iac-trial-image": {
+    "kind": "compute#image",
+    "id": "9012",
+    "creationTimestamp": "2026-01-01T00:00:00.000-08:00",
+    "name": "iac-trial-image",
+    "description": "first",
+    "family": "iac-trial",
+    "sourceType": "RAW",
+    "rawDisk": {
+      "source": "",
+      "containerType": "TAR"
+    },
+    "status": "READY",
+    "archiveSizeBytes": "1000000",
+    "diskSizeGb": "1",
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/global/images/iac-trial-image",
+    "labels": {
+      "purpose": "trial"
+    },
+    "labelFingerprint": "aW1hZ2UtMQ==",
+    "storageLocations": [
+      "us-west1"
+    ],
+    "enableConfidentialCompute": false
+  },
+  "zones/us-west1-b/disks/iac-trial-disk": {
+    "kind": "compute#disk",
+    "id": "9013",
+    "creationTimestamp": "2026-01-01T00:00:00.000-08:00",
+    "name": "iac-trial-disk",
+    "sizeGb": "10",
+    "zone": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b",
+    "status": "READY",
+    "sourceImage": "https://www.googleapis.com/compute/v1/projects/trial-project/global/images/iac-trial-image",
+    "sourceImageId": "9012",
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-disk",
+    "type": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-standard",
+    "labels": {
+      "purpose": "trial"
+    },
+    "labelFingerprint": "ZGlzay0xMQ==",
+    "users": [
+      "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/instances/iac-trial-vm"
+    ],
+    "physicalBlockSizeBytes": "4096",
+    "enableConfidentialCompute": false
+  },
+  "zones/us-west1-b/disks/iac-trial-data": {
+    "kind": "compute#disk",
+    "id": "9014",
+    "creationTimestamp": "2026-01-01T00:00:00.000-08:00",
+    "name": "iac-trial-data",
+    "sizeGb": "20",
+    "zone": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b",
+    "status": "READY",
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-data",
+    "type": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-standard",
+    "labelFingerprint": "ZGlzay0yMg==",
+    "physicalBlockSizeBytes": "4096",
+    "enableConfidentialCompute": false
+  },
+  "zones/us-west1-b/instances/iac-trial-vm": {
+    "kind": "compute#instance",
+    "id": "9015",
+    "creationTimestamp": "2026-01-01T00:00:00.000-08:00",
+    "name": "iac-trial-vm",
+    "tags": {
+      "items": [
+        "iac-trial"
+      ],
+      "fingerprint": "dGFncy0xMQ=="
+    },
+    "machineType": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-micro",
+    "status": "RUNNING",
+    "zone": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b",
+    "canIpForward": false,
+    "networkInterfaces": [
+      {
+        "kind": "compute#networkInterface",
+        "network": "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net",
+        "subnetwork": "https://www.googleapis.com/compute/v1/projects/trial-project/regions/us-west1/subnetworks/iac-trial-subnet",
+        "networkIP": "10.42.0.2",
+        "name": "nic0",
+        "fingerprint": "bmljLTExMQ==",
+        "stackType": "IPV4_ONLY"
+      }
+    ],
+    "disks": [
+      {
+        "kind": "compute#attachedDisk",
+        "type": "PERSISTENT",
+        "mode": "READ_WRITE",
+        "source": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-disk",
+        "deviceName": "persistent-disk-0",
+        "index": 0,
+        "boot": true,
+        "autoDelete": false,
+        "interface": "SCSI",
+        "diskSizeGb": "10",
+        "architecture": "X86_64"
+      }
+    ],
+    "metadata": {
+      "kind": "compute#metadata",
+      "fingerprint": "bWV0YS0xMQ==",
+      "items": [
+        {
+          "key": "enable-oslogin",
+          "value": "FALSE"
+        },
+        {
+          "key": "user-data",
+          "value": "first"
+        }
+      ]
+    },
+    "serviceAccounts": [
+      {
+        "email": "iac-trial-account@trial-project.iam.gserviceaccount.com",
+        "scopes": [
+          "https://www.googleapis.com/auth/cloud-platform"
+        ]
+      }
+    ],
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/instances/iac-trial-vm",
+    "scheduling": {
+      "onHostMaintenance": "MIGRATE",
+      "automaticRestart": true,
+      "preemptible": false,
+      "provisioningModel": "STANDARD"
+    },
+    "cpuPlatform": "Intel Broadwell",
+    "labels": {
+      "purpose": "trial"
+    },
+    "labelFingerprint": "dm0tMTExMQ==",
+    "startRestricted": false,
+    "deletionProtection": false,
+    "shieldedInstanceConfig": {
+      "enableSecureBoot": true,
+      "enableVtpm": true,
+      "enableIntegrityMonitoring": true
+    },
+    "shieldedInstanceIntegrityPolicy": {
+      "updateAutoLearnPolicy": true
+    },
+    "fingerprint": "dm0tMjIyMg=="
+  },
+  "serviceAccounts/iac-trial-account@trial-project.iam.gserviceaccount.com": {
+    "name": "projects/trial-project/serviceAccounts/iac-trial-account@trial-project.iam.gserviceaccount.com",
+    "projectId": "trial-project",
+    "uniqueId": "9016",
+    "email": "iac-trial-account@trial-project.iam.gserviceaccount.com",
+    "displayName": "Trial",
+    "etag": "MDEwMjE5MjA=",
+    "oauth2ClientId": "9016"
+  }
+}

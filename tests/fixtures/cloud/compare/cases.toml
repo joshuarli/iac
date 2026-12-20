@@ -1,0 +1,451 @@
+# Changes to compare. Each starts from declared.toml and live.json. `edits` change what is declared, `deeds` what Google has.
+# `created`: declared, but nowhere yet. `unrecorded`: exists, but in no state. `undeclared`: no longer declared. `gone`: deleted by someone else.
+
+[[cases]]
+name = "nothing"
+
+[[cases]]
+name = "label changed"
+[[cases.edits]]
+resource = "image/iac-trial-image"
+fields = {labels = {purpose = "other"}}
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {labels = {purpose = "other"}}
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {labels = {purpose = "other"}}
+
+[[cases]]
+name = "label added"
+[[cases.edits]]
+resource = "image/iac-trial-image"
+fields = {labels = {purpose = "trial", owner = "me"}}
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {labels = {purpose = "trial", owner = "me"}}
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {labels = {purpose = "trial", owner = "me"}}
+
+[[cases]]
+name = "first label"
+[[cases.edits]]
+resource = "disk/iac-trial-data"
+fields = {labels = {purpose = "trial"}}
+
+[[cases]]
+name = "label no longer declared"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+without = ["labels"]
+
+[[cases]]
+name = "tag added"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {tags = {items = ["iac-trial", "web"]}}
+
+[[cases]]
+name = "metadata changed"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {metadata = {items = [{key = "enable-oslogin", value = "FALSE"}, {key = "user-data", value = "second"}]}}
+
+[[cases]]
+name = "metadata entry no longer declared"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {metadata = {items = [{key = "user-data", value = "first"}]}}
+
+[[cases]]
+name = "machine type"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-small"}
+beside = {costs = ["e2-small"]}
+
+[[cases]]
+name = "deletion protection"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {deletionProtection = true}
+
+[[cases]]
+name = "disk deleted with its instance"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = true}]}
+
+[[cases]]
+name = "second disk attached"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = false}, {source = "@disk/iac-trial-data", autoDelete = false}]}
+
+[[cases]]
+name = "secure boot turned off"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}}
+
+[[cases]]
+name = "account scopes"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {serviceAccounts = [{email = "@service-account/iac-trial-account", scopes = ["https://www.googleapis.com/auth/devstorage.read_only"]}]}
+
+[[cases]]
+name = "host maintenance"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {scheduling = {preemptible = false, automaticRestart = true, onHostMaintenance = "TERMINATE"}}
+
+[[cases]]
+name = "external address"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {networkInterfaces = [{subnetwork = "@subnetwork/iac-trial-subnet", stackType = "IPV4_ONLY", accessConfigs = [{networkTier = "PREMIUM"}]}]}
+beside = {costs = ["e2-micro", "external IPv4 address"]}
+
+[[cases]]
+name = "ip forwarding"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {canIpForward = true}
+
+[[cases]]
+name = "boot disk image"
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {sourceImage = "https://www.googleapis.com/compute/v1/projects/trial-project/global/images/iac-trial-other"}
+
+[[cases]]
+name = "disk made larger"
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {sizeGb = "12"}
+beside = {costs = ["12 GB pd-standard"]}
+
+[[cases]]
+name = "disk type"
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-balanced"}
+beside = {costs = ["10 GB pd-balanced"]}
+
+[[cases]]
+name = "type of a protected disk"
+[[cases.edits]]
+resource = "disk/iac-trial-data"
+fields = {type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-balanced"}
+beside = {costs = ["20 GB pd-balanced"]}
+
+[[cases]]
+name = "image archive"
+[[cases.edits]]
+resource = "image/iac-trial-image"
+fields = {rawDisk = {source = "https://storage.googleapis.com/iac-trial-archives/second.tar.gz"}}
+
+[[cases]]
+name = "image description"
+[[cases.edits]]
+resource = "image/iac-trial-image"
+fields = {description = "second"}
+
+[[cases]]
+name = "firewall ranges"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {sourceRanges = ["192.0.2.0/24"]}
+
+[[cases]]
+name = "firewall ranges in another order"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {sourceRanges = ["198.51.100.0/24", "192.0.2.0/24"]}
+
+[[cases]]
+name = "firewall ports"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {allowed = [{IPProtocol = "tcp", ports = ["22", "443"]}]}
+
+[[cases]]
+name = "firewall without ports"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {allowed = [{IPProtocol = "tcp"}]}
+
+[[cases]]
+name = "firewall target tags"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {targetTags = ["web"]}
+
+[[cases]]
+name = "firewall priority"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {priority = 900}
+
+[[cases]]
+name = "firewall priority as it already is"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {priority = 1000}
+
+[[cases]]
+name = "firewall turned off"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {disabled = true}
+
+[[cases]]
+name = "firewall ranges no longer declared"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+without = ["sourceRanges"]
+
+[[cases]]
+name = "firewall direction"
+[[cases.edits]]
+resource = "firewall/iac-trial-ssh"
+fields = {direction = "EGRESS", destinationRanges = ["192.0.2.0/24"]}
+without = ["sourceRanges"]
+
+[[cases]]
+name = "subnetwork range widened"
+[[cases.edits]]
+resource = "subnetwork/iac-trial-subnet"
+fields = {ipCidrRange = "10.42.0.0/20"}
+
+[[cases]]
+name = "subnetwork range moved"
+[[cases.edits]]
+resource = "subnetwork/iac-trial-subnet"
+fields = {ipCidrRange = "10.43.0.0/24"}
+
+[[cases]]
+name = "subnetwork stack"
+[[cases.edits]]
+resource = "subnetwork/iac-trial-subnet"
+fields = {stackType = "IPV4_IPV6", ipv6AccessType = "EXTERNAL"}
+
+[[cases]]
+name = "subnetwork private access"
+[[cases.edits]]
+resource = "subnetwork/iac-trial-subnet"
+fields = {privateIpGoogleAccess = true}
+
+[[cases]]
+name = "subnetwork secondary range"
+[[cases.edits]]
+resource = "subnetwork/iac-trial-subnet"
+fields = {secondaryIpRanges = [{rangeName = "pods", ipCidrRange = "10.44.0.0/24"}]}
+
+[[cases]]
+name = "network routing"
+[[cases.edits]]
+resource = "network/iac-trial-net"
+fields = {routingConfig = {routingMode = "GLOBAL"}}
+
+[[cases]]
+name = "network description"
+[[cases.edits]]
+resource = "network/iac-trial-net"
+fields = {description = "trial"}
+
+[[cases]]
+name = "account display name"
+[[cases.edits]]
+resource = "service-account/iac-trial-account"
+fields = {displayName = "Other"}
+
+[[cases]]
+name = "protection lifted"
+[[cases.edits]]
+resource = "disk/iac-trial-data"
+beside = {protected = false}
+
+[[cases]]
+name = "firewall no longer declared"
+undeclared = ["firewall/iac-trial-ssh"]
+
+[[cases]]
+name = "instance no longer declared"
+undeclared = ["instance/iac-trial-vm"]
+
+[[cases]]
+name = "instance and its disk no longer declared"
+undeclared = ["instance/iac-trial-vm", "disk/iac-trial-disk"]
+
+[[cases]]
+name = "protected disk no longer declared"
+undeclared = ["disk/iac-trial-data"]
+
+[[cases]]
+name = "image no longer declared"
+undeclared = ["image/iac-trial-image"]
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {sourceImage = "https://www.googleapis.com/compute/v1/projects/trial-project/global/images/iac-trial-image"}
+
+[[cases]]
+name = "source image no longer declared"
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+without = ["sourceImage"]
+
+[[cases]]
+name = "account no longer declared"
+undeclared = ["service-account/iac-trial-account"]
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {serviceAccounts = []}
+
+[[cases]]
+name = "only the protected disk and the account left"
+undeclared = ["instance/iac-trial-vm", "disk/iac-trial-disk", "image/iac-trial-image", "firewall/iac-trial-ssh", "subnetwork/iac-trial-subnet", "network/iac-trial-net"]
+
+[[cases]]
+name = "network and firewall created"
+created = ["network/iac-trial-net", "subnetwork/iac-trial-subnet", "firewall/iac-trial-ssh", "instance/iac-trial-vm"]
+
+[[cases]]
+name = "disk image and instance created"
+created = ["image/iac-trial-image", "disk/iac-trial-disk", "disk/iac-trial-data", "instance/iac-trial-vm"]
+
+[[cases]]
+name = "account created"
+created = ["service-account/iac-trial-account", "instance/iac-trial-vm"]
+
+[[cases]]
+name = "firewall exists but is not recorded"
+unrecorded = ["firewall/iac-trial-ssh"]
+
+[[cases]]
+name = "someone deleted the firewall"
+gone = ["firewall/iac-trial-ssh"]
+
+[[cases]]
+name = "someone deleted the instance"
+gone = ["instance/iac-trial-vm"]
+
+[[cases]]
+name = "someone deleted the protected disk"
+gone = ["disk/iac-trial-data"]
+
+[[cases]]
+name = "someone replaced the firewall"
+[[cases.deeds]]
+resource = "firewall/iac-trial-ssh"
+fields = {id = "9999"}
+
+[[cases]]
+name = "someone replaced the instance"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {id = "9999"}
+
+[[cases]]
+name = "someone changed declared firewall ranges"
+[[cases.deeds]]
+resource = "firewall/iac-trial-ssh"
+fields = {sourceRanges = ["0.0.0.0/0"]}
+
+[[cases]]
+name = "someone changed the undeclared priority"
+[[cases.deeds]]
+resource = "firewall/iac-trial-ssh"
+fields = {priority = 7}
+
+[[cases]]
+name = "someone turned the firewall off"
+[[cases.deeds]]
+resource = "firewall/iac-trial-ssh"
+fields = {disabled = true}
+
+[[cases]]
+name = "someone described the firewall"
+[[cases.deeds]]
+resource = "firewall/iac-trial-ssh"
+fields = {description = "mine"}
+
+[[cases]]
+name = "someone changed a declared label"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {labels = {purpose = "theirs"}}
+
+[[cases]]
+name = "someone added a label"
+[[cases.deeds]]
+resource = "image/iac-trial-image"
+fields = {labels = {purpose = "trial", theirs = "yes"}}
+[[cases.deeds]]
+resource = "disk/iac-trial-disk"
+fields = {labels = {purpose = "trial", theirs = "yes"}}
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {labels = {purpose = "trial", theirs = "yes"}}
+
+[[cases]]
+name = "someone added a tag"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {tags = {items = ["iac-trial", "theirs"], fingerprint = "dGFncy0yMg=="}}
+
+[[cases]]
+name = "someone added metadata"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {metadata = {kind = "compute#metadata", fingerprint = "bWV0YS0yMg==", items = [{key = "enable-oslogin", value = "FALSE"}, {key = "user-data", value = "first"}, {key = "theirs", value = "yes"}]}}
+
+[[cases]]
+name = "someone changed the machine type"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-small"}
+
+[[cases]]
+name = "someone turned deletion protection on"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {deletionProtection = true}
+
+[[cases]]
+name = "someone attached a disk"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{kind = "compute#attachedDisk", type = "PERSISTENT", mode = "READ_WRITE", source = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-disk", deviceName = "persistent-disk-0", index = 0, boot = true, autoDelete = false, interface = "SCSI", diskSizeGb = "10", architecture = "X86_64"}, {kind = "compute#attachedDisk", type = "PERSISTENT", mode = "READ_WRITE", source = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-data", deviceName = "theirs", index = 1, boot = false, autoDelete = false, interface = "SCSI", diskSizeGb = "20", architecture = "X86_64"}]}
+
+[[cases]]
+name = "someone gave the instance an external address"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {networkInterfaces = [{kind = "compute#networkInterface", network = "https://www.googleapis.com/compute/v1/projects/trial-project/global/networks/iac-trial-net", subnetwork = "https://www.googleapis.com/compute/v1/projects/trial-project/regions/us-west1/subnetworks/iac-trial-subnet", networkIP = "10.42.0.2", name = "nic0", fingerprint = "bmljLTExMQ==", stackType = "IPV4_ONLY", accessConfigs = [{kind = "compute#accessConfig", type = "ONE_TO_ONE_NAT", name = "External NAT", natIP = "203.0.113.7", networkTier = "PREMIUM"}]}]}
+
+[[cases]]
+name = "someone made the disk larger"
+[[cases.deeds]]
+resource = "disk/iac-trial-disk"
+fields = {sizeGb = "12"}
+
+[[cases]]
+name = "someone changed the network routing"
+[[cases.deeds]]
+resource = "network/iac-trial-net"
+fields = {routingConfig = {routingMode = "GLOBAL", bgpBestPathSelectionMode = "LEGACY"}}
+
+[[cases]]
+name = "someone let the subnetwork reach Google"
+[[cases.deeds]]
+resource = "subnetwork/iac-trial-subnet"
+fields = {privateIpGoogleAccess = true}
+
+[[cases]]
+name = "someone renamed the account"
+[[cases.deeds]]
+resource = "service-account/iac-trial-account"
+fields = {displayName = "Theirs"}

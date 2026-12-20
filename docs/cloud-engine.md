@@ -153,6 +153,23 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - **Only the reviewed plan is applied.** Each plan is saved under the SHA-256 of its text, and `apply` must be given that digest. It checks the file against it, reads and plans again, and stops if the result differs. A later plan never takes the place of an earlier one.
 - **A resource that was not made or adopted here is never touched,** even if its name matches: the recorded ID must match too, when it is read just before the request (see the first limit).
 
+## Compared with OpenTofu and Terraform
+
+```sh
+make cloud-compare    # about a minute; the first time it downloads 145 MB, and it keeps 500 MB under .work/cloud-compare
+```
+
+This asks the engine, OpenTofu and Terraform what they would do about the same change, for each case in `tests/fixtures/cloud/compare/cases.toml`, and compares the answers: nothing, change in place, replace, create, delete or refuse, with the fields. The cases cover every kind of resource, changes of the declaration, and what someone else did at Google. Every difference has to be in `differences.toml` beside them, with its reason. The command fails if there is another one, and also if one that is listed does not occur.
+
+- **It needs no Google.** The programs read from a pretended one on this machine, which answers with `live.json` and accepts nothing but reads. They see none of this user's settings or sign-ins, and any other way out is blocked.
+- **The declarations are translated by rule:** Google's names with underscores, the few names that the provider chose otherwise, and links as references. So a case is written only once.
+- **The state is the programs' own.** They import the resources from the pretended Google, and each case begins there. Only the archive of the image is added by hand, because Google does not report it and the provider would otherwise make a new image.
+- **`tools/cloud_compare.lock.toml` pins all of it** by address, size and the SHA-256 that the publishers give: OpenTofu in the version of boxes, Terraform, and each one's own build of Google's provider. Terraform is here only to test against. `iac` never needs it to run. Its licence, the BUSL, allows such internal use.
+
+If the message of a refusal in `lib/cloud.xsh` changes, the table has to follow, because it has those messages in full.
+
+The answers for the network and the firewall rule are real ones, from `recorded.json`. Those for the other kinds were written by hand, after what the provider recorded for boxes. Only plans are compared, not what applying them does. For a resource that is created or deleted, the fields are not compared, and for one that is replaced, only those that force it. The comparison has run on macOS only.
+
 ## Limits
 
 - Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that is overwritten if it is to the same field. If it is to another one, the next plan reports it.

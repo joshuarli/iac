@@ -3,7 +3,7 @@ XSHT := sh bootstrap/pinned xsht
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: deploy-units check-prereqs check xsh-check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close
+.PHONY: deploy-units check-prereqs check xsh-check test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close cloud-compare
 
 check-prereqs:
 	@sh bootstrap/pinned xsh tools/prereqs.xsh --
@@ -82,6 +82,10 @@ close:
 	IAC_SIBLINGS="$(IAC_SIBLINGS)" sh bootstrap/pinned xsh tools/close.xsh --
 
 accept-close: close
+
+cloud-compare:
+	mkdir -p "$(TMPDIR)"
+	sh bootstrap/pinned xsh tools/cloud_compare.xsh --
 
 deploy-units:
 	@test -n '$(TARGET)' || { echo 'usage: make deploy-units TARGET=WORKLOAD:ENVIRONMENT' >&2; exit 2; }
