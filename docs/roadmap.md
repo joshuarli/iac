@@ -366,9 +366,11 @@ These go on beside the steps. Each ends in something that a step uses.
 | A second copy of the state | The state is kept encrypted on a second machine after every change, and the engine goes on from that copy after the first is deleted. Until then it is rebuilt by adopting, which loses what drifted and what was given up. Where the copy and its key are kept is the owner's choice |
 | Cost policy (done) | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
 
-Two rules hold meanwhile:
+These rules hold meanwhile:
 
 - **One controller.** The Mac holds the only state directory for boxes. A second machine may not change cloud resources until there is a reason to let it.
+- **Google enforces the limits too, before CE-5.** The engine's own rule about names protects only against the engine's mistakes: today its token may do to Compute Engine whatever the owner may. Before the switch, it acts as an account of its own that has a role with just the methods the engine sends, limited to the names of boxes' resources where Google's conditions allow that. A request outside the role is shown to be refused. Until then `GOOGLE_OAUTH_ACCESS_TOKEN` stays, for the drill and the recorder only.
+- **Every merge has a check on a second machine.** GitHub starts no jobs while its billing is unsettled. Instead, `make xsh-check` runs on Threadripper in a fresh clone of the exact commit, and the pull request names the result.
 - **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. CE-3 adds `devstorage.read_write` for the image. The service account needs `cloud-platform`, which opens everything the owner can do, so it is asked for separately, for adopting only, and not kept.
 
 ### After boxes
