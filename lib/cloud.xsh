@@ -64,11 +64,13 @@ export type Redeclared = {kind: Kind, name: Str, fields: Map[Any], settled: Map[
 export type Drift = {kind: Kind, name: Str, changes: List[Change]}
 ## The most that everything declared may cost, in billionths of a dollar, and for how many hours.
 export type Limit = {nanos: Int, hours: Int}
+## A disk that is kept for now, as it is recorded, and what it waits for.
+export type Later = {disk: Resource, why: Str}
 ## What would make Google match a declaration, and what else has changed. `unseen` names, as KIND/NAME, what the access in use does not let
-## us read, so that nothing is known about it. `halfway` says how instances are whose boot disk is being changed. `later` names
-## the disks that are no longer declared, but are not deleted by a plan that also makes, stops or starts an instance. `limit` is
+## us read, so that nothing is known about it. `halfway` says how instances are whose boot disk is being changed. `later` holds
+## the disks that are no longer declared, but are not deleted while an instance may have to go back to them. `limit` is
 ## what it was planned under, which whoever applies it has to hold everything declared against once more.
-export type Plan = {project: Str, limit: Limit?, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], later: List[Str], drift: List[Drift], unseen: List[Str], halfway: List[Str]}
+export type Plan = {project: Str, limit: Limit?, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], later: List[Later], drift: List[Drift], unseen: List[Str], halfway: List[Str]}
 ## What adopting recorded, with what Google reports beyond the declaration, and what could not be read.
 export type Adopted = {added: List[Drift], unseen: List[Str]}
 
@@ -745,12 +747,14 @@ pure owing(known: Recorded, live: Map[Any]) -> Recorded {
   if known.restart == last_start(live) and status_of(live) != RUNNING { known } else { {...known, restart: null} }
 }
 
-# How an instance is while its boot disk is being changed, or an empty text. Whether our own request stopped it is not always known.
-pure halfway(known: Recorded, live: Map[Any]) -> Str {
+# How an instance is while its boot disk is being changed, or an empty text. After a stop that was given up nobody knows who stopped it.
+pure halfway(known: Recorded, live: Map[Any], abandoned: List[Abandoned]) -> Str {
   let source = boot_source(live)
   let owed = owing(known, live).restart != null
   if known.kind != Instance or !(owed or source == "") { return "" }
-  let ran = if owed { "; it ran when it was to be stopped here, and is to run again" } else { "" }
+  let stops = [given_up.intent.step for given_up in abandoned if given_up.intent.step.verb == "stop" and given_up.intent.step.name == known.name]
+  let doubt = true in [known.restart == last_start(step.body) for step in stops]
+  let ran = if !owed { "" } else { f"; it ran when it was to be stopped here, and was not started here since{if doubt { ". That stop was given up, so someone else may have stopped it: check that before starting it" } else { "" }}" }
   f"instance {known.name} is {status_of(live)}, {if source == "" { "without a boot disk" } else { f"with the boot disk {short(source)}" }}{ran}"
 }
 
@@ -1122,7 +1126,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     ]
     let now = object(chosen(schema.get(f"{item.kind}") ?? null, live))
     var own: List[Step] = []
-    let interrupted = halfway(known, live)
+    let interrupted = halfway(known, live, state.abandoned)
     if interrupted != "" { between += [interrupted] }
     if !changes.is_empty() and !allowed(item.kind, item.location, item.name) {
       problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {limit(item.kind)}" for change in changes]
@@ -1132,7 +1136,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
       if parts != null {
         own = parts
         if item.kind != Instance { steps += parts } else {
-          if true in [part.verb in SWAP + ["updateShieldedInstanceConfig"] for part in parts] { problems += [f"{label}: {hindrance}" for hindrance in hindrances(wanted, item, known, live, observed, parts)] }
+          if known.restart != null or true in [part.verb in SWAP + ["updateShieldedInstanceConfig"] for part in parts] { problems += [f"{label}: {hindrance}" for hindrance in hindrances(wanted, item, known, live, observed, parts)] }
           let detaching = [index + 1 for index in range(parts.len()) if parts[index].verb == "detachDisk"]
           let free = if detaching.is_empty() { 0 } else { detaching[-1] }
           taken += parts[..free]
@@ -1182,13 +1186,21 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     if !allowed(item.kind, item.location, item.name) { problems += [f"{label}; {limit(item.kind)}"] }
     if item.protected { problems += [f"{label}, but it is protected; declare it as not protected and apply that first"] }
     let live = seen(observed, item.kind, item.name)
-    if live != null { problems += [f"{label}: {obstacle}" for obstacle in obstacles(live)] }
+    if live != null {
+      problems += [f"{label}: {obstacle}" for obstacle in obstacles(live)]
+      let interrupted = halfway(item, live, state.abandoned)
+      if interrupted != "" { between += [interrupted] }
+    }
   }
   if !problems.is_empty() { return Err(CloudError.Refused((problems + between).join("\n"))) }
   var last: List[Step] = []
-  var later: List[Str] = []
+  var later: List[Later] = []
   # An instance that does not start from its new disk may have to go back to its old one. Which disk that is, nothing records once another one is
-  # attached, so no disk is deleted before every instance has been made and started.
+  # attached, so no disk is deleted before every instance has been made and runs. One that is off may never have started from its disk.
+  let off = [
+    f"instance {item.name} is {status_of(seen(observed, item.kind, item.name) ?? {})}, and may have to go back to it; plan again when it is {RUNNING}"
+    for item in wanted.resources if item.kind == Instance and status_of(seen(observed, item.kind, item.name) ?? {}) != RUNNING
+  ]
   let begins = true in [step.action == Create or step.verb in SWAP + ["updateShieldedInstanceConfig"] for step in taken + machines]
   # What links to a resource has to go before it.
   var i = surplus.len()
@@ -1198,7 +1210,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let item = deleted[i]
     let known = recorded_as(state.resources, item.kind, item.name)
     let step = Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id: if known == null { "" } else { known.id }, verb: "", body: {}, fields: {}, protected: false, costs: [], changes: [], needs: null)
-    if item.kind == Instance { first += [step] } else if item.kind == Disk and begins { later += [f"{item.kind} {item.name}"] } else { last += [step] }
+    if item.kind == Instance { first += [step] } else if item.kind == Disk and (begins or !off.is_empty()) { later += [Later(disk: item, why: if begins { "an instance may have to go back to it; plan again afterwards" } else { off.join("; ") })] } else { last += [step] }
   }
   Ok(Plan(project: wanted.project, limit: null, protection:, redeclared:, steps: first + steps + taken + machines + last, later:, drift:, unseen: observed.unseen, halfway: between))
 }
@@ -1320,11 +1332,8 @@ export proc request_id() -> Result[Str, Error] {
   Ok(f"{digits[0..8]}-{digits[8..12]}-4{digits[13..16]}-a{digits[17..20]}-{digits[20..32]}")
 }
 
-## Carry out exactly the reviewed plan. Refuses if the plan would be different now.
-export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory: Path, reviewed: Plan) -> Result[Unit, Error] {
-  let _held = locked(directory)?
-  var state = load(directory, wanted.project)?
-  if json.encode(plan(schema, wanted, state, observe(world, wanted, state)?)?)? != json.encode({...reviewed, limit: null})? { return Err(CloudError.Stale("something changed since this plan was made; plan again")) }
+## The state after the part of a plan that changes only the records.
+export pure only_recorded(state: State, reviewed: Plan) -> State {
   var resources: List[Recorded] = []
   for item in state.resources {
     var now = item
@@ -1332,6 +1341,15 @@ export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory
     for change in reviewed.redeclared { if change.kind == item.kind and change.name == item.name { now = {...now, fields: change.fields, settled: change.settled, restart: null} } }
     resources += [now]
   }
+  {...state, resources: resources}
+}
+
+## Carry out exactly the reviewed plan. Refuses if the plan would be different now.
+export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory: Path, reviewed: Plan) -> Result[Unit, Error] {
+  let _held = locked(directory)?
+  var state = load(directory, wanted.project)?
+  if json.encode(plan(schema, wanted, state, observe(world, wanted, state)?)?)? != json.encode({...reviewed, limit: null})? { return Err(CloudError.Stale("something changed since this plan was made; plan again")) }
+  let resources = only_recorded(state, reviewed).resources
   if resources != state.resources { state = save(directory, {...state, resources: resources})? }
   for step in reviewed.steps {
     let id = request_id()?
@@ -1370,7 +1388,7 @@ export proc left_off(world: World, directory: Path, project: Str) -> Result[List
   for item in state.resources {
     if item.kind != Instance { continue }
     let live = read(world, project, item.kind, item.location, item.name)?
-    let how = if live == null { "" } else { halfway(item, live) }
+    let how = if live == null { "" } else { halfway(item, live, state.abandoned) }
     if how != "" { lines += [how] }
   }
   if lines.is_empty() { return Ok(lines) }
@@ -1679,7 +1697,7 @@ export pure render(plan: Plan) -> Str {
     let needs = step.needs
     if needs != null { lines += [f"  only if this archive is in Cloud Storage by then: {needs.source}, {needs.bytes} bytes"] }
   }
-  for name in plan.later { lines += [f"not deleted yet, because an instance may have to go back to it; plan again afterwards: {name}"] }
+  for kept in plan.later { lines += [f"not deleted yet, because {kept.why}: {kept.disk.kind} {kept.disk.name}"] }
   for item in plan.drift {
     lines += [f"not declared, but changed: {item.kind} {item.name}"]
     for change in item.changes { lines += [f"  {change.path}: {shown(change.from)} -> {shown(change.to)}"] }
