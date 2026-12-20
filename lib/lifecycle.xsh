@@ -21,7 +21,6 @@ export const PROBE_RETRY_MS = 2000
 export const SHA256 = rx"^[0-9a-f]{64}$"
 ## Every result that settles a journal.
 export const SETTLED = ["deployed", "no-op", "recovered", "rolled-back", "rollback-failed", "failed", "abandoned", "superseded"]
-const HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
 const PLACEHOLDER = rx"\{([a-z_]+)\}"
 
 ## A lifecycle step that failed at a location; a fault is a local state or IO failure that no lifecycle step recovers from.
@@ -217,7 +216,7 @@ export pure check_run(run_id: Str, label: Str) -> Result[Unit, LifecycleError] {
 }
 
 ## A new run identity: the UTC time to the microsecond and 8 random hex digits.
-export proc new_run() [fs, time, error] -> Result[Str, LifecycleError] {
+export proc new_run() [env, fs, time, error] -> Result[Str, LifecycleError] {
   guard let stamp = time.format(time.now() * 1000000, "%Y%m%dT%H%M%S%6NZ", utc: true) else { |error|
     return Err(fault(error.message))
   }
@@ -226,11 +225,11 @@ export proc new_run() [fs, time, error] -> Result[Str, LifecycleError] {
 }
 
 ## Random bytes in hex, from the kernel's random source.
-export proc token(count: Int) [fs, error] -> Result[Str, LifecycleError] {
-  guard let raw = p"/dev/urandom".read_prefix(count) else { |error|
+export proc token(count: Int) [env, error] -> Result[Str, LifecycleError] {
+  guard let raw = random.secure_bytes(count) else { |error|
     return Err(fault(error.message))
   }
-  Ok([HEX[octet / 16] + HEX[octet % 16] for octet in raw].join(""))
+  Ok(raw.hex())
 }
 
 ## The text before the first separator, or all of it when the separator is absent.
@@ -383,7 +382,7 @@ export proc private_dir(directory: Path) [fs, error] -> Result[Unit, LifecycleEr
 }
 
 ## Write data to directory/name through a synced private temporary file and an atomic rename.
-export proc atomic_bytes(directory: Path, name: Str, data: Bytes) [fs, process, error] -> Result[Path, LifecycleError] {
+export proc atomic_bytes(directory: Path, name: Str, data: Bytes) [env, fs, process, error] -> Result[Path, LifecycleError] {
   private_dir(directory)?
   guard let pid = process.current_pid() else { |error|
     return Err(fault(error.message))
@@ -406,7 +405,7 @@ export proc atomic_bytes(directory: Path, name: Str, data: Bytes) [fs, process, 
 }
 
 ## Write a JSON document as the controller's indented state file.
-export proc atomic_json(directory: Path, name: Str, document: Any) [fs, process, error] -> Result[Path, LifecycleError] {
+export proc atomic_json(directory: Path, name: Str, document: Any) [env, fs, process, error] -> Result[Path, LifecycleError] {
   atomic_bytes(directory, name, bytes.from_text(pretty(document)?))
 }
 
@@ -427,7 +426,7 @@ export proc read_json(source: Path) [fs, error] -> Result[Map[Any], LifecycleErr
   Ok(table_of(document) ?? {})
 }
 
-proc write_json(target: Path, document: Map[Any]) [fs, process, error] -> Result[Unit, LifecycleError] {
+proc write_json(target: Path, document: Map[Any]) [env, fs, process, error] -> Result[Unit, LifecycleError] {
   let _ = atomic_json(target.parent(), target.name(), document)?
   Ok()
 }
@@ -563,7 +562,7 @@ export proc write_activations(store: Store, entries: List[Map[Any]]) [env, fs, p
 }
 
 ## Write a run's receipt; a run without a safe identity gets a random one.
-export proc write_receipt(store: Store, receipt: Receipt) [fs, process, error] -> Result[Unit, LifecycleError] {
+export proc write_receipt(store: Store, receipt: Receipt) [env, fs, process, error] -> Result[Unit, LifecycleError] {
   var run_id = receipt.run
   if !RUN.matches(run_id) {
     run_id = f"rejected-{token(4)?}"
@@ -640,14 +639,14 @@ export proc finish(store: Store, document: Map[Any], result: Str, markers: Marke
 }
 
 ## The receipt of a run refused before it touched the target.
-export proc early(store: Store, run_id: Str, release: Str, message: Str) [fs, process, error] -> Result[Receipt, LifecycleError] {
+export proc early(store: Store, run_id: Str, release: Str, message: Str) [env, fs, process, error] -> Result[Receipt, LifecycleError] {
   let receipt = Receipt(target: store.label, run: run_id, release:, result: "failed", previous: null, restarted: [], marker: null, errors: [message])
   write_receipt(store, receipt)?
   Ok(receipt)
 }
 
 ## Refuse a run early on a failure; a fault stops the operation.
-export proc refuse(store: Store, run_id: Str, release: Str, error: LifecycleError) [fs, process, error] -> Result[Receipt, LifecycleError] {
+export proc refuse(store: Store, run_id: Str, release: Str, error: LifecycleError) [env, fs, process, error] -> Result[Receipt, LifecycleError] {
   if is_fault(error) {
     return Err(error)
   }

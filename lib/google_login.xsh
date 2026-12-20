@@ -88,13 +88,9 @@ pure refusal(answer: Answer) -> Str {
   f"HTTP {answer.status} {text(answer.body.get("error") ?? null)} {text(answer.body.get("error_description") ?? null)}".trim()
 }
 
-# 32 bytes that nobody can guess. The random module is not meant for secrets.
+# 32 bytes that nobody can guess.
 proc secret() -> Result[Str, Error] {
-  let source = unix.open_fd(p"/dev/urandom")?
-  defer { let _ = unix.close_fd(source) }
-  let data = unix.read_fd(source, 32)?
-  if data.len() != 32 { return Err(LoginError.Failed("the system gave too few random bytes")) }
-  Ok(url_safe(data.base64()))
+  Ok(url_safe(random.secure_bytes(32)?.base64()))
 }
 
 # The claims of an ID token. It came straight from Google over TLS, so its signature needs no check.
