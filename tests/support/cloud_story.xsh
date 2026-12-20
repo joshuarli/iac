@@ -80,7 +80,7 @@ export proc tell(world: cloud.World, cut: cloud.World, schema: Map[Any], made: S
       if plan.steps.is_empty() { break }
       if index == 1 { cloud.apply(world, schema, wanted, directory, plan)? } else {
         if cloud.apply(cut, schema, wanted, directory, plan) is Ok(_) { fail "nothing was interrupted" }
-        if !cloud.settle(world, schema, directory, wanted.project)? { fail "nothing was left to settle" }
+        if cloud.settle(world, schema, directory, wanted.project)? == null { fail "nothing was left to settle" }
       }
     }
     # Something that Google refuses: the firewall rule still uses the network.

@@ -133,7 +133,7 @@ proc applied(at: Trial, body: Str, plan: cloud.Plan, stop_at: Str = "") -> Resul
 }
 
 proc settled(at: Trial) -> Result[Bool, Error] {
-  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.settle(world(), at.schema, at.state, PROJECT)? }
+  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.settle(world(), at.schema, at.state, PROJECT)? != null }
 }
 
 proc abandoned(at: Trial) -> Result[cloud.Abandoned, Error] {
@@ -960,7 +960,7 @@ test a_swap_interrupted_anywhere_is_finished_and_the_instance_runs { |ctx|
       assert now.get("status")? == "RUNNING" and now.get("id")? == id and booted_from(now) == (if wanted == wired() { "iac-trial-disk" } else { "iac-trial-next" })
     }
     assert DISK_AT in known(at)?.resources and NEXT_AT in known(at)?.resources
-    assert true not in [item.restart for item in cloud.load(at.state, PROJECT)?.resources]
+    assert true not in [item.restart != null for item in cloud.load(at.state, PROJECT)?.resources]
   }
 }
 
@@ -1033,7 +1033,7 @@ test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
   make(at, wired())?
   let wanted = from_next(wired())
   for _step in [1, 2] { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
-  let state = "instance iac-trial-vm is TERMINATED, without a boot disk; it ran before it was stopped here"
+  let state = "instance iac-trial-vm is TERMINATED, without a boot disk; it ran when it was to be stopped here, and is to run again"
   let left = planned(at, wanted)?
   assert cloud.render(left).lines()[0] == state and doings(left) == SWAP_STEPS[2..]
   # It is said too if something else keeps it from going on.
@@ -1053,7 +1053,7 @@ test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
   assert "QUOTA_EXCEEDED" in message(applied(at, wired(), planned(at, wired())?))
   assert applied(at, wired(), planned(at, wired())?, stop_at: "recorded") is Err(_)
   let off = planned(at, wired())?
-  assert off.halfway == ["instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran before it was stopped here"] and doings(off) == ["start iac-trial-vm"]
+  assert off.halfway == ["instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran when it was to be stopped here, and is to run again"] and doings(off) == ["start iac-trial-vm"]
   # It runs again before anything else is changed, and the rest is not lost.
   let edited = wired().replace("labels = {use = \"web\"}\nnetworkInterfaces", with: "labels = {use = \"db\"}\nnetworkInterfaces")
   assert doings(planned(at, edited)?) == ["start iac-trial-vm", "setLabels iac-trial-vm"]
@@ -1072,14 +1072,99 @@ test a_stop_that_was_given_up_is_still_made_good { |ctx|
     env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, operations: []})? }?
     give_up(at)?
     if happened { assert doings(planned(at, wired())?) == ["start iac-trial-vm"] } else {
-      # It never stopped, so there is nothing to do but to forget that it would have.
-      assert cloud.render(planned(at, wired())?).lines()[1..] == ["only record, because Google has it: instance iac-trial-vm", "  status: \"TERMINATED\" -> \"RUNNING\""]
+      # It never stopped, so nothing is left to make good.
+      assert cloud.render(planned(at, wired())?) == "nothing to change"
     }
     make(at, wired())?
     assert cloud.size(planned(at, wired())?) == 0 and machine_now(at)?.get("status")? == "RUNNING"
     meddle(at, MACHINE_AT, {status: "TERMINATED"})?
     assert cloud.size(planned(at, wired())?) == 0
   }
+}
+
+proc left_off(at: Trial) -> Result[List[Str], Error] {
+  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.left_off(world(), at.state, PROJECT)? }
+}
+
+# Someone switches the machine off or on.
+proc switched(at: Trial, verb: Str) -> Result[Unit, Error] {
+  let now = known(at)?
+  let url = f"https://compute.googleapis.com/compute/v1/{MACHINE_AT}/{verb}?requestId=by-hand-{now.next}"
+  let reply = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", url, null)? }?
+  assert reply.status == 200
+  Ok()
+}
+
+# Someone does that between the moment when it is written down that the machine is to be stopped and the last look at it.
+proc switch_off(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
+  if step != "intended" { return Ok() }
+  let now = fake_google.known()?
+  fake_google.know({...now, resources: now.resources.set(MACHINE_AT, now.resources.get(MACHINE_AT)?.set("status", "TERMINATED"))})
+}
+
+proc applied_and_switched_off(at: Trial, body: Str, plan: cloud.Plan) -> Result[Unit, Error] {
+  let world = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: switch_off)
+  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.apply(world, at.schema, declared(at, body)?, at.state, plan)? }
+}
+
+test whoever_switches_an_instance_off_during_a_swap_is_respected { |ctx|
+  let wanted = from_next(wired())
+  for case in ["before the stop is sent", "after Google refused the stop", "after the stop failed"] {
+    let at = trial(test.temp_dir(ctx)? / case.split(" ")[-1])?
+    make(at, wired())?
+    let plan = planned(at, wanted)?
+    if case == "before the stop is sent" {
+      assert "someone changed status since this was planned" in message(applied_and_switched_off(at, wanted, plan))
+    } else {
+      (at.google / "fault").write(if case == "after the stop failed" { "operation" } else { "refusal" })?
+      assert applied(at, wanted, plan) is Err(_)
+      assert left_off(at)?.is_empty()
+      switched(at, "stop")?
+    }
+    # Their machine stays off, whichever disk it then has, and nothing says that it was stopped here.
+    assert left_off(at)?.is_empty() and planned(at, wanted)?.halfway.is_empty() and cloud.size(planned(at, wired())?) == 0, case
+    assert doings(planned(at, wanted)?) == ["detachDisk iac-trial-vm", "attachDisk iac-trial-vm"]
+    make(at, wanted)?
+    assert machine_now(at)?.get("status")? == "TERMINATED" and cloud.size(planned(at, wanted)?) == 0
+  }
+}
+
+test whoever_switches_an_instance_on_during_a_swap_is_respected { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let wanted = from_next(wired())
+  for _step in [1, 2, 3] { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
+  let start = planned(at, wanted)?
+  assert doings(start) == ["start iac-trial-vm"]
+  # They start it and stop it again. It is off because they want that, not because it was stopped here.
+  switched(at, "start")?
+  assert left_off(at)?.is_empty()
+  switched(at, "stop")?
+  assert "something changed" in message(applied(at, wanted, start)) and left_off(at)?.is_empty()
+  let plan = planned(at, wanted)?
+  assert plan.steps.is_empty() and cloud.render(plan) == "only record, because Google has it: instance iac-trial-vm\n  to be started again: true -> false", cloud.render(plan)
+  make(at, wanted)?
+  assert cloud.render(planned(at, wanted)?) == "nothing to change" and machine_now(at)?.get("status")? == "TERMINATED"
+}
+
+test settling_says_what_it_did_and_how_that_leaves_the_instance { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let wanted = from_next(wired())
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+  assert left_off(at)?.is_empty()
+  let step = env ({IAC_FAKE_GOOGLE: at.google}) { cloud.settle(world(), at.schema, at.state, PROJECT)? }?
+  assert step != null and cloud.named(step) == "stop instance iac-trial-vm"
+  let off = "instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran when it was to be stopped here, and is to run again"
+  let back = "plan and apply to go on, or first declare the former boot disk again to go back"
+  assert left_off(at)? == [off, back.replace("plan", with: "Plan")], left_off(at)?.join("\n")
+  # The same after an apply that fails, also while a change is open.
+  (at.google / "fault").write("request")?
+  assert applied(at, wanted, planned(at, wanted)?) is Err(_)
+  assert left_off(at)? == [off, f"Settle the interrupted change, then {back}"], left_off(at)?.join("\n")
+  assert settled(at)? and left_off(at)?[0] == off.replace("with the boot disk iac-trial-disk", with: "without a boot disk")
+  make(at, wanted)?
+  assert left_off(at)?.is_empty() and !settled(at)?
 }
 
 test a_late_step_of_a_swap_changes_nothing { |ctx|

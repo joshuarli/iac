@@ -66,9 +66,9 @@ export type Plan = {project: Str, protection: List[Protection], redeclared: List
 ## What adopting recorded, with what Google reports beyond the declaration, and what could not be read.
 export type Adopted = {added: List[Drift], unseen: List[Str]}
 
-## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen. `restart` says
-## that an instance ran when it was stopped here, and has not been started again.
-export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, protected: Bool, restart: Bool, fields: Map[Any], settled: Map[Any]}
+## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen. An instance that was to
+## be stopped here, and was not started here since, has in `restart` when Google last started it before that.
+export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, protected: Bool, restart: Str?, fields: Map[Any], settled: Map[Any]}
 
 ## A change that was about to be sent, when by Google's clock, and the ID it was sent under.
 export type Intent = {request: Str, at: Int, step: Step}
@@ -729,11 +729,22 @@ pure status_of(live: Map[Any]) -> Str {
   text(facts(Instance, live).get("status") ?? null)
 }
 
-# How an instance is while its boot disk is being changed, or an empty text.
+pure last_start(live: Map[Any]) -> Str {
+  text(live.get("lastStartTimestamp") ?? null)
+}
+
+# What is recorded of an instance, without a start that is no longer owed: it runs, or someone else has started it since, and whoever stopped it
+# after that meant to.
+pure owing(known: Recorded, live: Map[Any]) -> Recorded {
+  if known.restart == last_start(live) and status_of(live) != RUNNING { known } else { {...known, restart: null} }
+}
+
+# How an instance is while its boot disk is being changed, or an empty text. Whether our own request stopped it is not always known.
 pure halfway(known: Recorded, live: Map[Any]) -> Str {
   let source = boot_source(live)
-  if known.kind != Instance or !(known.restart or source == "") { return "" }
-  let ran = if known.restart and status_of(live) != RUNNING { "; it ran before it was stopped here" } else { "" }
+  let owed = owing(known, live).restart != null
+  if known.kind != Instance or !(owed or source == "") { return "" }
+  let ran = if owed { "; it ran when it was to be stopped here, and is to run again" } else { "" }
   f"instance {known.name} is {status_of(live)}, {if source == "" { "without a boot disk" } else { f"with the boot disk {short(source)}" }}{ran}"
 }
 
@@ -870,7 +881,7 @@ pure rewired(part: Step, known: Recorded, live: Map[Any], changes: List[Change],
   let new = {...part, fields: unshielded}
   let old = if "disks" in part.fields { {...part, fields: unshielded.set("disks", disks)} } else { new }
   var steps = [untying(old, disk, false) for disk in now.gives if !tied([disk]).is_empty()]
-  if stops { steps += [{...old, verb: "stop", changes: [Change(path: "status", from: RUNNING, to: STOPPED)] + given_back(live)}] }
+  if stops { steps += [{...old, verb: "stop", body: {lastStartTimestamp: last_start(live)}, changes: [Change(path: "status", from: RUNNING, to: STOPPED)] + given_back(live)}] }
   for index, disk in now.gives {
     let record = if !moves and index == now.gives.len() - 1 { new } else { old }
     steps += [{...record, verb: "detachDisk", body: {deviceName: object(disk).get("deviceName") ?? null, source: source_of(disk)}, changes: [Change(path: place_of(disk), from: source_of(disk), to: null)]}]
@@ -881,7 +892,7 @@ pure rewired(part: Step, known: Recorded, live: Map[Any], changes: List[Change],
   ]
   steps += [{...step, fields: unshielded} for step in kept]
   if !secure.is_empty() { steps += [{...part, verb: VERBS.get("instance")?.get(shield)?, body: object(part.fields.get(shield) ?? null), changes: secure}] }
-  steps + (if stops or (known.restart and status_of(live) == STOPPED) { [started(part)] } else { [] })
+  steps + (if stops or (known.restart != null and status_of(live) == STOPPED) { [started(part, live)] } else { [] })
 }
 
 # Say whether Google deletes a disk together with its instance.
@@ -893,8 +904,8 @@ pure untying(part: Step, disk: Any, wanted: Any) -> Step {
   }
 }
 
-pure started(part: Step) -> Step {
-  {...part, verb: "start", changes: [Change(path: "status", from: STOPPED, to: RUNNING)]}
+pure started(part: Step, live: Map[Any]) -> Step {
+  {...part, verb: "start", body: {lastStartTimestamp: last_start(live)}, changes: [Change(path: "status", from: STOPPED, to: RUNNING)]}
 }
 
 # The addresses that Google takes back when an instance stops, unless someone has reserved them: https://docs.cloud.google.com/vpc/docs/ip-addresses
@@ -935,8 +946,8 @@ pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Chan
   }
   # One that was stopped for another boot disk runs again before anything else.
   let rewires = true in [top(change.path) in ["disks", "shieldedInstanceConfig"] for change in changes]
-  let resumes = item.kind == Instance and known.restart and status_of(live) == STOPPED and !rewires
-  var steps: List[Step] = if resumes { [started({...update, fields: known.fields})] } else { [] }
+  let resumes = item.kind == Instance and known.restart != null and status_of(live) == STOPPED and !rewires
+  var steps: List[Step] = if resumes { [started({...update, fields: known.fields}, live)] } else { [] }
   var left = [field for field in fields_in_place if true in [top(change.path) == field for change in changes]]
   while !left.is_empty() {
     let field = left[0]
@@ -987,7 +998,10 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let reported = seen(observed, declared_item.kind, declared_item.name)
     let live = if reported == null { null } else { in_order(declared_item.kind, reported) }
     let recorded = recorded_as(state.resources, declared_item.kind, declared_item.name)
-    let known = if recorded == null { null } else { {...recorded, fields: in_order(recorded.kind, recorded.fields), settled: in_order(recorded.kind, recorded.settled)} }
+    let known = if recorded == null { null } else {
+      let sorted = {...recorded, fields: in_order(recorded.kind, recorded.fields), settled: in_order(recorded.kind, recorded.settled)}
+      if live == null { sorted } else { owing(sorted, live) }
+    }
     let item = if known == null { declared_item } else { {...declared_item, fields: as_recorded(known.fields, in_order(declared_item.kind, declared_item.fields))} }
     let label = f"{item.kind} {item.name}"
     if known != null and known.location != item.location {
@@ -1028,7 +1042,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     if interrupted != "" { between += [interrupted] }
     if !changes.is_empty() and !allowed(item.kind, item.location, item.name) {
       problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {limit(item.kind)}" for change in changes]
-    } else if !changes.is_empty() or known.restart {
+    } else if !changes.is_empty() or known.restart != null {
       problems += unpaid(wanted.project, item)
       let parts = updates(item, known, live, changes, nearby(wanted, item))
       if parts != null {
@@ -1052,9 +1066,10 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
         if item.kind == Instance { machines += own } else { steps += own }
       }
     }
-    if own.is_empty() and (canonical(known.fields) != canonical(item.fields) or known.restart) {
+    let settling = recorded?.restart != known.restart
+    if own.is_empty() and (canonical(known.fields) != canonical(item.fields) or settling) {
       problems += unpaid(wanted.project, item)
-      let again = if known.restart { [Change(path: "status", from: STOPPED, to: RUNNING)] } else { [] }
+      let again = if settling { [Change(path: "to be started again", from: true, to: false)] } else { [] }
       redeclared += [Redeclared(kind: item.kind, name: item.name, fields: item.fields, settled: object(accepted(item.fields, known.settled, now)), changes: differences(item.fields, known.fields, true) + again)]
     }
     let undeclared = [
@@ -1169,7 +1184,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
     problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in different if change not in unsaid]
     let settled = object(chosen(schema.get(f"{item.kind}") ?? null, live))
     # Only a plan that says so lifts a protection.
-    added += [Recorded(kind: item.kind, location: item.location, name: item.name, id: identity(live), protected: item.protected or (known != null and known.protected), restart: false, fields:, settled:)]
+    added += [Recorded(kind: item.kind, location: item.location, name: item.name, id: identity(live), protected: item.protected or (known != null and known.protected), restart: null, fields:, settled:)]
     if problems.is_empty() {
       found += [Drift(kind: item.kind, name: item.name, changes: [change for change in extras(fields, settled, "") if change.path != "name"] + [Change(path: change.path, from: change.to, to: null) for change in unsaid])]
     }
@@ -1185,7 +1200,7 @@ export proc load(directory: Path, project: Str) -> Result[State, Error] {
   if !source.exists()? { return Ok(State(project:, resources: [], intent: null, abandoned: [])) }
   # The first records say nothing about protection or restarting, nor the first states about changes that were given up.
   let unspoken: Map[Any] = {abandoned: []}
-  let state = filled_in(merged(unspoken, json.decode(source.read_text()?)?.require(Map[Any])?), {restart: false})?.require(State)?
+  let state = filled_in(merged(unspoken, json.decode(source.read_text()?)?.require(Map[Any])?), {restart: null})?.require(State)?
   if state.project != project { return Err(CloudError.Invalid(f"the state is for project {state.project}, not {project}")) }
   Ok(state)
 }
@@ -1222,7 +1237,7 @@ export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory
   for item in state.resources {
     var now = item
     for change in reviewed.protection { if change.kind == item.kind and change.name == item.name { now = {...now, protected: change.protected} } }
-    for change in reviewed.redeclared { if change.kind == item.kind and change.name == item.name { now = {...now, fields: change.fields, settled: change.settled, restart: false} } }
+    for change in reviewed.redeclared { if change.kind == item.kind and change.name == item.name { now = {...now, fields: change.fields, settled: change.settled, restart: null} } }
     resources += [now]
   }
   if resources != state.resources { state = save(directory, {...state, resources: resources})? }
@@ -1239,21 +1254,45 @@ export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory
   Ok()
 }
 
+# The state with another record of when the instance that a step stops was last started. Other steps change nothing.
+pure owed_from(state: State, step: Step, restart: Str?) -> State {
+  if step.kind != Instance or step.verb != "stop" { return state }
+  {...state, resources: [if item.kind == Instance and item.name == step.name { {...item, restart: restart} } else { item } for item in state.resources]}
+}
+
 ## The state with a change that is about to be sent. That an instance runs is written down with the request that stops it, because afterwards nobody
 ## can tell.
 export pure written_down(state: State, intent: Intent) -> State {
-  let stops = intent.step.kind == Instance and intent.step.verb == "stop"
-  {...state, intent: intent, resources: [{...item, restart: item.restart or (stops and item.kind == Instance and item.name == intent.step.name)} for item in state.resources]}
+  owed_from({...state, intent: intent}, intent.step, text(intent.step.body.get("lastStartTimestamp") ?? null))
 }
 
-## Finish a change that was interrupted. Returns whether there was one.
-export proc settle(world: World, schema: Map[Any], directory: Path, project: Str) -> Result[Bool, Error] {
+## The state after a change of which it is known that it had no effect. An instance that is off then was stopped by someone else, and stays off.
+export pure without_effect(state: State, step: Step) -> State {
+  owed_from({...state, intent: null}, step, null)
+}
+
+## How every instance is that was stopped here or has no boot disk, and what brings it back. Empty if there is none.
+export proc left_off(world: World, directory: Path, project: Str) -> Result[List[Str], Error] {
+  let state = load(directory, project)?
+  var lines: List[Str] = []
+  for item in state.resources {
+    if item.kind != Instance { continue }
+    let live = read(world, project, item.kind, item.location, item.name)?
+    let how = if live == null { "" } else { halfway(item, live) }
+    if how != "" { lines += [how] }
+  }
+  if lines.is_empty() { return Ok(lines) }
+  Ok(lines + [f"{if state.intent == null { "Plan" } else { "Settle the interrupted change, then plan" }} and apply to go on, or first declare the former boot disk again to go back"])
+}
+
+## Finish a change that was interrupted. Returns it, or null if there was none.
+export proc settle(world: World, schema: Map[Any], directory: Path, project: Str) -> Result[Step?, Error] {
   let _held = locked(directory)?
   let state = load(directory, project)?
   let intent = state.intent
-  if intent == null { return Ok(false) }
+  if intent == null { return Ok(null) }
   let _ = carry_out(world, schema, directory, state, intent, null)?
-  Ok(true)
+  Ok(intent.step)
 }
 
 ## Give up an interrupted change that can no longer be settled, and keep what is known of it. Changes nothing in Google Cloud.
@@ -1272,7 +1311,7 @@ export proc abandon(world: World, directory: Path, project: Str) -> Result[Aband
   let live = read(world, project, step.kind, step.location, step.name)?
   if labelled(step, live) { return Err(CloudError.Refused("this change was made; settle it")) }
   let given_up = Abandoned(intent:, at: found.at, found: identity(live))
-  let _ = save(directory, gave_up(state, given_up))?
+  let _ = save(directory, gave_up(if live != null and status_of(live) == RUNNING { without_effect(state, step) } else { state }, given_up))?
   Ok(given_up)
 }
 
@@ -1386,7 +1425,7 @@ pure give_up(step: Step) -> Str {
 proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, intent: Intent, before: Found?) -> Result[State, Error] {
   let step = intent.step
   let label = named(step)
-  let without = {...state, intent: null}
+  let without = without_effect(state, step)
   let others = others_than(state, step)
   if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {limit(step.kind)}")) }
   if step.action == Delete and true in [item.protected for item in state.resources if item.kind == step.kind and item.name == step.name] { return Err(CloudError.Refused(f"{label}: it is protected")) }
@@ -1433,7 +1472,9 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   world.after("finished")?
   let failed = object(finished.get("error") ?? null)
   if !failed.is_empty() {
-    let _ = save(directory, without)?
+    # One that failed may still have stopped the instance.
+    let live = if step.verb == "stop" { read(world, state.project, step.kind, step.location, step.name)? } else { null }
+    let _ = save(directory, if live == null or status_of(live) == RUNNING { without } else { {...state, intent: null} })?
     return Err(CloudError.Refused(f"{label}: {json.encode(failed)?}"))
   }
   if step.action == Delete {
@@ -1452,7 +1493,8 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   Ok(left)
 }
 
-pure named(step: Step) -> Str {
+## A step in words.
+export pure named(step: Step) -> Str {
   let disk = if step.verb in ["attachDisk", "detachDisk"] { step.changes[0].path } else { "" }
   let words: Map[Str] = {attachDisk: f"attach {if disk == "boot disk" { "a" } else { "the" }} {disk} to", detachDisk: f"detach the {disk} of", start: "start", stop: "stop"}
   f"{words.get(step.verb) ?? f"{step.action}"} {step.kind} {step.name}"
@@ -1470,6 +1512,7 @@ export pure changed_since(step: Step, live: Map[Any]) -> List[Str] {
 ## What must be changed first, because Google would delete or refuse something.
 export pure blocking(step: Step, live: Map[Any]) -> List[Str] {
   if step.action == Delete { return obstacles(live) }
+  if "lastStartTimestamp" in step.body and step.body.get("lastStartTimestamp") != Ok(last_start(live)) { return ["someone has started it since this was planned; plan again"] }
   if step.verb not in ["detachDisk", "setDiskAutoDelete"] { return [] }
   # Google goes by the device name, which can belong to another disk by now.
   let device = step.body.get("deviceName") ?? null
@@ -1487,7 +1530,7 @@ export pure done(schema: Map[Any], state: State, step: Step, live: Map[Any]) -> 
   let wires = [fields.get("networkInterfaces") ?? null for fields in [settled, now]]
   # Google chooses new external addresses for an instance that starts again. Anything else that is different there is someone's change.
   if step.verb in ["start", "stop"] and canonical(unaddressed(wires[0])) == canonical(unaddressed(wires[1])) and wires[1] != null { settled = settled.set("networkInterfaces", wires[1]) }
-  let restart = step.action == Update and step.verb != "start" and known != null and known.restart
+  let restart = if step.action == Update and step.verb != "start" and known != null { known.restart } else { null }
   let record = Recorded(kind: step.kind, location: step.location, name: step.name, id: identity(live), protected: step.protected, restart:, fields: step.fields, settled:)
   {...state, intent: null, resources: others_than(state, step) + [record]}
 }

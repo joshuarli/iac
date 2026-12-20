@@ -157,15 +157,15 @@ pure addressed(instance: Map[Any], address: Str) -> Map[Any] {
   instance.set("networkInterfaces", interfaces)
 }
 
-## What a method makes of an instance. `busy` are the disks that other instances have, and `address` the next external one. What is refused follows
+## What a method makes of an instance. `busy` are the disks that other instances have, and `address` the next external one, and `now` the time. What is refused follows
 ## https://docs.cloud.google.com/compute/docs/disks/detach-reattach-boot-disk; the words are made up.
-export pure moved(instance: Map[Any], verb: Str, device: Str, body: Map[Any], busy: List[Str], address: Str) -> Moved {
+export pure moved(instance: Map[Any], verb: Str, device: Str, body: Map[Any], busy: List[Str], address: Str, now: Str) -> Moved {
   let disks = items_of(instance.get("disks") ?? null)
   let boots = [disk for disk in disks if is_boot(disk)]
   let runs = instance.get("status") == Ok("RUNNING")
   match verb {
     "stop" => Moved(instance: addressed(instance.set("status", "TERMINATED"), ""), problem: "")
-    "start" => if boots.is_empty() { Moved(instance:, problem: "The instance has no boot disk") } else if runs { Moved(instance:, problem: "") } else { Moved(instance: addressed(instance.set("status", "RUNNING"), address), problem: "") }
+    "start" => if boots.is_empty() { Moved(instance:, problem: "The instance has no boot disk") } else if runs { Moved(instance:, problem: "") } else { Moved(instance: addressed(instance.set("status", "RUNNING").set("lastStartTimestamp", now), address), problem: "") }
     "detachDisk" => {
       let found = [disk for disk in disks if object(disk).get("deviceName") == Ok(device)]
       if found.is_empty() { return Moved(instance:, problem: f"No attached disk found with device name '{device}'") }
@@ -280,7 +280,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
       for disk in items_of(fields.get("disks") ?? null)
     ]
     let missing = if verb == "attachDisk" and text(body.get("source") ?? null).replace(LINK, with: "") not in before.resources { "The disk was not found" } else { "" }
-    let result = moved(now, verb, query.get("deviceName") ?? "", body, busy, f"192.0.2.{before.next}")
+    let result = moved(now, verb, query.get("deviceName") ?? "", body, busy, f"192.0.2.{before.next}", f"time {before.next}")
     if missing + result.problem != "" { return Ok(refusal(400, missing + result.problem)) }
     after = result.instance
   }
@@ -288,7 +288,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
   let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
-  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(body.set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING"), f"192.0.2.{before.next}") } else { body }
+  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(body.set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING").set("lastStartTimestamp", f"time {before.next}"), f"192.0.2.{before.next}") } else { body }
   var resources = before.resources
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
@@ -337,6 +337,7 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     let spoiled = if fault.exists()? { fault.read_text()? } else { "" }
     if spoiled != "" { fault.remove()? }
     # The request is lost on its way there, or its answer on the way back.
+    if spoiled == "refusal" { return Ok(refusal(403, "Required permission is missing")) }
     if spoiled == "request" { return Err(cloud.CloudError.Unfinished("connection reset")) }
     # Google accepts the request, and fails later.
     if spoiled == "operation" {
