@@ -4,11 +4,14 @@ use lib.cloud
 use lib.cloud_google
 use lib.google_login
 
-const USAGE = """usage: cloud.xsh plan|apply|settle|adopt|show DECLARATION STATE_DIRECTORY
+const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STATE_DIRECTORY
+       cloud.xsh apply DECLARATION STATE_DIRECTORY PLAN
 
-  plan    show what would change, and save that plan in the state directory
-  apply   carry out exactly the saved plan; refuses if anything has changed since
+  plan    show what would change, save that plan in the state directory, and print its digest
+  apply   carry out exactly the plan with the digest PLAN; refuses if anything has changed since
   settle  find out what became of an interrupted change, and finish it
+  abandon give up an interrupted change that can no longer be settled, after you have looked at what it left in Google
+          Cloud. What is known of it is kept in the state directory; changes nothing in Google Cloud
   adopt   record declared resources that were not made here, or that replaced recorded ones, if they are as declared;
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
@@ -31,29 +34,30 @@ proc access_token(project: Str) -> Result[Str, Error] {
 
 proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory: Path) -> Result[Unit, Error] {
   let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, after: nothing)
-  let saved = directory / "plan.json"
   match action {
     "plan" => {
       let found = cloud.plan(schema, wanted, cloud.load(directory, wanted.project)?, cloud.observe(world, wanted)?)?
-      directory.mkdir(parents: true)?
-      saved.write_atomic(json.encode(found, pretty: true)? + "\n")?
       print (cloud.render(found))
+      if !found.steps.is_empty() { print f"plan {cloud.save_plan(directory, found)?}" }
     }
     "apply" => {
-      if !saved.exists()? { return Err(cloud.CloudError.Stale("there is no saved plan; run plan first")) }
-      let reviewed = json.decode(saved.read_text()?)?.require(cloud.Plan)?
+      let reviewed = cloud.saved_plan(directory, args[3])?
       cloud.apply(world, schema, wanted, directory, reviewed)?
-      saved.remove()?
       print f"{reviewed.steps.len()} changes made"
     }
     "adopt" => { print (cloud.render_adopted(cloud.adopt(world, schema, wanted, directory)?)) }
     "settle" => { print (if cloud.settle(world, schema, directory, wanted.project)? { "finished the interrupted change" } else { "nothing was interrupted" }) }
+    "abandon" => {
+      let given_up = cloud.abandon(world, directory, wanted.project)?
+      let step = given_up.intent.step
+      print f"gave up: {step.action} {step.kind} {step.name}; {if given_up.found == "" { "nothing has that name now" } else { f"the one there now has the ID {given_up.found}" }}. Plan again"
+    }
     else => { print (json.encode(cloud.load(directory, wanted.project)?, pretty: true)?) }
   }
   Ok()
 }
 
-if args.len() != 3 or args[0] not in ["plan", "apply", "settle", "adopt", "show"] {
+if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "adopt", "show"] or args.len() != (if args[0] == "apply" { 4 } else { 3 }) {
   eprint (USAGE)
   exit 2
 }

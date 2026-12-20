@@ -91,6 +91,10 @@ proc settled(at: Trial) -> Result[Bool, Error] {
   env ({IAC_FAKE_GOOGLE: at.google}) { cloud.settle(world(), at.schema, at.state, PROJECT)? }
 }
 
+proc abandoned(at: Trial) -> Result[cloud.Abandoned, Error] {
+  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.abandon(world(), at.state, PROJECT)? }
+}
+
 proc make(at: Trial, body: Str) -> Result[Unit, Error] {
   applied(at, body, planned(at, body)?)
 }
@@ -198,6 +202,22 @@ test only_the_reviewed_plan_is_applied { |ctx|
   assert planned(at, wanted)?.steps.is_empty()
 }
 
+test a_plan_is_found_by_its_digest_only { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let plan = planned(at, NETWORK + FIREWALL)?
+  let digest = cloud.save_plan(at.state, plan)?
+  let other = cloud.save_plan(at.state, planned(at, NETWORK)?)?
+  assert digest != other and json.encode(cloud.saved_plan(at.state, digest)?)? == json.encode(plan)?
+  let source = at.state / f"plan-{digest}.json"
+  source.write(source.read_text()?.replace("192.0.2.0/24", with: "0.0.0.0/0"))?
+  for case in [{digest: digest, says: "is not what was planned"}, {digest: hash.sha256(b"").hex(), says: "run plan first"}, {digest: "../state", says: "not the digest of a plan"}] {
+    match cloud.saved_plan(at.state, case.digest) {
+      Ok(_) => test.fail(f"accepted {case.digest}")
+      Err(failure) => { assert case.says in failure.message }
+    }
+  }
+}
+
 pure message(result: Result[Unit, Error]) -> Str {
   match result {
     Ok(_) => "accepted"
@@ -272,10 +292,17 @@ test an_old_change_is_finished_only_if_google_knows_it { |ctx|
       let before = writes(at)?
       assert applied(at, wanted, plan, stop_at: case.step) is Err(_)
       age(at)?
+      # What Google still knows has to be settled, however old it is.
+      if case.known { assert abandoned(at) is Err(_) }
       match settled(at) {
         Ok(done) => { assert case.known and done and planned(at, wanted)?.steps.is_empty() }
         Err(failure) => {
-          assert !case.known and "too old to send again safely" in failure.message and planned(at, wanted)? == plan
+          assert !case.known and "too old to send again safely" in failure.message
+          assert "settle it first" in problem(planned(at, wanted)) and settled(at) is Err(_)
+          let given_up = abandoned(at)?
+          assert json.encode(given_up.intent.step)? == json.encode(plan.steps[0])? and given_up.found == plan.steps[0].id
+          let kept = json.decode((at.state / f"abandoned-{given_up.intent.request}.json").read_text()?)?.require(cloud.Abandoned)?
+          assert json.encode(kept)? == json.encode(given_up)? and planned(at, wanted)? == plan
           make(at, wanted)?
         }
       }
@@ -293,8 +320,10 @@ test a_replacement_is_accepted_only_by_adopting_it { |ctx|
   assert applied(at, NETWORK, planned(at, NETWORK)?, stop_at: "sent") is Err(_)
   let made = known(at)?
   env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...made, operations: []})? }?
+  assert abandoned(at) is Err(_)
   age(at)?
-  assert settled(at) is Err(_)
+  assert settled(at) is Err(_) and abandoned(at)?.found != ""
+  assert abandoned(at) is Err(_)
   assert "someone replaced it; adopt it to accept that" in problem(planned(at, NETWORK))
   let _ = adopted(at, NETWORK)?
   assert planned(at, NETWORK)?.steps.is_empty() and cloud.load(at.state, PROJECT)?.resources.len() == 1
