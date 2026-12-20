@@ -77,7 +77,8 @@ const API = "https://compute.googleapis.com/compute/v1/"
 const IAM = "https://iam.googleapis.com/v1/"
 const LINK = "https://www.googleapis.com/compute/v1/"
 const ARCHIVES = "https://storage.googleapis.com/"
-const PREFIX = "iac-trial-"
+## How the names start that may be changed. The condition on the engine's role says the same; see lib/cloud_role.xsh.
+export const PREFIX = "iac-trial-"
 const ONLY = "this experiment changes only what is named iac-trial-..."
 const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
@@ -103,9 +104,9 @@ const PATCHED: Map[List[Str]] = {
   ],
 }
 
-# These kinds take a request of its own for each field that can change in place: by the method named here, or by a patch if none is.
-# The others take one patch. Google's description of images.patch is the one that names an image's fields.
-const VERBS: Map[Map[Str]] = {
+## These kinds take a request of its own for each field that can change in place: by the method named here, or by a patch if none is.
+## The others take one patch. Google's description of images.patch is the one that names an image's fields.
+export const VERBS: Map[Map[Str]] = {
   disk: {labels: "setLabels"},
   image: {description: "", family: "", labels: "setLabels"},
   instance: {deletionProtection: "setDeletionProtection", disks: "setDiskAutoDelete", labels: "setLabels", metadata: "setMetadata", tags: "setTags"},
@@ -130,11 +131,14 @@ const PRICED_INSIDE: Map[List[Str]] = {
   scheduling: ["automaticRestart", "onHostMaintenance", "preemptible", "provisioningModel"],
 }
 
+# The same for the external addresses in a network interface. An address of one's own choice would be a reserved one, which can cost more.
+const PRICED_ADDRESS = ["name", "networkTier", "type"]
+
 # Fields that link to another resource, at any depth.
 const LINKS = ["machineType", "network", "source", "sourceImage", "subnetwork"]
 
-# Whether this experiment may change a resource. The name and location must also be safe as part of an address.
-pure allowed(kind: Kind, location: Str, name: Str) -> Bool {
+## Whether this experiment may change a resource. The name and location must also be safe as part of an address.
+export pure allowed(kind: Kind, location: Str, name: Str) -> Bool {
   kind != ServiceAccount and LOCATION.matches(location) and location.starts_with(scope(kind)) and NAME.matches(name) and name.starts_with(PREFIX)
 }
 
@@ -162,6 +166,13 @@ pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
     for item in each(fields.get(field) ?? null)
     for part in object(item).keys()
     if part not in known
+  ] + [
+    f"networkInterfaces.{field}.{part}"
+    for item in each(fields.get("networkInterfaces") ?? null)
+    for field in ["accessConfigs", "ipv6AccessConfigs"]
+    for address in each(object(item).get(field) ?? null)
+    for part in object(address).keys()
+    if part not in PRICED_ADDRESS
   ] } else { [] }
   let problems = [f"{field}: whether this costs something is not known here" for field in [name for name in fields.keys() if name not in priced] + inside]
   match kind {
@@ -231,7 +242,8 @@ export pure link(project: Str, kind: Kind, location: Str, name: Str) -> Str {
   f"{LINK}projects/{project}/{location}/{collection(kind)}/{name}"
 }
 
-pure address(project: Str, kind: Kind, location: Str, name: Str) -> Str {
+## The address of a resource in Google's API.
+export pure address(project: Str, kind: Kind, location: Str, name: Str) -> Str {
   if kind == ServiceAccount { return f"{IAM}projects/{project}/{collection(kind)}/{link(project, kind, location, name)}" }
   f"{API}projects/{project}/{location}/{collection(kind)}/{name}"
 }

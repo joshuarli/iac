@@ -1,0 +1,86 @@
+[
+  {
+    "condition": "",
+    "on": "project",
+    "permissions": [
+      "compute.disks.get",
+      "compute.disks.list",
+      "compute.firewalls.get",
+      "compute.firewalls.list",
+      "compute.images.get",
+      "compute.images.list",
+      "compute.instances.get",
+      "compute.instances.list",
+      "compute.networks.get",
+      "compute.subnetworks.get"
+    ],
+    "role": "iacCloudRead"
+  },
+  {
+    "condition": "",
+    "on": "project",
+    "permissions": [
+      "compute.globalOperations.get",
+      "compute.globalOperations.list",
+      "compute.networks.create",
+      "compute.networks.delete",
+      "compute.networks.update",
+      "compute.networks.updatePolicy",
+      "compute.networks.use",
+      "compute.networks.useExternalIp",
+      "compute.regionOperations.get",
+      "compute.regionOperations.list",
+      "compute.subnetworks.create",
+      "compute.subnetworks.delete",
+      "compute.subnetworks.update",
+      "compute.subnetworks.use",
+      "compute.subnetworks.useExternalIp",
+      "compute.zoneOperations.get",
+      "compute.zoneOperations.list",
+      "storage.buckets.list"
+    ],
+    "role": "iacCloudChange"
+  },
+  {
+    "condition": "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"iac-trial-\")) || (resource.type == \"compute.googleapis.com/Firewall\" && resource.name.extract(\"/firewalls/{name}\").startsWith(\"iac-trial-\")) || (resource.type == \"compute.googleapis.com/Image\" && resource.name.extract(\"/images/{name}\").startsWith(\"iac-trial-\")) || (resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"iac-trial-\")) || resource.name.startsWith(\"projects/_/buckets/iac-trial-\")",
+    "on": "project",
+    "permissions": [
+      "compute.disks.create",
+      "compute.disks.delete",
+      "compute.disks.setLabels",
+      "compute.disks.update",
+      "compute.disks.use",
+      "compute.firewalls.create",
+      "compute.firewalls.delete",
+      "compute.firewalls.update",
+      "compute.images.create",
+      "compute.images.delete",
+      "compute.images.setLabels",
+      "compute.images.update",
+      "compute.images.useReadOnly",
+      "compute.instances.create",
+      "compute.instances.delete",
+      "compute.instances.setDeletionProtection",
+      "compute.instances.setDiskAutoDelete",
+      "compute.instances.setLabels",
+      "compute.instances.setMetadata",
+      "compute.instances.setServiceAccount",
+      "compute.instances.setTags",
+      "storage.buckets.create",
+      "storage.buckets.delete",
+      "storage.objects.create",
+      "storage.objects.delete",
+      "storage.objects.get"
+    ],
+    "role": "iacCloudChangeNamed"
+  },
+  {
+    "condition": "",
+    "on": "service-account",
+    "permissions": [
+      "iam.serviceAccounts.actAs",
+      "iam.serviceAccounts.get"
+    ],
+    "role": "iacCloudActAs"
+  }
+]

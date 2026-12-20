@@ -2,6 +2,7 @@
 
 use cloud
 use cloud_upload
+use google_login
 use stamp
 
 const COMPUTE = "https://compute.googleapis.com/compute/v1/projects/"
@@ -37,6 +38,16 @@ type Header = {name: Str, value: Str}
 export pure headers(method: Str, token: Str, body: Map[Any]?) -> List[Header] {
   [Header(name: "Authorization", value: f"Bearer {token}"), Header(name: "Content-Type", value: "application/json")]
     + (if method == "POST" and body == null { [Header(name: "Content-Length", value: "0")] } else { [] })
+}
+
+# The questions which permissions the access in use has. They change nothing.
+const QUESTION = rx"^https://(cloudresourcemanager[.]googleapis[.]com/v3/projects/[a-z0-9-]+:|iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com:|compute[.]googleapis[.]com/compute/v1/projects/[a-z0-9-]+/(global|zones/[a-z0-9-]+)/[a-z]+/[a-z0-9-]+/)testIamPermissions$"
+
+## An access token for a project, from the environment or else from the sign-in.
+export proc access_token(project: Str) -> Result[Str, Error] {
+  let given = env.get_or(TOKEN, "")?
+  if given != "" { return Ok(given) }
+  google_login.access(google_login.private_place()?, project, google_login.post)
 }
 
 # The exact requests that the engine needs. Of service accounts it only reads one.
@@ -100,6 +111,17 @@ export proc put(session: Str, data: Bytes, offset: Int, archive: cloud_upload.Ar
 ## Send one request to Compute Engine or IAM, following no redirect.
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
   if !known(method, url) { return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}")) }
+  responded(method, url, body)
+}
+
+## Ask which of some permissions the access in use has for the thing at an address.
+export proc permitted(url: Str, permissions: List[Str]) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  if !QUESTION.matches(url) { return Err(cloud.CloudError.Refused(f"not a question about permissions: {url}")) }
+  let body: Map[Any] = {permissions: permissions}
+  responded("POST", url, body)
+}
+
+proc responded(method: Str, url: Str, body: Map[Any]?) -> Result[cloud.Response, Error] {
   let reply = sent(method, url, body)?
   let dates = [header.value for header in reply.headers if header.name.lower() == "date"]
   # An error from a proxy in between need not be JSON.

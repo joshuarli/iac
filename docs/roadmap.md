@@ -369,9 +369,9 @@ These go on beside the steps. Each ends in something that a step uses.
 These rules hold meanwhile:
 
 - **One controller.** The Mac holds the only state directory for boxes. A second machine may not change cloud resources until there is a reason to let it.
-- **Google enforces the limits too, before CE-5.** The engine's own rule about names protects only against the engine's mistakes: today its token may do to Compute Engine whatever the owner may. Before the switch, it acts as an account of its own that has a role with just the methods the engine sends, limited to the names of boxes' resources where Google's conditions allow that. A request outside the role is shown to be refused. Until then `GOOGLE_OAUTH_ACCESS_TOKEN` stays, for the drill and the recorder only.
+- **Google enforces the limits too, before CE-5.** Today the engine's token may do to Compute Engine whatever the owner may. Before the switch, it acts as an [account of its own](cloud-engine.md#an-account-of-its-own) that has only the permissions that its requests need, limited to the names of boxes' resources where Google's conditions allow that. A request outside the roles is shown to be refused. The roles and a probe that asks Google about them are written and pass against a pretended Google. What is left is to make them and run the probe, and to add the names of boxes' resources when the engine may change those. Until then `GOOGLE_OAUTH_ACCESS_TOKEN` stays, for the drill and the recorder only.
 - **Every merge has a check on a second machine.** GitHub starts no jobs while its billing is unsettled. Instead, `make xsh-check` runs on Threadripper in a fresh clone of the exact commit, and the pull request names the result.
-- **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. `cloud_login.xsh login ... storage` also asks for `devstorage.read_write`, for archives of images; without that word the sign-in stays as narrow as before. The service account needs `cloud-platform`, the only scope that IAM accepts for reading one. It opens everything the owner can do, so `iac` never asks for it: for adopting, the owner gives a token in `GOOGLE_OAUTH_ACCESS_TOKEN`, which is not kept. A plan without it says that the account was not looked at.
+- **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. `cloud_login.xsh login ... storage` also asks for `devstorage.read_write`, for archives of images; without that word the sign-in stays as narrow as before. Reading the service account needs `cloud-platform`. It opens everything the owner can do, so `iac` never asks for it: for adopting, the owner gives a token in `GOOGLE_OAUTH_ACCESS_TOKEN`, which is not kept. A plan without it says that the account was not looked at.
 
 ### After boxes
 
@@ -394,6 +394,7 @@ Each of these waits for the consumer or finding named here.
 
 - CE-2 runs a second instance for some minutes, which the free tier does not cover.
 - CE-3 keeps an archive and an image for some minutes, and needs signing in again with access to Cloud Storage. Reading the service account needs a token for `cloud-platform`.
+- The engine's account has to be made and given its roles, and the probe run as that account. It is free, and changes only who may do what.
 - The second copy of the state needs a place and a key.
 - Whether an instance can get another boot disk without being replaced: Google has `stop`, `detachDisk`, `attachDisk` and `start`, each with a request ID. If that works, the Ubuntu host becomes Alpine with the same instance, addresses and ID, and goes back by attaching the old disk, which nothing deletes. Trying it on a throwaway instance costs as much as the CE-2 drill, so both can be one trial. If it works, these become changes that the engine makes in place.
 - CE-5 ends a working setup.
