@@ -139,6 +139,50 @@ pure patched(before: Map[Any], body: Map[Any]) -> Map[Any] {
   out
 }
 
+## An instance after one of the methods that stop it, start it or change its disks, or why Google refuses.
+export type Moved = {instance: Map[Any], problem: Str}
+
+pure is_boot(disk: Any) -> Bool {
+  (object(disk).get("boot") ?? false) == true
+}
+
+# The external IPv4 addresses, which nobody has reserved, are given back by an instance that stops, and others are given to one that starts.
+pure addressed(instance: Map[Any], address: Str) -> Map[Any] {
+  if "networkInterfaces" not in instance { return instance }
+  var interfaces: List[Map[Any]] = []
+  for item in items_of(instance.get("networkInterfaces") ?? null) {
+    let given = [if address == "" { object(access).remove("natIP") } else { object(access).set("natIP", address) } for access in items_of(object(item).get("accessConfigs") ?? null)]
+    interfaces += [if given.is_empty() { object(item) } else { object(item).set("accessConfigs", given) }]
+  }
+  instance.set("networkInterfaces", interfaces)
+}
+
+## What a method makes of an instance. `busy` are the disks that other instances have, and `address` the next external one. What is refused follows
+## https://docs.cloud.google.com/compute/docs/disks/detach-reattach-boot-disk; the words are made up.
+export pure moved(instance: Map[Any], verb: Str, device: Str, body: Map[Any], busy: List[Str], address: Str) -> Moved {
+  let disks = items_of(instance.get("disks") ?? null)
+  let boots = [disk for disk in disks if is_boot(disk)]
+  let runs = instance.get("status") == Ok("RUNNING")
+  match verb {
+    "stop" => Moved(instance: addressed(instance.set("status", "TERMINATED"), ""), problem: "")
+    "start" => if boots.is_empty() { Moved(instance:, problem: "The instance has no boot disk") } else if runs { Moved(instance:, problem: "") } else { Moved(instance: addressed(instance.set("status", "RUNNING"), address), problem: "") }
+    "detachDisk" => {
+      let found = [disk for disk in disks if object(disk).get("deviceName") == Ok(device)]
+      if found.is_empty() { return Moved(instance:, problem: f"No attached disk found with device name '{device}'") }
+      if runs and is_boot(found[0]) { return Moved(instance:, problem: "The boot disk can be detached only from a stopped instance") }
+      Moved(instance: instance.set("disks", [disk for disk in disks if disk != found[0]]), problem: "")
+    }
+    else => {
+      let source = text(body.get("source") ?? null)
+      if source in busy + [text(object(disk).get("source") ?? null) for disk in disks] { return Moved(instance:, problem: "The disk is already being used") }
+      if is_boot(body) and (runs or !boots.is_empty()) { return Moved(instance:, problem: "A boot disk can be attached only to a stopped instance without one") }
+      let own: List[Any] = [reported(body)]
+      let all = if is_boot(body) { own + disks } else { disks + own }
+      Moved(instance: instance.set("disks", attached(all)), problem: "")
+    }
+  }
+}
+
 # The fingerprint that a change must name, and the one it names. Both are empty when Google checks none.
 pure fingerprints(target: Str, verb: Str, before: Map[Any], body: Map[Any]) -> List[Str] {
   let now = shown(target, before)
@@ -204,15 +248,26 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
       if source != null and source in [object(own).get("source") ?? null for own in items_of(body.get("disks") ?? null)] { return Ok(refusal(400, f"The disk is already being used by '{other}'")) }
     } }
   }
+  var after = now
+  if verb in cloud.SWAP {
+    let busy = [
+      text(object(disk).get("source") ?? null) for {key: other, value: fields} in before.resources if other != target
+      for disk in items_of(fields.get("disks") ?? null)
+    ]
+    let missing = if verb == "attachDisk" and text(body.get("source") ?? null).replace(LINK, with: "") not in before.resources { "The disk was not found" } else { "" }
+    let result = moved(now, verb, query.get("deviceName") ?? "", body, busy, f"192.0.2.{before.next}")
+    if missing + result.problem != "" { return Ok(refusal(400, missing + result.problem)) }
+    after = result.instance
+  }
   let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else if "/networks" in path { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} } else { {} }
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
   let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
-  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
+  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(body.set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING"), f"192.0.2.{before.next}") } else { body }
   var resources = before.resources
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
-  } else { resources = resources.set(target, reported(changed(target, verb, now, body, query))) }
+  } else { resources = resources.set(target, if verb in cloud.SWAP { after } else { reported(changed(target, verb, now, body, query)) }) }
   know(Known(resources:, operations: before.operations + [finished], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1))?
   Ok(answer(200, operation))
 }
