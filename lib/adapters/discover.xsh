@@ -60,22 +60,42 @@ for mode, root in roots.items():
             try:
                 connection.execute("PRAGMA query_only = ON")
                 connection.execute("BEGIN")
-                try:
-                    names = {
-                        row[0]
-                        for row in connection.execute(
-                            "SELECT name FROM sqlite_master WHERE type = 'table'"
-                        )
-                    }
-                    if "snapshot_schedule" in names:
-                        rows.append(
-                            connection.execute(
-                                "SELECT interval_ms, retention FROM snapshot_schedule WHERE id = 'snapshot'"
-                            ).fetchone()
-                        )
-                finally:
-                    connection.execute("ROLLBACK")
+                names = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "snapshot_schedule" in names:
+                    rows.append(
+                        connection.execute(
+                            "SELECT interval_ms, retention FROM snapshot_schedule WHERE id = 'snapshot'"
+                        ).fetchone()
+                    )
+            except sqlite3.Error:
+                # A WAL database whose writer has closed leaves no -shm to
+                # recover from; read the committed main file as immutable.
+                connection.close()
+                connection = sqlite3.connect("file:" + quote(path, safe="/") + "?mode=ro&immutable=1", uri=True, timeout=5.0)
+                connection.execute("PRAGMA query_only = ON")
+                connection.execute("BEGIN")
+                names = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                if "snapshot_schedule" in names:
+                    rows.append(
+                        connection.execute(
+                            "SELECT interval_ms, retention FROM snapshot_schedule WHERE id = 'snapshot'"
+                        ).fetchone()
+                    )
             finally:
+                try:
+                    connection.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
                 connection.close()
         except sqlite3.Error as error:
             problems.append(path + ": " + str(error))
