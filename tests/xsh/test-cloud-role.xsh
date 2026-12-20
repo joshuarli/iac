@@ -92,6 +92,12 @@ pure altered() -> Str {
     .replace("\"web\"", with: "\"db\"").replace("= true}", with: "= false}").replace("deletionProtection = true", with: "deletionProtection = false")
 }
 
+# The same with another boot disk for the instance.
+pure moved() -> Str {
+  let disk = altered().split("[[resources]]\nkind = \"disk\"")[1].split("[[resources]]")[0]
+  altered().replace("@disk/iac-trial-disk", with: "@disk/iac-trial-next") + f"[[resources]]\nkind = \"disk\"{disk.replace("iac-trial-disk", with: "iac-trial-next")}"
+}
+
 # The request as the table has it: what is named becomes a star.
 proc noted(method: Str, url: Str) [env, fs, error] -> Result[Unit, Error] {
   let log = Path(env.get(ASKED)?)
@@ -168,7 +174,7 @@ test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
   let looked = dir / "looked"
   env ({IAC_FAKE_GOOGLE: google, IAC_FAKE_STORAGE: storage}) {
     env ({IAC_ASKED: looked}) { let _ = cloud.adopt(world, schema, declared(ACCOUNT)?, dir / "state")? }?
-    for body in [ALL, altered(), ACCOUNT] {
+    for body in [ALL, altered(), moved(), ACCOUNT] {
       let wanted = declared(body)?
       let plan = env ({IAC_ASKED: looked}) {
         let state = cloud.load(dir / "state", PROJECT)?
@@ -192,7 +198,7 @@ test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
   let for_probing = entries(dir / "probed")?
   let sent = for_looking + entries(dir / "changed")? + for_probing
   assert [known for known in cloud_role.REQUESTS.keys() if known not in sent] == []
-  let verbs = [verb for {key: _kind, value: fields} in cloud.VERBS for verb in fields.values() if verb != ""]
+  let verbs = [verb for {key: _kind, value: fields} in cloud.VERBS for verb in fields.values() if verb != ""] + cloud.SWAP
   assert [verb for verb in verbs if true not in [known.ends_with(f"/{verb}") for known in sent]] == []
   # Planning, adopting and probing need the first role only, and to look at the service account.
   let reading = cloud_role.roles()[0]
