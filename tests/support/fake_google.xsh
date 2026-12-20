@@ -1,4 +1,4 @@
-##! A pretended Compute API. It keeps everything in the directory IAC_FAKE_GOOGLE names, and fails as `fault` there says.
+##! A pretended Compute API, and what IAM says of service accounts. It keeps everything in the directory IAC_FAKE_GOOGLE names, and fails as `fault` there says.
 
 use cloud
 
@@ -92,7 +92,7 @@ pure print_of(value: Any) -> Str {
 # A resource as Google shows it, with the fingerprints of what it has now.
 pure shown(target: Str, fields: Map[Any]) -> Map[Any] {
   if "/subnetworks/" in target { return fields.set("fingerprint", print_of(fields.remove("fingerprint"))) }
-  if "/disks/" not in target and "/instances/" not in target { return fields }
+  if "/disks/" not in target and "/instances/" not in target and "/images/" not in target { return fields }
   var out = fields.set("labelFingerprint", print_of(fields.get("labels") ?? null))
   if "/instances/" in target {
     for part in ["tags", "metadata"] {
@@ -155,18 +155,26 @@ pure attached(disks: List[Any]) -> List[Any] {
   [object(disks[index]).set("index", index).set("deviceName", object(disks[index]).get("deviceName") ?? f"persistent-disk-{index}") for index in range(disks.len())]
 }
 
+# Whether the archive that an image is to be made from exists. A test removes it by writing the file `archives`.
+proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
+  let source = directory() / "archives"
+  Ok(!source.exists()? or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in source.read_text()?.lines())
+}
+
 proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
   let before = known()?
-  let request = query.get("requestId")?
-  if request in before.seen {
+  # Labels of an image are the one change without an ID.
+  let request = query.get("requestId") ?? ""
+  if request != "" and request in before.seen {
     let name = before.seen.get(request)?
     for operation in before.operations { if operation.get("name")? == name { return Ok(answer(200, operation)) } }
   }
   let words = path.split("/")
-  let making = method == "POST" and words[-1] in ["networks", "subnetworks", "firewalls", "disks", "instances"]
+  let making = method == "POST" and words[-1] in ["networks", "subnetworks", "firewalls", "disks", "instances", "images"]
   let verb = if method == "POST" and !making { words[-1] } else { "" }
   let target = if making { f"{path}/{text(body.get("name") ?? null)}" } else if verb != "" { words[..words.len() - 1].join("/") } else { path }
   let name = target.split("/")[-1]
+  if method == "PATCH" and "/images/" in path and false in [field in ["architecture", "description", "family"] for field in body.keys()] { return Ok(refusal(400, "Only family, description and architecture can be modified")) }
   if making and target in before.resources { return Ok(refusal(409, f"The resource '{name}' already exists")) }
   if !making and target not in before.resources { return Ok(refusal(404, f"The resource '{name}' was not found")) }
   let now = before.resources.get(target) ?? {}
@@ -189,6 +197,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
       if (object(item).get("autoDelete") ?? false) == true { doomed += [text(object(item).get("source") ?? null).split("compute/v1/")[1]] }
     }
   }
+  if making and "/images" in path and !archived(body)? { return Ok(refusal(400, "Invalid value for field 'resource.rawDisk.source': the referenced object cannot be found")) }
   if making {
     for {key: other, value: fields} in before.resources { for item in items_of(fields.get("disks") ?? null) {
       let source = object(item).get("source") ?? null
@@ -199,7 +208,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
   let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
-  let full = if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
+  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
   var resources = before.resources
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
@@ -216,7 +225,25 @@ export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, er
   Ok({...reply, body: if items.is_empty() { reply.body.remove("place") } else { reply.body.set("items", items) }, at: clock()?})
 }
 
+# What IAM answers. The file `accounts` holds its service accounts, by their addresses. The file `access` holds the reason for which it
+# refuses every request, in the form that https://docs.cloud.google.com/apis/design/errors#error_info describes.
+proc account(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, Error] {
+  if method != "GET" { fail f"nothing may change a service account: {method} {url}" }
+  let access = directory() / "access"
+  if access.exists()? {
+    let why: Map[Any] = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: access.read_text()?, domain: "googleapis.com"}
+    return Ok(answer(403, {error: {code: 403, message: "The caller may not do this.", status: "PERMISSION_DENIED", details: [why]}}))
+  }
+  let source = directory() / "accounts"
+  let accounts = if source.exists()? { json.decode(source.read_text()?)?.require(Map[Map[Any]])? } else { {} }
+  match accounts.get(url.split("/serviceAccounts/")[1]) {
+    Ok(found) => Ok(answer(200, found))
+    Err(_) => Ok(refusal(404, "Unknown service account"))
+  }
+}
+
 proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
+  if url.starts_with("https://iam.googleapis.com/v1/projects/") { return account(method, url) }
   let parts = url.split("compute/v1/")[1].split("?")
   var query: Map[Str] = {}
   if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }
@@ -233,7 +260,7 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     # Google accepts the request, and fails later.
     if spoiled == "operation" {
       let before = known()?
-      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId")?, targetId: "0", place: "", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
+      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId") ?? "", targetId: "0", place: "", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
       know({...before, operations: before.operations + [operation], next: before.next + 1})?
       return Ok(answer(200, {...operation, status: "RUNNING"}))
     }

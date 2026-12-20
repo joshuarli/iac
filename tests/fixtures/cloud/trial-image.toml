@@ -1,0 +1,19 @@
+# An image for a trial. `tools/cloud.xsh upload` prints the address that rawDisk needs.
+project = "default-512823"
+
+[upload]
+bucket = "iac-trial-default-512823"
+location = "US-WEST1"
+costs = ["1 GB Cloud Storage in US-WEST1"]
+
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-image"
+protected = false
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-default-512823/SHA256.tar.gz"}
+storageLocations = ["us-west1"]
+architecture = "X86_64"
+guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]

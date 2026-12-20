@@ -489,11 +489,11 @@ proc machine(at: Trial) -> Result[Unit, Error] {
   meddle(at, BOX, {id: "51", name: "box", status: "RUNNING", labels: {use: "web", owner: "them"}, disks: [attached]})
 }
 
-proc adopted(at: Trial, body: Str) -> Result[List[cloud.Drift], Error] {
+proc adopted(at: Trial, body: Str) -> Result[cloud.Adopted, Error] {
   env ({IAC_FAKE_GOOGLE: at.google}) { cloud.adopt(world(), at.schema, declared(at, body)?, at.state)? }
 }
 
-pure adoption_problem(result: Result[List[cloud.Drift], Error]) -> Str {
+pure adoption_problem(result: Result[cloud.Adopted, Error]) -> Str {
   match result {
     Ok(_) => "accepted"
     Err(failure) => failure.message
@@ -555,7 +555,7 @@ test leaving_a_detail_out_of_a_list_is_a_change { |ctx|
 
 test a_declaration_is_checked_without_google { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
-  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 5
+  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 6
   for wrong in [
     {body: NETWORK.replace("iac-trial-net", with: "a/b"), says: "network/a/b: not a name that Google accepts"},
     {body: NETWORK.replace("kind = \"network\"", with: "kind = \"instance\""), says: "instance/iac-trial-net.location: must start with zones/\ninstance/iac-trial-net.autoCreateSubnetworks: Google has no such field\ninstance/iac-trial-net.routingConfig: Google has no such field"},
@@ -628,7 +628,7 @@ test an_instance_is_replaced_and_its_disk_stays { |ctx|
   assert [f"{step.action} {step.name}" for step in planned(at, other)?.steps] == ["delete iac-trial-vm", "create iac-trial-next", "create iac-trial-vm", "delete iac-trial-disk"]
   make(at, other)?
   assert planned(at, other)?.steps.is_empty() and known(at)?.resources.len() == 2
-  assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
+  assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances and images; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
 }
 
 test a_replacement_interrupted_anywhere_is_finished_without_acting_twice { |ctx|
@@ -956,4 +956,229 @@ test nothing_that_costs_money_is_planned_unless_declared { |ctx|
   # A change can add a cost as well.
   make(at, NETWORK + FIREWALL)?
   assert "firewall logs" in problem(planned(at, NETWORK + FIREWALL.replace("sourceRanges", with: "logConfig = {enable = true}\nsourceRanges")))
+}
+
+const ACCOUNT = """
+[[resources]]
+kind = "service-account"
+location = "global"
+name = "trial-robot"
+[resources.fields]
+displayName = "Robot"
+
+"""
+const ACCOUNT_AT = "trial-robot@trial-project.iam.gserviceaccount.com"
+
+# A service account made by other means.
+proc robot(at: Trial, name: Str, id: Str = "77") -> Result[Unit, Error] {
+  let found: Map[Any] = {name: f"projects/{PROJECT}/serviceAccounts/{ACCOUNT_AT}", projectId: PROJECT, uniqueId: id, email: ACCOUNT_AT, displayName: name, etag: "MDEwMjE5MjA=", oauth2ClientId: "77"}
+  let accounts: Map[Map[Any]] = {[ACCOUNT_AT]: found}
+  (at.google / "accounts").write(json.encode(accounts)?)
+}
+
+test a_service_account_is_adopted_and_compared_but_never_changed { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let both = NETWORK + ACCOUNT
+  make(at, NETWORK)?
+  let never = "service accounts are only compared, never made, changed or deleted here"
+  assert problem(planned(at, both)) == f"service-account trial-robot does not exist; {never}"
+  robot(at, "Someone")?
+  assert adoption_problem(adopted(at, both)) == "service-account trial-robot: displayName is \"Someone\", not \"Robot\""
+  robot(at, "Robot")?
+  assert "was not made here; adopt it first" in problem(planned(at, both))
+  assert cloud.render_adopted(adopted(at, both)?) == "adopted service-account trial-robot"
+  assert cloud.render(planned(at, both)?) == "nothing to change"
+  robot(at, "Someone")?
+  assert problem(planned(at, both)) == f"service-account trial-robot: displayName is \"Someone\", not \"Robot\"; {never}"
+  assert problem(planned(at, NETWORK)) == f"service-account trial-robot is no longer declared; {never}"
+  robot(at, "Robot", id: "78")?
+  assert "someone replaced it" in problem(planned(at, both))
+  # Not even one whose name would allow that, and not if the state says so.
+  assert "never made" in problem(planned(at, both.replace("trial-robot", with: "iac-trial-robot")))
+  let alone = trial(test.temp_dir(ctx)? / "alone")?
+  make(alone, NETWORK)?
+  assert applied(alone, "", planned(alone, "")?, stop_at: "intended") is Err(_)
+  (alone.state / "state.json").write(json.encode(cloud.load(alone.state, PROJECT)?)?.replace("\"network\"", with: "\"service-account\""))?
+  assert never in failed(settled(alone)) and writes(alone)? == 1
+}
+
+test an_account_that_cannot_be_read_is_not_taken_for_missing { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let both = NETWORK + ACCOUNT
+  robot(at, "Robot")?
+  (at.google / "access").write("ACCESS_TOKEN_SCOPE_INSUFFICIENT")?
+  let unseen = "not looked at, because this access does not cover it: service-account trial-robot"
+  assert unseen in cloud.render(planned(at, both)?).lines() and summary(planned(at, both)?) == ["create network"]
+  make(at, both)?
+  assert cloud.render(planned(at, both)?) == f"{unseen}\nnothing to change"
+  assert cloud.render_adopted(adopted(at, both)?) == f"nothing to adopt\n{unseen}" and cloud.load(at.state, PROJECT)?.resources.len() == 1
+  # The same once it is recorded, also when it is no longer declared.
+  (at.google / "access").remove()?
+  let _ = adopted(at, both)?
+  (at.google / "access").write("ACCESS_TOKEN_SCOPE_INSUFFICIENT")?
+  assert cloud.render(planned(at, both)?) == f"{unseen}\nnothing to change" and "no longer declared" in problem(planned(at, NETWORK))
+  # A refusal for any other reason is one.
+  (at.google / "access").write("IAM_PERMISSION_DENIED")?
+  assert problem(planned(at, both)) == "reading service-account trial-robot: HTTP 403 The caller may not do this."
+}
+
+proc without_token(method: Str, url: Str) -> Result[cloud.Response, Error] {
+  env ({GOOGLE_OAUTH_ACCESS_TOKEN: ""}) { cloud_google.call(method, url, null)? }
+}
+
+proc refused_address(method: Str, url: Str) -> Str {
+  match without_token(method, url) {
+    Ok(_) => "accepted"
+    Err(failure) => failure.message
+  }
+}
+
+test nothing_else_is_asked_of_google { |_ctx|
+  let account = "https://iam.googleapis.com/v1/projects/p/serviceAccounts/a@p.iam.gserviceaccount.com"
+  for right in [["GET", account], ["DELETE", "https://compute.googleapis.com/compute/v1/projects/p/global/networks/n"]] {
+    assert refused_address(right[0], right[1]) == "GOOGLE_OAUTH_ACCESS_TOKEN is not set"
+  }
+  for wrong in [["DELETE", account], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
+    assert "not a request that is needed here" in refused_address(wrong[0], wrong[1]), wrong[1]
+  }
+}
+
+const IMAGE = """
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-image"
+protected = false
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/one.tar.gz"}
+storageLocations = ["us-west1"]
+architecture = "X86_64"
+guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]
+
+"""
+const IMAGE_AT = "projects/trial-project/global/images/iac-trial-image"
+
+test an_image_is_not_compared_with_what_google_does_not_say { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, IMAGE)?
+  # Google may say nothing of the archive, or that it does not say.
+  for reported in ["{\"containerType\": \"TAR\", \"source\": \"\"}", "null", "{\"containerType\": \"TAR\"}"] {
+    meddle(at, IMAGE_AT, {rawDisk: json.decode(reported)?})?
+    assert cloud.render(planned(at, IMAGE)?) == "nothing to change", reported
+  }
+  (at.state / "state.json").remove()?
+  let found = cloud.render_adopted(adopted(at, IMAGE)?)
+  assert "  not reported, so taken from the declaration: rawDisk.source" in found.lines(), found
+  assert cloud.render(planned(at, IMAGE)?) == "nothing to change"
+  # What Google does say of the archive must be as declared.
+  (at.state / "state.json").remove()?
+  meddle(at, IMAGE_AT, {rawDisk: {source: "https://storage.googleapis.com/iac-trial-box/other.tar.gz"}})?
+  assert "rawDisk.source is \"https://storage.googleapis.com/iac-trial-box/other.tar.gz\", not" in adoption_problem(adopted(at, IMAGE))
+  meddle(at, IMAGE_AT, {rawDisk: null})?
+  let _ = adopted(at, IMAGE)?
+  meddle(at, IMAGE_AT, {description: "theirs"})?
+  assert [change.path for item in planned(at, IMAGE)?.drift for change in item.changes] == ["description"]
+}
+
+test an_image_outlives_its_archive_when_its_labels_change { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let plain = IMAGE.replace("protected = false\n", with: "")
+  make(at, plain)?
+  let id = known(at)?.resources.get(IMAGE_AT)?.get("id")?
+  (at.google / "archives").write("")?
+  let edited = plain.replace("architecture =", with: "labels = {use = \"web\"}\ndescription = \"a box\"\nfamily = \"box\"\narchitecture =")
+  for wanted in [edited, edited.replace("\"web\"", with: "\"db\"").replace("a box", with: "the box").replace("\"box\"", with: "\"boxes\"")] {
+    let plan = planned(at, wanted)?
+    assert ([f"{step.action} {step.kind} {step.verb}" for step in plan.steps] |> sort) == ["update image ", "update image ", "update image setLabels"]
+    applied(at, wanted, plan)?
+    assert cloud.render(planned(at, wanted)?) == "nothing to change" and known(at)?.resources.get(IMAGE_AT)?.get("id")? == id
+  }
+  # Without a word about it, an image is protected like a disk.
+  let before = writes(at)?
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, plain.replace("one", with: "two")))
+  assert "it is protected" in problem(planned(at, "")) and writes(at)? == before
+}
+
+proc labels_of(at: Trial) -> Result[Str, Error] {
+  json.encode(known(at)?.resources.get(IMAGE_AT)?.get("labels") ?? null)
+}
+
+test labels_of_an_image_are_settled_without_a_request_id { |ctx|
+  let labelled = IMAGE.replace("architecture =", with: "labels = {use = \"web\"}\narchitecture =")
+  for step in cloud.STEPS {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    make(at, IMAGE)?
+    assert applied(at, labelled, planned(at, labelled)?, stop_at: step) is Err(_)
+    assert settled(at)? == (step != "recorded") and writes(at)? == 2
+    assert cloud.render(planned(at, labelled)?) == "nothing to change" and labels_of(at)? == r"""{"use":"web"}"""
+  }
+  for case in [{fault: "request", late: false}, {fault: "request", late: true}, {fault: "answer", late: false}, {fault: "answer", late: true}] {
+    let at = trial(test.temp_dir(ctx)? / f"{case.fault}-{case.late}")?
+    make(at, IMAGE)?
+    let plan = planned(at, labelled)?
+    (at.google / "fault").write(case.fault)?
+    assert applied(at, labelled, plan) is Err(_)
+    if case.late { later(at, 21)? }
+    if case.fault == "request" and case.late {
+      # Nobody knows whether it still comes, so it is only given up.
+      assert settled(at) is Err(_) and writes(at)? == 2
+      let _ = abandoned(at)?
+      make(at, labelled)?
+    } else {
+      # What was made is not given up, however old it is.
+      assert abandoned(at) is Err(_)
+      assert settled(at)? and writes(at)? == (if case.fault == "request" { 3 } else { 2 })
+    }
+    assert cloud.render(planned(at, labelled)?) == "nothing to change"
+    # The same request once more, as if it had been under way all the time.
+    let again = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", f"https://compute.googleapis.com/compute/v1/{IMAGE_AT}/setLabels", plan.steps[0].body)? }?
+    assert again.status == 412
+  }
+  # Someone else's labels are neither replaced nor taken for ours.
+  let at = trial(test.temp_dir(ctx)? / "theirs")?
+  make(at, IMAGE)?
+  assert applied(at, labelled, planned(at, labelled)?, stop_at: "intended") is Err(_)
+  meddle(at, IMAGE_AT, {labels: {use: "theirs"}})?
+  assert settled(at) is Err(_) and writes(at)? == 1 and labels_of(at)? == r"""{"use":"theirs"}"""
+}
+
+test an_image_is_made_anew_when_its_declaration_changes { |ctx|
+  let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
+  for step in cloud.STEPS {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    var sent = 0
+    for wanted in [
+      IMAGE + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz") + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("X86_64", with: "ARM64") + disk,
+      IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("UEFI_COMPATIBLE", with: "GVNIC") + disk, "",
+    ] {
+      while true {
+        let plan = planned(at, wanted)?
+        if plan.steps.is_empty() { break }
+        assert "update image" not in summary(plan)
+        let replaces = "delete image" in summary(plan) and "create image" in summary(plan)
+        let warned = "  its archive must be in Cloud Storage now, because the old image is deleted first: https://storage.googleapis.com/iac-trial-box/two.tar.gz" in cloud.render(plan)
+        assert warned == replaces
+        assert applied(at, wanted, plan, stop_at: step) is Err(_) and settled(at)? == (step != "recorded")
+        sent += 1
+        assert writes(at)? == sent
+      }
+    }
+    # The image is made, replaced three times and deleted. The disk is made and deleted once.
+    assert sent == 10 and known(at)?.resources.is_empty()
+  }
+}
+
+test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  for wrong in [
+    {body: IMAGE.replace("costs = [\"image storage in us-west1\"]", with: ""), says: "image iac-trial-image: Google may charge for [\"image storage in us-west1\"], and its declaration allows [] as costs"},
+    {body: IMAGE.replace("storageLocations = [\"us-west1\"]", with: ""), says: "storageLocations must name one place, because that decides the cost"},
+    {body: IMAGE.replace("architecture = \"X86_64\"", with: "licenses = [\"x\"]"), says: "image iac-trial-image: licenses: whether this costs something is not known here"},
+    {body: IMAGE.replace("https://storage.googleapis.com/", with: "gs://"), says: "image/iac-trial-image.rawDisk.source: must be the address of an archive, starting with https://storage.googleapis.com/"},
+    {body: IMAGE.replace("iac-trial-image", with: "box"), says: "image box does not exist; this experiment changes only"},
+  ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
+  assert writes(at)? == 0
+  make(at, protected(IMAGE))?
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace("one", with: "two")))
 }

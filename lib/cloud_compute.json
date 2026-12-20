@@ -404,6 +404,294 @@
     },
     "type": "object"
   },
+  "iam": {
+    "revision": "20261214",
+    "sha256": "f4463fd02ec2d3da9e597d25fa35ecf4d8e68f0399fbbe7249a7a278efcecde4"
+  },
+  "image": {
+    "fields": {
+      "architecture": {
+        "type": "string"
+      },
+      "archiveSizeBytes": {
+        "type": "string"
+      },
+      "creationTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "deprecated": {
+        "output": true,
+        "type": "object"
+      },
+      "description": {
+        "type": "string"
+      },
+      "diskSizeGb": {
+        "type": "string"
+      },
+      "enableConfidentialCompute": {
+        "output": true,
+        "type": "boolean"
+      },
+      "family": {
+        "type": "string"
+      },
+      "guestOsFeatures": {
+        "items": {
+          "fields": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "id": {
+        "output": true,
+        "type": "string"
+      },
+      "imageEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "kind": {
+        "output": true,
+        "type": "string"
+      },
+      "labelFingerprint": {
+        "type": "string"
+      },
+      "labels": {
+        "type": "object",
+        "values": {
+          "type": "string"
+        }
+      },
+      "licenseCodes": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "licenses": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "name": {
+        "type": "string"
+      },
+      "params": {
+        "fields": {
+          "resourceManagerTags": {
+            "type": "object",
+            "values": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "rawDisk": {
+        "fields": {
+          "containerType": {
+            "type": "string"
+          },
+          "sha1Checksum": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "satisfiesPzi": {
+        "output": true,
+        "type": "boolean"
+      },
+      "satisfiesPzs": {
+        "output": true,
+        "type": "boolean"
+      },
+      "selfLink": {
+        "output": true,
+        "type": "string"
+      },
+      "shieldedInstanceInitialState": {
+        "fields": {
+          "dbs": {
+            "items": {
+              "fields": {
+                "content": {
+                  "type": "string"
+                },
+                "fileType": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "dbxs": {
+            "items": {
+              "fields": {
+                "content": {
+                  "type": "string"
+                },
+                "fileType": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "keks": {
+            "items": {
+              "fields": {
+                "content": {
+                  "type": "string"
+                },
+                "fileType": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pk": {
+            "fields": {
+              "content": {
+                "type": "string"
+              },
+              "fileType": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "sourceDisk": {
+        "type": "string"
+      },
+      "sourceDiskEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sourceDiskId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceImage": {
+        "type": "string"
+      },
+      "sourceImageEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sourceImageId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceSnapshot": {
+        "type": "string"
+      },
+      "sourceSnapshotEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sourceSnapshotId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceType": {
+        "type": "string"
+      },
+      "status": {
+        "output": true,
+        "type": "string"
+      },
+      "storageLocations": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
   "instance": {
     "fields": {
       "advancedMachineFeatures": {
@@ -1356,6 +1644,11 @@
       "project",
       "requestId"
     ],
+    "DELETE projects/{project}/global/images/{image}": [
+      "image",
+      "project",
+      "requestId"
+    ],
     "DELETE projects/{project}/global/networks/{network}": [
       "network",
       "project",
@@ -1455,6 +1748,27 @@
     "GET projects/{project}/global/firewalls/{firewall}": [
       "firewall",
       "project"
+    ],
+    "GET projects/{project}/global/images": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/global/images/family/{family}": [
+      "family",
+      "project"
+    ],
+    "GET projects/{project}/global/images/{image}": [
+      "image",
+      "project"
+    ],
+    "GET projects/{project}/global/images/{resource}/getIamPolicy": [
+      "optionsRequestedPolicyVersion",
+      "project",
+      "resource"
     ],
     "GET projects/{project}/global/networks": [
       "filter",
@@ -1631,6 +1945,11 @@
       "project",
       "requestId"
     ],
+    "PATCH projects/{project}/global/images/{image}": [
+      "image",
+      "project",
+      "requestId"
+    ],
     "PATCH projects/{project}/global/networks/{network}": [
       "network",
       "project",
@@ -1686,6 +2005,28 @@
       "requestId"
     ],
     "POST projects/{project}/global/firewalls/{resource}/testIamPermissions": [
+      "project",
+      "resource"
+    ],
+    "POST projects/{project}/global/images": [
+      "forceCreate",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/images/{image}/deprecate": [
+      "image",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/images/{resource}/setIamPolicy": [
+      "project",
+      "resource"
+    ],
+    "POST projects/{project}/global/images/{resource}/setLabels": [
+      "project",
+      "resource"
+    ],
+    "POST projects/{project}/global/images/{resource}/testIamPermissions": [
       "project",
       "resource"
     ],
@@ -2077,7 +2418,44 @@
     ]
   },
   "revision": "20261210",
-  "sha256": "cc71cdd2570cd10963831885d1db6fe7bfabe89860e19cffd564e99f18686704",
+  "service-account": {
+    "fields": {
+      "description": {
+        "type": "string"
+      },
+      "disabled": {
+        "output": true,
+        "type": "boolean"
+      },
+      "displayName": {
+        "type": "string"
+      },
+      "email": {
+        "output": true,
+        "type": "string"
+      },
+      "etag": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "oauth2ClientId": {
+        "output": true,
+        "type": "string"
+      },
+      "projectId": {
+        "output": true,
+        "type": "string"
+      },
+      "uniqueId": {
+        "output": true,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "sha256": "995a5b3cd6f7b5af026fdb16bca117e515eca092ff79f7a99c7e2923c25d2c12",
   "subnetwork": {
     "fields": {
       "allowSubnetCidrRoutesOverlap": {

@@ -25,6 +25,7 @@ const TOKEN = "https://oauth2.googleapis.com/token"
 const REVOKE = "https://oauth2.googleapis.com/revoke"
 const CONNECTIONS = "https://myaccount.google.com/connections"
 const COMPUTE = "https://www.googleapis.com/auth/compute"
+const STORAGE = "https://www.googleapis.com/auth/devstorage.read_write"
 const SCOPES = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/compute"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 const ISSUERS = ["https://accounts.google.com", "accounts.google.com"]
@@ -172,8 +173,9 @@ pure file_of(project: Str) -> Result[Str, LoginError] {
   if PROJECT.matches(project) { Ok(f"{project}.json") } else { Err(LoginError.Failed(f"not a project ID: {project}")) }
 }
 
-## Sign in as one account and keep what is needed to renew access in a private directory, for the client's project only.
-export proc login(client: Client, account: Str, directory: Path, send: Send, show: Show) -> Result[Unit, Error] {
+## Sign in as one account and keep what is needed to renew access in a private directory, for the client's project only. With `storage`,
+## access to Cloud Storage is asked for too.
+export proc login(client: Client, account: Str, directory: Path, send: Send, show: Show, storage: Bool = false) -> Result[Unit, Error] {
   let name = file_of(client.project)?
   let before = signed_in(directory, client.project)?
   if before != null { return Err(LoginError.Failed(f"already signed in as {before.account} for {client.project}; log out first")) }
@@ -182,7 +184,7 @@ export proc login(client: Client, account: Str, directory: Path, send: Send, sho
   let listener = net.listen("127.0.0.1", 0)?
   let back = f"http://127.0.0.1:{listener.port}"
   let asked = encoded({
-    client_id: client.client_id, redirect_uri: back, response_type: "code", scope: SCOPES, state: state, login_hint: account,
+    client_id: client.client_id, redirect_uri: back, response_type: "code", scope: if storage { f"{SCOPES} {STORAGE}" } else { SCOPES }, state: state, login_hint: account,
     code_challenge: url_safe(hash.sha256(bytes.from_text(verifier)).base64()), code_challenge_method: "S256", access_type: "offline", prompt: "consent",
   })
   show(f"{AUTHORIZE}?{asked}")?
@@ -194,10 +196,13 @@ export proc login(client: Client, account: Str, directory: Path, send: Send, sho
   if answer.status != 200 { return Err(LoginError.Failed(refusal(answer))) }
   let wrong = mistaken(claims(text(answer.body.get("id_token") ?? null)), client, account, time.now())
   let refresh = text(answer.body.get("refresh_token") ?? null)
+  let granted_scopes = text(answer.body.get("scope") ?? null).split(" ")
   let problem = if wrong != "" {
     wrong
-  } else if COMPUTE not in text(answer.body.get("scope") ?? null).split(" ") {
+  } else if COMPUTE not in granted_scopes {
     "access to Compute Engine was not granted; tick its box"
+  } else if storage and STORAGE not in granted_scopes {
+    "access to Cloud Storage was not granted; tick its box"
   } else if refresh == "" { "Google sent no refresh token" } else { "" }
   let granted = if refresh == "" { text(answer.body.get("access_token") ?? null) } else { refresh }
   if problem != "" { return Err(LoginError.Failed(problem + withdrawn(granted, send))) }
