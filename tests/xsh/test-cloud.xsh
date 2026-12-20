@@ -1,6 +1,7 @@
 use cloud
 use cloud_google
 use cloud_story
+use crash
 use fake_google
 
 const PROJECT = "trial-project"
@@ -2040,6 +2041,25 @@ test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
 }
 
 
+proc crashed(at: Trial, body: Str, step: Str) -> Result[Unit, Error] {
+  let source = at.google.parent() / "here.toml"
+  source.write(f"project = \"{PROJECT}\"\n{body}")?
+  env ({IAC_FAKE_GOOGLE: at.google}) { crash.interrupted(fs.cwd()? / "tools/cloud_drill.xsh", at.state, source, step)? }
+}
+
+# The drill kills each change in another process. One that ended there on its own, because Google refused it or did not answer, was not killed.
+test a_change_that_ends_on_its_own_is_not_taken_for_one_that_died { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK)?
+  crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
+  assert !settled(at)? and cloud.size(planned(at, DISK.replace("use = \"web\"", with: "use = \"db\""))?) == 0
+  (at.google / "fault").write("operation")?
+  match crashed(at, DISK.replace("use = \"web\"", with: "use = \"mail\""), "recorded") {
+    Ok(_) => { assert false, "a change that failed was taken for one that died" }
+    Err(failure) => { assert "ended on its own" in failure.message and "QUOTA_EXCEEDED" in failure.message, failure.message }
+  }
+}
+
 # Google answers a deletion of an instance while it is still stopping it, and finishes later.
 test an_instance_that_google_is_still_deleting_is_settled { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
@@ -2048,4 +2068,3 @@ test an_instance_that_google_is_still_deleting_is_settled { |ctx|
   assert known(at)?.resources.get(MACHINE_AT)?.get("status")? == "STOPPING"
   assert settled(at)? and MACHINE_AT not in known(at)?.resources and cloud.size(planned(at, DISK)?) == 0
 }
-
