@@ -1,5 +1,6 @@
 use cloud
 use cloud_google
+use cloud_story
 use fake_google
 
 const PROJECT = "trial-project"
@@ -686,19 +687,31 @@ test the_live_drill_covers_every_kind_of_change { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   let source = (fs.cwd()? / "tests/fixtures/cloud/trial-instance.toml").read_text()?
   let body = source.lines()[1..].join("\n")
-  make(at, body)?
-  let held = body.replace("autoDelete = false", with: "autoDelete = true").replace("deletionProtection = false", with: "deletionProtection = true")
-  for wanted in [held, body] {
-    assert [step.verb for step in planned(at, wanted)?.steps] == ["setDeletionProtection", "setDiskAutoDelete"]
+  let there = MACHINE_AT.replace("z-1", with: "us-west1-b")
+  var done: List[List[Str]] = []
+  for chapter in cloud_story.machine_chapters(f"project = \"{PROJECT}\"\n{body}") {
+    let wanted = chapter.body.lines()[1..].join("\n")
+    let before = known(at)?.resources.get(there) ?? {}
+    done += [doings(planned(at, wanted)?)]
     make(at, wanted)?
     # The drill stops at any drift, and the engine's own changes must not look like it.
-    assert planned(at, wanted)?.drift.is_empty()
+    assert planned(at, wanted)?.steps.is_empty() and planned(at, wanted)?.drift.is_empty()
+    if chapter.keeps {
+      let now = known(at)?.resources.get(there)?
+      assert now.get("id")? == before.get("id")? and now.get("status")? == "RUNNING"
+    }
   }
-  let changed = body.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
-  assert [f"{step.action} {step.kind} {step.verb}" for step in planned(at, changed)?.steps] == ["delete instance ", "update disk setLabels", "create instance "]
-  make(at, changed)?
-  assert planned(at, changed)?.drift.is_empty()
-  assert summary(planned(at, "")?) == ["delete instance", "delete subnetwork", "delete disk", "delete network"]
+  assert done == [
+    ["create iac-trial-net", "create iac-trial-disk", "create iac-trial-subnet", "create iac-trial-vm"],
+    ["setDeletionProtection iac-trial-vm", "setDiskAutoDelete iac-trial-vm"],
+    ["setDeletionProtection iac-trial-vm", "setDiskAutoDelete iac-trial-vm"],
+    ["create iac-trial-next"],
+    SWAP_STEPS,
+    SWAP_STEPS,
+    ["delete iac-trial-vm", "setLabels iac-trial-disk", "create iac-trial-vm", "delete iac-trial-next"],
+    ["delete iac-trial-vm", "delete iac-trial-subnet", "delete iac-trial-disk", "delete iac-trial-net"],
+  ]
+  assert known(at)?.resources.is_empty()
 }
 
 test a_declaration_that_google_already_meets_changes_only_the_records { |ctx|

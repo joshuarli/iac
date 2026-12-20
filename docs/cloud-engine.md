@@ -17,7 +17,9 @@ $X plan inventory/cloud/boxes.toml ~/.local/state/iac/cloud/boxes     # compare;
 sh bootstrap/pinned xsh tools/cloud_drill.xsh -- .work/drill    # kills real changes at every step
 ```
 
-Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine and its disk. That costs money, so ask the owner first. It has not been run yet.
+Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine: it makes one, gives it another boot disk and the first one again, replaces it, and deletes it with its disks. It checks that the machine runs after each part and keeps its ID and internal address until it is replaced. That costs money, so ask the owner first. It has not been run yet.
+
+To try the drill itself without Google or a token, set `IAC_FAKE_GOOGLE` to a directory, for example `.work/drill/google`. It then uses the pretended Google of the tests.
 
 The tests run against a pretended Google, `tests/support/fake_google.xsh`, which was written by hand. What Google really answers is in `tests/fixtures/cloud/recorded.json`: one test plays that back to the engine, and another checks that the pretended Google says nothing that the real one does not. To record again, after the engine's requests have changed:
 
