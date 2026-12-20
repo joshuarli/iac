@@ -127,6 +127,21 @@ test a_lost_state_is_restored_and_nothing_is_left_to_change { |ctx|
   assert cloud.load(all.state, "trial-project")?.resources.len() == 1
 }
 
+test a_copy_that_an_earlier_engine_made_is_restored { |ctx|
+  let all = prepared(ctx)?
+  let whole = (all.state / "state.json").read_text()?
+  let old = json.encode(json.decode(whole)?)?.replace("\"restart\":null,", with: "")
+  assert "restart" in whole and "restart" not in old
+  let program = rage()?
+  let public = all.public
+  let sealed = run.bytes $program --encrypt --armor -r $public < (bytes.from_text(old))
+  let name = f"{saved(all)?.split("Z-")[0]}Z-{hash.sha256(sealed).hex()}.age"
+  (all.copies / name).write(sealed)?
+  all.state.remove()?
+  let _ = restored(all, name, all.state)?
+  assert json.encode(cloud.load(all.state, "trial-project")?, pretty: true)? + "\n" == whole
+}
+
 test an_interrupted_change_is_in_the_copy_and_can_be_settled_from_it { |ctx|
   let all = prepared(ctx)?
   assert message(applied(all.google, all.state, TRIAL, stop)) == "stopped"
@@ -136,7 +151,7 @@ test an_interrupted_change_is_in_the_copy_and_can_be_settled_from_it { |ctx|
   all.state.remove()?
   let _ = restored(all, name, all.state)?
   assert (all.state / "state.json").read_text()? == before
-  assert env ({IAC_FAKE_GOOGLE: all.google}) { cloud.settle(world(go_on), schema()?, all.state, "trial-project")? }?
+  assert env ({IAC_FAKE_GOOGLE: all.google}) { cloud.settle(world(go_on), schema()?, all.state, "trial-project")? != null }?
   assert cloud.load(all.state, "trial-project")?.intent == null
   assert cloud.render(planned(all.google, all.state, TRIAL)?) == "nothing to change"
 }

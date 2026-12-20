@@ -1,11 +1,16 @@
 ##! Kill the cloud engine at every step of real changes, and check that it recovers. Makes and deletes iac-trial resources.
 ##! Usage: GOOGLE_OAUTH_ACCESS_TOKEN=... bootstrap/pinned xsh tools/cloud_drill.xsh -- WORK_DIRECTORY [instance]
-##! With `instance` it also makes, replaces and deletes a virtual machine and its disk, which costs money.
+##! With `instance` it makes a virtual machine instead, gives it another boot disk and the first one again, replaces it and deletes it with its
+##! disks, which costs money.
+##! If IAC_FAKE_GOOGLE names a directory, the pretended Google of the tests is used, and no token is needed.
 
 use lib.cloud
 use lib.cloud_google
+use tests.support.cloud_story
+use tests.support.fake_google
 
-type At = {schema: Map[Any], work: Path, sources: List[Path]}
+type At = {schema: Map[Any], work: Path, sources: List[Source]}
+type Source = {place: Path, keeps: Bool}
 
 proc no_stop(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
   Ok()
@@ -17,8 +22,12 @@ proc die(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
   Ok()
 }
 
+proc is_pretended() -> Bool {
+  (env.get(fake_google.VARIABLE) ?? "") != ""
+}
+
 proc world(after: cloud.AfterStep) -> cloud.World {
-  cloud.World(call: cloud_google.call, pause: cloud_google.pause, uptime: cloud_google.uptime, after:)
+  cloud.World(call: if is_pretended() { fake_google.call } else { cloud_google.call }, pause: cloud_google.pause, uptime: cloud_google.uptime, after:)
 }
 
 proc schema_of(root: Path) -> Result[Map[Any], Error] {
@@ -53,9 +62,26 @@ sleep 0.15; kill -KILL $p; wait $p; exit 0"""
   Ok()
 }
 
+# The machine, if there is one: its ID and its address in the network, which it has to keep, and whether it runs.
+type Machine = {id: Str, address: Str, status: Str}
+
+proc machine(at: At, source: Path) -> Result[Machine?, Error] {
+  let wanted = declared(at.schema, source)?
+  let found = cloud.observe(world(no_stop), wanted, cloud.load(at.work / "state", wanted.project)?)?
+  for item in wanted.resources {
+    if item.kind != cloud.Instance { continue }
+    let live = found.resources.get(f"{item.kind}/{item.name}")?
+    let wires = [cloud.text(cloud.object(wire).get("networkIP") ?? null) for wire in cloud.items_of(live.get("networkInterfaces") ?? null)]
+    return Ok(Machine(id: cloud.text(live.get("id") ?? null), address: wires.join(","), status: cloud.text(live.get("status") ?? null)))
+  }
+  Ok(null)
+}
+
 proc drill(at: At, step: Str) -> Result[Int, Error] {
   var killed = 0
-  for source in at.sources {
+  var last: Machine? = null
+  for chapter in at.sources {
+    let source = chapter.place
     while true {
       let before = planned(at, source)?
       if before.steps.is_empty() { break }
@@ -68,8 +94,12 @@ proc drill(at: At, step: Str) -> Result[Int, Error] {
       let after = planned(at, source)?
       if after.steps.len() != before.steps.len() - 1 { fail f"after dying at {step}, {before.steps.len()} changes became {after.steps.len()}" }
       if !after.drift.is_empty() { fail f"after dying at {step}: {cloud.render(after)}" }
-      print f"{step}: {before.steps[0].action} {before.steps[0].kind} killed and settled"
+      print f"{step}: {if before.steps[0].verb == "" { f"{before.steps[0].action}" } else { before.steps[0].verb }} {before.steps[0].kind} killed and settled"
     }
+    let now = machine(at, source)?
+    if now != null and now.status != "RUNNING" { fail f"after dying at {step}, the machine is {now.status}" }
+    if chapter.keeps and now != last { fail f"after dying at {step}, it is another machine: {json.encode(last)?} became {json.encode(now)?}" }
+    last = now
   }
   Ok(killed)
 }
@@ -85,17 +115,15 @@ proc perform() -> Result[Unit, Error] {
   }
   let work = Path(args[0])
   work.mkdir(parents: true)?
-  let fixture = root / "tests/fixtures/cloud" / (if args.len() == 2 { "trial-instance.toml" } else { "trial.toml" })
-  let made = fixture.read_text()?
-  let changed = if args.len() == 2 { made.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"") } else { made.replace("REGIONAL", with: "GLOBAL").replace("\"22\"", with: "\"22\", \"2222\"") }
-  # What keeps an instance from being replaced is switched on, and off again, before it is replaced.
-  let held = if args.len() == 2 { [made.replace("autoDelete = false", with: "autoDelete = true").replace("deletionProtection = false", with: "deletionProtection = true"), made] } else { [] }
-  let project = declared(schema, fixture)?.project
-  var sources: List[Path] = []
-  for index, body in [made] + held + [changed, f"project = \"{project}\"\nresources = []\n"] {
-    let source = work / f"{index}.toml"
-    source.write(body)?
-    sources += [source]
+  if is_pretended() { Path(env.get(fake_google.VARIABLE)?).mkdir(parents: true)? }
+  let with_machine = args.len() == 2
+  let made = (root / "tests/fixtures/cloud" / (if with_machine { "trial-instance.toml" } else { "trial.toml" })).read_text()?
+  let chapters = if with_machine { cloud_story.machine_chapters(made) } else { [cloud_story.Chapter(body:, keeps: false) for body in cloud_story.chapters(made)] }
+  var sources: List[Source] = []
+  for index, chapter in chapters {
+    let place = work / f"{index}.toml"
+    place.write(chapter.body)?
+    sources += [Source(place:, keeps: chapter.keeps)]
   }
   let at = At(schema:, work:, sources:)
   var killed = 0

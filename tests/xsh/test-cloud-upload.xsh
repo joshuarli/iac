@@ -394,7 +394,7 @@ test an_image_outlives_the_archive_it_was_made_from { |ctx|
   let google = test.temp_dir(ctx)? / "google"
   google.mkdir()?
   let source = cloud_upload.address(PLACE, at.archive)
-  (google / "archives").write(source + "\n")?
+  (google / "archives").write(f"{{\"{source}\": {{}}}}")?
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let body = (fs.cwd()? / "tests/fixtures/cloud/trial-image.toml").read_text()?
   let address = [line for line in body.lines() if line.starts_with("rawDisk")][0].split("\"")[1]
@@ -408,7 +408,7 @@ test an_image_outlives_the_archive_it_was_made_from { |ctx|
     cloud.apply(compute, schema, wanted, state, plan)?
   }?
   removed(at)?
-  (google / "archives").write("")?
+  (google / "archives").write("{}")?
   let made = cloud.load(state, wanted.project)?
   env ({IAC_FAKE_GOOGLE: google}) { assert cloud.render(cloud.plan(schema, wanted, made, cloud.observe(compute, wanted, made)?)?) == "nothing to change" }?
 }

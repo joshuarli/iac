@@ -1,0 +1,587 @@
+{
+  "revision": "20261210",
+  "schemas": {
+    "AccessConfig": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "networkTier": {
+          "enum": [
+            "FIXED_STANDARD",
+            "PREMIUM",
+            "STANDARD",
+            "STANDARD_OVERRIDES_FIXED_STANDARD"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "DIRECT_IPV6",
+            "ONE_TO_ONE_NAT"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "AttachedDisk": {
+      "properties": {
+        "autoDelete": {
+          "type": "boolean"
+        },
+        "boot": {
+          "type": "boolean"
+        },
+        "deviceName": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "READ_ONLY",
+            "READ_WRITE"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "Disk": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "guestOsFeatures": {
+          "items": {
+            "$ref": "GuestOsFeature"
+          },
+          "type": "array"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "sizeGb": {
+          "type": "string"
+        },
+        "sourceImage": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      }
+    },
+    "Firewall": {
+      "properties": {
+        "allowed": {
+          "items": {
+            "properties": {
+              "IPProtocol": {
+                "type": "string"
+              },
+              "ports": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "denied": {
+          "items": {
+            "properties": {
+              "IPProtocol": {
+                "type": "string"
+              },
+              "ports": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "destinationRanges": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "direction": {
+          "enum": [
+            "EGRESS",
+            "INGRESS"
+          ],
+          "type": "string"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "logConfig": {
+          "$ref": "FirewallLogConfig"
+        },
+        "network": {
+          "type": "string"
+        },
+        "params": {
+          "$ref": "FirewallParams"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "sourceRanges": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sourceServiceAccounts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sourceTags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "targetServiceAccounts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "targetTags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      }
+    },
+    "FirewallLogConfig": {
+      "properties": {
+        "enable": {
+          "type": "boolean"
+        },
+        "metadata": {
+          "enum": [
+            "EXCLUDE_ALL_METADATA",
+            "INCLUDE_ALL_METADATA"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "FirewallParams": {
+      "properties": {
+        "resourceManagerTags": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      }
+    },
+    "GuestOsFeature": {
+      "properties": {
+        "type": {
+          "enum": [
+            "BARE_METAL_LINUX_COMPATIBLE",
+            "BMSAI_CAPABLE",
+            "CCA_CAPABLE",
+            "FEATURE_TYPE_UNSPECIFIED",
+            "GVNIC",
+            "IDPF",
+            "MULTI_IP_SUBNET",
+            "SECURE_BOOT",
+            "SEV_CAPABLE",
+            "SEV_LIVE_MIGRATABLE",
+            "SEV_LIVE_MIGRATABLE_V2",
+            "SEV_SNP_CAPABLE",
+            "SNP_SVSM_CAPABLE",
+            "SUSPEND_SAFE_FPR",
+            "TDX_CAPABLE",
+            "UEFI_COMPATIBLE",
+            "VIRTIO_SCSI_MULTIQUEUE",
+            "WINDOWS"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "Image": {
+      "properties": {
+        "architecture": {
+          "enum": [
+            "ARCHITECTURE_UNSPECIFIED",
+            "ARM64",
+            "X86_64"
+          ],
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "family": {
+          "type": "string"
+        },
+        "guestOsFeatures": {
+          "items": {
+            "$ref": "GuestOsFeature"
+          },
+          "type": "array"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "rawDisk": {
+          "properties": {
+            "containerType": {
+              "enum": [
+                "TAR"
+              ],
+              "type": "string"
+            },
+            "sha1Checksum": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "storageLocations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      }
+    },
+    "Instance": {
+      "properties": {
+        "canIpForward": {
+          "type": "boolean"
+        },
+        "deletionProtection": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "disks": {
+          "items": {
+            "$ref": "AttachedDisk"
+          },
+          "type": "array"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "machineType": {
+          "type": "string"
+        },
+        "metadata": {
+          "$ref": "Metadata"
+        },
+        "networkInterfaces": {
+          "items": {
+            "$ref": "NetworkInterface"
+          },
+          "type": "array"
+        },
+        "scheduling": {
+          "$ref": "Scheduling"
+        },
+        "serviceAccounts": {
+          "items": {
+            "$ref": "ServiceAccount"
+          },
+          "type": "array"
+        },
+        "shieldedInstanceConfig": {
+          "$ref": "ShieldedInstanceConfig"
+        },
+        "tags": {
+          "$ref": "Tags"
+        }
+      }
+    },
+    "Metadata": {
+      "properties": {
+        "items": {
+          "items": {
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      }
+    },
+    "Network": {
+      "properties": {
+        "IPv4Range": {
+          "type": "string"
+        },
+        "autoCreateSubnetworks": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enableUlaInternalIpv6": {
+          "type": "boolean"
+        },
+        "internalIpv6Range": {
+          "type": "string"
+        },
+        "mtu": {
+          "type": "integer"
+        },
+        "networkFirewallPolicyEnforcementOrder": {
+          "enum": [
+            "AFTER_CLASSIC_FIREWALL",
+            "BEFORE_CLASSIC_FIREWALL"
+          ],
+          "type": "string"
+        },
+        "networkProfile": {
+          "type": "string"
+        },
+        "params": {
+          "$ref": "NetworkParams"
+        },
+        "routingConfig": {
+          "$ref": "NetworkRoutingConfig"
+        }
+      }
+    },
+    "NetworkInterface": {
+      "properties": {
+        "accessConfigs": {
+          "items": {
+            "$ref": "AccessConfig"
+          },
+          "type": "array"
+        },
+        "ipv6AccessConfigs": {
+          "items": {
+            "$ref": "AccessConfig"
+          },
+          "type": "array"
+        },
+        "network": {
+          "type": "string"
+        },
+        "networkIP": {
+          "type": "string"
+        },
+        "stackType": {
+          "enum": [
+            "IPV4_IPV6",
+            "IPV4_ONLY",
+            "IPV6_ONLY"
+          ],
+          "type": "string"
+        },
+        "subnetwork": {
+          "type": "string"
+        }
+      }
+    },
+    "NetworkParams": {
+      "properties": {
+        "resourceManagerTags": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      }
+    },
+    "NetworkRoutingConfig": {
+      "properties": {
+        "bgpAlwaysCompareMed": {
+          "type": "boolean"
+        },
+        "bgpBestPathSelectionMode": {
+          "enum": [
+            "LEGACY",
+            "STANDARD"
+          ],
+          "type": "string"
+        },
+        "bgpInterRegionCost": {
+          "enum": [
+            "ADD_COST_TO_MED",
+            "DEFAULT"
+          ],
+          "type": "string"
+        },
+        "routingMode": {
+          "enum": [
+            "GLOBAL",
+            "REGIONAL"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "Scheduling": {
+      "properties": {
+        "automaticRestart": {
+          "type": "boolean"
+        },
+        "onHostMaintenance": {
+          "enum": [
+            "MIGRATE",
+            "TERMINATE"
+          ],
+          "type": "string"
+        },
+        "preemptible": {
+          "type": "boolean"
+        },
+        "provisioningModel": {
+          "enum": [
+            "FLEX_START",
+            "RESERVATION_BOUND",
+            "SPOT",
+            "STANDARD"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "ServiceAccount": {
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      }
+    },
+    "ShieldedInstanceConfig": {
+      "properties": {
+        "enableIntegrityMonitoring": {
+          "type": "boolean"
+        },
+        "enableSecureBoot": {
+          "type": "boolean"
+        },
+        "enableVtpm": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Subnetwork": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "ipCidrRange": {
+          "type": "string"
+        },
+        "ipv6AccessType": {
+          "enum": [
+            "EXTERNAL",
+            "INTERNAL"
+          ],
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
+        },
+        "privateIpGoogleAccess": {
+          "type": "boolean"
+        },
+        "secondaryIpRanges": {
+          "items": {
+            "$ref": "SubnetworkSecondaryRange"
+          },
+          "type": "array"
+        },
+        "stackType": {
+          "enum": [
+            "IPV4_IPV6",
+            "IPV4_ONLY",
+            "IPV6_ONLY"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "SubnetworkSecondaryRange": {
+      "properties": {
+        "ipCidrRange": {
+          "type": "string"
+        },
+        "ipCollection": {
+          "type": "string"
+        },
+        "ipVersion": {
+          "enum": [
+            "IPV4",
+            "IPV6",
+            "IP_VERSION_UNSPECIFIED"
+          ],
+          "type": "string"
+        },
+        "rangeName": {
+          "type": "string"
+        },
+        "reservedInternalRange": {
+          "type": "string"
+        }
+      }
+    },
+    "Tags": {
+      "properties": {
+        "items": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      }
+    }
+  }
+}

@@ -406,7 +406,7 @@
   },
   "iam": {
     "revision": "20261214",
-    "sha256": "f4463fd02ec2d3da9e597d25fa35ecf4d8e68f0399fbbe7249a7a278efcecde4"
+    "sha256": "9a434e41590602faf2113bf16c0183baa4a29634cebbec0472a27369e303ba9f"
   },
   "image": {
     "fields": {
@@ -2455,7 +2455,7 @@
     },
     "type": "object"
   },
-  "sha256": "995a5b3cd6f7b5af026fdb16bca117e515eca092ff79f7a99c7e2923c25d2c12",
+  "sha256": "a2a7638f5d2107cc6275d1f00bfc7731d174a462b60988a8dd124a09ebd212fe",
   "subnetwork": {
     "fields": {
       "allowSubnetCidrRoutesOverlap": {

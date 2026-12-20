@@ -696,7 +696,7 @@ test the_engine_and_the_bootstrap_do_not_reach_each_other { |_ctx|
   let all = sources()?
   assert "lib/cloud.xsh" in all and "tools/cloud.xsh" in all and "bin/iac.xsh" in all and "lib/adapters/scope.xsh" in all
   assert reaching(all) == [] and borrowing(all) == []
-  assert behind(all) == ["cloud", "cloud_bootstrap", "cloud_role", "files"]
+  assert behind(all) == ["cloud", "cloud_bootstrap", "cloud_role", "cloud_types", "files"]
   for name in all.keys() {
     if name in APART { continue }
     for line in ["use cloud_bootstrap", "use lib.cloud_bootstrap as other"] { assert reaching(all.set(name, f"{line}\n{all.get(name)?}")) == [name], name }

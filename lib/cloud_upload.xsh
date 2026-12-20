@@ -28,7 +28,6 @@ export type Request = {method: Str, url: Str, body: Map[Any]?}
 
 const API = "https://storage.googleapis.com/storage/v1/b"
 const UPLOADS = "https://storage.googleapis.com/upload/storage/v1/b"
-const GIGABYTE = 1073741824
 # Every part but the last has to be a multiple of 256 KiB, and Google recommends at least 8 MiB:
 # https://docs.cloud.google.com/storage/docs/performing-resumable-uploads#chunked-upload
 const PART = 8388608
@@ -105,8 +104,7 @@ export pure request(project: Str, place: cloud.Upload, archive: Archive, act: Ac
 
 pure reason(reply: Answer) -> Str {
   if reply.status == 0 { return cloud.text(cloud.object(reply.body.get("error") ?? null).get("message") ?? null) }
-  let told = cloud.Response(status: reply.status, body: reply.body, at: 0)
-  cloud.reason(told) + (if cloud.uncovered(told) { ". Sign in again with access to Cloud Storage; see tools/cloud_login.xsh" } else { "" })
+  cloud.storage_reason(cloud.Response(status: reply.status, body: reply.body, at: 0))
 }
 
 # The buckets in a listing, or null if it is not a whole one, so that nothing can be called missing because of it.
@@ -173,7 +171,7 @@ proc send(world: World, start: Request, archive: Archive) -> Result[Answer, Erro
 
 ## Bring an archive to Cloud Storage. Returns what Cloud Storage says of it.
 export proc upload(world: World, project: Str, place: cloud.Upload, archive: Archive) -> Result[Map[Any], Error] {
-  let costs = [f"{(archive.size + GIGABYTE - 1) / GIGABYTE} GB Cloud Storage in {place.location}"]
+  let costs = [f"{cloud.gigabytes(archive.size)} GB Cloud Storage in {place.location}"]
   if place.costs != costs { return Err(cloud.CloudError.Refused(f"Google may charge for {json.encode(costs)?}, and upload.costs allows {json.encode(place.costs)?}. Nothing was sent")) }
   Ok(cloud.object(reach(world, Uploaded, project, place, archive)?))
 }

@@ -29,7 +29,11 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
 - `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill on XSH, and `deploy-units.sh`.
-- `lib/cloud.xsh`, `lib/cloud_upload.xsh`, `lib/cloud_google.xsh`, `lib/cloud_role.xsh`, `lib/google_login.xsh`, `tools/cloud*.xsh`: an [experiment](docs/cloud-engine.md) that compares Google Cloud resources with `inventory/cloud/` and changes disposable ones; nothing depends on it.
+- `lib/cloud.xsh`, `lib/cloud_upload.xsh`, `lib/cloud_google.xsh`, `lib/cloud_prices.xsh`, `lib/cloud_role.xsh`, `lib/google_login.xsh`, `tools/cloud*.xsh`: an [experiment](docs/cloud-engine.md) that compares Google Cloud resources with `inventory/cloud/` and changes disposable ones; nothing depends on it.
+- `lib/cloud_types.xsh`, `lib/cloud_compute.json`, `tools/cloud_types.json`: made from Google's API description by `tools/cloud_schema.xsh`. Never edit them by hand.
+- `lib/cloud_bootstrap.xsh`: sets up the account that the engine is to act as. It can change who may do what, so the engine must never use it.
+- `lib/cloud_backup.xsh`, `bootstrap/rage.lock`: encrypted copies of the engine's state, and the pinned program that encrypts them.
+- `tools/cloud_compare.lock.toml`: the pinned OpenTofu, Terraform and Google providers that the engine's plans are compared with; `iac` never needs them to run.
 - `tests/xsh/`: native XSH tests (`xsht test`), with fake targets in `tests/support/`.
 - `tests/delegation/`: sibling delegation tests (`make delegation`); `tests/drills/`: the `make accept-life` drill; `tests/fixtures/`: fixtures.
 
@@ -37,6 +41,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 - `make test` (or `make check`): check prerequisites, run `make xsh-check` and validate the committed inventory; never contacts a host.
 - `make xsh-check`: `xsht check` and the native XSH tests (part of `make check`).
+- `make cloud-compare`: compare the cloud engine's plans with those of OpenTofu and Terraform against a pretended Google; downloads 145 MB the first time, and is not part of `make check`.
 - `make check-prereqs`: report the pinned XSH runtime and check for a supported `jaq` (3.0 or newer; pinned 3.2.0).
 - `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.

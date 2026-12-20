@@ -50,6 +50,25 @@ export pure chapters(made: Str) -> List[Str] {
   [made, made.replace("REGIONAL", with: "GLOBAL").replace("\"22\"", with: "\"22\", \"2222\""), made.split("[[resources]]")[0] + "resources = []\n"]
 }
 
+## A declaration for a machine. `keeps` says that the machine must still be the one of the declaration before, and run.
+export type Chapter = {body: Str, keeps: Bool}
+
+## The declarations for a machine: it is made, held fast and let go, gets another boot disk, Secure Boot and a data disk and goes back, is replaced, and
+## is deleted.
+export pure machine_chapters(made: Str) -> List[Chapter] {
+  let disk = [part for part in made.split("[[resources]]") if "kind = \"disk\"" in part][0]
+  let more = [f"[[resources]]\n{disk.replace("iac-trial-disk", with: name).trim()}\n" for name in ["iac-trial-next", "iac-trial-data"]].join("\n")
+  let both = f"{made.trim()}\n\n{more}"
+  let held = made.replace("autoDelete = false", with: "autoDelete = true").replace("deletionProtection = false", with: "deletionProtection = true")
+  let swapped = both.replace("@disk/iac-trial-disk", with: "@disk/iac-trial-next").replace("autoDelete = false}]", with: "autoDelete = false}, {source = \"@disk/iac-trial-data\"}]").replace("enableSecureBoot = false", with: "enableSecureBoot = true")
+  let replaced = both.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
+  let nothing = made.split("[[resources]]")[0] + "resources = []\n"
+  [
+    Chapter(body: made, keeps: false), Chapter(body: held, keeps: true), Chapter(body: made, keeps: true), Chapter(body: both, keeps: true),
+    Chapter(body: swapped, keeps: true), Chapter(body: both, keeps: true), Chapter(body: replaced, keeps: false), Chapter(body: nothing, keeps: false),
+  ]
+}
+
 ## Carry out the story. `cut` is the world in which every change is interrupted after it was sent. `refused` is a new request ID,
 ## for a change that Google accepts and then fails.
 export proc tell(world: cloud.World, cut: cloud.World, schema: Map[Any], made: Str, directory: Path, refused: Str) -> Result[Unit, Error] {
@@ -61,7 +80,7 @@ export proc tell(world: cloud.World, cut: cloud.World, schema: Map[Any], made: S
       if plan.steps.is_empty() { break }
       if index == 1 { cloud.apply(world, schema, wanted, directory, plan)? } else {
         if cloud.apply(cut, schema, wanted, directory, plan) is Ok(_) { fail "nothing was interrupted" }
-        if !cloud.settle(world, schema, directory, wanted.project)? { fail "nothing was left to settle" }
+        if cloud.settle(world, schema, directory, wanted.project)? == null { fail "nothing was left to settle" }
       }
     }
     # Something that Google refuses: the firewall rule still uses the network.

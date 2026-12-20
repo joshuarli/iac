@@ -1,0 +1,90 @@
+# One resource of every kind, as the comparison with OpenTofu and Terraform begins: live.json has all of it.
+project = "trial-project"
+
+[[resources]]
+kind = "service-account"
+location = "global"
+name = "iac-trial-account"
+[resources.fields]
+displayName = "Trial"
+
+[[resources]]
+kind = "network"
+location = "global"
+name = "iac-trial-net"
+[resources.fields]
+autoCreateSubnetworks = false
+routingConfig = {routingMode = "REGIONAL"}
+
+[[resources]]
+kind = "subnetwork"
+location = "regions/us-west1"
+name = "iac-trial-subnet"
+[resources.fields]
+network = "@network/iac-trial-net"
+ipCidrRange = "10.42.0.0/24"
+stackType = "IPV4_ONLY"
+privateIpGoogleAccess = false
+
+[[resources]]
+kind = "firewall"
+location = "global"
+name = "iac-trial-ssh"
+[resources.fields]
+network = "@network/iac-trial-net"
+direction = "INGRESS"
+sourceRanges = ["192.0.2.0/24", "198.51.100.0/24"]
+targetTags = ["iac-trial"]
+allowed = [{IPProtocol = "tcp", ports = ["22"]}]
+
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-image"
+protected = false
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-archives/first.tar.gz"}
+storageLocations = ["us-west1"]
+family = "iac-trial"
+description = "first"
+labels = {purpose = "trial"}
+
+# The boot disk may be deleted; the data disk is protected, as disks are unless declared otherwise.
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-disk"
+protected = false
+costs = ["10 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-standard"
+sizeGb = "10"
+sourceImage = "@image/iac-trial-image"
+labels = {purpose = "trial"}
+
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-data"
+costs = ["20 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-standard"
+sizeGb = "20"
+
+[[resources]]
+kind = "instance"
+location = "zones/us-west1-b"
+name = "iac-trial-vm"
+costs = ["e2-micro"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-micro"
+labels = {purpose = "trial"}
+tags = {items = ["iac-trial"]}
+metadata = {items = [{key = "enable-oslogin", value = "FALSE"}, {key = "user-data", value = "first"}]}
+deletionProtection = false
+disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = false}]
+networkInterfaces = [{subnetwork = "@subnetwork/iac-trial-subnet", stackType = "IPV4_ONLY"}]
+serviceAccounts = [{email = "@service-account/iac-trial-account", scopes = ["https://www.googleapis.com/auth/cloud-platform"]}]
+shieldedInstanceConfig = {enableSecureBoot = true, enableVtpm = true, enableIntegrityMonitoring = true}
+scheduling = {preemptible = false, automaticRestart = true, onHostMaintenance = "MIGRATE"}

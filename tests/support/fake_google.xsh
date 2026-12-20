@@ -8,6 +8,7 @@ export const VARIABLE = "IAC_FAKE_GOOGLE"
 ## Everything it knows. `seen` maps a request's ID to the name of the operation it started.
 export type Known = {resources: Map[Map[Any]], operations: List[Map[Any]], seen: Map[Str], next: Int}
 
+const ADDRESSES: Map[Str] = {accessConfigs: "natIP", ipv6AccessConfigs: "externalIpv6"}
 const LINK = "https://www.googleapis.com/compute/v1/"
 
 proc directory() [env] -> Path {
@@ -139,6 +140,59 @@ pure patched(before: Map[Any], body: Map[Any]) -> Map[Any] {
   out
 }
 
+## An instance after one of the methods that stop it, start it or change its disks, or why Google refuses.
+export type Moved = {instance: Map[Any], problem: Str}
+
+pure is_boot(disk: Any) -> Bool {
+  (object(disk).get("boot") ?? false) == true
+}
+
+# The external addresses, which nobody has reserved, are given back by an instance that stops, and others are given to one that starts.
+pure addressed(instance: Map[Any], address: Str) -> Map[Any] {
+  if "networkInterfaces" not in instance { return instance }
+  var interfaces: List[Map[Any]] = []
+  for item in items_of(instance.get("networkInterfaces") ?? null) {
+    var wire = object(item)
+    for {key: list, value: field} in ADDRESSES {
+      let given = [if address == "" { object(access).remove(field) } else { object(access).set(field, if field == "natIP" { address } else { f"2001:db8::{address.split(".")[-1]}" }) } for access in items_of(wire.get(list) ?? null)]
+      if !given.is_empty() { wire = wire.set(list, given) }
+    }
+    interfaces += [wire]
+  }
+  instance.set("networkInterfaces", interfaces)
+}
+
+## What a method makes of an instance. `busy` are the disks that other instances have, and `address` the next external one, and `now` the time. What is refused follows
+## https://docs.cloud.google.com/compute/docs/disks/detach-reattach-boot-disk; the words are made up.
+export pure moved(instance: Map[Any], verb: Str, device: Str, body: Map[Any], busy: List[Str], address: Str, now: Str) -> Moved {
+  let disks = items_of(instance.get("disks") ?? null)
+  let boots = [disk for disk in disks if is_boot(disk)]
+  let runs = instance.get("status") == Ok("RUNNING")
+  let stopped = cloud.text(instance.get("status") ?? null) in ["STOPPED", "TERMINATED"]
+  match verb {
+    "stop" => Moved(instance: addressed(instance.set("status", "TERMINATED"), ""), problem: "")
+    "start" => if boots.is_empty() { Moved(instance:, problem: "The instance has no boot disk") } else if runs { Moved(instance:, problem: "") } else { Moved(instance: addressed(instance.set("status", "RUNNING").set("lastStartTimestamp", now), address), problem: "") }
+    "detachDisk" => {
+      let found = [disk for disk in disks if object(disk).get("deviceName") == Ok(device)]
+      if found.is_empty() { return Moved(instance:, problem: f"No attached disk found with device name '{device}'") }
+      if !stopped and is_boot(found[0]) { return Moved(instance:, problem: "The boot disk can be detached only from a stopped instance") }
+      Moved(instance: instance.set("disks", [disk for disk in disks if disk != found[0]]), problem: "")
+    }
+    # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/updateShieldedInstanceConfig
+    "updateShieldedInstanceConfig" => if !stopped { Moved(instance:, problem: "The instance must be stopped") } else { Moved(instance: instance.set("shieldedInstanceConfig", reported(patched(object(instance.get("shieldedInstanceConfig") ?? null), body))), problem: "") }
+    else => {
+      let source = text(body.get("source") ?? null)
+      if source in busy + [text(object(disk).get("source") ?? null) for disk in disks] { return Moved(instance:, problem: "The disk is already being used") }
+      if is_boot(body) and (!stopped or !boots.is_empty()) { return Moved(instance:, problem: "A boot disk can be attached only to a stopped instance without one") }
+      let device_name = object(body).get("deviceName") ?? null
+      if device_name != null and device_name in [object(disk).get("deviceName") ?? null for disk in disks] { return Moved(instance:, problem: "The device name is already being used") }
+      let own: List[Any] = [reported(body)]
+      # Nothing says where in the list a new disk comes, so it comes where it is least expected.
+      Moved(instance: instance.set("disks", attached(if is_boot(body) { disks + own } else { own + disks })), problem: "")
+    }
+  }
+}
+
 # The fingerprint that a change must name, and the one it names. Both are empty when Google checks none.
 pure fingerprints(target: Str, verb: Str, before: Map[Any], body: Map[Any]) -> List[Str] {
   let now = shown(target, before)
@@ -150,15 +204,38 @@ pure fingerprints(target: Str, verb: Str, before: Map[Any], body: Map[Any]) -> L
   }
 }
 
-# Every disk of a new instance gets a name in the guest.
+# Every disk gets a name in the guest that no other one of its instance has.
 pure attached(disks: List[Any]) -> List[Any] {
-  [object(disks[index]).set("index", index).set("deviceName", object(disks[index]).get("deviceName") ?? f"persistent-disk-{index}") for index in range(disks.len())]
+  var names = [object(disk).get("deviceName") ?? null for disk in disks]
+  var out: List[Any] = []
+  for index, disk in disks {
+    let free = [f"persistent-disk-{number}" for number in range(disks.len()) if f"persistent-disk-{number}" not in names][..1]
+    if names[index] == null { names[index] = free[0] }
+    out += [object(disk).set("index", index).set("deviceName", names[index])]
+  }
+  out
 }
 
-# Whether the archive that an image is to be made from exists. A test removes it by writing the file `archives`.
-proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
+# What Cloud Storage has, by the addresses that images are made from, or null if no test has written the file `archives`.
+proc archives() [env, fs, error] -> Result[Map[Map[Any]]?, Error] {
   let source = directory() / "archives"
-  Ok(!source.exists()? or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in source.read_text()?.lines())
+  if source.exists()? { json.decode(source.read_text()?)?.require(Map[Map[Any]]) } else { Ok(null) }
+}
+
+# What Cloud Storage answers about an archive.
+proc stored(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, Error] {
+  if method != "GET" { fail f"nothing may change an archive here: {method} {url}" }
+  let words = url.split("/storage/v1/b/")[1].split("/o/")
+  match (archives()? ?? {}).get(f"https://storage.googleapis.com/{words[0]}/{words[1]}") {
+    Ok(found) => Ok(answer(200, found))
+    Err(_) => Ok(refusal(404, "No such object"))
+  }
+}
+
+# Whether the archive that an image is to be made from exists. It does unless a test says otherwise.
+proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
+  let there = archives()?
+  Ok(there == null or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in there)
 }
 
 proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
@@ -171,7 +248,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   }
   let words = path.split("/")
   let making = method == "POST" and words[-1] in ["networks", "subnetworks", "firewalls", "disks", "instances", "images"]
-  let verb = if method == "POST" and !making { words[-1] } else { "" }
+  let verb = if (method == "POST" and !making) or words[-1] == "updateShieldedInstanceConfig" { words[-1] } else { "" }
   let target = if making { f"{path}/{text(body.get("name") ?? null)}" } else if verb != "" { words[..words.len() - 1].join("/") } else { path }
   let name = target.split("/")[-1]
   if method == "PATCH" and "/images/" in path and false in [field in ["architecture", "description", "family"] for field in body.keys()] { return Ok(refusal(400, "Only family, description and architecture can be modified")) }
@@ -198,21 +275,40 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     }
   }
   if making and "/images" in path and !archived(body)? { return Ok(refusal(400, "Invalid value for field 'resource.rawDisk.source': the referenced object cannot be found")) }
+  # Only a boot disk is needed, and a disk has to be where its instance is.
+  let wanted: List[Any] = if making and "/instances" in path { items_of(body.get("disks") ?? null) } else if verb == "attachDisk" { [body] } else { [] }
+  for item in wanted {
+    let disk = text(object(item).get("source") ?? null).replace(LINK, with: "")
+    if disk not in before.resources { return Ok(refusal(404, f"The resource '{disk}' was not found")) }
+    if disk.split("/")[..4] != words[..4] { return Ok(refusal(400, f"The disk '{disk}' is in another zone than the instance")) }
+  }
+  let boots: List[Any] = [item for item in wanted if is_boot(item)]
+  if making and "/instances" in path and boots.len() != 1 { return Ok(refusal(400, "An instance must have exactly one boot disk")) }
   if making {
     for {key: other, value: fields} in before.resources { for item in items_of(fields.get("disks") ?? null) {
       let source = object(item).get("source") ?? null
       if source != null and source in [object(own).get("source") ?? null for own in items_of(body.get("disks") ?? null)] { return Ok(refusal(400, f"The disk is already being used by '{other}'")) }
     } }
   }
+  var after = now
+  if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] {
+    let busy = [
+      text(object(disk).get("source") ?? null) for {key: other, value: fields} in before.resources if other != target
+      for disk in items_of(fields.get("disks") ?? null)
+    ]
+    let result = moved(now, verb, query.get("deviceName") ?? "", body, busy, f"192.0.2.{before.next}", f"time {before.next}")
+    if result.problem != "" { return Ok(refusal(400, result.problem)) }
+    after = result.instance
+  }
   let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else if "/networks" in path { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} } else { {} }
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
   let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
-  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
+  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(body.set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING").set("lastStartTimestamp", f"time {before.next}"), f"192.0.2.{before.next}") } else { body }
   var resources = before.resources
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
-  } else { resources = resources.set(target, reported(changed(target, verb, now, body, query))) }
+  } else { resources = resources.set(target, if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] { after } else { reported(changed(target, verb, now, body, query)) }) }
   know(Known(resources:, operations: before.operations + [finished], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1))?
   Ok(answer(200, operation))
 }
@@ -244,6 +340,7 @@ proc account(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, E
 
 proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
   if url.starts_with("https://iam.googleapis.com/v1/projects/") { return account(method, url) }
+  if url.starts_with("https://storage.googleapis.com/storage/v1/b/") { return stored(method, url) }
   let parts = url.split("compute/v1/")[1].split("?")
   var query: Map[Str] = {}
   if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }
@@ -256,6 +353,7 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     let spoiled = if fault.exists()? { fault.read_text()? } else { "" }
     if spoiled != "" { fault.remove()? }
     # The request is lost on its way there, or its answer on the way back.
+    if spoiled == "refusal" { return Ok(refusal(403, "Required permission is missing")) }
     if spoiled == "request" { return Err(cloud.CloudError.Unfinished("connection reset")) }
     # Google accepts the request, and fails later.
     if spoiled == "operation" {
@@ -278,5 +376,9 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     for operation in now.operations { if operation.get("name")? == parts[0].split("/")[-1] and operation.get("place")? in [place, ""] { return Ok(answer(200, operation)) } }
     return Ok(refusal(404, "no such operation"))
   }
-  if parts[0] in now.resources { Ok(answer(200, shown(parts[0], now.resources.get(parts[0])?))) } else { Ok(refusal(404, "not found")) }
+  if parts[0] in now.resources {
+    let users = [f"{LINK}{other}" for {key: other, value: fields} in now.resources if f"{LINK}{parts[0]}" in [text(object(disk).get("source") ?? null) for disk in items_of(fields.get("disks") ?? null)]]
+    let found = shown(parts[0], now.resources.get(parts[0])?)
+    Ok(answer(200, if users.is_empty() { found } else { found.set("users", users) }))
+  } else { Ok(refusal(404, "not found")) }
 }

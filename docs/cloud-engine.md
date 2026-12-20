@@ -9,6 +9,7 @@ It changes only resources whose names start with `iac-trial-`. That check sits w
 ```sh
 X="sh bootstrap/pinned xsh tools/cloud.xsh --"
 $X plan tests/fixtures/cloud/trial.toml .work/cloud            # prints the plan and its digest
+$X plan tests/fixtures/cloud/trial-instance.toml .work/cloud 0.50 24    # the same, but refuses if that would cost more than $0.50 in 24 hours
 $X apply tests/fixtures/cloud/trial.toml .work/cloud DIGEST
 $X settle tests/fixtures/cloud/trial.toml .work/cloud          # after an interruption
 $X abandon tests/fixtures/cloud/trial.toml .work/cloud         # if settle says that it cannot find out what happened
@@ -17,7 +18,9 @@ $X plan inventory/cloud/boxes.toml ~/.local/state/iac/cloud/boxes     # compare;
 sh bootstrap/pinned xsh tools/cloud_drill.xsh -- .work/drill    # kills real changes at every step
 ```
 
-Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine and its disk. That costs money, so ask the owner first. It has not been run yet.
+Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine: it makes one, gives it another boot disk together with a data disk and Secure Boot, takes all that back, replaces it, and deletes it with its disks. It checks that the machine runs after each part and keeps its ID and internal address until it is replaced. That costs money, so ask the owner first. It has not been run yet.
+
+To try the drill itself without Google or a token, set `IAC_FAKE_GOOGLE` to a directory, for example `.work/drill/google`. It then uses the pretended Google of the tests.
 
 The tests run against a pretended Google, `tests/support/fake_google.xsh`, which was written by hand. What Google really answers is in `tests/fixtures/cloud/recorded.json`: one test plays that back to the engine, and another checks that the pretended Google says nothing that the real one does not. To record again, after the engine's requests have changed:
 
@@ -41,7 +44,7 @@ This needs an OAuth client once. In Google's console, in the project that is to 
 
 A sign-in is kept for the project that the client was made in, and `cloud.xsh` uses it only for declarations of that project. Google itself does not limit it so: the token would work for every project the account can reach.
 
-If `GOOGLE_OAUTH_ACCESS_TOKEN` is set, for example from `gcloud auth print-access-token`, it is used instead. The drill needs it.
+If `GOOGLE_OAUTH_ACCESS_TOKEN` holds an access token, that is used instead, and kept nowhere. The drill and the recorder do not use the sign-in, so they need it.
 
 ### An account of its own
 
@@ -85,7 +88,7 @@ $R show >inventory/cloud/roles.json           # after the engine's requests or i
 | --- | --- | --- |
 | `iacCloudRead` | reading each kind of resource but the service account, and listing those that `probe` asks about | the whole project |
 | `iacCloudChange` | changing networks and subnetworks, looking up operations, listing buckets | the whole project |
-| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them | only what is named `iac-trial-...` |
+| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them, and stopping, starting and rewiring the disks of instances | only what is named `iac-trial-...` |
 | `iacCloudActAs` | reading the service account of the instances, and giving it to an instance | only that service account |
 
 Applying needs all four. Planning and adopting need the first, and the last if a service account is declared. The roles follow from one table in `lib/cloud_role.xsh`. A test sends every request to the pretended Google, and fails if one has no entry there or if an entry is never used. It cannot tell whether the permissions in an entry are right: those come from Google's reference, and only a trial proves them.
@@ -155,20 +158,60 @@ A resource that the declaration no longer has is deleted, if it may be changed a
 
 Beside `kind`, a resource can have:
 
-- `protected = true`: no plan deletes or replaces it. A disk or an image is protected unless it is declared with `protected = false`. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` (for anything but a disk or an image, leaving it out is the same) and apply that plan first; only a later plan can then delete or replace the resource. Adopting never lifts it.
-- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. That keeps out the fields with which Google deletes an instance by itself after some time. It knows no prices, and says nothing about traffic, or about a licence that an image of the same project may have inherited.
+- `protected = true`: no plan deletes or replaces it. A disk or an image is protected unless it is declared with `protected = false`. A protected instance gives up a disk only with `detach`, below. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` (for anything but a disk or an image, leaving it out is the same) and apply that plan first; only a later plan can then delete or replace the resource. Adopting never lifts it.
+- `detach = "@disk/OLD"`: for a protected instance, allows one thing: that its disk OLD, and no other, is taken off. If that is its boot disk, the instance is stopped for it. See [another boot disk](#another-boot-disk).
+- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. That keeps out the fields with which Google deletes an instance by itself after some time. This list has no prices; see [what it costs](#what-it-costs). It says nothing about traffic, or about a licence that an image of the same project may have inherited.
+
+### What it costs
+
+`plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more. Disks that are no longer declared but [not deleted yet](#another-boot-disk) count too, as they are recorded; `plan` knows them only after it has asked Google, and then refuses. The limit is saved with the plan, and `apply` holds all of this against it once more before it asks Google anything.
+
+The prices are in `lib/cloud_prices.xsh`, each with its day and page. Look them up again before relying on them; nothing does that by itself. They are for Oregon (`us-west1`) only. Anything without a price there is refused, with or without a limit: other regions and machine types, images of other projects, firewall logs, and an image without `archive`, because that says how large it is. To add one, add a line to the table. An archive in Cloud Storage counts with the size in `[upload]`, such as `costs = ["1 GB Cloud Storage in US-WEST1"]`, which `upload` insists on, or with what the declared images are made from, if that is more. So a declaration without an image yet can be planned too.
+
+Where something is in doubt, the higher amount counts: a month is the longest one, amounts are rounded up, an instance counts as running all the time, and an archive as if it stayed. The free allowance is printed but not subtracted, because it is for all projects of a billing account together, and boxes may already use it up. Not in the sum are:
+
+- traffic to the internet, and the requests to Cloud Storage;
+- what this plan deletes or replaces, for the short time until it is applied;
+- what is not declared, including what a change that was given up may have left.
+
+### Another boot disk
+
+To give an instance another boot disk, declare the new disk and name it in the instance:
+
+```toml
+detach = "@disk/boxes-vm-1"                      # only if the instance is protected
+disks = [{ boot = true, autoDelete = false, source = "@disk/boxes-vm-2" }]
+```
+
+The plan makes the new disk, stops the instance, detaches the old disk, attaches the new one and starts the instance. These are changes of their own, and each is written down, can be interrupted and is settled like any other. To go back, declare the old disk again, with `detach` naming the new one.
+
+- **Other disks and `shieldedInstanceConfig` can change in the same plan.** Further disks are attached after the new boot disk, and Secure Boot, the virtual TPM and integrity monitoring are changed before the instance starts again, because Google allows that only while it is stopped. So an instance can move to a system that does not start with Secure Boot in one plan.
+- **A data disk alone needs no stop.** Declaring a further disk attaches it to the instance as it is, also if that is protected, because it takes nothing away. Leaving one out takes it off without a stop. On a protected instance that needs `detach` with its name, one disk in each plan. The engine does not know whether the system in the instance uses the disk: unmount it there first.
+- **`shieldedInstanceConfig` alone** stops and starts an instance that is not protected. A protected one is not stopped for it; change it together with the boot disk, or stop the instance yourself before.
+- **The instance stays the same.** It keeps its ID, its internal address, its service account and its other disks. An external address is kept only if it is reserved; Google takes back any other when the instance stops, and gives it a new one when it starts. The plan names every external address that may be lost, IPv4 and IPv6, and the new ones are recorded. Whoever uses such an address from outside, for example in DNS, has to be told the new one; or reserve it before, which Google allows for an address that is in use.
+- **The old disk stays.** The engine never deletes it as part of this, also if it is not declared any more. A plan deletes no disk if it makes, stops or starts an instance or changes which disks it has, nor while any declared instance is not running, because that one may never have started from its new disk. It names the disks that it keeps for now, with the reason. So an instance that is meant to stay off keeps every disk from being deleted until it has run or is no longer declared. If Google would delete either disk with the instance, that is switched off first. The new disk must be declared with `autoDelete = false`.
+- **It runs afterwards if the engine stopped it.** That it ran is written to the state file together with the request that stops it, and stays there until it has been started. If it turns out that this request did nothing, for example because Google refused it, that is taken back. One that was off stays off. Declaring the old disk again after an interruption leads back by the same rules.
+- **You can stop or start the instance meanwhile.** If you stop it before the engine does, it stays off. If you start it after the engine has stopped it, nothing is left to start; stopping it again is then your decision too. The engine notices this because Google reports when an instance was last started. While Google is still starting or stopping it, the plan is refused if the engine owes a start, and asks you to plan again. Only if an interrupted stop can never be settled, and the instance is off when you abandon it, is it taken as stopped by the engine: the next plan starts it, and says that someone else may have stopped it. Check that before you apply it.
+- **The plan says how the instance is** while it is stopped for this or has no boot disk, also if the plan is refused. `settle`, and an `apply` that fails, say it too, with what leads on or back. `settle` can itself stop the instance, if that was the interrupted change, and prints which change it has finished.
+- **`detach` names a disk, because that is the smallest permission that ends by itself.** A switch such as "may be stopped" would stay on for every later change. Once the named disk is off, it allows nothing more, and can stay in the declaration. Lifting `protected` instead would also allow deleting and replacing the instance, which is what this is meant to avoid.
 
 ### Making an image
 
 Compute Engine makes an image from an archive in Cloud Storage. `tests/fixtures/cloud/trial-image.toml` shows a declaration with both the image and, in `[upload]`, the bucket for its archive. A bucket's name is taken for everyone, and must start with `iac-trial-`.
 
 ```sh
-$X upload DECLARATION image.tar.gz      # prints the address that the image's rawDisk.source needs
+$X upload DECLARATION image.tar.gz      # prints what the image's declaration needs: rawDisk, and archive beside kind
 $X plan DECLARATION STATE_DIRECTORY     # then apply, as above
 $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucket; the image stays
 ```
 
 `protected = false` in that file is for a trial only: without it, an image is neither deleted nor replaced.
+
+**A new archive gets a new image with another name,** such as `iac-trial-image-2`. Declare it beside the old one, with a new disk made from it, and give the instance [that disk](#another-boot-disk). If the new image cannot be made, nothing else has changed. The old image stays as long as it is declared. Once nothing needs it, declare it with `protected = false`, apply that, and take it out of the declaration; images are deleted last in a plan.
+
+Replacing an image under its name deletes the old one first, so for a while there is none, and if the new one cannot be made there is nothing to go back to. It is still useful if something outside the declaration refers to the image by its name, or for trials, where nobody needs the old one. It needs `protected = false` and `archive = {bytes = ..., md5 = "..."}` beside `kind`, as `upload` prints it.
+
+Just before an image with `archive` is made, or deleted to be made anew, also when an interrupted request is sent again, the engine asks Cloud Storage for the archive. Unless it is there with that size and MD5, nothing is sent. So what the image costs is also right the first time. This needs a sign-in with `storage`.
 
 `upload` and `remove` can be interrupted anywhere and started again. Make the image within a day: some time after that Cloud Storage deletes the archive by itself. Keep the archive on this machine until it is removed there, because its checksums say what may be deleted. This needs a sign-in with `storage`, as above.
 
@@ -180,15 +223,17 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - **A declaration can change without anything to do at Google,** because it already is as now declared. The plan then says that only the records change, and that has to be applied too. Otherwise the next plan would compare with a declaration that nobody has any more.
 - **Google's description decides what is valid.** `lib/cloud_compute.json` holds the fields of each kind, their types, and which ones only Google sets. `tools/cloud_schema.xsh` extracts it from Google's published API description and records that document's revision and digest. The published address serves only the newest revision.
 - **Signing in follows Google's procedure for desktop programs,** with a one-time listener on this machine. It is refused if another account signed in, if the answer was not made by Google for this client or has expired, or if Compute Engine was not allowed. Access that is not kept is withdrawn, and the message says so if that fails. The refresh token is in one file for each project that only its owner can read, an access token stays in the process that asked for it, and no message contains either.
-- **What can change in place is written by hand,** because the description says it only in prose. For an instance these are labels, tags, metadata, its deletion protection and whether a disk is deleted with it. For an image they are labels, description and family. Each is a request of its own, and is recorded on its own.
+- **What can change in place is written by hand,** because the description says it only in prose. For an instance these are labels, tags, metadata, its deletion protection, `shieldedInstanceConfig`, whether a disk is deleted with it, and [which disks it has](#another-boot-disk). Disks are compared by what they are, because Google does not say in which order it lists them. For an image they are labels, description and family. Each is a request of its own, and is recorded on its own.
 - **An instance is replaced when something else about it changes.** The plan says so, and shows a deletion and a creation. These are two changes: after a crash between them, the next plan makes the instance. Images are replaced too, as said below. Other kinds are never replaced; declare a new one with another name, and link to that.
-- **A disk is never deleted as a side effect.** An instance that would take a disk with it, or whose deletion protection at Google is on, is neither deleted nor replaced. This is looked at again just before the request. An instance cannot bring its own disks either: each is a declared resource. Instances that are no longer declared, or are replaced, are deleted before anything else happens, so that another one can have their disks.
+- **A disk is never deleted as a side effect.** An instance that would take a disk with it, or whose deletion protection at Google is on, is neither deleted nor replaced. This is looked at again just before the request. An instance cannot bring its own disks either: each is a declared resource. Instances that are no longer declared, or are replaced, are deleted before anything else happens, and disks are detached before any is attached, so that another instance can have them. A disk that is no longer declared is deleted only by a plan that neither makes, stops nor starts an instance, and only while every declared instance runs. So it is never deleted by one in which an instance gives it up, or before that instance has started from another one.
+- **A disk is taken off by its device name, because Google knows no other way.** So just before the request the engine looks whether that name still belongs to the disk that was planned, and sends nothing if it does not.
+- **What would keep an instance off is looked for before it is stopped:** whether each new disk is declared in its zone, is declared for no other instance and is used by none that keeps it, whether each device name can be put into a request and belongs to no other disk of the instance, and whether the new boot disk has the same architecture as the present one and starts in the same way (UEFI or not), as far as Google or the declaration says that for both. Only a data disk that each instance just reads can belong to several. Before an instance is made or replaced, the same is looked for as far as it applies, and that exactly one boot disk is declared. The plan is refused otherwise.
 - **Google's fingerprints are used where it has them:** for labels, tags, metadata and subnetworks. The plan holds the one that was read, and Google refuses the change if the resource has another one by then.
 - **Every change is written down before it is sent,** with a random request ID. Google ignores a second request with the same ID, and lets a client look up the operation that an ID started. So `settle` asks what happened, sends the request again only if Google has no trace of it, and finishes the record. Google does not say for how long it remembers an ID. After ten minutes `settle` therefore sends nothing. Ten minutes later, when nothing can be on its way any more, someone can look and run `abandon`; until then nothing else can be planned.
 - **Google's clock measures those minutes.** The engine asks Google for the time before it writes a change down and before it sends one again. Without an answer that has a time, it does neither. It also sends nothing if this machine slept for more than a minute since the answer.
 - **Giving up is one write.** The state file holds both the interrupted change and the list of those given up, so a crash leaves a change in one or the other.
 - **What may still arrive blocks everything else.** If `settle` finds that an interrupted change cannot be sent again, for example because someone else has changed the resource since, the change stays pending until it can be abandoned. A deletion names a resource, not its ID, so one that arrives late would otherwise delete whatever has been made under that name since.
-- **An image is replaced only if `protected = false` was applied first.** Anything but labels, description and family needs that. The old image is deleted before the new one is made, so the plan says that the archive must be in Cloud Storage. Disks made from an image stay.
+- **An image is replaced only if `protected = false` was applied first.** Anything but labels, description and family needs that, and the archive has to be there, [as said above](#making-an-image). Disks made from an image stay.
 - **What an image was made from is compared with the earlier declaration.** Google is not known to report `rawDisk.source`. Adopting an image takes it from the declaration if Google leaves it out, and says so; if Google reports another one, adopting is refused.
 - **Labels of an image are the one change without a request ID,** because Google takes none for it. If it was interrupted, `settle` looks at the image: if it has the new labels, the change is done. If it still has the old ones, the request is sent again for at most ten minutes, and Google's fingerprint lets only one of the two through.
 - **Uploading and removing keep no record,** because Cloud Storage takes no request ID. Each step follows from what Cloud Storage has now, is tried once, and is then looked at again, whether an answer came or not. What makes this safe is in the requests:
@@ -198,9 +243,48 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
   - The address that Google gives for an upload lets anyone write there for a week. It is kept in memory only, and no message contains it. An interrupted upload starts from the beginning.
 - **The order of uploading and removing is a checked model too.** `tests/xsh/test-cloud-upload-model.xsh` takes the engine's own decisions and requests, and lets them arrive late, get lost or be interrupted in every order, with one deed of someone else in between. It finds none in which another archive is replaced or deleted, or ours stays for good, unless someone else takes the rule off the bucket. It finds a failure if one of these is left out: the precondition of the upload or of either deletion, the comparison of the bucket or of the archive, the rule that deletes after a day, the switch that turns soft delete off, or the list that tells projects apart. It assumes that Cloud Storage's answers are true and complete. That unreadable or partial ones are refused, and how parts are sent, is checked by ordinary tests in `test-cloud-upload.xsh`.
 - **The order of these steps is a checked model.** `tests/xsh/test-cloud-model.xsh` visits every order of crashes, lost and late requests, waiting and forgetting for one change, and finds none in which it is done twice, done after it was given up, or done without a trace. It decides by age with the engine's own functions. Leaving out any one of the rules makes it find a failure. It assumes that Google remembers an ID for twenty minutes and that a request arrives within eight; with five minutes of memory it finds a change that is done twice.
+- **Changing a boot disk is a checked model as well.** The single steps are safe by the rules above, but a detach or an attach that arrives late could meet an instance that is already further on. `tests/xsh/test-cloud-swap-model.xsh` lets every request of the sequence arrive late or get lost, kills the engine anywhere, and lets others do something in between: the other disk is declared, someone attaches the new one by hand, a label is declared that Google already has, or someone stops or starts the instance, also twice, which takes Google a while and can fail. It uses the engine's own plan and decisions and the pretended Google's rules. It finds no order in which an instance that should run is left off, one that someone stopped is started, a disk could be deleted with the instance, a step hits another disk than planned, or the former disk could be deleted before the instance has run from its new one. If someone stops or starts the instance in the very moment in which the engine's own request to do so arrives, either outcome counts as right. It finds a failure if one of these is left out: writing down that the instance ran together with its stop, taking that back when the stop did nothing, noticing a start by someone else, planning nothing for an instance that is owed a start while Google is still starting or stopping it, starting as a step that is still owed later, switching auto-delete off first, comparing before sending, the same request ID, the age before a change is given up, or the rule that an open change blocks the next plan.
 - **Planning judges only what was read before.** `observe` reads the declared resources, and `plan` is a pure function of the declaration, the state and those answers.
 - **Only the reviewed plan is applied.** Each plan is saved under the SHA-256 of its text, and `apply` must be given that digest. It checks the file against it, reads and plans again, and stops if the result differs. A later plan never takes the place of an earlier one.
 - **A resource that was not made or adopted here is never touched,** even if its name matches: the recorded ID must match too, when it is read just before the request (see the first limit).
+
+## Compared with OpenTofu and Terraform
+
+```sh
+make cloud-compare    # about a minute; the first time it downloads 145 MB, and it keeps 640 MB under .work/cloud-compare
+```
+
+This asks the engine, OpenTofu and Terraform what they would do about the same change, for each case in `tests/fixtures/cloud/compare/cases.toml`, and compares the answers: nothing, change in place, replace, create, delete or refuse, with the fields. The cases cover every kind of resource, changes of the declaration, and what someone else did at Google. Every difference has to be in `differences.toml` beside them, with its reason. The command fails if there is another one, and also if one that is listed does not occur.
+
+- **It needs no Google.** The programs read from a pretended one on this machine, which answers with `live.json` and accepts nothing but reads. They see none of this user's settings or sign-ins, and any other way out is blocked.
+- **Values are compared too.** The engine also carries out its plan, against the pretended Google of the tests. Of each resource that it and another program make or change, what Google then has must be what the other plans, for every declared field and for all labels and metadata. Such a difference cannot be reviewed away. Not compared are what the others know only once they apply, such as a link to something new, what nobody declared, and the archive of an image, which Google does not report.
+- **The declarations are translated by rule:** Google's names with underscores, the few names that the provider chose otherwise, and links as references. So a case is written only once.
+- **The state is the programs' own.** They import the resources from the pretended Google, and each case begins there. Only the archive of the image is added by hand, because Google does not report it and the provider would otherwise make a new image.
+- **`tools/cloud_compare.lock.toml` pins all of it** by address, size and the SHA-256 that the publishers give, and each run compares the archives with that and unpacks them anew: OpenTofu in the version of boxes, Terraform, and each one's own build of Google's provider. Terraform is here only to test against. `iac` never needs it to run. Its licence, the BUSL, allows such internal use.
+
+If the message of a refusal in `lib/cloud.xsh` changes, the table has to follow, because it has those messages in full.
+
+The answers for the network and the firewall rule are real ones, from `recorded.json`. Those for the other kinds were written by hand, after what the provider recorded for boxes. OpenTofu and Terraform only plan here; what applying does at the real Google is not compared. For a resource that is replaced, the table names only the fields that force it. The comparison has run on macOS only.
+
+## Types made from Google's description
+
+`lib/cloud_types.xsh` has a record for each kind that this engine can change: the fields that a declaration may have, and the values of those for which Google lists them. None of the fields is required, because Google's description requires only the name. Service accounts have no record: nothing about them has listed values or costs money.
+
+Which fields there are is decided in `FIELDS` in `tools/cloud_schema.xsh`: for subnetworks, disks, images and instances those that cost nothing or whose cost the engine names, and for networks and firewall rules all that a client can set. The rest comes from Google.
+
+The engine reads each declaration as such a record. A value that Google does not list is refused at once, and so is a field that the record does not have when a change is planned, because nobody knows whether it costs something. If Google adds a value, the file has to be made again before that value can be declared. What Google answers is not held to these lists.
+
+To make all three files again from the newest descriptions, always together, because their revisions have to agree:
+
+```sh
+curl -fsS 'https://www.googleapis.com/discovery/v1/apis/compute/v1/rest' >COMPUTE_JSON
+curl -fsS 'https://iam.googleapis.com/$discovery/rest?version=v1' >IAM_JSON
+sh bootstrap/pinned xsh tools/cloud_schema.xsh -- schema COMPUTE_JSON IAM_JSON >lib/cloud_compute.json
+sh bootstrap/pinned xsh tools/cloud_schema.xsh -- reduce COMPUTE_JSON >tools/cloud_types.json
+sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >lib/cloud_types.xsh
+```
+
+`tools/cloud_types.json` is the part of the description that the types need. With it, `make xsh-check` makes the file again without Google, and fails if a single byte differs or if `lib/cloud_compute.json` is of another revision. `types` also takes COMPUTE_JSON itself, and gives the same. Google sends its description with the fields in another order each time. That changes nothing: the digests in `lib/cloud_compute.json` are of the description with its fields in order, so a later fetch of the same revision gives the same ones.
 
 ## Limits
 
@@ -210,16 +294,19 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - How long Google remembers a request ID is a guess (see [how it works](#how-it-works)). If it is less than the engine waits, a change could be sent twice.
 - An interrupted change is finished even if the declaration has changed since, because its plan was reviewed.
 - Signing in, renewing access and reading with it have been done against Google itself. Withdrawing access and the refusals have been tested against a pretended Google only.
+- Changing a boot disk has been tested against a pretended Google only. Google documents that a boot disk can be changed only while the instance is stopped, and that both disks must be of the same architecture and start in the same way (UEFI or not). The engine compares the last two only if they are known for both disks, and does not check whether a system starts with the declared `shieldedInstanceConfig`. If Google refuses the attaching, the instance is already off; the plan afterwards says so, and declaring the old disk again leads back.
+- The engine takes it that Google changes the time of an instance's last start only when the instance runs. Google's documentation does not say so. If a start by someone else that fails changes it too, the engine no longer starts an instance that it had stopped, and a plan then need not say that it is off.
+- What Google lists for an external address while an instance is off is not known. If it leaves out the whole entry (`accessConfigs` or `ipv6AccessConfigs`), the engine goes on or back as if it were there. An entry that is still missing when the instance runs is reported by each plan as drift, also if it is declared. The engine neither adds it again nor replaces the instance for it, also if someone has removed it.
 - While an instance is being replaced there is none. If Google then refuses to make the new one, only its disks are left.
 - A new instance is made from the declaration only. What someone else added to the old one, and nobody declared, is lost.
 - A label can be changed but not removed, and what only others declared as labels stays.
-- Anything that others attach to an instance, such as another disk, makes the plan replace it, unless it is declared too. The plan says so, and is refused if the instance is protected.
+- A disk that others attach to an instance makes the plan replace it, unless the disk is declared. The plan says so, and is refused if the instance is protected.
 - Changing and replacing subnetworks, disks and instances has been tested against a pretended Google only. It accepts just the requests that Google's description lists, but what it answers for these kinds was written by hand.
 - A service account is only compared. Reading it needs the scope `cloud-platform`, which opens everything that the account may do, so signing in does not ask for it. (Google's reference page also names `iam`, which its API description does not.) A plan without it says that the account was not looked at. To adopt or compare it, set `GOOGLE_OAUTH_ACCESS_TOKEN` to a token that has that scope. Whether the account is disabled is not compared.
 - Images, uploads and service accounts have been tested against a pretended Google only. What it answers was written from Google's documentation. If Google reports a bucket or an image in another form than expected, the engine refuses to go on, or wants to make the image anew; it does not change anything by mistake.
 - A bucket can be named in a request only by its name. If a deletion of the bucket arrives late, and the same account has by then made another empty one of that name, also in another project, that one is deleted. The model shows this.
 - An archive that nobody removes goes away at an unknown time. Google says that a new rule can take up to 24 hours to take effect, and that it deletes some time after an object is a day old, without naming a limit. It also says that it does not charge for the time after that day.
-- Replacing an image needs its archive in Cloud Storage at that moment. The engine does not look whether it is there. If it is not, the old image is deleted and the new one cannot be made until the archive is uploaded again.
+- The archive of an image is looked at just before the old image is deleted. If it disappears between that and the making of the new one, which are seconds apart unless the engine is interrupted there, the new one cannot be made until the archive is uploaded again. So upload it on the same day. Whether Google can make an image of it shows only when it does.
 - The roles and the probe have been tested against a pretended Google only. Google documents for instances and disks that a condition is checked with the name of what is being made, and not for the other kinds. It does not name the permission for reading the archive of an image; the role allows reading the objects of our own buckets. If one of these is different, Google refuses the request.
 - The account's setup has been tested against a pretended Google only, `tests/support/fake_iam.xsh`. It accepts just the requests and fields that Google's API descriptions list, as copied into `tests/fixtures/cloud/iam_requests.json`. What it answers was written from Google's guides. Those do not say what Google answers about a role whose ID is blocked.
 - `probe` cannot ask whether something may be made under a name, nor about buckets. Only a trial shows that.

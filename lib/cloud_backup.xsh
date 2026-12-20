@@ -112,21 +112,11 @@ proc time_of(name: Str) [time] -> Int {
   (stamp.parse(name.byte_slice(6, length: 20).replace(".", with: ":")) ?? 0) * 1000000000
 }
 
-# The lock that every command of the engine takes before it changes the state.
-proc locked(directory: Path) -> Result[FsLock, Error] {
-  match fs.lock(directory / "lock", nonblocking: true) {
-    Ok(held) => Ok(held)
-    Err(is WouldBlock) => Err(BackupError.Refused("another command is changing these resources; try again when it is done"))
-    Err(failure) => Err(failure)
-  }
-}
-
 # The state in a directory, or null if there is none.
 proc state_in(directory: Path) -> Result[cloud.State?, Error] {
   let source = directory / "state.json"
   if !source.exists()? { return Ok(null) }
-  let project = json.decode(source.read_text()?)?.require(Map[Any])?.get("project")?.require(Str)?
-  Ok(cloud.load(directory, project)?)
+  Ok(cloud.state_of(source.read_text()?)?)
 }
 
 # When the state in a directory last changed.
@@ -138,7 +128,7 @@ type Taken = {body: Str, at: Str}
 
 proc taken(directory: Path) -> Result[Taken, Error] {
   if !(directory / "state.json").exists()? { return Err(BackupError.Invalid(f"there is no state in {directory}")) }
-  let _held = locked(directory)?
+  let _held = cloud.locked(directory)?
   let state = state_in(directory)?
   if state == null { return Err(BackupError.Invalid(f"there is no state in {directory}")) }
   Ok(Taken(body: json.encode(state, pretty: true)? + "\n", at: changed(directory)?))
@@ -194,9 +184,8 @@ export proc restore(rage: Path, place: Destination, name: Str, directory: Path, 
   let sealed = fetched(place, name)?
   let opened = run.capture --text --timeout=60s $rage --decrypt -i $private_key < (sealed)
   if !opened.status.ok { return Err(BackupError.Refused(f"{private_key} does not open {name}: {last(bytes.from_text(opened.stderr))}")) }
-  let state = json.decode(opened.stdout)?.require(cloud.State)?
-  files.private_directory(directory)?
-  let _held = locked(directory)?
+  let state = cloud.state_of(opened.stdout)?
+  let _held = cloud.locked(directory)?
   let before = state_in(directory)?
   if before == state { return Ok(Restored(state:, kept: null)) }
   var kept: Path? = null
