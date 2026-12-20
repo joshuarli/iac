@@ -131,6 +131,9 @@ const PRICED_INSIDE: Map[List[Str]] = {
   scheduling: ["automaticRestart", "onHostMaintenance", "preemptible", "provisioningModel"],
 }
 
+# The same for the external addresses in a network interface. An address of one's own choice would be a reserved one, which can cost more.
+const PRICED_ADDRESS = ["name", "networkTier", "type"]
+
 # Fields that link to another resource, at any depth.
 const LINKS = ["machineType", "network", "source", "sourceImage", "subnetwork"]
 
@@ -163,6 +166,13 @@ pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
     for item in each(fields.get(field) ?? null)
     for part in object(item).keys()
     if part not in known
+  ] + [
+    f"networkInterfaces.{field}.{part}"
+    for item in each(fields.get("networkInterfaces") ?? null)
+    for field in ["accessConfigs", "ipv6AccessConfigs"]
+    for address in each(object(item).get(field) ?? null)
+    for part in object(address).keys()
+    if part not in PRICED_ADDRESS
   ] } else { [] }
   let problems = [f"{field}: whether this costs something is not known here" for field in [name for name in fields.keys() if name not in priced] + inside]
   match kind {
