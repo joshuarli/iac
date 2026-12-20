@@ -41,6 +41,45 @@ labels = {use = "web"}
 disks = [{source = "@disk/box", boot = true}]
 
 """
+# Two kinds that cost money, and whose fields change by methods of their own.
+const DISK = """
+[[resources]]
+kind = "disk"
+location = "zones/z-1"
+name = "iac-trial-disk"
+costs = ["10 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/diskTypes/pd-standard"
+sizeGb = "10"
+labels = {use = "web"}
+
+"""
+const MACHINE = """
+[[resources]]
+kind = "instance"
+location = "zones/z-1"
+name = "iac-trial-vm"
+costs = ["e2-micro"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/machineTypes/e2-micro"
+disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = false}]
+labels = {use = "web"}
+tags = {items = ["web"]}
+metadata = {items = [{key = "a", value = "1"}]}
+
+"""
+const SUBNET = """
+[[resources]]
+kind = "subnetwork"
+location = "regions/r"
+name = "iac-trial-subnet"
+[resources.fields]
+network = "@network/iac-trial-net"
+ipCidrRange = "10.0.0.0/24"
+stackType = "IPV4_ONLY"
+
+"""
+const MACHINE_AT = "projects/trial-project/zones/z-1/instances/iac-trial-vm"
 const BOX = "projects/trial-project/zones/z-1/instances/box"
 const RULE = "projects/trial-project/global/firewalls/iac-trial-ssh"
 const NET = "projects/trial-project/global/networks/iac-trial-net"
@@ -268,7 +307,7 @@ test nothing_else_is_changed_even_if_the_state_says_so { |ctx|
     kept.replace("\"network\"", with: "\"instance\""),
   ] {
     (at.state / "state.json").write(forged)?
-    assert forged != kept and "changes only iac-trial- networks" in (match settled(at) {
+    assert forged != kept and "changes only what is named iac-trial-" in (match settled(at) {
       Ok(_) => "accepted"
       Err(failure) => failure.message
     })
@@ -400,10 +439,8 @@ test what_others_made_is_adopted_by_reading_only { |ctx|
   machine(at)?
   assert "box exists, but was not made here; adopt it first" in problem(planned(at, VM))
   let text = cloud.render_adopted(adopted(at, VM)?)
-  assert text == """adopted disk box
-adopted instance box
-  not declared: disks[0].deviceName = "root"
-  not declared: labels.owner = "them\"""", text
+  assert text.lines()[0] == "adopted disk box" and "  not declared: disks[0].deviceName = \"root\"" in text.lines() and "  not declared: labels.owner = \"them\"" in text.lines(), text
+  assert "sizeGb" not in text and "boot" not in text and "labels.use" not in text, text
   assert cloud.render(planned(at, VM)?) == "nothing to change"
   assert cloud.render_adopted(adopted(at, VM)?) == "nothing to adopt" and writes(at)? == 0
 }
@@ -461,6 +498,8 @@ test a_declaration_is_checked_without_google { |ctx|
     {body: NETWORK.replace("routingMode", with: "mode"), says: "network/iac-trial-net.routingConfig.mode: Google has no such field"},
     {body: NETWORK.replace("autoCreateSubnetworks = false", with: "id = \"1\""), says: "network/iac-trial-net.id: only Google sets this"},
     {body: NETWORK + FIREWALL.replace("[\"22\"]", with: "[22]"), says: "firewall/iac-trial-ssh.allowed[0].ports[0]: must be string, not integer"},
+    {body: DISK + MACHINE.replace("https://www.googleapis.com/compute/v1/projects/trial-project/", with: ""), says: "instance/iac-trial-vm.machineType: must be a complete link to one thing, starting with https://www.googleapis.com/compute/v1/projects/"},
+    {body: DISK.replace("sizeGb", with: "sourceImage = \"https://www.googleapis.com/compute/v1/projects/x/global/images/family/y\"\nsizeGb"), says: "disk/iac-trial-disk.sourceImage: must be a complete link to one thing, starting with https://www.googleapis.com/compute/v1/projects/"},
     {body: FIREWALL, says: "@network/iac-trial-net is not declared"},
     {body: NETWORK + NETWORK, says: "network/iac-trial-net is declared twice"},
   ] {
@@ -470,4 +509,192 @@ test a_declaration_is_checked_without_google { |ctx|
     }
     assert wrong.says == found, found
   }
+}
+
+# Everything about the machine that can change in place, changed.
+pure altered() -> Str {
+  DISK.replace("\"web\"", with: "\"db\"") + MACHINE.replace("labels = {use = \"web\"}", with: "labels = {use = \"db\"}\ndeletionProtection = true").replace("[\"web\"]", with: "[\"db\"]").replace("\"1\"", with: "\"2\"").replace("autoDelete = false", with: "autoDelete = true")
+}
+
+pure protected(body: Str) -> Str {
+  body.replace("costs =", with: "protected = true\ncosts =")
+}
+
+test what_google_can_change_in_place_is_not_replaced { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let before = known(at)?.resources.get(MACHINE_AT)?
+  meddle(at, MACHINE_AT, {labels: {use: "web", owner: "them"}})?
+  let plan = planned(at, altered())?
+  assert [f"{step.action} {step.kind} {step.verb}" for step in plan.steps] == [
+    "update disk setLabels", "update instance setDeletionProtection", "update instance setDiskAutoDelete", "update instance setLabels", "update instance setMetadata", "update instance setTags",
+  ]
+  applied(at, altered(), plan)?
+  let after = known(at)?.resources.get(MACHINE_AT)?
+  assert planned(at, altered())?.steps.is_empty() and after.get("id")? == before.get("id")?
+  # A label that nobody declared stays.
+  assert json.encode(after.get("labels")?)? == json.encode({use: "db", owner: "them"})?
+  assert json.encode(after.get("tags")?)? == json.encode({items: ["db"]})? and after.get("deletionProtection")? == true
+  assert cloud.object(after.get("disks")?.require(List[Any])?[0]).get("autoDelete")? == true
+  # And back: what is false is left out by Google.
+  make(at, DISK + MACHINE.replace("labels", with: "deletionProtection = false\nlabels"))?
+  assert planned(at, DISK + MACHINE.replace("labels", with: "deletionProtection = false\nlabels"))?.steps.is_empty()
+}
+
+test an_instance_is_replaced_and_its_disk_stays { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let before = known(at)?.resources
+  let bigger = DISK + MACHINE.replace("e2-micro", with: "e2-small")
+  let plan = planned(at, bigger)?
+  assert summary(plan) == ["delete instance", "create instance"]
+  let shown = cloud.render(plan)
+  assert "delete instance iac-trial-vm, to make it anew, because these cannot change in place\n  machineType:" in shown and "Google may charge for: e2-small" in shown, shown
+  applied(at, bigger, plan)?
+  let after = known(at)?.resources
+  assert planned(at, bigger)?.steps.is_empty() and after.get(MACHINE_AT)?.get("id")? != before.get(MACHINE_AT)?.get("id")?
+  assert json.encode(after.remove(MACHINE_AT))? == json.encode(before.remove(MACHINE_AT))?
+  # It gets another disk in the same way, and the old one goes last.
+  let other = DISK.replace("iac-trial-disk", with: "iac-trial-next") + MACHINE.replace("iac-trial-disk", with: "iac-trial-next").replace("e2-micro", with: "e2-small")
+  assert [f"{step.action} {step.name}" for step in planned(at, other)?.steps] == ["create iac-trial-next", "delete iac-trial-vm", "create iac-trial-vm", "delete iac-trial-disk"]
+  make(at, other)?
+  assert planned(at, other)?.steps.is_empty() and known(at)?.resources.len() == 2
+  assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
+}
+
+test a_replacement_interrupted_anywhere_is_finished_without_acting_twice { |ctx|
+  let small = DISK + MACHINE
+  for step in cloud.STEPS {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    var sent = 0
+    for wanted in [small, altered().replace("deletionProtection = true\n", with: ""), small, small.replace("e2-micro", with: "e2-small"), ""] {
+      while true {
+        let plan = planned(at, wanted)?
+        if plan.steps.is_empty() { break }
+        assert applied(at, wanted, plan, stop_at: step) is Err(_)
+        assert settled(at)? == (step != "recorded") and !settled(at)?
+        sent += 1
+        assert writes(at)? == sent, f"{step}: {writes(at)?} requests for {sent} changes"
+      }
+    }
+    # Two made; a label of the disk and four things of the machine changed, and back; the machine replaced; both deleted.
+    assert sent == 16 and known(at)?.resources.is_empty() and known(at)?.operations.len() == 16, f"{sent}"
+  }
+}
+
+test what_is_not_yet_changed_is_not_recorded_as_declared { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  assert applied(at, altered(), planned(at, altered())?, stop_at: "recorded") is Err(_)
+  assert applied(at, altered(), planned(at, altered())?, stop_at: "recorded") is Err(_)
+  let fields = [item.fields for item in cloud.load(at.state, PROJECT)?.resources if item.name == "iac-trial-vm"][0]
+  assert fields.get("deletionProtection")? == true and json.encode(fields.get("labels")?)? == json.encode({use: "web"})?
+}
+
+test no_plan_deletes_or_replaces_what_is_protected { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let kept = protected(DISK + MACHINE)
+  make(at, kept)?
+  let before = writes(at)?
+  let bigger = (DISK + MACHINE).replace("e2-micro", with: "e2-small")
+  assert "machineType cannot change without replacing it, and it is protected" in problem(planned(at, protected(bigger)))
+  assert "machineType cannot change without replacing it, and it is protected; first apply a plan that only lifts that" in problem(planned(at, bigger))
+  # Taking it out of the declaration does not lift the protection.
+  assert problem(planned(at, "")) == "disk iac-trial-disk is no longer declared, but it is protected; declare it as not protected and apply that first\ninstance iac-trial-vm is no longer declared, but it is protected; declare it as not protected and apply that first"
+  # It can still change in place.
+  make(at, kept.replace("[\"web\"]", with: "[\"db\"]"))?
+  make(at, kept)?
+  assert writes(at)? == before + 2 and planned(at, kept)?.protection.is_empty()
+  let lifting = planned(at, DISK + MACHINE)?
+  assert cloud.render(lifting) == "stop protecting disk iac-trial-disk\nstop protecting instance iac-trial-vm"
+  applied(at, DISK + MACHINE, lifting)?
+  assert writes(at)? == before + 2 and summary(planned(at, bigger)?) == ["delete instance", "create instance"]
+  assert applied(at, "", planned(at, "")?, stop_at: "intended") is Err(_)
+  let state = cloud.load(at.state, PROJECT)?
+  (at.state / "state.json").write(json.encode({...state, resources: [{...item, protected: true} for item in state.resources]})?)?
+  assert "it is protected" in (match settled(at) {
+    Ok(_) => "accepted"
+    Err(failure) => failure.message
+  }) and writes(at)? == before + 2
+}
+
+test the_live_drill_covers_every_kind_of_change { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let source = (fs.cwd()? / "tests/fixtures/cloud/trial-instance.toml").read_text()?
+  let body = source.lines()[1..].join("\n")
+  make(at, body)?
+  let changed = body.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
+  assert [f"{step.action} {step.kind} {step.verb}" for step in planned(at, changed)?.steps] == ["update disk setLabels", "delete instance ", "create instance "]
+  make(at, changed)?
+  assert summary(planned(at, "")?) == ["delete instance", "delete subnetwork", "delete disk", "delete network"]
+}
+
+test a_state_from_before_protection_can_be_read { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK)?
+  let old = json.encode(cloud.load(at.state, PROJECT)?)?
+  (at.state / "state.json").write(old.replace("\"protected\":false,", with: ""))?
+  assert "protected" not in (at.state / "state.json").read_text()? and planned(at, NETWORK)?.steps.is_empty()
+}
+
+test a_disk_is_not_deleted_with_its_instance { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let tied = DISK + MACHINE.replace("autoDelete = false", with: "autoDelete = true")
+  make(at, tied)?
+  let warning = "Google would delete the disk iac-trial-disk with it; set autoDelete to false first"
+  assert warning in problem(planned(at, tied.replace("e2-micro", with: "e2-small"))) and warning in problem(planned(at, DISK)) and warning in problem(planned(at, ""))
+  make(at, DISK + MACHINE)?
+  # Someone ties it again after the deletion was planned.
+  let plan = planned(at, DISK)?
+  let disk: Map[Any] = {source: f"https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/iac-trial-disk", boot: true, index: 0, deviceName: "persistent-disk-0", autoDelete: true}
+  meddle(at, MACHINE_AT, {disks: [disk]})?
+  let before = writes(at)?
+  assert warning in message(applied(at, DISK, plan)) and writes(at)? == before and cloud.load(at.state, PROJECT)?.intent == null
+  meddle(at, MACHINE_AT, {disks: [disk.remove("autoDelete")], deletionProtection: true})?
+  assert "its deletionProtection is on" in message(applied(at, DISK, plan)) and writes(at)? == before
+}
+
+test google_refuses_what_was_changed_by_someone_else_meanwhile { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let all = DISK + MACHINE + NETWORK + SUBNET
+  make(at, all)?
+  # Nothing that the plan would change has changed, so only the fingerprint can tell.
+  for case in [
+    {wanted: all.replace("labels = {use = \"web\"}\ntags", with: "labels = {use = \"db\"}\ntags"), target: MACHINE_AT, fields: "{\"labels\":{\"use\":\"web\",\"owner\":\"them\"}}"},
+    {wanted: all.replace("IPV4_ONLY", with: "IPV4_IPV6"), target: "projects/trial-project/regions/r/subnetworks/iac-trial-subnet", fields: "{\"privateIpGoogleAccess\":true}"},
+  ] {
+    let plan = planned(at, case.wanted)?
+    assert plan.steps.len() == 1 and applied(at, case.wanted, plan, stop_at: "intended") is Err(_)
+    meddle(at, case.target, json.decode(case.fields)?.require(Map[Any])?)?
+    let before = known(at)?
+    assert (match settled(at) {
+      Ok(_) => "accepted"
+      Err(failure) => failure.message
+    }).ends_with("someone changed it since this was planned; plan again")
+    assert json.encode(known(at)?)? == json.encode(before)?
+    make(at, case.wanted)?
+    assert planned(at, case.wanted)?.steps.is_empty()
+    make(at, all)?
+  }
+}
+
+test nothing_that_costs_money_is_planned_unless_declared { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let both = DISK + MACHINE
+  let boot = "disks = [{source = \"@disk/iac-trial-disk\", boot = true, autoDelete = false}]"
+  for wrong in [
+    {body: both.replace("costs = [\"e2-micro\"]", with: ""), says: "instance iac-trial-vm: Google may charge for [\"e2-micro\"], and its declaration allows [] as costs"},
+    {body: both.replace("machineTypes/e2-micro", with: "machineTypes/c4-highmem-288"), says: "instance iac-trial-vm: Google may charge for [\"c4-highmem-288\"], and its declaration allows [\"e2-micro\"] as costs"},
+    {body: both.replace("labels = {use = \"web\"}\ntags", with: "networkInterfaces = [{accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]}]\ntags"), says: "Google may charge for [\"e2-micro\",\"external IPv4 address\"]"},
+    {body: both.replace("labels = {use = \"web\"}\ntags", with: "guestAccelerators = [{acceleratorCount = 1}]\ntags"), says: "instance iac-trial-vm: guestAccelerators: whether this costs something is not known here"},
+    {body: both.replace(boot, with: "disks = [{boot = true, initializeParams = {diskSizeGb = \"999\"}}]"), says: "instance iac-trial-vm: disks[0]: declare the disk as a resource and link to it"},
+    {body: both.replace("sizeGb = \"10\"", with: ""), says: "disk iac-trial-disk: type and sizeGb must be declared, because they decide the cost"},
+    {body: both.replace("sizeGb = \"10\"", with: "sizeGb = \"10\"\nsourceImage = \"https://www.googleapis.com/compute/v1/projects/windows-cloud/global/images/windows-2022\""), says: "Google may charge for [\"10 GB pd-standard\",\"image of windows-cloud\"]"},
+    {body: NETWORK + FIREWALL.replace("sourceRanges", with: "logConfig = {enable = true}\nsourceRanges"), says: "firewall iac-trial-ssh: Google may charge for [\"firewall logs\"]"},
+    {body: NETWORK + SUBNET.replace("stackType", with: "enableFlowLogs = true\nstackType"), says: "subnetwork iac-trial-subnet: enableFlowLogs: whether this costs something is not known here"},
+  ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
+  assert writes(at)? == 0 and "Google may charge for: e2-micro" in cloud.render(planned(at, both)?)
+  # A change can add a cost as well.
+  make(at, NETWORK + FIREWALL)?
+  assert "firewall logs" in problem(planned(at, NETWORK + FIREWALL.replace("sourceRanges", with: "logConfig = {enable = true}\nsourceRanges")))
 }

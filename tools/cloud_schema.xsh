@@ -1,4 +1,5 @@
 ##! Extract from Google's API description what lib/cloud.xsh needs to know about its kinds of resource.
+##! It also lists the requests for those kinds, to which the tests hold the engine.
 ##! Usage: bootstrap/pinned xsh tools/cloud_schema.xsh -- DISCOVERY_JSON >lib/cloud_compute.json
 ##! DISCOVERY_JSON is https://www.googleapis.com/discovery/v1/apis/compute/v1/rest. The output records its revision and digest.
 
@@ -37,6 +38,18 @@ pure described(schemas: Map[Any], part: Map[Any]) -> Map[Any] {
   out
 }
 
+# "METHOD PATH" and the names that may go in its address.
+pure requests(resources: Map[Any], names: List[Str]) -> Result[Map[Any], Error] {
+  var found: Map[Any] = {}
+  for name in names {
+    for {key: _name, value: inner} in object(object(resources.get(name)?).get("methods") ?? null) {
+      let method = object(inner)
+      found[f"{text(method.get("httpMethod")?)} {text(method.get("path")?)}"] = object(method.get("parameters") ?? null).keys() |> sort
+    }
+  }
+  Ok(found)
+}
+
 cli main(source: Path) {
   let body = source.read_text()?
   let document = json.decode(body)?.require(Map[Any])?
@@ -45,5 +58,7 @@ cli main(source: Path) {
   for kind in ["network", "subnetwork", "firewall", "disk", "instance"] {
     found[kind] = described(schemas, object(schemas.get(kind[0..1].upper() + kind[1..])?))
   }
+  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "globalOperations", "regionOperations", "zoneOperations"]
+  found["requests"] = requests(object(document.get("resources") ?? null), collections)?
   print (json.encode(found, pretty: true)?)
 }

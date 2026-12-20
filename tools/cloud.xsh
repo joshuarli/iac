@@ -16,7 +16,7 @@ const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STA
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
 
-Only networks and firewall rules named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
+Only resources named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
 and else from the sign-in for the declared project; see tools/cloud_login.xsh.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""
@@ -38,12 +38,12 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
     "plan" => {
       let found = cloud.plan(schema, wanted, cloud.load(directory, wanted.project)?, cloud.observe(world, wanted)?)?
       print (cloud.render(found))
-      if !found.steps.is_empty() { print f"plan {cloud.save_plan(directory, found)?}" }
+      if !found.steps.is_empty() or !found.protection.is_empty() { print f"plan {cloud.save_plan(directory, found)?}" }
     }
     "apply" => {
       let reviewed = cloud.saved_plan(directory, args[3])?
       cloud.apply(world, schema, wanted, directory, reviewed)?
-      print f"{reviewed.steps.len()} changes made"
+      print f"{reviewed.steps.len() + reviewed.protection.len()} changes made"
     }
     "adopt" => { print (cloud.render_adopted(cloud.adopt(world, schema, wanted, directory)?)) }
     "settle" => { print (if cloud.settle(world, schema, directory, wanted.project)? { "finished the interrupted change" } else { "nothing was interrupted" }) }

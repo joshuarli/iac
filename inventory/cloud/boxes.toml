@@ -35,6 +35,7 @@ allowed = [{IPProtocol = "tcp", ports = ["22"]}]
 kind = "disk"
 location = "zones/us-west1-b"
 name = "boxes"
+protected = true
 [resources.fields]
 type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"
 sizeGb = "30"
@@ -43,6 +44,7 @@ sizeGb = "30"
 kind = "instance"
 location = "zones/us-west1-b"
 name = "boxes"
+protected = true
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-micro"
 labels = {managed-by = "opentofu"}

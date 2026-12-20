@@ -1350,8 +1350,734 @@
     },
     "type": "object"
   },
+  "requests": {
+    "DELETE projects/{project}/global/firewalls/{firewall}": [
+      "firewall",
+      "project",
+      "requestId"
+    ],
+    "DELETE projects/{project}/global/networks/{network}": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "DELETE projects/{project}/global/operations/{operation}": [
+      "operation",
+      "project"
+    ],
+    "DELETE projects/{project}/regions/{region}/operations/{operation}": [
+      "operation",
+      "project",
+      "region"
+    ],
+    "DELETE projects/{project}/regions/{region}/subnetworks/{subnetwork}": [
+      "project",
+      "region",
+      "requestId",
+      "subnetwork"
+    ],
+    "DELETE projects/{project}/zones/{zone}/disks/{disk}": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "DELETE projects/{project}/zones/{zone}/instances/{instance}": [
+      "instance",
+      "noGracefulShutdown",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "DELETE projects/{project}/zones/{zone}/operations/{operation}": [
+      "operation",
+      "project",
+      "zone"
+    ],
+    "GET projects/{project}/aggregated/disks": [
+      "filter",
+      "includeAllScopes",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "serviceProjectNumber"
+    ],
+    "GET projects/{project}/aggregated/instances": [
+      "filter",
+      "includeAllScopes",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "serviceProjectNumber"
+    ],
+    "GET projects/{project}/aggregated/operations": [
+      "filter",
+      "includeAllScopes",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "serviceProjectNumber"
+    ],
+    "GET projects/{project}/aggregated/subnetworks": [
+      "filter",
+      "includeAllScopes",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "serviceProjectNumber",
+      "views"
+    ],
+    "GET projects/{project}/aggregated/subnetworks/listUsable": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "serviceProject"
+    ],
+    "GET projects/{project}/global/firewalls": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/global/firewalls/{firewall}": [
+      "firewall",
+      "project"
+    ],
+    "GET projects/{project}/global/networks": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/global/networks/{network}": [
+      "network",
+      "project"
+    ],
+    "GET projects/{project}/global/networks/{network}/getEffectiveFirewalls": [
+      "network",
+      "project"
+    ],
+    "GET projects/{project}/global/networks/{network}/listPeeringRoutes": [
+      "direction",
+      "filter",
+      "maxResults",
+      "network",
+      "orderBy",
+      "pageToken",
+      "peeringName",
+      "project",
+      "region",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/global/operations": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/global/operations/{operation}": [
+      "operation",
+      "project"
+    ],
+    "GET projects/{project}/regions/{region}/operations": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "region",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/regions/{region}/operations/{operation}": [
+      "operation",
+      "project",
+      "region"
+    ],
+    "GET projects/{project}/regions/{region}/subnetworks": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "region",
+      "returnPartialSuccess",
+      "views"
+    ],
+    "GET projects/{project}/regions/{region}/subnetworks/{resource}/getIamPolicy": [
+      "optionsRequestedPolicyVersion",
+      "project",
+      "region",
+      "resource"
+    ],
+    "GET projects/{project}/regions/{region}/subnetworks/{subnetwork}": [
+      "project",
+      "region",
+      "subnetwork",
+      "views"
+    ],
+    "GET projects/{project}/zones/{zone}/disks": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/disks/{disk}": [
+      "disk",
+      "project",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/disks/{resource}/getIamPolicy": [
+      "optionsRequestedPolicyVersion",
+      "project",
+      "resource",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}": [
+      "instance",
+      "project",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}/getEffectiveFirewalls": [
+      "instance",
+      "networkInterface",
+      "project",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}/getGuestAttributes": [
+      "instance",
+      "project",
+      "queryPath",
+      "variableKey",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}/getShieldedInstanceIdentity": [
+      "instance",
+      "project",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}/referrers": [
+      "filter",
+      "instance",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}/screenshot": [
+      "instance",
+      "project",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{instance}/serialPort": [
+      "instance",
+      "port",
+      "project",
+      "start",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/instances/{resource}/getIamPolicy": [
+      "optionsRequestedPolicyVersion",
+      "project",
+      "resource",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/operations": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "zone"
+    ],
+    "GET projects/{project}/zones/{zone}/operations/{operation}": [
+      "operation",
+      "project",
+      "zone"
+    ],
+    "PATCH projects/{project}/global/firewalls/{firewall}": [
+      "firewall",
+      "project",
+      "requestId"
+    ],
+    "PATCH projects/{project}/global/networks/{network}": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "PATCH projects/{project}/global/networks/{network}/updatePeering": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "PATCH projects/{project}/regions/{region}/subnetworks/{subnetwork}": [
+      "drainTimeoutSeconds",
+      "project",
+      "region",
+      "requestId",
+      "subnetwork"
+    ],
+    "PATCH projects/{project}/zones/{zone}/disks/{disk}": [
+      "disk",
+      "paths",
+      "project",
+      "requestId",
+      "updateMask",
+      "zone"
+    ],
+    "PATCH projects/{project}/zones/{zone}/instances/{instance}/setShieldedInstanceIntegrityPolicy": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "PATCH projects/{project}/zones/{zone}/instances/{instance}/updateDisplayDevice": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "PATCH projects/{project}/zones/{zone}/instances/{instance}/updateNetworkInterface": [
+      "instance",
+      "networkInterface",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "PATCH projects/{project}/zones/{zone}/instances/{instance}/updateShieldedInstanceConfig": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/global/firewalls": [
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/firewalls/{resource}/testIamPermissions": [
+      "project",
+      "resource"
+    ],
+    "POST projects/{project}/global/networks": [
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/networks/{network}/addPeering": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/networks/{network}/cancelRequestRemovePeering": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/networks/{network}/removePeering": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/networks/{network}/requestRemovePeering": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/networks/{network}/switchToCustomMode": [
+      "network",
+      "project",
+      "requestId"
+    ],
+    "POST projects/{project}/global/operations/{operation}/wait": [
+      "operation",
+      "project"
+    ],
+    "POST projects/{project}/regions/{region}/operations/{operation}/wait": [
+      "operation",
+      "project",
+      "region"
+    ],
+    "POST projects/{project}/regions/{region}/subnetworks": [
+      "project",
+      "region",
+      "requestId"
+    ],
+    "POST projects/{project}/regions/{region}/subnetworks/{resource}/setIamPolicy": [
+      "project",
+      "region",
+      "resource"
+    ],
+    "POST projects/{project}/regions/{region}/subnetworks/{resource}/testIamPermissions": [
+      "project",
+      "region",
+      "resource"
+    ],
+    "POST projects/{project}/regions/{region}/subnetworks/{subnetwork}/expandIpCidrRange": [
+      "project",
+      "region",
+      "requestId",
+      "subnetwork"
+    ],
+    "POST projects/{project}/regions/{region}/subnetworks/{subnetwork}/setPrivateIpGoogleAccess": [
+      "project",
+      "region",
+      "requestId",
+      "subnetwork"
+    ],
+    "POST projects/{project}/zones/{zone}/disks": [
+      "project",
+      "requestId",
+      "sourceImage",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/bulkInsert": [
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/bulkSetLabels": [
+      "project",
+      "requestId",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/stopGroupAsyncReplication": [
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/addResourcePolicies": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/createSnapshot": [
+      "disk",
+      "guestFlush",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/removeResourcePolicies": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/resize": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/startAsyncReplication": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/stopAsyncReplication": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{disk}/updateKmsKey": [
+      "disk",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{resource}/setIamPolicy": [
+      "project",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{resource}/setLabels": [
+      "project",
+      "requestId",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/disks/{resource}/testIamPermissions": [
+      "project",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances": [
+      "project",
+      "requestId",
+      "sourceInstanceTemplate",
+      "sourceMachineImage",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/bulkInsert": [
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/addAccessConfig": [
+      "instance",
+      "networkInterface",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/addNetworkInterface": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/addResourcePolicies": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/attachDisk": [
+      "forceAttach",
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/deleteAccessConfig": [
+      "accessConfig",
+      "instance",
+      "networkInterface",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/deleteNetworkInterface": [
+      "instance",
+      "networkInterfaceName",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/detachDisk": [
+      "deviceName",
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/performMaintenance": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/removeResourcePolicies": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/reportHostAsFaulty": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/reset": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/resume": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/sendDiagnosticInterrupt": [
+      "instance",
+      "project",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setDiskAutoDelete": [
+      "autoDelete",
+      "deviceName",
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setLabels": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setMachineResources": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setMachineType": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setMetadata": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setMinCpuPlatform": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setName": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setScheduling": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setSecurityPolicy": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setServiceAccount": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/setTags": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/simulateMaintenanceEvent": [
+      "instance",
+      "project",
+      "requestId",
+      "withExtendedNotifications",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/start": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/startWithEncryptionKey": [
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/stop": [
+      "discardLocalSsd",
+      "instance",
+      "noGracefulShutdown",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/suspend": [
+      "discardLocalSsd",
+      "instance",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{instance}/updateAccessConfig": [
+      "instance",
+      "networkInterface",
+      "project",
+      "requestId",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{resource}/setDeletionProtection": [
+      "deletionProtection",
+      "project",
+      "requestId",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{resource}/setIamPolicy": [
+      "project",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/instances/{resource}/testIamPermissions": [
+      "project",
+      "resource",
+      "zone"
+    ],
+    "POST projects/{project}/zones/{zone}/operations/{operation}/wait": [
+      "operation",
+      "project",
+      "zone"
+    ],
+    "PUT projects/{project}/global/firewalls/{firewall}": [
+      "firewall",
+      "project",
+      "requestId"
+    ],
+    "PUT projects/{project}/zones/{zone}/instances/{instance}": [
+      "discardLocalSsd",
+      "instance",
+      "minimalAction",
+      "mostDisruptiveAllowedAction",
+      "project",
+      "requestId",
+      "zone"
+    ]
+  },
   "revision": "20261210",
-  "sha256": "0917a536d5b4fca795c7898be11e14ab2f6d989fdc9ae12d26c86a4640a79d21",
+  "sha256": "cc71cdd2570cd10963831885d1db6fe7bfabe89860e19cffd564e99f18686704",
   "subnetwork": {
     "fields": {
       "allowSubnetCidrRoutesOverlap": {

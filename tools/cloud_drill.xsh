@@ -1,5 +1,6 @@
 ##! Kill the cloud engine at every step of real changes, and check that it recovers. Makes and deletes iac-trial resources.
-##! Usage: GOOGLE_OAUTH_ACCESS_TOKEN=... bootstrap/pinned xsh tools/cloud_drill.xsh -- WORK_DIRECTORY
+##! Usage: GOOGLE_OAUTH_ACCESS_TOKEN=... bootstrap/pinned xsh tools/cloud_drill.xsh -- WORK_DIRECTORY [instance]
+##! With `instance` it also makes, replaces and deletes a virtual machine and its disk, which costs money.
 
 use lib.cloud
 use lib.cloud_google
@@ -82,9 +83,10 @@ proc perform() -> Result[Unit, Error] {
   }
   let work = Path(args[0])
   work.mkdir(parents: true)?
-  let made = (root / "tests/fixtures/cloud/trial.toml").read_text()?
-  let changed = made.replace("REGIONAL", with: "GLOBAL").replace("\"22\"", with: "\"22\", \"2222\"")
-  let project = declared(schema, root / "tests/fixtures/cloud/trial.toml")?.project
+  let fixture = root / "tests/fixtures/cloud" / (if args.len() == 2 { "trial-instance.toml" } else { "trial.toml" })
+  let made = fixture.read_text()?
+  let changed = if args.len() == 2 { made.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"") } else { made.replace("REGIONAL", with: "GLOBAL").replace("\"22\"", with: "\"22\", \"2222\"") }
+  let project = declared(schema, fixture)?.project
   var sources: List[Path] = []
   for index, body in [made, changed, f"project = \"{project}\"\nresources = []\n"] {
     let source = work / f"{index}.toml"
@@ -98,8 +100,8 @@ proc perform() -> Result[Unit, Error] {
   Ok()
 }
 
-if args.is_empty() {
-  eprint "usage: cloud_drill.xsh WORK_DIRECTORY"
+if args.is_empty() or (args[0] != "crash" and (args.len() > 2 or (args.len() == 2 and args[1] != "instance"))) {
+  eprint "usage: cloud_drill.xsh WORK_DIRECTORY [instance]"
   exit 2
 }
 if let Err(failure) = perform() {
