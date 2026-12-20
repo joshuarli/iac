@@ -100,6 +100,19 @@ test an_upload_without_an_image_is_counted_at_its_declared_size { |_ctx|
   }
 }
 
+# A disk that a plan keeps although nobody declares it any more.
+proc kept() -> Result[List[cloud.Later], Error] {
+  let old = declared(DISK.replace("iac-trial-disk", with: "iac-trial-old"))?.resources[0]
+  Ok([cloud.Later(disk: old, why: "an instance may have to go back to it")])
+}
+
+test a_disk_that_is_kept_for_now_is_counted { |_ctx|
+  let found = cloud_prices.estimate(described()?, declared(DISK)?, later: kept()?)
+  assert found.unknown.is_empty() and [line.name for line in found.lines] == ["disk iac-trial-disk", "disk iac-trial-old"]
+  let once = cloud_prices.total(estimated(DISK)?, 24)
+  assert cloud_prices.total(found, 24) == 2 * once and cloud_prices.checked(found, {nanos: once, hours: 24}) is Err(_)
+}
+
 test what_has_no_price_is_refused { |_ctx|
   for case in [
     {body: DISK.replace("us-west1", with: "us-east5"), says: "disk iac-trial-disk: the price of pd-standard in us-east5 is not known here"},
@@ -166,11 +179,13 @@ test a_plan_is_held_against_its_limit_again_when_it_is_applied { |ctx|
   let tool = fs.cwd()? / "tools/cloud.xsh"
   let nothing = declared("resources = []\n")?
   let plan = cloud.plan(described()?, nothing, cloud.load(state, "trial-project")?, cloud.Live(resources: {}, unseen: []))?
+  let none: List[cloud.Later] = []
   for case in [
-    {body: DISK, most: cloud_prices.limit("0.01", "24")?, says: "that is $0.02 for 24 hours, and the limit is $0.01"},
-    {body: DISK.replace("us-west1", with: "us-east5"), most: cloud_prices.limit("9", "24")?, says: "the price of pd-standard in us-east5 is not known here"},
+    {body: DISK, later: none, most: cloud_prices.limit("0.01", "24")?, says: "that is $0.02 for 24 hours, and the limit is $0.01"},
+    {body: DISK, later: kept()?, most: cloud_prices.limit("0.02", "24")?, says: "that is $0.03 for 24 hours, and the limit is $0.02"},
+    {body: DISK.replace("us-west1", with: "us-east5"), later: none, most: cloud_prices.limit("9", "24")?, says: "the price of pd-standard in us-east5 is not known here"},
   ] {
-    let digest = cloud.save_plan(state, {...plan, limit: case.most})?
+    let digest = cloud.save_plan(state, {...plan, limit: case.most, later: case.later})?
     declaration.write(f"project = \"trial-project\"\n{case.body}")?
     let out = env ({GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) { run.capture --text sh $runner xsh $tool -- apply $declaration $state $digest }?
     assert !out.status.ok and case.says in out.stderr, out.stderr

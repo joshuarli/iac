@@ -3,10 +3,11 @@ use fake_google
 
 # The changes that give an instance another boot disk, as every order of events that can happen to them: each can be interrupted anywhere, and what
 # was sent for one can arrive during a later one. What to do next, what is looked at before it is sent and what is written down are the engine's own,
-# and what a request does is decided by the pretended Google. Time passes in steps of four minutes.
+# and what a request does is decided by the pretended Google. Time passes in steps of four minutes. Google is taken to change lastStartTimestamp only
+# when an instance runs, which its documentation does not say.
 
 const PROJECT = "trial-project"
-const PLACE = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/"
+const PLACE = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/iac-trial-"
 const STEP_MS = 240000
 # How long a request can be on its way, and how long Google remembers the ID of one, in those steps. Google promises neither.
 const ON_ITS_WAY = 2
@@ -16,13 +17,15 @@ const OLD = 6
 
 # The requests for one change. coming: the ages of those on their way. seen: how long ago Google did it, or -1.
 type Ticket = {step: cloud.Step, coming: List[Int], seen: Int, open: Bool}
-# at: what the process is doing; "idle" if none is running. told: the age of what Google last told it. intent: the age of the change that is written
+# at: what the process is doing; "idle" if none is running. told: the age of what Google last told it, where that matters. intent: the age of the change that is written
 # down, or -1. again: whether it was interrupted. kept: what is recorded of the instance. goal: the disk that is declared, the new one without Secure Boot. ought: whether the instance is meant to run, which is "on", "off" or,
 # if both are right, "any". deeds: how often others may still change the declaration or the disk. switches: how often they may still start or stop the instance. follow_all: whether requests are followed that can no longer do anything.
-type State = {at: Str, told: Int, intent: Int, again: Bool, kept: cloud.Recorded, machine: Map[Any], tickets: List[Ticket], goal: Str, ought: Str, deeds: Int, switches: Int, follow_all: Bool, harm: Str}
+# label: whether a label that Google has is declared, "declared", can come to be, "later", or neither, "never".
+type State = {at: Str, told: Int, intent: Int, again: Bool, kept: cloud.Recorded, machine: Map[Any], tickets: List[Ticket], goal: Str, label: Str, ought: Str, deeds: Int, switches: Int, follow_all: Bool, harm: Str}
 type Event = {name: Str, then: State}
-# What the engine would do now.
-type Next = {refused: Bool, steps: List[cloud.Step]}
+# What the engine would do now. recorded: what it would record of the instance before that. early: whether it would delete the other disk, if that were
+# no longer declared, before the instance has run with the one that is.
+type Next = {refused: Bool, steps: List[cloud.Step], recorded: cloud.Recorded, early: Bool}
 
 pure older(age: Int) -> Int {
   if age < 0 or age >= OLD { age } else { age + 1 }
@@ -32,9 +35,12 @@ pure fields_with(disk: Str, tied: Bool) -> Map[Any] {
   {disks: [{source: PLACE + disk, boot: true, autoDelete: tied}], shieldedInstanceConfig: {enableSecureBoot: disk == "old"}}
 }
 
+# A field that Google has from the beginning. Declaring it changes only what is recorded.
+const LABELS = {use: "trial"}
+
 pure disk(name: Str) -> cloud.Resource {
   let fields: Map[Any] = {sizeGb: "10", type: "x/pd-standard"}
-  cloud.Resource(kind: cloud.Disk, location: "zones/z-1", name:, protected: false, detach: "", archive: null, costs: ["10 GB pd-standard"], fields:)
+  cloud.Resource(kind: cloud.Disk, location: "zones/z-1", name: f"iac-trial-{name}", protected: false, detach: "", archive: null, costs: ["10 GB pd-standard"], fields:)
 }
 
 pure owing(item: cloud.Recorded, restart: Str?) -> cloud.Recorded {
@@ -60,20 +66,30 @@ pure renamed(now: State) -> State {
 }
 
 pure planned(schema: Map[Any], now: State, flaw: Str) -> Next {
-  let disks = [disk("old"), disk("new")]
-  let machine = cloud.Resource(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", protected: false, detach: "", archive: null, costs: [""], fields: fields_with(now.goal, false))
+  let both = [disk("old"), disk("new")]
+  let plain = fields_with(now.goal, false)
+  let fields = if now.label == "declared" { plain.set("labels", LABELS) } else { plain }
+  let machine = cloud.Resource(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", protected: false, detach: "", archive: null, costs: [""], fields:)
   var live: Map[Map[Any]] = {"instance/iac-trial-vm": now.machine}
   let unnoticed = flaw == "a start by hand is not noticed" and now.kept.restart != null
   var resources = [if unnoticed { owing(now.kept, last_start(now.machine)) } else { now.kept }]
-  for item in disks {
+  for item in both {
     let found: Map[Any] = {...item.fields, id: item.name}
     live[f"disk/{item.name}"] = found
     resources += [cloud.Recorded(kind: item.kind, location: item.location, name: item.name, id: item.name, protected: false, restart: null, fields: item.fields, settled: item.fields)]
   }
   let state = cloud.State(project: PROJECT, resources:, intent: null, abandoned: [])
-  match cloud.plan(schema, cloud.Declaration(project: PROJECT, resources: disks + [machine], upload: null), state, cloud.Live(resources: live, unseen: [])) {
-    Ok(plan) => Next(refused: false, steps: plan.steps)
-    Err(_) => Next(refused: true, steps: [])
+  let observed = cloud.Live(resources: live, unseen: [])
+  let early = match cloud.plan(schema, cloud.Declaration(project: PROJECT, resources: [disk(now.goal), machine], upload: null), state, observed) {
+    Ok(plan) => true in [step.action == cloud.Delete and step.kind == cloud.Disk for step in plan.steps] and (!is_on(now.machine) or source_of(now.machine) != now.goal or true in [step.verb in ["stop", "detachDisk", "attachDisk", "updateShieldedInstanceConfig", "start"] for step in plan.steps])
+    Err(_) => false
+  }
+  match cloud.plan(schema, cloud.Declaration(project: PROJECT, resources: both + [machine], upload: null), state, observed) {
+    Ok(plan) => Next(refused: false, steps: plan.steps, recorded: instance_in(cloud.only_recorded(state, plan)), early:)
+    Err(_) => {
+      if flaw != "in between counts as done" or !is_between(now.machine) { return Next(refused: true, steps: [], recorded: now.kept, early:) }
+      Next(refused: false, steps: [], recorded: if now.label == "declared" { {...owing(now.kept, null), fields: now.kept.fields.set("labels", LABELS)} } else { now.kept }, early:)
+    }
   }
 }
 
@@ -85,12 +101,17 @@ pure flawed(next: Next, flaw: Str) -> Next {
 }
 
 pure source_of(machine: Map[Any]) -> Str {
-  for item in cloud.items_of(machine.get("disks") ?? null) { return cloud.text(cloud.object(item).get("source") ?? null).split("/")[-1] }
+  for item in cloud.items_of(machine.get("disks") ?? null) { return cloud.text(cloud.object(item).get("source") ?? null).replace(PLACE, with: "") }
   ""
 }
 
 pure is_on(machine: Map[Any]) -> Bool {
   machine.get("status") == Ok("RUNNING")
+}
+
+# Whether Google is still starting or stopping the instance for someone.
+pure is_between(machine: Map[Any]) -> Bool {
+  cloud.text(machine.get("status") ?? null) in ["PROVISIONING", "STAGING", "STOPPING"]
 }
 
 pure is_tied(machine: Map[Any]) -> Bool {
@@ -155,13 +176,36 @@ pure unsettled_stop(now: State) -> Bool {
   true in [ticket.open and ticket.step.verb == "stop" and ticket.seen < 0 for ticket in now.tickets]
 }
 
-# Someone starts or stops the instance. Nothing can be promised to them if a request that does one of these is just arriving. Nor if the engine no
-# longer knows whether it has sent its own stop, because nobody can tell then who stopped the instance.
+# Someone stops the instance, or asked for a start by which it now runs. Nothing can be promised to them if a request that does one of these is just
+# arriving. Nor if the engine no longer knows whether it has sent its own stop, because nobody can tell then who stopped the instance.
 pure switched(now: State, on: Bool) -> State {
-  let arriving = true in [ticket.step.verb in ["start", "stop"] and ticket.seen < 0 and !ticket.coming.is_empty() for ticket in now.tickets]
-  let doubt = arriving or (!on and now.again and unsettled_stop(now))
-  let machine = if on { now.machine.set("status", "RUNNING").set("lastStartTimestamp", "new") } else { now.machine.set("status", "TERMINATED") }
-  {...now, switches: now.switches - 1, machine: machine, ought: if doubt { "any" } else if on { "on" } else { "off" }}
+  let doubt = is_arriving(now) or (!on and now.again and unsettled_stop(now))
+  let machine = if on { now.machine.set("status", "RUNNING").set("lastStartTimestamp", "new") } else { now.machine.set("status", "STOPPING") }
+  {...now, machine: machine, ought: if doubt { "any" } else if on { "on" } else { "off" }}
+}
+
+pure is_arriving(now: State) -> Bool {
+  true in [ticket.step.verb in ["start", "stop"] and ticket.seen < 0 and !ticket.coming.is_empty() for ticket in now.tickets]
+}
+
+pure with_status(now: State, status: Str) -> State {
+  {...now, machine: now.machine.set("status", status)}
+}
+
+# What happens to the instance without a request of the engine. A start that fails leaves it as it was before.
+pure switches(now: State) -> List[Event] {
+  let status = cloud.text(now.machine.get("status") ?? null)
+  match status {
+    "PROVISIONING" => [Event(name: "it gets a place", then: with_status(now, "STAGING"))]
+    "STAGING" => [Event(name: "it runs", then: switched(now, true)), Event(name: "it does not start", then: with_status(now, "TERMINATED"))]
+    "STOPPING" => [Event(name: "it has stopped", then: with_status(now, "TERMINATED"))]
+    else => {
+      if now.switches == 0 or source_of(now.machine) == "" { return [] }
+      let fewer = now.switches - 1
+      if is_on(now.machine) { return [Event(name: "someone stops it", then: {...switched(now, false), switches: fewer})] }
+      [Event(name: "someone starts it", then: {...with_status(now, "PROVISIONING"), switches: fewer, ought: if is_arriving(now) { "any" } else { now.ought }})]
+    }
+  }
 }
 
 pure instance_in(state: cloud.State) -> cloud.Recorded {
@@ -171,7 +215,7 @@ pure instance_in(state: cloud.State) -> cloud.Recorded {
 # Everything that can happen next. `next` is what the engine plans.
 pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] {
   var found = [Event(name: "minutes pass", then: {
-    ...now, told: older(now.told), intent: older(now.intent),
+    ...now, told: if now.at in ["told", "ready"] { older(now.told) } else { 0 }, intent: older(now.intent),
     tickets: kept_tickets([{...ticket, seen: older(ticket.seen), coming: [age + 1 for age in ticket.coming if age < ON_ITS_WAY]} for ticket in now.tickets], now.follow_all),
   })]
   for index in range(now.tickets.len()) {
@@ -186,17 +230,17 @@ pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] 
     let doubt = now.ought == "off" and unsettled_stop(now)
     {...now, at: "idle", told: 0, again: true, ought: if doubt { "any" } else { now.ought }}
   })] }
-  if now.switches > 0 {
-    if is_on(now.machine) { found += [Event(name: "someone stops it", then: switched(now, false))] } else if source_of(now.machine) != "" { found += [Event(name: "someone starts it", then: switched(now, true))] }
-  }
+  found += switches(now)
   let quiet = true not in [!ticket.coming.is_empty() for ticket in now.tickets]
   if now.deeds > 0 and now.at == "idle" {
     if now.intent < 0 { found += [Event(name: "the other disk is declared", then: {...now, deeds: now.deeds - 1, goal: if now.goal == "new" { "old" } else { "new" }})] }
     # While a request is on its way, nothing can keep it from meeting what someone else has just done.
-    if quiet and !is_on(now.machine) {
+    if quiet and !is_on(now.machine) and !is_between(now.machine) {
       found += [Event(name: "someone attaches the new disk by hand", then: {...now, deeds: now.deeds - 1, machine: now.machine.set("disks", [{source: PLACE + "new", boot: true, deviceName: "persistent-disk-0"}])})]
     }
   }
+  if now.at == "idle" and now.intent < 0 and now.label == "later" { found += [Event(name: "a label is declared that Google has", then: {...now, label: "declared"})] }
+  if now.at == "idle" and now.intent < 0 and next.recorded != now.kept { found += [Event(name: "only the records change", then: {...now, kept: next.recorded})] }
   if now.at == "idle" and now.intent < 0 and !next.steps.is_empty() {
     found += [Event(name: f"Google is asked for the time: {next.steps[0].verb}", then: {...now, at: "told", told: 0, tickets: now.tickets + [Ticket(step: next.steps[0], coming: [], seen: -1, open: true)]})]
   }
@@ -236,6 +280,9 @@ pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] 
 # When nothing is open or on its way and the engine has nothing to do, the instance must have the disk that is declared, and run if it is meant to.
 pure wrong(now: State, next: Next) -> Str {
   if now.harm != "" { return now.harm }
+  if next.early { return "a disk would be deleted that the instance may have to go back to" }
+  # Until Google is done with it, nothing can be done, and the engine says so.
+  if is_between(now.machine) { return "" }
   if now.at != "idle" or now.intent >= 0 or !now.tickets.is_empty() { return "" }
   if next.refused { return "the engine refuses to go on" }
   if !next.steps.is_empty() { return "" }
@@ -250,12 +297,12 @@ pure wrong(now: State, next: Next) -> Str {
 type Search = {states: Int, ended: Int, problem: Str, path: List[Str]}
 
 # Visit every state that can be reached, nearest first, until something is wrong.
-proc search(flaw: Str, ran: Bool, deeds: Int, switches: Int) [fs, error] -> Result[Search, Error] {
+proc search(flaw: Str, ran: Bool, deeds: Int, switches: Int, label: Str) [fs, error] -> Result[Search, Error] {
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let fields = fields_with("old", true)
   let kept = cloud.Recorded(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", id: "1", protected: false, restart: null, fields:, settled: fields)
-  let machine: Map[Any] = {id: "1", status: if ran { "RUNNING" } else { "TERMINATED" }, disks: [{source: PLACE + "old", boot: true, autoDelete: true, deviceName: "persistent-disk-0"}], shieldedInstanceConfig: {enableSecureBoot: true}, lastStartTimestamp: "time 0"}
-  let start = State(at: "idle", told: 0, intent: -1, again: false, kept:, machine:, tickets: [], goal: "new", ought: if ran { "on" } else { "off" }, deeds:, switches:, follow_all: flaw == "a new ID each time", harm: "")
+  let machine: Map[Any] = {id: "1", status: if ran { "RUNNING" } else { "TERMINATED" }, disks: [{source: PLACE + "old", boot: true, autoDelete: true, deviceName: "persistent-disk-0"}], shieldedInstanceConfig: {enableSecureBoot: true}, labels: LABELS, lastStartTimestamp: "time 0"}
+  let start = State(at: "idle", told: 0, intent: -1, again: false, kept:, machine:, tickets: [], goal: "new", label:, ought: if ran { "on" } else { "off" }, deeds:, switches:, follow_all: flaw == "a new ID each time", harm: "")
   var paths: Map[List[Str]] = {}
   # What is planned follows from the records, the instance and the declaration.
   var plans: Map[Next] = {}
@@ -266,9 +313,9 @@ proc search(flaw: Str, ran: Bool, deeds: Int, switches: Int) [fs, error] -> Resu
     var reached: List[State] = []
     for now in frontier {
       let path = paths.get(json.encode(now)?)?
-      var next = Next(refused: false, steps: [])
+      var next = Next(refused: false, steps: [], recorded: now.kept, early: false)
       if now.at == "idle" and now.intent < 0 {
-        let about = f"{now.goal} {json.encode(now.kept)?} {json.encode(now.machine)?}"
+        let about = f"{now.goal} {now.label} {json.encode(now.kept)?} {json.encode(now.machine)?}"
         if about not in plans { plans[about] = flawed(planned(schema, now, flaw), flaw) }
         next = plans.get(about)?
       }
@@ -288,19 +335,34 @@ proc search(flaw: Str, ran: Bool, deeds: Int, switches: Int) [fs, error] -> Resu
   Ok(Search(states: paths.len(), ended:, problem: "", path: []))
 }
 
+proc holds_always(ran: Bool, deeds: Int = 0, switches: Int = 0, label: Str = "never") [fs, error] -> Result[Unit, Error] {
+  let found = search("", ran, deeds, switches, label)?
+  assert found.problem == "", f"{found.problem}: {found.path.join(", ")}"
+  assert found.states > 1000 and found.ended > 0
+  Ok()
+}
+
 test no_order_of_events_leaves_an_instance_off_or_takes_off_another_disk { |_ctx|
-  for case in [{ran: true, deeds: 1, switches: 0}, {ran: false, deeds: 1, switches: 0}, {ran: true, deeds: 0, switches: 2}, {ran: false, deeds: 0, switches: 1}] {
-    let found = search("", case.ran, case.deeds, case.switches)?
-    assert found.problem == "", f"{found.problem}: {found.path.join(", ")}"
-    assert found.states > 1000 and found.ended > 0
-  }
+  for ran in [true, false] { holds_always(ran, deeds: 1)? }
+}
+
+test who_starts_or_stops_an_instance_that_runs_is_respected { |_ctx|
+  holds_always(true, switches: 2)?
+}
+
+test who_starts_an_instance_that_is_off_is_respected { |_ctx|
+  holds_always(false, switches: 1)?
+}
+
+test an_owed_start_outlives_a_change_of_the_records { |_ctx|
+  holds_always(true, switches: 1, label: "later")?
 }
 
 type Case = {flaw: Str, problem: Str}
 
-proc finds(cases: List[Case], ran: Bool, deeds: Int = 1, switches: Int = 0) [fs, error] -> Result[Unit, Error] {
+proc finds(cases: List[Case], ran: Bool, deeds: Int = 1, switches: Int = 0, label: Str = "never") [fs, error] -> Result[Unit, Error] {
   for case in cases {
-    let found = search(case.flaw, ran, deeds, switches)?
+    let found = search(case.flaw, ran, deeds, switches, label)?
     assert found.problem == case.problem, f"{case.flaw}: {found.problem}: {found.path.join(", ")}"
   }
   Ok()
@@ -324,6 +386,11 @@ test who_switches_an_instance_is_respected_only_because_of_two_rules { |_ctx|
     {flaw: "that it ran is not taken back", problem: "the instance was started"},
     {flaw: "a start by hand is not noticed", problem: "the instance was started"},
   ], true, deeds: 0, switches: 2)?
+}
+
+# The start that was owed is forgotten when only the records change while someone else's start is under way, and that one then fails.
+test an_owed_start_is_kept_only_because_nothing_is_planned_in_between { |_ctx|
+  finds([{flaw: "in between counts as done", problem: "the instance was left off"}], true, deeds: 0, switches: 1, label: "later")?
 }
 
 # A copy that comes late stops an instance that runs again, as above, and one that is off loses its new disk.

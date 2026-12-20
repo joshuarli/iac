@@ -68,11 +68,11 @@ pure stored(wanted: cloud.Declaration, upload: cloud.Upload) -> cloud.Charge {
   cloud.Charge(cost: "archives in Cloud Storage", what: "Cloud Storage", amount:, region: upload.location.lower())
 }
 
-## What everything in a declaration costs, whether it exists already or not.
-export pure estimate(schema: Map[Any], wanted: cloud.Declaration) -> Estimate {
+## What everything in a declaration costs, whether it exists already or not, and every disk that a plan keeps although it is no longer declared.
+export pure estimate(schema: Map[Any], wanted: cloud.Declaration, later: List[cloud.Later] = []) -> Estimate {
   var lines: List[Line] = []
   var unknown: List[Str] = []
-  for item in wanted.resources {
+  for item in wanted.resources + [kept.disk for kept in later] {
     let name = f"{item.kind} {item.name}"
     let due = match cloud.charges(schema, wanted.project, item) {
       Ok(found) => found

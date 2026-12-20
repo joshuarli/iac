@@ -918,6 +918,10 @@ pure doings(plan: cloud.Plan) -> List[Str] {
   [f"{if step.verb == "" { f"{step.action}" } else { step.verb }} {step.name}" for step in plan.steps]
 }
 
+pure kept_for_now(plan: cloud.Plan) -> List[Str] {
+  [kept.disk.name for kept in plan.later]
+}
+
 const NEXT_AT = "projects/trial-project/zones/z-1/disks/iac-trial-next"
 const LINKED_NEXT = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/iac-trial-next"
 const SWAP_STEPS = ["stop iac-trial-vm", "detachDisk iac-trial-vm", "attachDisk iac-trial-vm", "start iac-trial-vm"]
@@ -1094,7 +1098,7 @@ test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
   make(at, wired())?
   let wanted = from_next(wired())
   for _step in [1, 2] { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
-  let state = "instance iac-trial-vm is TERMINATED, without a boot disk; it ran when it was to be stopped here, and is to run again"
+  let state = "instance iac-trial-vm is TERMINATED, without a boot disk; it ran when it was to be stopped here, and was not started here since"
   let left = planned(at, wanted)?
   assert cloud.render(left).lines()[0] == state and doings(left) == SWAP_STEPS[2..]
   # It is said too if something else keeps it from going on.
@@ -1114,7 +1118,7 @@ test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
   assert "QUOTA_EXCEEDED" in message(applied(at, wired(), planned(at, wired())?))
   assert applied(at, wired(), planned(at, wired())?, stop_at: "recorded") is Err(_)
   let off = planned(at, wired())?
-  assert off.halfway == ["instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran when it was to be stopped here, and is to run again"] and doings(off) == ["start iac-trial-vm"]
+  assert off.halfway == ["instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran when it was to be stopped here, and was not started here since"] and doings(off) == ["start iac-trial-vm"]
   # It runs again before anything else is changed, and the rest is not lost.
   let edited = wired().replace("labels = {use = \"web\"}\nnetworkInterfaces", with: "labels = {use = \"db\"}\nnetworkInterfaces")
   assert doings(planned(at, edited)?) == ["start iac-trial-vm", "setLabels iac-trial-vm"]
@@ -1132,12 +1136,22 @@ test a_stop_that_was_given_up_is_still_made_good { |ctx|
     let now = known(at)?
     env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, operations: []})? }?
     give_up(at)?
-    if happened { assert doings(planned(at, wired())?) == ["start iac-trial-vm"] } else {
+    if happened {
+      let plan = planned(at, wired())?
+      assert doings(plan) == ["start iac-trial-vm"] and "That stop was given up, so someone else may have stopped it: check that before starting it" in plan.halfway.join(""), cloud.render(plan)
+    } else {
       # It never stopped, so nothing is left to make good.
       assert cloud.render(planned(at, wired())?) == "nothing to change"
     }
     make(at, wired())?
     assert cloud.size(planned(at, wired())?) == 0 and machine_now(at)?.get("status")? == "RUNNING"
+    if happened {
+      # It has been started since, so the next stop is known to be our own.
+      assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_)
+      let halfway = planned(at, wanted)?.halfway.join("")
+      assert "it ran when it was to be stopped here" in halfway and "given up" not in halfway, halfway
+      make(at, wired())?
+    }
     meddle(at, MACHINE_AT, {status: "TERMINATED"})?
     assert cloud.size(planned(at, wired())?) == 0
   }
@@ -1216,7 +1230,7 @@ test settling_says_what_it_did_and_how_that_leaves_the_instance { |ctx|
   assert left_off(at)?.is_empty()
   let step = env ({IAC_FAKE_GOOGLE: at.google}) { cloud.settle(world(), at.schema, at.state, PROJECT)? }?
   assert step != null and cloud.named(step) == "stop instance iac-trial-vm"
-  let off = "instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran when it was to be stopped here, and is to run again"
+  let off = "instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran when it was to be stopped here, and was not started here since"
   let back = "plan and apply to go on, or first declare the former boot disk again to go back"
   assert left_off(at)? == [off, back.replace("plan", with: "Plan")], left_off(at)?.join("\n")
   # The same after an apply that fails, also while a change is open.
@@ -1281,12 +1295,133 @@ test a_new_disk_is_made_before_anything_stops_and_the_old_one_is_kept { |ctx|
   # It is kept after every step, also after the new one is attached.
   for done in range(4) {
     let plan = planned(at, next + wanted)?
-    assert doings(plan) == SWAP_STEPS[done..] and plan.later == ["disk iac-trial-disk"]
+    assert doings(plan) == SWAP_STEPS[done..] and kept_for_now(plan) == ["iac-trial-disk"]
     assert applied(at, next + wanted, plan, stop_at: "recorded") is Err(_)
   }
   # Once the instance runs with the new one, the old one is like any other disk.
   assert doings(planned(at, next + wanted)?) == ["delete iac-trial-disk"]
   assert "its new boot disk must be a declared disk in zones/z-1" in problem(planned(at, next + DISK.replace("z-1", with: "z-2") + MACHINE))
+}
+
+test no_old_disk_is_deleted_while_an_instance_is_off { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  meddle(at, MACHINE_AT, {status: "TERMINATED"})?
+  let wanted = DISK.replace("iac-trial-disk", with: "iac-trial-next") + from_next(MACHINE)
+  make(at, wanted)?
+  # Everything is done, but nobody has seen it start from its new disk.
+  let plan = planned(at, wanted)?
+  let why = "not deleted yet, because instance iac-trial-vm is TERMINATED, and may have to go back to it; plan again when it is RUNNING: disk iac-trial-disk"
+  assert plan.steps.is_empty() and cloud.render(plan) == f"{why}\nnothing to change", cloud.render(plan)
+  for status in ["PROVISIONING", "STAGING", "STOPPING"] {
+    meddle(at, MACHINE_AT, {status: status})?
+    assert planned(at, wanted)?.steps.is_empty() and kept_for_now(planned(at, wanted)?) == ["iac-trial-disk"]
+  }
+  meddle(at, MACHINE_AT, {status: "RUNNING"})?
+  assert doings(planned(at, wanted)?) == ["delete iac-trial-disk"] and planned(at, wanted)?.later.is_empty()
+}
+
+test a_start_that_is_owed_is_not_forgotten_while_an_instance_is_in_between { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let wanted = DISK.replace("iac-trial-disk", with: "iac-trial-next") + from_next(MACHINE)
+  for _step in range(4) { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
+  assert doings(planned(at, wanted)?) == ["start iac-trial-vm"]
+  # Google already has what the second declaration says in addition, so that only the records would change.
+  meddle(at, MACHINE_AT, {labels: {use: "web", owner: "me"}})?
+  let more = wanted.replace("labels = {use = \"web\"}\ntags", with: "labels = {use = \"web\", owner = \"me\"}\ntags")
+  for status in ["PROVISIONING", "STAGING", "STOPPING"] {
+    meddle(at, MACHINE_AT, {status: status})?
+    for body in [wanted, more] { assert f"instance iac-trial-vm: it is {status}; plan again when it is RUNNING or TERMINATED" in problem(planned(at, body)), problem(planned(at, body)) }
+  }
+  # The start by hand fails, and the machine is still to be started.
+  meddle(at, MACHINE_AT, {status: "TERMINATED"})?
+  assert doings(planned(at, more)?) == ["start iac-trial-vm"] and !left_off(at)?.is_empty()
+  make(at, more)?
+  assert machine_now(at)?.get("status")? == "RUNNING"
+}
+
+test an_undeclared_instance_that_is_off_is_still_named { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, kept(wired()))?
+  let wanted = naming(kept(from_next(wired())), "iac-trial-disk")
+  for _step in [1, 2] { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
+  let says = problem(planned(at, disks()))
+  assert "instance iac-trial-vm is no longer declared, but it is protected" in says
+  assert "instance iac-trial-vm is TERMINATED, without a boot disk; it ran when it was to be stopped here, and was not started here since" in says.lines(), says
+}
+
+test an_instance_is_not_deleted_for_one_that_cannot_be_made { |ctx|
+  let bigger = MACHINE.replace("e2-micro", with: "e2-small")
+  let boot = "{source = \"@disk/iac-trial-disk\", boot = true, autoDelete = false}"
+  let next = DISK.replace("iac-trial-disk", with: "iac-trial-next")
+  for case in [
+    {name: "zone", body: next.replace("z-1", with: "z-2") + from_next(bigger), says: "its disk iac-trial-next must be a declared disk in zones/z-1"},
+    {name: "none", body: next + bigger.replace("boot = true, ", with: ""), says: "it must be declared with one boot disk, not 0"},
+    {name: "two", body: next + bigger.replace(boot, with: f"{boot}, {from_next(boot)}"), says: "it must be declared with one boot disk, not 2"},
+    {name: "names", body: next + bigger.replace(boot, with: f"{boot.replace("boot", with: "deviceName = \"a\", boot")}, {"{"}source = \"@disk/iac-trial-next\", deviceName = \"a\"{"}"}"), says: "its disk iac-trial-next cannot have the device name \"a\", which another of its disks has"},
+  ] {
+    let at = trial(test.temp_dir(ctx)? / case.name)?
+    let body = DISK + case.body
+    assert case.says in problem(planned(at, body)), problem(planned(at, body))
+    make(at, DISK + MACHINE)?
+    assert case.says in problem(planned(at, body)), problem(planned(at, body))
+  }
+  # The pretended Google knows these rules by itself.
+  let at = trial(test.temp_dir(ctx)? / "google")?
+  make(at, DISK + next.replace("z-1", with: "z-2"))?
+  let place = "https://compute.googleapis.com/compute/v1/projects/trial-project/zones/z-1/instances?requestId=by-hand"
+  let here: Map[Any] = {source: LINKED_DISK, boot: true}
+  let disks: List[List[Map[Any]]] = [[here.set("source", LINKED_NEXT.replace("z-1", with: "z-2"))], [here.set("source", LINKED_NEXT)], [here.remove("boot")], []]
+  for attached in disks {
+    let machine: Map[Any] = {name: "iac-trial-vm", disks: attached}
+    let reply = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", place, machine)? }?
+    assert reply.status in [400, 404]
+  }
+}
+
+test a_new_boot_disk_that_google_would_refuse_is_found_before_the_stop { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let featured = "sizeGb = \"10\"\nguestOsFeatures = [{type = \"GVNIC\"}, {type = \"UEFI_COMPATIBLE\"}]"
+  let old = DISK.replace("sizeGb = \"10\"", with: featured)
+  let data = DISK.replace("iac-trial-disk", with: "iac-trial-data")
+  let machine = filled(MACHINE, more: ", deviceName = \"data\"")
+  make(at, old + data + machine)?
+  meddle(at, DISK_AT, {architecture: "X86_64"})?
+  let next = old.replace("iac-trial-disk", with: "iac-trial-next")
+  let wanted = old + data + from_next(machine)
+  let image = IMAGE.replace("UEFI_COMPATIBLE", with: "GVNIC")
+  let made = DISK.replace("iac-trial-disk", with: "iac-trial-next").replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
+  for case in [
+    {body: wanted.replace("boot = true", with: "boot = true, deviceName = \"data\"") + next, says: "which another of its disks has"},
+    {body: wanted + next.replace(", {type = \"UEFI_COMPATIBLE\"}", with: ""), says: "its new boot disk is not UEFI_COMPATIBLE, unlike its present one"},
+    # A disk that is still to be made gets this from its image.
+    {body: wanted + image + made, says: "its new boot disk is not UEFI_COMPATIBLE, unlike its present one"},
+    {body: wanted + IMAGE.replace("X86_64", with: "ARM64") + made, says: "its new boot disk is for ARM64, and its present one for X86_64"},
+  ] { assert case.says in problem(planned(at, case.body)), problem(planned(at, case.body)) }
+  # What one of them does not say is not judged, and what is the same is right.
+  for body in [wanted + next, wanted + IMAGE + made, wanted + DISK.replace("iac-trial-disk", with: "iac-trial-next")] { assert "stop iac-trial-vm" in doings(planned(at, body)?) }
+  # The same after the old disk was taken off, when only the records say which it was.
+  let right = wanted + next
+  make(at, next + old + data + machine)?
+  for _step in [1, 2] { assert applied(at, right, planned(at, right)?, stop_at: "recorded") is Err(_) }
+  meddle(at, NEXT_AT, {architecture: "ARM64"})?
+  assert "its new boot disk is for ARM64, and its present one for X86_64" in problem(planned(at, right)), problem(planned(at, right))
+}
+
+test only_a_data_disk_that_everyone_just_reads_is_shared { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, three())?
+  let reading = ", mode = \"READ_ONLY\""
+  let data = filled(three(), more: reading)
+  meddle(at, BOX, {id: "51", disks: [{source: DATA_LINK, mode: "READ_ONLY"}, {source: LINKED_NEXT, boot: true, mode: "READ_ONLY"}]})?
+  assert doings(planned(at, data)?) == ["attachDisk iac-trial-vm"]
+  assert "its disk iac-trial-data is in use by instance box" in problem(planned(at, filled(three())))
+  assert "its disk iac-trial-next is in use by instance box" in problem(planned(at, from_next(three()).replace("boot = true", with: "boot = true, mode = \"READ_ONLY\"")))
+  # One that another instance is declared to write to is not shared.
+  let second = filled(MACHINE, more: reading).replace("iac-trial-vm", with: "iac-trial-two").replace("@disk/iac-trial-disk", with: "@disk/iac-trial-more") + DISK.replace("iac-trial-disk", with: "iac-trial-more")
+  assert "attachDisk iac-trial-vm" in doings(planned(at, data + second)?)
+  assert "its disk iac-trial-data is declared for instance iac-trial-two too" in problem(planned(at, data + second.replace(reading, with: "")))
 }
 
 test a_replaced_instance_keeps_its_old_disk_until_it_runs { |ctx|
@@ -1296,7 +1431,7 @@ test a_replaced_instance_keeps_its_old_disk_until_it_runs { |ctx|
   let steps = ["delete iac-trial-vm", "create iac-trial-next", "create iac-trial-vm"]
   for done in range(3) {
     let plan = planned(at, wanted)?
-    assert doings(plan) == steps[done..] and plan.later == ["disk iac-trial-disk"], cloud.render(plan)
+    assert doings(plan) == steps[done..] and kept_for_now(plan) == ["iac-trial-disk"], cloud.render(plan)
     assert applied(at, wanted, plan, stop_at: "recorded") is Err(_)
   }
   assert doings(planned(at, wanted)?) == ["delete iac-trial-disk"]

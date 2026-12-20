@@ -353,7 +353,7 @@ export pure steps(plan: cloud.Plan) -> Map[Outcome] {
       cloud.Delete => if fields.is_empty() { Delete } else { Replace(once(fields)) }
     }
   }
-  for name in plan.later { out[name.replace(" ", with: "/")] = Later }
+  for kept in plan.later { out[f"{kept.disk.kind}/{kept.disk.name}"] = Later }
   for item in plan.drift {
     let name = f"{item.kind}/{item.name}"
     if name not in out { out[name] = Report(once([top(change.path) for change in item.changes])) }
