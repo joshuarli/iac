@@ -2,6 +2,7 @@
 
 use lib.cloud
 use lib.cloud_google
+use lib.google_login
 
 const USAGE = """usage: cloud.xsh plan|apply|settle|adopt|show DECLARATION STATE_DIRECTORY
 
@@ -12,12 +13,19 @@ const USAGE = """usage: cloud.xsh plan|apply|settle|adopt|show DECLARATION STATE
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
 
-Only networks and firewall rules named iac-trial-... can be changed. GOOGLE_OAUTH_ACCESS_TOKEN holds the access token.
+Only networks and firewall rules named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set, and else from tools/cloud_login.xsh.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""
 
 proc nothing(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
   Ok()
+}
+
+# An access token, for this process only.
+proc access_token() -> Result[Str, Error] {
+  let given = env.get_or(cloud_google.TOKEN, "")?
+  if given != "" { return Ok(given) }
+  google_login.access(Path(env.get_or("HOME", "")?) / ".config/iac", google_login.post)
 }
 
 proc perform(action: Str, source: Path, directory: Path) -> Result[Unit, Error] {
@@ -51,7 +59,12 @@ if args.len() != 3 or args[0] not in ["plan", "apply", "settle", "adopt", "show"
   eprint (USAGE)
   exit 2
 }
-if let Err(failure) = perform(args[0], Path(args[1]), Path(args[2])) {
+proc with_access() -> Result[Unit, Error] {
+  if args[0] == "show" { return perform(args[0], Path(args[1]), Path(args[2])) }
+  env ({GOOGLE_OAUTH_ACCESS_TOKEN: access_token()?}) { perform(args[0], Path(args[1]), Path(args[2]))? }
+}
+
+if let Err(failure) = with_access() {
   eprint f"cloud: {failure.message}"
   exit 1
 }

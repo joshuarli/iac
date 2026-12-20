@@ -344,7 +344,7 @@ Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, it
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
 | CE-2 Protect and replace | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
 | CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
-| CE-4 Sign in without `gcloud` | A token is obtained and renewed by `iac`, and stored only in a private file |
+| CE-4 Sign in without `gcloud` (built, waiting for an OAuth client to prove it) | A token is obtained and renewed by `iac`, and stored only in a private file |
 | CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
 
 CE-4 depends on no other step. CE-5 depends on all of them.
