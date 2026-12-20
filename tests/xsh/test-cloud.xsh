@@ -333,6 +333,12 @@ proc later(at: Trial, minutes: Int) -> Result[Unit, Error] {
   (at.google / "clock").write(f"{now + minutes * 60000}")
 }
 
+proc give_up(at: Trial) -> Result[Unit, Error] {
+  later(at, 21)?
+  let _ = abandoned(at)?
+  Ok()
+}
+
 test an_old_change_is_finished_only_if_google_knows_it { |ctx|
   for case in [{step: "intended", known: false}, {step: "sent", known: true}] {
     let at = trial(test.temp_dir(ctx)? / case.step)?
@@ -399,14 +405,12 @@ test someone_elses_newer_change_is_not_overwritten { |ctx|
   assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
   let before = writes(at)?
   meddle(at, RULE, {allowed: [{IPProtocol: "tcp", ports: ["9999"]}]})?
-  match settled(at) {
-    Ok(_) => test.fail("accepted")
-    Err(failure) => { assert "someone changed allowed since this was planned" in failure.message }
-  }
+  # It is not sent again, but what was sent before the interruption may still arrive, and would overwrite a newer change.
+  assert "someone changed allowed since this was planned" in failed(settled(at)) and abandoned(at) is Err(_)
+  assert "settle it first" in problem(planned(at, wanted))
+  give_up(at)?
   assert writes(at)? == before and summary(planned(at, wanted)?) == ["update firewall"]
-  # It was not sent again, but what was sent before the interruption may still arrive.
-  let state = cloud.load(at.state, PROJECT)?
-  assert state.intent == null and [given_up.intent.step.name for given_up in state.abandoned] == ["iac-trial-ssh"]
+  assert [given_up.intent.step.name for given_up in cloud.load(at.state, PROJECT)?.abandoned] == ["iac-trial-ssh"]
 }
 
 test a_change_is_not_sent_when_its_age_is_unknown { |ctx|
@@ -621,7 +625,7 @@ test an_instance_is_replaced_and_its_disk_stays { |ctx|
   assert json.encode(after.remove(MACHINE_AT))? == json.encode(before.remove(MACHINE_AT))?
   # It gets another disk in the same way, and the old one goes last.
   let other = DISK.replace("iac-trial-disk", with: "iac-trial-next") + MACHINE.replace("iac-trial-disk", with: "iac-trial-next").replace("e2-micro", with: "e2-small")
-  assert [f"{step.action} {step.name}" for step in planned(at, other)?.steps] == ["create iac-trial-next", "delete iac-trial-vm", "create iac-trial-vm", "delete iac-trial-disk"]
+  assert [f"{step.action} {step.name}" for step in planned(at, other)?.steps] == ["delete iac-trial-vm", "create iac-trial-next", "create iac-trial-vm", "delete iac-trial-disk"]
   make(at, other)?
   assert planned(at, other)?.steps.is_empty() and known(at)?.resources.len() == 2
   assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
@@ -692,10 +696,13 @@ test the_live_drill_covers_every_kind_of_change { |ctx|
   for wanted in [held, body] {
     assert [step.verb for step in planned(at, wanted)?.steps] == ["setDeletionProtection", "setDiskAutoDelete"]
     make(at, wanted)?
+    # The drill stops at any drift, and the engine's own changes must not look like it.
+    assert planned(at, wanted)?.drift.is_empty()
   }
   let changed = body.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
-  assert [f"{step.action} {step.kind} {step.verb}" for step in planned(at, changed)?.steps] == ["update disk setLabels", "delete instance ", "create instance "]
+  assert [f"{step.action} {step.kind} {step.verb}" for step in planned(at, changed)?.steps] == ["delete instance ", "update disk setLabels", "create instance "]
   make(at, changed)?
+  assert planned(at, changed)?.drift.is_empty()
   assert summary(planned(at, "")?) == ["delete instance", "delete subnetwork", "delete disk", "delete network"]
 }
 
@@ -787,6 +794,64 @@ test what_others_change_during_an_interruption_is_reported { |ctx|
   assert cloud.size(plan) == 0 and [change.path for item in plan.drift for change in item.changes] == ["priority"]
 }
 
+test a_change_does_not_hide_what_others_did_to_the_same_field { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let all = NETWORK + DISK + MACHINE
+  make(at, all)?
+  meddle(at, NET, {routingConfig: {routingMode: "REGIONAL", bgpBestPathSelectionMode: "STANDARD"}})?
+  meddle(at, DISK_AT, {labels: {use: "web", owner: "them"}})?
+  meddle(at, MACHINE_AT, {disks: [{source: LINKED_DISK, boot: true, deviceName: "persistent-disk-0", index: 0, mode: "READ_ONLY"}]})?
+  let wanted = NETWORK.replace("REGIONAL", with: "GLOBAL") + DISK.replace("\"web\"", with: "\"db\"") + MACHINE.replace("autoDelete = false", with: "autoDelete = true")
+  make(at, wanted)?
+  let plan = planned(at, wanted)?
+  assert cloud.size(plan) == 0 and ([change.path for item in plan.drift for change in item.changes] |> sort()) == ["disks", "labels.owner", "routingConfig.bgpBestPathSelectionMode"]
+}
+
+test what_was_done_and_then_replaced_leaves_a_trace { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  assert applied(at, NETWORK, planned(at, NETWORK)?, stop_at: "sent") is Err(_)
+  meddle(at, NET, {id: "someone-elses"})?
+  assert "someone has removed or replaced it since" in failed(settled(at))
+  let state = cloud.load(at.state, PROJECT)?
+  assert state.intent == null and state.resources.is_empty() and [given_up.found for given_up in state.abandoned] == ["someone-elses"]
+}
+
+test recording_a_change_needs_what_making_it_needs { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let wired = DISK + MACHINE.replace("tags =", with: "networkInterfaces = [{stackType = \"IPV4_ONLY\"}]\ntags =")
+  make(at, wired)?
+  meddle(at, MACHINE_AT, {networkInterfaces: [{stackType: "IPV4_ONLY", accessConfigs: [{type: "ONE_TO_ONE_NAT"}]}]})?
+  let open = wired.replace("stackType = \"IPV4_ONLY\"", with: "stackType = \"IPV4_ONLY\", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]")
+  assert "external IPv4 address" in problem(planned(at, open))
+  assert cloud.size(planned(at, open.replace("costs = [\"e2-micro\"]", with: "costs = [\"e2-micro\", \"external IPv4 address\"]"))?) == 1
+  # Making a lost disk again lifts its protection only if the plan says so.
+  make(at, wired.replace("protected = false\n", with: ""))?
+  let now = known(at)?
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, resources: now.resources.remove(DISK_AT).remove(MACHINE_AT)})? }?
+  assert [change.protected for change in planned(at, wired)?.protection] == [false]
+}
+
+test a_late_deletion_cannot_meet_a_new_instance { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let bigger = DISK + MACHINE.replace("e2-micro", with: "e2-small")
+  assert applied(at, bigger, planned(at, bigger)?, stop_at: "intended") is Err(_)
+  # Someone else makes another one of that name. Nothing can be planned for it while the deletion may still arrive.
+  meddle(at, MACHINE_AT, {id: "someone-elses"})?
+  assert "someone replaced it" in failed(settled(at)) and cloud.load(at.state, PROJECT)?.intent != null
+  assert adopted(at, bigger) is Err(_) and "settle it first" in problem(planned(at, bigger))
+  give_up(at)?
+  assert "adopt it to accept that" in problem(planned(at, bigger))
+  # The same holds if it is merely gone.
+  let gone = trial(test.temp_dir(ctx)? / "gone")?
+  (at.google / "known.json").copy(to: gone.google / "known.json")?
+  let _ = adopted(gone, DISK + MACHINE)?
+  assert applied(gone, DISK, planned(gone, DISK)?, stop_at: "intended") is Err(_)
+  let now = known(gone)?
+  env ({IAC_FAKE_GOOGLE: gone.google}) { fake_google.know({...now, resources: now.resources.remove(MACHINE_AT)})? }?
+  assert "it is gone" in failed(settled(gone)) and cloud.load(gone.state, PROJECT)?.intent != null
+}
+
 test an_instance_gives_up_its_disk_before_another_gets_it { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   let named = DISK + MACHINE.replace("boot = true", with: "boot = true, deviceName = \"data.1\"")
@@ -796,6 +861,22 @@ test an_instance_gives_up_its_disk_before_another_gets_it { |ctx|
   let renamed = named.replace("iac-trial-vm", with: "iac-trial-other")
   assert summary(planned(at, renamed)?) == ["delete instance", "create instance"]
   make(at, renamed)?
+  # Two of them can swap their disks, because both are gone before either is made again.
+  let two = DISK.replace("iac-trial-disk", with: "iac-trial-next") + MACHINE.replace("iac-trial-disk", with: "iac-trial-next")
+  make(at, renamed + two)?
+  let swapped = (renamed + two).replace("@disk/iac-trial-disk", with: "@disk/x").replace("@disk/iac-trial-next", with: "@disk/iac-trial-disk").replace("@disk/x", with: "@disk/iac-trial-next")
+  assert summary(planned(at, swapped)?) == ["delete instance", "delete instance", "create instance", "create instance"]
+  make(at, swapped)?
+  assert cloud.size(planned(at, swapped)?) == 0
+}
+
+test the_order_of_an_instances_disks_is_not_a_change { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let disks = DISK + DISK.replace("iac-trial-disk", with: "iac-trial-next")
+  let parts = ["{source = \"@disk/iac-trial-disk\", boot = true, autoDelete = false}", "{source = \"@disk/iac-trial-next\"}"]
+  let both = disks + MACHINE.replace(parts[0], with: parts.join(", "))
+  make(at, both)?
+  assert cloud.size(planned(at, disks + MACHINE.replace(parts[0], with: f"{parts[1]}, {parts[0]}"))?) == 0
 }
 
 pure length(method: Str, body: Map[Any]?) -> List[Str] {
@@ -845,11 +926,9 @@ test google_refuses_what_was_changed_by_someone_else_meanwhile { |ctx|
     assert plan.steps.len() == 1 and applied(at, case.wanted, plan, stop_at: "intended") is Err(_)
     meddle(at, case.target, json.decode(case.fields)?.require(Map[Any])?)?
     let before = known(at)?
-    assert (match settled(at) {
-      Ok(_) => "accepted"
-      Err(failure) => failure.message
-    }).ends_with("someone changed it since this was planned; plan again")
+    assert "someone changed it since this was planned" in failed(settled(at))
     assert json.encode(known(at)?)? == json.encode(before)?
+    give_up(at)?
     make(at, case.wanted)?
     assert planned(at, case.wanted)?.steps.is_empty()
     make(at, all)?

@@ -128,8 +128,15 @@ pure changed(target: Str, verb: Str, before: Map[Any], body: Map[Any], query: Ma
       if object(item).get("deviceName") == query.get("deviceName") { reported(object(item).set("autoDelete", query.get("autoDelete") == Ok("true"))) } else { object(item) }
       for item in items_of(before.get("disks") ?? null)
     ])
-    else => {...before, ...body}
+    else => patched(before, body)
   }
+}
+
+# Google merges a patch at any depth, and replaces lists.
+pure patched(before: Map[Any], body: Map[Any]) -> Map[Any] {
+  var out = before
+  for {key: name, value: inner} in body { out[name] = if inner is Map[Any] { patched(object(before.get(name) ?? null), object(inner)) } else { inner } }
+  out
 }
 
 # The fingerprint that a change must name, and the one it names. Both are empty when Google checks none.
@@ -168,7 +175,13 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   var doomed = [target]
   if method == "DELETE" {
     for {key: other, value: fields} in before.resources {
-      if text(fields.get("network") ?? null) == f"{LINK}{target}" { return Ok(refusal(400, f"The network is already being used by '{other}'")) }
+      # Google accepts this, and then the operation fails.
+      if text(fields.get("network") ?? null) == f"{LINK}{target}" {
+        let failing: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: text(now.get("id") ?? null), place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
+        let failed: Map[Any] = {...failing, status: "DONE", error: {errors: [{code: "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE", message: f"The network resource is already being used by '{other}'"}]}}
+        know({...before, operations: before.operations + [failed], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1})?
+        return Ok(answer(200, failing))
+      }
       if f"{LINK}{target}" in [text(object(item).get("source") ?? null) for item in items_of(fields.get("disks") ?? null)] { return Ok(refusal(400, f"The disk is already being used by '{other}'")) }
     }
     if (now.get("deletionProtection") ?? false) == true { return Ok(refusal(400, "Resource cannot be deleted if it's protected against deletion")) }
@@ -197,7 +210,10 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
 
 ## Answer one request.
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
-  Ok({...respond(method, url, body)?, at: clock()?})
+  let reply = respond(method, url, body)?
+  # Where an operation belongs is kept with it, but only its address tells that.
+  let items = [object(item).remove("place") for item in items_of(reply.body.get("items") ?? null)]
+  Ok({...reply, body: if items.is_empty() { reply.body.remove("place") } else { reply.body.set("items", items) }, at: clock()?})
 }
 
 proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
