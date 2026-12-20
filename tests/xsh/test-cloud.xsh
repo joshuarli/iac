@@ -1289,6 +1289,79 @@ test a_new_disk_is_made_before_anything_stops_and_the_old_one_is_kept { |ctx|
   assert "its new boot disk must be a declared disk in zones/z-1" in problem(planned(at, next + DISK.replace("z-1", with: "z-2") + MACHINE))
 }
 
+test an_instance_is_not_deleted_for_one_that_cannot_be_made { |ctx|
+  let bigger = MACHINE.replace("e2-micro", with: "e2-small")
+  let boot = "{source = \"@disk/iac-trial-disk\", boot = true, autoDelete = false}"
+  let next = DISK.replace("iac-trial-disk", with: "iac-trial-next")
+  for case in [
+    {name: "zone", body: next.replace("z-1", with: "z-2") + from_next(bigger), says: "its disk iac-trial-next must be a declared disk in zones/z-1"},
+    {name: "none", body: next + bigger.replace("boot = true, ", with: ""), says: "it must be declared with one boot disk, not 0"},
+    {name: "two", body: next + bigger.replace(boot, with: f"{boot}, {from_next(boot)}"), says: "it must be declared with one boot disk, not 2"},
+    {name: "names", body: next + bigger.replace(boot, with: f"{boot.replace("boot", with: "deviceName = \"a\", boot")}, {"{"}source = \"@disk/iac-trial-next\", deviceName = \"a\"{"}"}"), says: "its disk iac-trial-next cannot have the device name \"a\", which another of its disks has"},
+  ] {
+    let at = trial(test.temp_dir(ctx)? / case.name)?
+    let body = DISK + case.body
+    assert case.says in problem(planned(at, body)), problem(planned(at, body))
+    make(at, DISK + MACHINE)?
+    assert case.says in problem(planned(at, body)), problem(planned(at, body))
+  }
+  # The pretended Google knows these rules by itself.
+  let at = trial(test.temp_dir(ctx)? / "google")?
+  make(at, DISK + next.replace("z-1", with: "z-2"))?
+  let place = "https://compute.googleapis.com/compute/v1/projects/trial-project/zones/z-1/instances?requestId=by-hand"
+  let here: Map[Any] = {source: LINKED_DISK, boot: true}
+  let disks: List[List[Map[Any]]] = [[here.set("source", LINKED_NEXT.replace("z-1", with: "z-2"))], [here.set("source", LINKED_NEXT)], [here.remove("boot")], []]
+  for attached in disks {
+    let machine: Map[Any] = {name: "iac-trial-vm", disks: attached}
+    let reply = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", place, machine)? }?
+    assert reply.status in [400, 404]
+  }
+}
+
+test a_new_boot_disk_that_google_would_refuse_is_found_before_the_stop { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let featured = "sizeGb = \"10\"\nguestOsFeatures = [{type = \"GVNIC\"}, {type = \"UEFI_COMPATIBLE\"}]"
+  let old = DISK.replace("sizeGb = \"10\"", with: featured)
+  let data = DISK.replace("iac-trial-disk", with: "iac-trial-data")
+  let machine = filled(MACHINE, more: ", deviceName = \"data\"")
+  make(at, old + data + machine)?
+  meddle(at, DISK_AT, {architecture: "X86_64"})?
+  let next = old.replace("iac-trial-disk", with: "iac-trial-next")
+  let wanted = old + data + from_next(machine)
+  let image = IMAGE.replace("UEFI_COMPATIBLE", with: "GVNIC")
+  let made = DISK.replace("iac-trial-disk", with: "iac-trial-next").replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
+  for case in [
+    {body: wanted.replace("boot = true", with: "boot = true, deviceName = \"data\"") + next, says: "which another of its disks has"},
+    {body: wanted + next.replace(", {type = \"UEFI_COMPATIBLE\"}", with: ""), says: "its new boot disk is not UEFI_COMPATIBLE, unlike its present one"},
+    # A disk that is still to be made gets this from its image.
+    {body: wanted + image + made, says: "its new boot disk is not UEFI_COMPATIBLE, unlike its present one"},
+    {body: wanted + IMAGE.replace("X86_64", with: "ARM64") + made, says: "its new boot disk is for ARM64, and its present one for X86_64"},
+  ] { assert case.says in problem(planned(at, case.body)), problem(planned(at, case.body)) }
+  # What one of them does not say is not judged, and what is the same is right.
+  for body in [wanted + next, wanted + IMAGE + made, wanted + DISK.replace("iac-trial-disk", with: "iac-trial-next")] { assert "stop iac-trial-vm" in doings(planned(at, body)?) }
+  # The same after the old disk was taken off, when only the records say which it was.
+  let right = wanted + next
+  make(at, next + old + data + machine)?
+  for _step in [1, 2] { assert applied(at, right, planned(at, right)?, stop_at: "recorded") is Err(_) }
+  meddle(at, NEXT_AT, {architecture: "ARM64"})?
+  assert "its new boot disk is for ARM64, and its present one for X86_64" in problem(planned(at, right)), problem(planned(at, right))
+}
+
+test only_a_data_disk_that_everyone_just_reads_is_shared { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, three())?
+  let reading = ", mode = \"READ_ONLY\""
+  let data = filled(three(), more: reading)
+  meddle(at, BOX, {id: "51", disks: [{source: DATA_LINK, mode: "READ_ONLY"}, {source: LINKED_NEXT, boot: true, mode: "READ_ONLY"}]})?
+  assert doings(planned(at, data)?) == ["attachDisk iac-trial-vm"]
+  assert "its disk iac-trial-data is in use by instance box" in problem(planned(at, filled(three())))
+  assert "its disk iac-trial-next is in use by instance box" in problem(planned(at, from_next(three()).replace("boot = true", with: "boot = true, mode = \"READ_ONLY\"")))
+  # One that another instance is declared to write to is not shared.
+  let second = filled(MACHINE, more: reading).replace("iac-trial-vm", with: "iac-trial-two").replace("@disk/iac-trial-disk", with: "@disk/iac-trial-more") + DISK.replace("iac-trial-disk", with: "iac-trial-more")
+  assert "attachDisk iac-trial-vm" in doings(planned(at, data + second)?)
+  assert "its disk iac-trial-data is declared for instance iac-trial-two too" in problem(planned(at, data + second.replace(reading, with: "")))
+}
+
 test a_replaced_instance_keeps_its_old_disk_until_it_runs { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   make(at, DISK + MACHINE)?

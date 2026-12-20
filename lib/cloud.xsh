@@ -816,7 +816,12 @@ pure nearby(wanted: Declaration, item: Resource) -> List[Str] {
   [link(wanted.project, other.kind, other.location, other.name) for other in wanted.resources if other.kind == Disk and other.location == item.location]
 }
 
-# Why an instance cannot get `disks`: each can belong to one only.
+# Whether other instances can have a disk at the same time.
+pure shareable(disk: Any) -> Bool {
+  !is_boot(disk) and object(disk).get("mode") == Ok("READ_ONLY")
+}
+
+# Why an instance cannot get `disks`: each can belong to one only, unless all of them only read it.
 pure contested(wanted: Declaration, item: Resource, observed: Live, disks: List[Any]) -> List[Str] {
   let others = [other for other in wanted.resources if other.kind == Instance and other.name != item.name]
   # Any other instance that is known here gives up its disks before this one gets them, unless its declaration says nothing about them.
@@ -825,11 +830,59 @@ pure contested(wanted: Declaration, item: Resource, observed: Live, disks: List[
   [
     f"its disk {short(source_of(disk))} {problem}"
     for disk in disks
-    if source_of(disk) != "" and object(disk).get("mode") != Ok("READ_ONLY")
-    for problem in [f"is declared for instance {other.name} too" for other in others if source_of(disk) in sources(other.fields)] + [
-      f"is in use by instance {short(text(user))}" for user in items_of((seen(observed, Disk, short(source_of(disk))) ?? {}).get("users") ?? null) if short(text(user)) not in giving + [item.name]
+    if source_of(disk) != ""
+    for problem in [
+      f"is declared for instance {other.name} too" for other in others for held in items_of(other.fields.get("disks") ?? null)
+      if source_of(held) == source_of(disk) and !(shareable(disk) and shareable(held))
+    ] + [
+      f"is in use by instance {short(text(user))}" for user in items_of((seen(observed, Disk, short(source_of(disk))) ?? {}).get("users") ?? null)
+      if short(text(user)) not in giving + [item.name] and !shareable(disk)
     ]
   ]
+}
+
+# The device names that two disks of an instance would have. Google refuses the second.
+pure doubled(disks: List[Any]) -> List[Str] {
+  let names = [text(object(disk).get("deviceName") ?? null) for disk in disks]
+  [f"its disk {short(source_of(disks[index]))} cannot have the device name {shown(names[index])}, which another of its disks has" for index in range(disks.len()) if names[index] != "" and names[index] in names[..index]]
+}
+
+# Why an instance cannot be made with the disks that are declared for it.
+pure unmakeable(wanted: Declaration, item: Resource, observed: Live) -> List[Str] {
+  if item.kind != Instance { return [] }
+  let disks = items_of(item.fields.get("disks") ?? null)
+  let boots = [disk for disk in disks if is_boot(disk)].len()
+  let near = nearby(wanted, item)
+  (if boots == 1 { [] } else { [f"it must be declared with one boot disk, not {boots}"] })
+    + [f"its disk {short(source_of(disk))} must be a declared disk in {item.location}" for disk in disks if source_of(disk) != "" and source_of(disk) not in near]
+    + contested(wanted, item, observed, disks) + doubled(disks)
+}
+
+# What a disk says of the system on it: what Google reports, or what it is to be made with.
+pure system_on(wanted: Declaration, observed: Live, source: Str) -> Map[Any] {
+  let live = seen(observed, Disk, short(source))
+  if live != null { return live }
+  for disk in wanted.resources {
+    if disk.kind != Disk or link(wanted.project, disk.kind, disk.location, disk.name) != source { continue }
+    for image in wanted.resources {
+      if image.kind != Image or disk.fields.get("sourceImage") != Ok(link(wanted.project, image.kind, image.location, image.name)) { continue }
+      let features = items_of(image.fields.get("guestOsFeatures") ?? null) + items_of(disk.fields.get("guestOsFeatures") ?? null)
+      let both = merged(image.fields, disk.fields)
+      return if features.is_empty() { both } else { both.set("guestOsFeatures", features) }
+    }
+    return disk.fields
+  }
+  {}
+}
+
+# Why an instance cannot start from another disk than before: https://docs.cloud.google.com/compute/docs/disks/detach-reattach-boot-disk
+# A field that one of the two does not say is not judged.
+pure unlike(before: Map[Any], now: Map[Any]) -> List[Str] {
+  let built = [text(fields.get("architecture") ?? null) for fields in [before, now]]
+  let said = "guestOsFeatures" in before and "guestOsFeatures" in now
+  let starts = ["UEFI_COMPATIBLE" in [text(object(feature).get("type") ?? null) for feature in items_of(fields.get("guestOsFeatures") ?? null)] for fields in [before, now]]
+  (if "" in built or "ARCHITECTURE_UNSPECIFIED" in built or built[0] == built[1] { [] } else { [f"its new boot disk is for {built[1]}, and its present one for {built[0]}"] })
+    + (if !said or starts[0] == starts[1] { [] } else { [f"its new boot disk is {if starts[1] { "" } else { "not " }}UEFI_COMPATIBLE, unlike its present one"] })
 }
 
 # What keeps `parts`, the steps that change an instance's disks or start it again, from being finished. Nothing is stopped before this is empty.
@@ -844,12 +897,15 @@ pure hindrances(wanted: Declaration, item: Resource, known: Recorded, live: Map[
     if source_of(disk) not in nearby(wanted, item) { found += [f"its new {label} must be a declared disk in {item.location}"] }
     if is_boot(disk) and (object(disk).get("autoDelete") ?? false) == true { found += ["its new boot disk must be declared with autoDelete = false, which can be changed afterwards"] }
   }
+  found += doubled([disk for disk in items_of(live.get("disks") ?? null) if source_of(disk) not in [source_of(gone) for gone in now.gives]] + now.gets)
+  # While there is no boot disk, the one that was taken off is the one that is recorded.
+  let present = if boot_source(live) == "" { boot_source(known.fields) } else { boot_source(live) }
+  if starts_from(now.gets) { found += unlike(system_on(wanted, observed, present), system_on(wanted, observed, boot_source(item.fields))) }
   for part in parts {
     let device = text(part.body.get("deviceName") ?? null)
     if "deviceName" in part.body and !DEVICE.matches(device) { found += [f"its disk {short(text(part.body.get("source") ?? null))} has the device name {shown(device)}, which cannot be asked for here"] }
   }
   if !(known.protected or item.protected) { return found }
-  # While there is no boot disk, the one that was taken off is the one that is recorded.
   let off = if starts_from(now.gets) and boot_source(live) == "" and boot_source(known.fields) not in sources(item.fields) { [boot_source(known.fields)] } else { [] }
   for source in off + [source_of(disk) for disk in now.gives] {
     let boot = source in [boot_source(live), boot_source(known.fields)]
@@ -1042,7 +1098,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
         problems += [f"{label} does not exist; {limit(item.kind)}"]
         continue
       }
-      problems += unpaid(wanted.project, item) + [f"{label}: {problem}" for problem in contested(wanted, item, observed, items_of(item.fields.get("disks") ?? null))]
+      problems += unpaid(wanted.project, item) + [f"{label}: {problem}" for problem in unmakeable(wanted, item, observed)]
       if item.kind == Instance { machines += [creation(item)] } else { steps += [creation(item)] }
       continue
     }
@@ -1088,7 +1144,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
         if item.kind not in [Instance, Image] { problems += [f"{why}, which is done only for instances and images; declare one with another name"] }
         if known.protected or item.protected { problems += [f"{why}, and it is protected{if item.protected { "" } else { "; first apply a plan that only lifts that" }}"] }
         if item.kind == Image and item.archive == null { problems += [f"{why}; declare the new one with another name, which keeps this one until then, or declare the archive here as `upload` prints it, which deletes this one first"] }
-        problems += [f"{why}: {obstacle}" for obstacle in obstacles(live)] + [f"{label}: {problem}" for problem in contested(wanted, item, observed, items_of(item.fields.get("disks") ?? null))]
+        problems += [f"{why}: {obstacle}" for obstacle in obstacles(live)] + [f"{label}: {problem}" for problem in unmakeable(wanted, item, observed)]
         first += [Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id:, verb: "", body: {}, fields: {}, protected: false, costs: [], changes:, needs: needed(item))]
         own = [creation(item)]
         if item.kind == Instance { machines += own } else { steps += own }

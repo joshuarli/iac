@@ -168,21 +168,24 @@ export pure moved(instance: Map[Any], verb: Str, device: Str, body: Map[Any], bu
   let disks = items_of(instance.get("disks") ?? null)
   let boots = [disk for disk in disks if is_boot(disk)]
   let runs = instance.get("status") == Ok("RUNNING")
+  let stopped = cloud.text(instance.get("status") ?? null) in ["STOPPED", "TERMINATED"]
   match verb {
     "stop" => Moved(instance: addressed(instance.set("status", "TERMINATED"), ""), problem: "")
     "start" => if boots.is_empty() { Moved(instance:, problem: "The instance has no boot disk") } else if runs { Moved(instance:, problem: "") } else { Moved(instance: addressed(instance.set("status", "RUNNING").set("lastStartTimestamp", now), address), problem: "") }
     "detachDisk" => {
       let found = [disk for disk in disks if object(disk).get("deviceName") == Ok(device)]
       if found.is_empty() { return Moved(instance:, problem: f"No attached disk found with device name '{device}'") }
-      if runs and is_boot(found[0]) { return Moved(instance:, problem: "The boot disk can be detached only from a stopped instance") }
+      if !stopped and is_boot(found[0]) { return Moved(instance:, problem: "The boot disk can be detached only from a stopped instance") }
       Moved(instance: instance.set("disks", [disk for disk in disks if disk != found[0]]), problem: "")
     }
     # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/updateShieldedInstanceConfig
-    "updateShieldedInstanceConfig" => if runs { Moved(instance:, problem: "The instance must be stopped") } else { Moved(instance: instance.set("shieldedInstanceConfig", reported(patched(object(instance.get("shieldedInstanceConfig") ?? null), body))), problem: "") }
+    "updateShieldedInstanceConfig" => if !stopped { Moved(instance:, problem: "The instance must be stopped") } else { Moved(instance: instance.set("shieldedInstanceConfig", reported(patched(object(instance.get("shieldedInstanceConfig") ?? null), body))), problem: "") }
     else => {
       let source = text(body.get("source") ?? null)
       if source in busy + [text(object(disk).get("source") ?? null) for disk in disks] { return Moved(instance:, problem: "The disk is already being used") }
-      if is_boot(body) and (runs or !boots.is_empty()) { return Moved(instance:, problem: "A boot disk can be attached only to a stopped instance without one") }
+      if is_boot(body) and (!stopped or !boots.is_empty()) { return Moved(instance:, problem: "A boot disk can be attached only to a stopped instance without one") }
+      let device_name = object(body).get("deviceName") ?? null
+      if device_name != null and device_name in [object(disk).get("deviceName") ?? null for disk in disks] { return Moved(instance:, problem: "The device name is already being used") }
       let own: List[Any] = [reported(body)]
       # Nothing says where in the list a new disk comes, so it comes where it is least expected.
       Moved(instance: instance.set("disks", attached(if is_boot(body) { disks + own } else { own + disks })), problem: "")
@@ -272,6 +275,15 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     }
   }
   if making and "/images" in path and !archived(body)? { return Ok(refusal(400, "Invalid value for field 'resource.rawDisk.source': the referenced object cannot be found")) }
+  # Only a boot disk is needed, and a disk has to be where its instance is.
+  let wanted: List[Any] = if making and "/instances" in path { items_of(body.get("disks") ?? null) } else if verb == "attachDisk" { [body] } else { [] }
+  for item in wanted {
+    let disk = text(object(item).get("source") ?? null).replace(LINK, with: "")
+    if disk not in before.resources { return Ok(refusal(404, f"The resource '{disk}' was not found")) }
+    if disk.split("/")[..4] != words[..4] { return Ok(refusal(400, f"The disk '{disk}' is in another zone than the instance")) }
+  }
+  let boots: List[Any] = [item for item in wanted if is_boot(item)]
+  if making and "/instances" in path and boots.len() != 1 { return Ok(refusal(400, "An instance must have exactly one boot disk")) }
   if making {
     for {key: other, value: fields} in before.resources { for item in items_of(fields.get("disks") ?? null) {
       let source = object(item).get("source") ?? null
@@ -284,9 +296,8 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
       text(object(disk).get("source") ?? null) for {key: other, value: fields} in before.resources if other != target
       for disk in items_of(fields.get("disks") ?? null)
     ]
-    let missing = if verb == "attachDisk" and text(body.get("source") ?? null).replace(LINK, with: "") not in before.resources { "The disk was not found" } else { "" }
     let result = moved(now, verb, query.get("deviceName") ?? "", body, busy, f"192.0.2.{before.next}", f"time {before.next}")
-    if missing + result.problem != "" { return Ok(refusal(400, missing + result.problem)) }
+    if result.problem != "" { return Ok(refusal(400, result.problem)) }
     after = result.instance
   }
   let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else if "/networks" in path { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} } else { {} }
