@@ -8,6 +8,7 @@ export const VARIABLE = "IAC_FAKE_GOOGLE"
 ## Everything it knows. `seen` maps a request's ID to the name of the operation it started.
 export type Known = {resources: Map[Map[Any]], operations: List[Map[Any]], seen: Map[Str], next: Int}
 
+const ADDRESSES: Map[Str] = {accessConfigs: "natIP", ipv6AccessConfigs: "externalIpv6"}
 const LINK = "https://www.googleapis.com/compute/v1/"
 
 proc directory() [env] -> Path {
@@ -146,13 +147,17 @@ pure is_boot(disk: Any) -> Bool {
   (object(disk).get("boot") ?? false) == true
 }
 
-# The external IPv4 addresses, which nobody has reserved, are given back by an instance that stops, and others are given to one that starts.
+# The external addresses, which nobody has reserved, are given back by an instance that stops, and others are given to one that starts.
 pure addressed(instance: Map[Any], address: Str) -> Map[Any] {
   if "networkInterfaces" not in instance { return instance }
   var interfaces: List[Map[Any]] = []
   for item in items_of(instance.get("networkInterfaces") ?? null) {
-    let given = [if address == "" { object(access).remove("natIP") } else { object(access).set("natIP", address) } for access in items_of(object(item).get("accessConfigs") ?? null)]
-    interfaces += [if given.is_empty() { object(item) } else { object(item).set("accessConfigs", given) }]
+    var wire = object(item)
+    for {key: list, value: field} in ADDRESSES {
+      let given = [if address == "" { object(access).remove(field) } else { object(access).set(field, if field == "natIP" { address } else { f"2001:db8::{address.split(".")[-1]}" }) } for access in items_of(wire.get(list) ?? null)]
+      if !given.is_empty() { wire = wire.set(list, given) }
+    }
+    interfaces += [wire]
   }
   instance.set("networkInterfaces", interfaces)
 }

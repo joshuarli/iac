@@ -908,13 +908,17 @@ pure started(part: Step, live: Map[Any]) -> Step {
   {...part, verb: "start", body: {lastStartTimestamp: last_start(live)}, changes: [Change(path: "status", from: STOPPED, to: RUNNING)]}
 }
 
+# The two lists of external addresses in a network interface, and the field that has the address in each.
+const ADDRESSES: Map[Str] = {accessConfigs: "natIP", ipv6AccessConfigs: "externalIpv6"}
+
 # The addresses that Google takes back when an instance stops, unless someone has reserved them: https://docs.cloud.google.com/vpc/docs/ip-addresses
 pure given_back(live: Map[Any]) -> List[Change] {
   [
-    Change(path: f"networkInterfaces[{i}].accessConfigs[{j}].natIP", from: value_at(live, f"networkInterfaces[{i}].accessConfigs[{j}].natIP"), to: null)
+    Change(path: f"networkInterfaces[{i}].{list}[{j}].{field}", from: value_at(live, f"networkInterfaces[{i}].{list}[{j}].{field}"), to: null)
     for i in range(items_of(live.get("networkInterfaces") ?? null).len())
-    for j in range(items_of(value_at(live, f"networkInterfaces[{i}].accessConfigs")).len())
-    if value_at(live, f"networkInterfaces[{i}].accessConfigs[{j}].natIP") != null
+    for {key: list, value: field} in ADDRESSES
+    for j in range(items_of(value_at(live, f"networkInterfaces[{i}].{list}")).len())
+    if value_at(live, f"networkInterfaces[{i}].{list}[{j}].{field}") != null
   ]
 }
 
@@ -923,12 +927,29 @@ pure unaddressed(value: Any) -> Any {
   match value {
     fields is Map[Any] => {
       var out: Map[Any] = {}
-      for {key: name, value: inner} in fields { if name not in ["externalIpv6", "natIP"] { out[name] = unaddressed(inner) } }
+      for {key: name, value: inner} in fields { if name not in ["externalIpv6", "externalIpv6PrefixLength", "natIP"] { out[name] = unaddressed(inner) } }
       out
     }
     items is List[Any] => [unaddressed(item) for item in items]
     else => value
   }
+}
+
+# An instance with the recorded entries for external addresses where Google lists none. Google may leave an entry out together with the address that
+# it has taken back, and that is no reason to replace the instance.
+pure readdressed(before: Map[Any], live: Map[Any]) -> Map[Any] {
+  if "networkInterfaces" not in live { return live }
+  let had = items_of(before.get("networkInterfaces") ?? null)
+  var wires: List[Any] = []
+  for index, item in items_of(live.get("networkInterfaces") ?? null) {
+    var wire = object(item)
+    for list in ADDRESSES.keys() {
+      let entries = if index < had.len() { items_of(object(had[index]).get(list) ?? null) } else { [] }
+      if items_of(wire.get(list) ?? null).is_empty() and !entries.is_empty() { wire = wire.set(list, unaddressed(entries)) }
+    }
+    wires += [wire]
+  }
+  live.set("networkInterfaces", wires)
 }
 
 # The updates that make a resource match, or null if some change cannot be made in place.
@@ -996,11 +1017,12 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
   for declared_item in wanted.resources {
     if f"{declared_item.kind}/{declared_item.name}" in observed.unseen { continue }
     let reported = seen(observed, declared_item.kind, declared_item.name)
-    let live = if reported == null { null } else { in_order(declared_item.kind, reported) }
     let recorded = recorded_as(state.resources, declared_item.kind, declared_item.name)
+    let sorted = if reported == null { null } else { in_order(declared_item.kind, reported) }
+    let live = if sorted == null or recorded == null { sorted } else { readdressed(recorded.settled, sorted) }
     let known = if recorded == null { null } else {
-      let sorted = {...recorded, fields: in_order(recorded.kind, recorded.fields), settled: in_order(recorded.kind, recorded.settled)}
-      if live == null { sorted } else { owing(sorted, live) }
+      let kept = {...recorded, fields: in_order(recorded.kind, recorded.fields), settled: in_order(recorded.kind, recorded.settled)}
+      if live == null { kept } else { owing(kept, live) }
     }
     let item = if known == null { declared_item } else { {...declared_item, fields: as_recorded(known.fields, in_order(declared_item.kind, declared_item.fields))} }
     let label = f"{item.kind} {item.name}"
@@ -1079,7 +1101,15 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
       if !decides(item.fields, change.path) or holds(item.fields, known.fields, change.path, change.from)
         or (item.kind == Instance and change.path == "disks" and canonical(shape(change.from)) != canonical(shape(change.to)))
     ]
-    if !undeclared.is_empty() { drift += [Drift(kind: item.kind, name: item.name, changes: undeclared)] }
+    # An instance that is off is expected to have no external addresses.
+    let lost = [
+      Change(path: f"networkInterfaces[{i}].{list}", from: value_at(live, f"networkInterfaces[{i}].{list}"), to: null)
+      for i in range(items_of(live.get("networkInterfaces") ?? null).len())
+      for list in ADDRESSES.keys()
+      if item.kind == Instance and status_of(live) == RUNNING
+      if canonical(value_at(live, f"networkInterfaces[{i}].{list}")) != canonical(value_at(sorted ?? {}, f"networkInterfaces[{i}].{list}"))
+    ]
+    if !(undeclared + lost).is_empty() { drift += [Drift(kind: item.kind, name: item.name, changes: undeclared + lost)] }
   }
   let names = [f"{item.kind}/{item.name}" for item in wanted.resources]
   var surplus: List[Resource] = []
@@ -1524,8 +1554,9 @@ export pure blocking(step: Step, live: Map[Any]) -> List[Str] {
 
 ## The state after a resource was made or updated, when Google has it as `live`.
 export pure done(schema: Map[Any], state: State, step: Step, live: Map[Any]) -> State {
-  let now = in_order(step.kind, object(chosen(schema.get(f"{step.kind}") ?? null, live)))
   let known = recorded_as(state.resources, step.kind, step.name)
+  let found = in_order(step.kind, object(chosen(schema.get(f"{step.kind}") ?? null, live)))
+  let now = if known == null { found } else { readdressed(known.settled, found) }
   var settled = if step.action == Update and known != null { object(accepted(in_order(step.kind, step.fields), in_order(step.kind, known.settled), now)) } else { now }
   let wires = [fields.get("networkInterfaces") ?? null for fields in [settled, now]]
   # Google chooses new external addresses for an instance that starts again. Anything else that is different there is someone's change.
@@ -1582,6 +1613,7 @@ export pure render(plan: Plan) -> Str {
     lines += [f"{named(step)}{if step.action == Delete and !step.changes.is_empty() { ", to make it anew, because these cannot change in place" } else { "" }}"]
     if !step.costs.is_empty() { lines += [f"  Google may charge for: {step.costs.join(", ")}"] }
     for change in step.changes { lines += [f"  {change.path}: {shown(change.from)} -> {shown(change.to)}"] }
+    if step.verb == "stop" and true in [change.path.starts_with("networkInterfaces") for change in step.changes] { lines += ["  Unless someone has reserved these addresses, the instance gets others when it starts"] }
     if step.kind == Image and step.action == Delete and !step.body.is_empty() {
       lines += [f"  only if the archive of the new one is in Cloud Storage by then: {text(step.body.get("source") ?? null)}, {text(step.body.get("size") ?? null)} bytes"]
     }

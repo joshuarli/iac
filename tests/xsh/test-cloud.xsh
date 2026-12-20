@@ -935,6 +935,39 @@ test an_instance_gets_another_boot_disk_and_goes_back { |ctx|
   assert f"detach the boot disk of instance iac-trial-vm" in shown and f"  boot disk: \"{LINKED_DISK}\" -> nothing" in shown and f"  boot disk: nothing -> \"{LINKED_NEXT}\"" in shown, shown
 }
 
+# The machine with an external IPv6 address too, whether Google lists its entry or leaves it out.
+pure six(body: Str) -> Str {
+  body.replace("networkInterfaces = [{stackType = \"IPV4_ONLY\"", with: "networkInterfaces = [{stackType = \"IPV4_IPV6\", ipv6AccessConfigs = [{networkTier = \"PREMIUM\", type = \"DIRECT_IPV6\"}]")
+}
+
+proc without_ipv6_entry(at: Trial) -> Result[Unit, Error] {
+  let wire = cloud.object(cloud.items_of(machine_now(at)?.get("networkInterfaces")?)[0])
+  meddle(at, MACHINE_AT, {networkInterfaces: [wire.remove("ipv6AccessConfigs")]})
+}
+
+test an_external_address_that_is_lost_is_named_and_does_not_block_the_way { |ctx|
+  for back in [false, true] {
+    let at = trial(test.temp_dir(ctx)? / f"{back}")?
+    let start = kept(six(wired()))
+    make(at, start)?
+    let address = cloud.items_of(cloud.object(cloud.items_of(machine_now(at)?.get("networkInterfaces")?)[0]).get("ipv6AccessConfigs")?)[0]
+    let wanted = naming(kept(six(from_next(wired()))), "iac-trial-disk")
+    let text = cloud.render(planned(at, wanted)?)
+    assert f"  networkInterfaces[0].ipv6AccessConfigs[0].externalIpv6: {json.encode(cloud.object(address).get("externalIpv6")?)?} -> nothing" in text.lines() and "Unless someone has reserved these addresses" in text, text
+    assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_)
+    without_ipv6_entry(at)?
+    assert planned(at, wanted)?.drift.is_empty() and planned(at, start)?.drift.is_empty()
+    assert doings(planned(at, wanted)?) == SWAP_STEPS[1..] and doings(planned(at, start)?) == ["start iac-trial-vm"]
+    # One step later nothing is different, because the record of the address is kept too.
+    if !back { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
+    let goal = if back { start } else { wanted }
+    make(at, goal)?
+    # Now it runs, and the entry is still missing. That is said, and is no reason to replace it.
+    let left = planned(at, goal)?
+    assert left.steps.is_empty() and "not declared, but changed: instance iac-trial-vm\n  networkInterfaces[0].ipv6AccessConfigs: [" in cloud.render(left) and "] -> nothing" in cloud.render(left), cloud.render(left)
+  }
+}
+
 test a_swap_interrupted_anywhere_is_finished_and_the_instance_runs { |ctx|
   for step in cloud.STEPS + ["request", "answer"] {
     let at = trial(test.temp_dir(ctx)? / step)?
