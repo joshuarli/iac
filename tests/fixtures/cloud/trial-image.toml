@@ -10,6 +10,7 @@ costs = ["1 GB Cloud Storage in US-WEST1"]
 kind = "image"
 location = "global"
 name = "iac-trial-image"
+protected = false
 costs = ["image storage in us-west1"]
 [resources.fields]
 rawDisk = {source = "https://storage.googleapis.com/iac-trial-default-512823/SHA256.tar.gz"}

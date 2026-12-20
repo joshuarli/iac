@@ -92,7 +92,7 @@ pure print_of(value: Any) -> Str {
 # A resource as Google shows it, with the fingerprints of what it has now.
 pure shown(target: Str, fields: Map[Any]) -> Map[Any] {
   if "/subnetworks/" in target { return fields.set("fingerprint", print_of(fields.remove("fingerprint"))) }
-  if "/disks/" not in target and "/instances/" not in target { return fields }
+  if "/disks/" not in target and "/instances/" not in target and "/images/" not in target { return fields }
   var out = fields.set("labelFingerprint", print_of(fields.get("labels") ?? null))
   if "/instances/" in target {
     for part in ["tags", "metadata"] {
@@ -163,8 +163,9 @@ proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
 
 proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
   let before = known()?
-  let request = query.get("requestId")?
-  if request in before.seen {
+  # Labels of an image are the one change without an ID.
+  let request = query.get("requestId") ?? ""
+  if request != "" and request in before.seen {
     let name = before.seen.get(request)?
     for operation in before.operations { if operation.get("name")? == name { return Ok(answer(200, operation)) } }
   }
@@ -173,6 +174,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   let verb = if method == "POST" and !making { words[-1] } else { "" }
   let target = if making { f"{path}/{text(body.get("name") ?? null)}" } else if verb != "" { words[..words.len() - 1].join("/") } else { path }
   let name = target.split("/")[-1]
+  if method == "PATCH" and "/images/" in path and false in [field in ["architecture", "description", "family"] for field in body.keys()] { return Ok(refusal(400, "Only family, description and architecture can be modified")) }
   if making and target in before.resources { return Ok(refusal(409, f"The resource '{name}' already exists")) }
   if !making and target not in before.resources { return Ok(refusal(404, f"The resource '{name}' was not found")) }
   let now = before.resources.get(target) ?? {}
@@ -258,7 +260,7 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     # Google accepts the request, and fails later.
     if spoiled == "operation" {
       let before = known()?
-      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId")?, targetId: "0", place: "", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
+      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId") ?? "", targetId: "0", place: "", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
       know({...before, operations: before.operations + [operation], next: before.next + 1})?
       return Ok(answer(200, {...operation, status: "RUNNING"}))
     }

@@ -1048,6 +1048,7 @@ const IMAGE = """
 kind = "image"
 location = "global"
 name = "iac-trial-image"
+protected = false
 costs = ["image storage in us-west1"]
 [resources.fields]
 rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/one.tar.gz"}
@@ -1070,9 +1071,76 @@ test an_image_is_not_compared_with_what_google_does_not_say { |ctx|
   let found = cloud.render_adopted(adopted(at, IMAGE)?)
   assert "  not reported, so taken from the declaration: rawDisk.source" in found.lines(), found
   assert cloud.render(planned(at, IMAGE)?) == "nothing to change"
-  # An image that nobody may change is compared all the same.
+  # What Google does say of the archive must be as declared.
+  (at.state / "state.json").remove()?
+  meddle(at, IMAGE_AT, {rawDisk: {source: "https://storage.googleapis.com/iac-trial-box/other.tar.gz"}})?
+  assert "rawDisk.source is \"https://storage.googleapis.com/iac-trial-box/other.tar.gz\", not" in adoption_problem(adopted(at, IMAGE))
+  meddle(at, IMAGE_AT, {rawDisk: null})?
+  let _ = adopted(at, IMAGE)?
   meddle(at, IMAGE_AT, {description: "theirs"})?
   assert [change.path for item in planned(at, IMAGE)?.drift for change in item.changes] == ["description"]
+}
+
+test an_image_outlives_its_archive_when_its_labels_change { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let plain = IMAGE.replace("protected = false\n", with: "")
+  make(at, plain)?
+  let id = known(at)?.resources.get(IMAGE_AT)?.get("id")?
+  (at.google / "archives").write("")?
+  let edited = plain.replace("architecture =", with: "labels = {use = \"web\"}\ndescription = \"a box\"\nfamily = \"box\"\narchitecture =")
+  for wanted in [edited, edited.replace("\"web\"", with: "\"db\"").replace("a box", with: "the box").replace("\"box\"", with: "\"boxes\"")] {
+    let plan = planned(at, wanted)?
+    assert ([f"{step.action} {step.kind} {step.verb}" for step in plan.steps] |> sort) == ["update image ", "update image ", "update image setLabels"]
+    applied(at, wanted, plan)?
+    assert cloud.render(planned(at, wanted)?) == "nothing to change" and known(at)?.resources.get(IMAGE_AT)?.get("id")? == id
+  }
+  # Without a word about it, an image is protected like a disk.
+  let before = writes(at)?
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, plain.replace("one", with: "two")))
+  assert "it is protected" in problem(planned(at, "")) and writes(at)? == before
+}
+
+proc labels_of(at: Trial) -> Result[Str, Error] {
+  json.encode(known(at)?.resources.get(IMAGE_AT)?.get("labels") ?? null)
+}
+
+test labels_of_an_image_are_settled_without_a_request_id { |ctx|
+  let labelled = IMAGE.replace("architecture =", with: "labels = {use = \"web\"}\narchitecture =")
+  for step in cloud.STEPS {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    make(at, IMAGE)?
+    assert applied(at, labelled, planned(at, labelled)?, stop_at: step) is Err(_)
+    assert settled(at)? == (step != "recorded") and writes(at)? == 2
+    assert cloud.render(planned(at, labelled)?) == "nothing to change" and labels_of(at)? == r"""{"use":"web"}"""
+  }
+  for case in [{fault: "request", late: false}, {fault: "request", late: true}, {fault: "answer", late: false}, {fault: "answer", late: true}] {
+    let at = trial(test.temp_dir(ctx)? / f"{case.fault}-{case.late}")?
+    make(at, IMAGE)?
+    let plan = planned(at, labelled)?
+    (at.google / "fault").write(case.fault)?
+    assert applied(at, labelled, plan) is Err(_)
+    if case.late { later(at, 21)? }
+    if case.fault == "request" and case.late {
+      # Nobody knows whether it still comes, so it is only given up.
+      assert settled(at) is Err(_) and writes(at)? == 2
+      let _ = abandoned(at)?
+      make(at, labelled)?
+    } else {
+      # What was made is not given up, however old it is.
+      assert abandoned(at) is Err(_)
+      assert settled(at)? and writes(at)? == (if case.fault == "request" { 3 } else { 2 })
+    }
+    assert cloud.render(planned(at, labelled)?) == "nothing to change"
+    # The same request once more, as if it had been under way all the time.
+    let again = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", f"https://compute.googleapis.com/compute/v1/{IMAGE_AT}/setLabels", plan.steps[0].body)? }?
+    assert again.status == 412
+  }
+  # Someone else's labels are neither replaced nor taken for ours.
+  let at = trial(test.temp_dir(ctx)? / "theirs")?
+  make(at, IMAGE)?
+  assert applied(at, labelled, planned(at, labelled)?, stop_at: "intended") is Err(_)
+  meddle(at, IMAGE_AT, {labels: {use: "theirs"}})?
+  assert settled(at) is Err(_) and writes(at)? == 1 and labels_of(at)? == r"""{"use":"theirs"}"""
 }
 
 test an_image_is_made_anew_when_its_declaration_changes { |ctx|
@@ -1088,6 +1156,9 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
         let plan = planned(at, wanted)?
         if plan.steps.is_empty() { break }
         assert "update image" not in summary(plan)
+        let replaces = "delete image" in summary(plan) and "create image" in summary(plan)
+        let warned = "  its archive must be in Cloud Storage now, because the old image is deleted first: https://storage.googleapis.com/iac-trial-box/two.tar.gz" in cloud.render(plan)
+        assert warned == replaces
         assert applied(at, wanted, plan, stop_at: step) is Err(_) and settled(at)? == (step != "recorded")
         sent += 1
         assert writes(at)? == sent

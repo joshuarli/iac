@@ -103,9 +103,11 @@ const PATCHED: Map[List[Str]] = {
   ],
 }
 
-# These kinds have a method of their own for each field that can change in place. The others take a patch.
+# These kinds take a request of its own for each field that can change in place: by the method named here, or by a patch if none is.
+# The others take one patch. Google's description of images.patch is the one that names an image's fields.
 const VERBS: Map[Map[Str]] = {
   disk: {labels: "setLabels"},
+  image: {description: "", family: "", labels: "setLabels"},
   instance: {deletionProtection: "setDeletionProtection", disks: "setDiskAutoDelete", labels: "setLabels", metadata: "setMetadata", tags: "setTags"},
 }
 
@@ -113,7 +115,7 @@ const VERBS: Map[Map[Str]] = {
 const PRICED: Map[List[Str]] = {
   subnetwork: ["description", "ipCidrRange", "ipv6AccessType", "network", "privateIpGoogleAccess", "secondaryIpRanges", "stackType"],
   disk: ["description", "labels", "sizeGb", "sourceImage", "type"],
-  image: ["architecture", "description", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
+  image: ["architecture", "description", "family", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
   instance: [
     "canIpForward", "deletionProtection", "description", "disks", "hostname", "labels", "machineType", "metadata",
     "networkInterfaces", "scheduling", "serviceAccounts", "shieldedInstanceConfig", "tags",
@@ -391,10 +393,21 @@ pure kind_of(value: Any) -> Str {
   }
 }
 
-# Google does not say what an image was made from: https://github.com/GoogleCloudPlatform/magic-modules/blob/main/mmv1/products/compute/Image.yaml
+# Google is not known to say what an image was made from: https://github.com/GoogleCloudPlatform/magic-modules/blob/main/mmv1/products/compute/Image.yaml
 # marks rawDisk with ignore_read. What was declared can only be compared with a later declaration.
 pure unreported(kind: Kind, path: Str) -> Bool {
   kind == Image and top(path) == "rawDisk"
+}
+
+# The one change that Google takes no request ID for: https://docs.cloud.google.com/compute/docs/reference/rest/v1/images/setLabels
+# Its fingerprint keeps it from being made twice, and what the image has tells whether it was made.
+pure without_id(step: Step) -> Bool {
+  step.kind == Image and step.verb == "setLabels"
+}
+
+# Whether such a change is done. Whoever did it, a request that is still on its way is refused then, because the fingerprint has changed.
+pure labelled(step: Step, live: Map[Any]?) -> Bool {
+  live != null and without_id(step) and identity(live) == step.id and canonical(object(live.get("labels") ?? null)) == canonical(object(step.body.get("labels") ?? null))
 }
 
 # What is wrong with a declared value, according to Google's description of it.
@@ -447,12 +460,12 @@ pure linking(kind: Kind) -> List[Str] {
 
 type Document = {project: Str, resources: List[Resource], upload: Upload?}
 
-# Fill in what the resources of a document may leave out. A disk holds what cannot be made again, so it is protected unless
-# the document says otherwise. What was put together here becomes a typed record only by way of its text.
+# Fill in what the resources of a document may leave out. A disk holds what cannot be made again, and so does an image once its archive
+# is gone, so both are protected unless the document says otherwise. What was put together here becomes a typed record only by way of its text.
 pure filled_in(document: Map[Any], defaults: Map[Any]) -> Result[Any, Error] {
   let given = document.get("resources") ?? null
   if !(given is List[Any]) { return Ok(document) }
-  let filled = [merged(defaults.set("protected", text(object(item).get("kind") ?? null) == "disk"), object(item)) for item in items_of(given)]
+  let filled = [merged(defaults.set("protected", text(object(item).get("kind") ?? null) in ["disk", "image"]), object(item)) for item in items_of(given)]
   json.decode(json.encode(document.set("resources", filled))?)
 }
 
@@ -673,6 +686,11 @@ pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Chan
       # Labels that nobody declared stay.
       "labels" => { steps += [{...part, body: {labels: merged(object(have), object(wanted)), labelFingerprint: live.get("labelFingerprint") ?? null}}] }
       "deletionProtection" => { steps += [{...part, body: {deletionProtection: wanted}}] }
+      "description" | "family" => {
+        var body: Map[Any] = {}
+        body[field] = wanted
+        steps += [{...part, body: body}]
+      }
       "disks" => {
         if !only_auto_delete(items_of(wanted), items_of(known.fields.get(field) ?? null), items_of(have)) { return null }
         var own: List[Step] = []
@@ -841,13 +859,13 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
       continue
     }
     let different = departures(item.fields, item.fields, live)
-    problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in different if !unreported(item.kind, change.path)]
+    let unsaid = [change for change in different if unreported(item.kind, change.path) and (change.from == null or change.from == "")]
+    problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in different if change not in unsaid]
     let settled = object(chosen(schema.get(f"{item.kind}") ?? null, live))
     # Only a plan that says so lifts a protection.
     added += [Recorded(kind: item.kind, location: item.location, name: item.name, id: identity(live), protected: item.protected or (known != null and known.protected), fields: item.fields, settled:)]
     if problems.is_empty() {
-      let unsaid = [Change(path: change.path, from: change.to, to: null) for change in different if unreported(item.kind, change.path)]
-      found += [Drift(kind: item.kind, name: item.name, changes: [change for change in extras(item.fields, settled, "") if change.path != "name"] + unsaid)]
+      found += [Drift(kind: item.kind, name: item.name, changes: [change for change in extras(item.fields, settled, "") if change.path != "name"] + [Change(path: change.path, from: change.to, to: null) for change in unsaid])]
     }
   }
   if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
@@ -938,7 +956,9 @@ export proc abandon(world: World, directory: Path, project: Str) -> Result[Aband
     Over => {}
     else => return Err(CloudError.Refused("this change may still be on its way, or can still be settled"))
   }
-  let given_up = Abandoned(intent:, at: found.at, found: identity(read(world, project, step.kind, step.location, step.name)?))
+  let live = read(world, project, step.kind, step.location, step.name)?
+  if labelled(step, live) { return Err(CloudError.Refused("this change was made; settle it")) }
+  let given_up = Abandoned(intent:, at: found.at, found: identity(live))
   let _ = save(directory, gave_up(state, given_up))?
   Ok(given_up)
 }
@@ -1014,8 +1034,9 @@ pure request(project: Str, step: Step, id: Str) -> Result[Request, CloudError] {
     Delete => Ok(Request(method: "DELETE", url: f"{target}?requestId={id}", body: null))
     Update => {
       let verbs = VERBS.get(f"{step.kind}") ?? {}
-      if verbs.is_empty() { return Ok(Request(method: "PATCH", url: f"{target}?requestId={id}", body: step.body)) }
+      if verbs.is_empty() or (step.verb == "" and "" in verbs.values()) { return Ok(Request(method: "PATCH", url: f"{target}?requestId={id}", body: step.body)) }
       let device = text(step.body.get("deviceName") ?? null)
+      if without_id(step) { return Ok(Request(method: "POST", url: f"{target}/{step.verb}", body: step.body)) }
       let url = f"{target}/{step.verb}?requestId={id}"
       if step.verb not in verbs.values() { return Err(CloudError.Refused(f"{step.kind}s have no method {step.verb}")) }
       match step.verb {
@@ -1053,6 +1074,10 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   let sending = request(state.project, step, intent.request)?
   let found = if before == null { look_up(world, state.project, step.location, intent.request)? } else { before }
   var operation = found.operation
+  if operation == null and before == null and without_id(step) and labelled(step, read(world, state.project, step.kind, step.location, step.name)?) {
+    let done: Map[Any] = {status: "DONE", targetId: step.id}
+    operation = done
+  }
   if operation == null {
     match standing(intent.at, found.at) {
       Repeatable => {}
@@ -1074,7 +1099,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
     let blocked = if live != null and step.action == Delete { obstacles(live) } else { [] }
     if !blocked.is_empty() { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {blocked.join("; ")}")) }
     if outdated(found.asked, world.uptime()?) { return Err(CloudError.Unfinished(f"{label}: this machine slept or stalled just before sending; settle it")) }
-    # Google ignores a request whose ID it has already seen, so sending one again is safe.
+    # Google ignores a request whose ID it has already seen, and refuses labels for an old fingerprint, so sending one again is safe.
     let reply = world.call(sending.method, sending.url, sending.body)?
     # The fingerprint that was sent is no longer the resource's.
     if reply.status == 412 { return stopped(directory, without, before, step, CloudError.Stale(f"{label}: someone changed it since this was planned; plan again")) }
@@ -1156,6 +1181,9 @@ export pure render(plan: Plan) -> Str {
     lines += [f"{step.action} {step.kind} {step.name}{if step.action == Delete and !step.changes.is_empty() { ", to make it anew, because these cannot change in place" } else { "" }}"]
     if !step.costs.is_empty() { lines += [f"  Google may charge for: {step.costs.join(", ")}"] }
     for change in step.changes { lines += [f"  {change.path}: {shown(change.from)} -> {shown(change.to)}"] }
+    if step.action == Create and step.kind == Image and true in [other.action == Delete and other.kind == Image and other.name == step.name for other in plan.steps] {
+      lines += [f"  its archive must be in Cloud Storage now, because the old image is deleted first: {text(value_at(step.fields, "rawDisk.source"))}"]
+    }
   }
   for item in plan.drift {
     lines += [f"not declared, but changed: {item.kind} {item.name}"]
