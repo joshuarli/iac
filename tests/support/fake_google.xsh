@@ -95,6 +95,13 @@ export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -
     if spoiled != "" { fault.remove()? }
     # The request is lost on its way there, or its answer on the way back.
     if spoiled == "request" { return Err(cloud.CloudError.Unfinished("connection reset")) }
+    # Google accepts the request, and fails later.
+    if spoiled == "operation" {
+      let before = known()?
+      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: parts[1].split("=")[1], targetId: "0", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
+      know({...before, operations: before.operations + [operation], next: before.next + 1})?
+      return Ok(answer(200, {...operation, status: "RUNNING"}))
+    }
     let reply = change(method, parts[0], parts[1].split("=")[1], body ?? {})?
     if spoiled == "answer" { return Err(cloud.CloudError.Unfinished("connection reset")) }
     return Ok(reply)

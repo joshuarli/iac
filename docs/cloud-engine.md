@@ -22,7 +22,7 @@ A resource that the declaration no longer has is deleted. `@network/NAME` in a f
 - **What can change in place is written by hand,** because the description says it only in prose. Anything else is refused, since it would need a replacement. Replacing is not implemented.
 - **Every change is written down before it is sent,** with a random request ID. Google ignores a second request with the same ID, and lets a client look up the operation that an ID started. So `settle` asks what happened, sends the request again only if it never arrived, and finishes the record.
 - **Only the reviewed plan is applied.** `apply` plans again and stops if the result differs from the saved plan.
-- **A resource that was not made here is never touched,** even if its name matches: the recorded ID must match too.
+- **A resource that was not made here is never touched,** even if its name matches: the recorded ID must match too, when it is read just before the request (see the first limit).
 
 ## Limits
 

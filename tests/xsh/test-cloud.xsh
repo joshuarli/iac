@@ -148,6 +148,19 @@ test a_lost_request_or_answer_is_settled { |ctx|
   }
 }
 
+test a_change_that_google_fails_is_reported_and_not_recorded { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let global = NETWORK.replace("REGIONAL", with: "GLOBAL")
+  for wanted in [NETWORK, global, ""] {
+    let plan = planned(at, wanted)?
+    let before = cloud.load(at.state, PROJECT)?
+    (at.google / "fault").write("operation")?
+    assert "QUOTA_EXCEEDED" in message(applied(at, wanted, plan))
+    assert cloud.load(at.state, PROJECT)? == before and planned(at, wanted)? == plan
+    make(at, wanted)?
+  }
+}
+
 test only_the_reviewed_plan_is_applied { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   make(at, NETWORK + FIREWALL)?
@@ -196,6 +209,34 @@ test what_could_harm_something_is_refused { |ctx|
   let before = writes(at)?
   meddle(at, RULE, {id: "2"})?
   assert "someone replaced it" in message(applied(at, "", planned(at, "")?)) and writes(at)? == before
+}
+
+test nothing_else_is_changed_even_if_the_state_says_so { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK)?
+  let before = writes(at)?
+  let kept = json.encode(cloud.load(at.state, PROJECT)?)?
+  for name in ["boxes-vpc", "iac-trial-x/../boxes-vpc"] {
+    (at.state / "state.json").write(kept.replace("iac-trial-net", with: name))?
+    assert "changes only iac-trial- resources" in message(applied(at, "", planned(at, "")?))
+    assert settled(at) is Err(_) and writes(at)? == before
+  }
+}
+
+test a_change_is_never_finished_in_another_project { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  assert applied(at, NETWORK, planned(at, NETWORK)?, stop_at: "intended") is Err(_)
+  (at.state / "state.json").write(json.encode(cloud.load(at.state, PROJECT)?)?.replace(PROJECT, with: "other-project"))?
+  assert settled(at) is Err(_) and problem(planned(at, NETWORK)) == "the state is for project other-project, not trial-project"
+  assert writes(at)? == 0
+}
+
+test the_order_of_a_list_means_nothing { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK + FIREWALL)?
+  meddle(at, RULE, {sourceRanges: ["198.51.100.0/24", "192.0.2.0/24"]})?
+  let plan = planned(at, NETWORK + FIREWALL)?
+  assert plan.steps.is_empty() and plan.drift.is_empty()
 }
 
 test a_declaration_is_checked_without_google { |ctx|

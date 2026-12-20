@@ -58,6 +58,7 @@ const API = "https://compute.googleapis.com/compute/v1/"
 const LINK = "https://www.googleapis.com/compute/v1/"
 const PREFIX = "iac-trial-"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 const POLL_MS = 1000
 const POLLS = 300
 
@@ -68,6 +69,11 @@ const CHANGEABLE: Map[List[Str]] = {
     "allowed", "denied", "description", "destinationRanges", "disabled", "logConfig", "priority", "sourceRanges",
     "sourceServiceAccounts", "sourceTags", "targetServiceAccounts", "targetTags",
   ],
+}
+
+# Whether a name is one this experiment may change, and is only a name once it is part of an address.
+pure allowed(name: Str) -> Bool {
+  NAME.matches(name) and name.starts_with(PREFIX)
 }
 
 pure collection(kind: Kind) -> Str {
@@ -215,10 +221,10 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
   let document = toml.decode(body)?.require(Document)?
   let names = [f"{item.kind}/{item.name}" for item in document.resources]
   var resources: List[Resource] = []
-  var found: List[Str] = []
+  var found: List[Str] = if PROJECT.matches(document.project) { [] } else { [f"{document.project} is not a project ID"] }
   for index, item in document.resources {
     if names[index] in names[..index] { found += [f"{names[index]} is declared twice"] }
-    if !NAME.matches(item.name) or !item.name.starts_with(PREFIX) { found += [f"{names[index]}: the name must start with {PREFIX}"] }
+    if !allowed(item.name) { found += [f"{names[index]}: the name must start with {PREFIX}"] }
     if "name" in item.fields { found += [f"{names[index]}.name: belongs beside kind"] }
     let fields = object(linked(document.project, names, item.fields)?)
     found += mistakes(schema.get(f"{item.kind}") ?? null, fields, names[index])
@@ -287,7 +293,6 @@ pure decides(fields: Map[Any], path: Str) -> Bool {
 ## What would make Google match the declaration. Changes nothing.
 export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: State) -> Result[Plan, Error] {
   if state.intent != null { return Err(CloudError.Unsettled("an earlier change was interrupted; settle it first")) }
-  if state.project != wanted.project { return Err(CloudError.Invalid(f"the state is for project {state.project}, not {wanted.project}")) }
   var steps: List[Step] = []
   var drift: List[Drift] = []
   var problems: List[Str] = []
@@ -347,7 +352,9 @@ export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: Sta
 export proc load(directory: Path, project: Str) -> Result[State, Error] {
   let source = directory / "state.json"
   if !source.exists()? { return Ok(State(project:, resources: [], intent: null)) }
-  json.decode(source.read_text()?)?.require(State)
+  let state = json.decode(source.read_text()?)?.require(State)?
+  if state.project != project { return Err(CloudError.Invalid(f"the state is for project {state.project}, not {project}")) }
+  Ok(state)
 }
 
 proc save(directory: Path, state: State) -> Result[State, Error] {
@@ -409,7 +416,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   let label = f"{step.action} {step.kind} {step.name}"
   let without = {...state, intent: null}
   let others = [item for item in state.resources if item.kind != step.kind or item.name != step.name]
-  if !step.name.starts_with(PREFIX) { return Err(CloudError.Refused(f"{label}: this experiment changes only {PREFIX} resources")) }
+  if !allowed(step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: this experiment changes only {PREFIX} resources")) }
   var operation = if resumed { started(world, state.project, intent.request)? } else { null }
   if operation == null {
     let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.name)? }
