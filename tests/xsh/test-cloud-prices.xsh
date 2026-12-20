@@ -1,0 +1,139 @@
+use cloud
+use cloud_prices
+
+const DISK = """
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-disk"
+costs = ["10 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/pd-standard"
+sizeGb = "10"
+
+"""
+const MACHINE = """
+[[resources]]
+kind = "instance"
+location = "zones/us-west1-b"
+name = "iac-trial-vm"
+costs = ["e2-micro"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-micro"
+networkInterfaces = [{stackType = "IPV4_ONLY", accessConfigs = [{type = "ONE_TO_ONE_NAT"}]}]
+
+"""
+const IMAGE = """
+[upload]
+bucket = "iac-trial-box"
+location = "US-WEST1"
+costs = []
+
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-image"
+archive = {bytes = 1073741825, md5 = "AAAAAAAAAAAAAAAAAAAAAA=="}
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/1111111111111111111111111111111111111111111111111111111111111111.tar.gz"}
+storageLocations = ["us-west1"]
+
+"""
+const RULE = """
+[[resources]]
+kind = "firewall"
+location = "global"
+name = "iac-trial-ssh"
+[resources.fields]
+logConfig = {enable = true}
+"""
+
+proc declared(body: Str) -> Result[cloud.Declaration, Error] {
+  let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
+  cloud.declared(schema, if body.starts_with("project") or body.starts_with("#") { body } else { f"project = \"trial-project\"\n{body}" })
+}
+
+proc estimated(body: Str) -> Result[cloud_prices.Estimate, Error] {
+  Ok(cloud_prices.estimate(declared(body)?))
+}
+
+proc committed(name: Str) -> Result[Str, Error] {
+  (fs.cwd()? / name).read_text()
+}
+
+test everything_declared_is_counted { |_ctx|
+  let found = estimated(IMAGE + DISK + MACHINE)?
+  assert found.unknown.is_empty() and ([f"{line.name}: {line.cost}: {line.nanos}" for line in found.lines] |> sort) == [
+    "disk iac-trial-disk: 10 GB pd-standard: 547950", "image iac-trial-image: image storage in us-west1: 136986", "instance iac-trial-vm: e2-micro: 8376428",
+    "instance iac-trial-vm: external IPv4 address: 5000000", "upload: archives in Cloud Storage: 54794",
+  ]
+  assert cloud_prices.total(found, 1) == 14116158 and cloud_prices.total(found, 744) == 10502421552
+  let text = cloud_prices.checked(found, null)?
+  assert text.starts_with("all that is declared costs at most $10.51 for each month of 744 hours, at list prices\n") and "\n  $6.24 instance iac-trial-vm: e2-micro\n" in text, text
+  assert "not subtracted: one e2-micro, 30 GB pd-standard" in text and "not counted: traffic to the internet" in text
+  assert cloud_prices.checked(estimated("resources = []\n")?, null)? == "nothing declared costs anything by itself"
+}
+
+test what_is_committed_has_a_price { |_ctx|
+  let boxes = estimated(committed("inventory/cloud/boxes.toml")?)?
+  assert boxes.unknown == [] and cloud_prices.total(boxes, 1) == 8376428 + 30 * 54795
+  let trial = committed("tests/fixtures/cloud/trial-instance.toml")?
+  for body in [committed("tests/fixtures/cloud/trial.toml")?, trial, trial.replace("e2-micro", with: "e2-small")] { assert estimated(body)?.unknown == [] }
+}
+
+test what_has_no_price_is_refused { |_ctx|
+  for case in [
+    {body: DISK.replace("us-west1", with: "us-east5"), says: "disk iac-trial-disk: the price of pd-standard in us-east5 is not known here"},
+    {body: DISK.replace("pd-standard", with: "pd-ssd"), says: "the price of pd-ssd in us-west1 is not known here"},
+    {body: DISK.replace("\"10\"", with: "\"ten\""), says: "how much pd-standard there will be is not declared"},
+    {body: DISK.replace("sizeGb =", with: "sourceImage = \"https://www.googleapis.com/compute/v1/projects/windows-cloud/global/images/w\"\nsizeGb ="), says: "the price of image of windows-cloud in us-west1 is not known here"},
+    {body: DISK.replace("sizeGb =", with: "provisionedIops = \"9\"\nsizeGb ="), says: "disk iac-trial-disk: provisionedIops: whether this costs something is not known here"},
+    {body: MACHINE.replace("e2-micro", with: "n2-standard-2"), says: "the price of n2-standard-2 in us-west1 is not known here"},
+    {body: IMAGE.replace("[\"us-west1\"]", with: "[\"us\"]"), says: "the price of image storage in us is not known here"},
+    {body: IMAGE.replace("archive = {", with: "# archive = {"), says: "image iac-trial-image: how much image storage there will be is not declared"},
+    {body: IMAGE.replace("archive = {", with: "# archive = {"), says: "upload: how much Cloud Storage there will be is not declared"},
+    {body: IMAGE.replace("US-WEST1", with: "US"), says: "upload: the price of Cloud Storage in us is not known here"},
+    {body: RULE, says: "firewall iac-trial-ssh: how much firewall logs there will be is not declared"},
+  ] {
+    match cloud_prices.checked(estimated(case.body)?, null) {
+      Ok(text) => test.fail(f"accepted {case.body}: {text}")
+      Err(failure) => { assert case.says in failure.message, failure.message }
+    }
+  }
+}
+
+test a_limit_holds_to_the_last_billionth { |_ctx|
+  let found = estimated(DISK)?
+  let due = cloud_prices.total(found, 24)
+  assert due == 13150800 and cloud_prices.checked(found, {nanos: due, hours: 24}) is Ok(_)
+  assert cloud_prices.checked(found, {nanos: due - 1, hours: 24}) is Err(_) and cloud_prices.checked(found, {nanos: due, hours: 25}) is Err(_)
+  assert cloud_prices.limit("0.02", "24")? == {nanos: 20000000, hours: 24} and cloud_prices.limit("5", "744")? == {nanos: 5000000000, hours: 744}
+  for wrong in [["", "1"], ["-1", "1"], ["1.5", "1"], ["1.005", "1"], ["1e3", "1"], ["1,00", "1"], ["0.50", "0"], ["0.50", "1.5"], ["0.50", "24h"], ["0.50", ""]] { assert cloud_prices.limit(wrong[0], wrong[1]) is Err(_), wrong.join(" ") }
+  assert [cloud_prices.dollars(nanos) for nanos in [0, 1, 10000000, 10000001, 999999999, 12050000000]] == ["$0.00", "$0.01", "$0.01", "$0.02", "$1.00", "$12.05"]
+}
+
+test each_price_says_where_it_is_from { |_ctx|
+  let names = [f"{price.what} {price.region}" for price in cloud_prices.PRICES]
+  for index, price in cloud_prices.PRICES {
+    assert price.nanos > 0 and rx"^202[0-9]-[01][0-9]-[0-3][0-9]$".matches(price.read) and price.page.starts_with("https://cloud.google.com/") and names[index] not in names[..index], names[index]
+  }
+}
+
+# Refused with nothing but the declaration: the token is not one, so any answer of Google would be another message.
+test a_plan_above_its_limit_is_not_saved { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let declaration = dir / "here.toml"
+  let state = dir / "state"
+  let runner = fs.cwd()? / "bootstrap/pinned"
+  let tool = fs.cwd()? / "tools/cloud.xsh"
+  for case in [
+    {body: DISK, most: ["0.01", "24"], says: "that is $0.02 for 24 hours, and the limit is $0.01"}, {body: DISK, most: ["0.01", "a"], says: "not a number of hours"},
+    {body: DISK.replace("us-west1", with: "us-east5"), most: [], says: "the price of pd-standard in us-east5 is not known here"},
+  ] {
+    declaration.write(f"project = \"trial-project\"\n{case.body}")?
+    let most = case.most
+    let out = env ({GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) { run.capture --text sh $runner xsh $tool -- plan $declaration $state @most }?
+    assert !out.status.ok and case.says in out.stderr and !state.exists()?, out.stderr
+  }
+}

@@ -9,6 +9,7 @@ It changes only resources whose names start with `iac-trial-`. That check sits w
 ```sh
 X="sh bootstrap/pinned xsh tools/cloud.xsh --"
 $X plan tests/fixtures/cloud/trial.toml .work/cloud            # prints the plan and its digest
+$X plan tests/fixtures/cloud/trial-instance.toml .work/cloud 0.50 24    # the same, but refuses if that would cost more than $0.50 in 24 hours
 $X apply tests/fixtures/cloud/trial.toml .work/cloud DIGEST
 $X settle tests/fixtures/cloud/trial.toml .work/cloud          # after an interruption
 $X abandon tests/fixtures/cloud/trial.toml .work/cloud         # if settle says that it cannot find out what happened
@@ -110,7 +111,19 @@ Beside `kind`, a resource can have:
 
 - `protected = true`: no plan deletes or replaces it. A disk or an image is protected unless it is declared with `protected = false`. A protected instance gets another boot disk only with `detach`, below. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` (for anything but a disk or an image, leaving it out is the same) and apply that plan first; only a later plan can then delete or replace the resource. Adopting never lifts it.
 - `detach = "@disk/OLD"`: for a protected instance, allows one thing: that it is stopped and its boot disk OLD, and no other, is taken off. See [another boot disk](#another-boot-disk).
-- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. That keeps out the fields with which Google deletes an instance by itself after some time. It knows no prices, and says nothing about traffic, or about a licence that an image of the same project may have inherited.
+- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. That keeps out the fields with which Google deletes an instance by itself after some time. This list has no prices; see [what it costs](#what-it-costs). It says nothing about traffic, or about a licence that an image of the same project may have inherited.
+
+### What it costs
+
+`plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more.
+
+The prices are in `lib/cloud_prices.xsh`, each with its day and page. Look them up again before relying on them; nothing does that by itself. They are for Oregon (`us-west1`) only. Anything without a price there is refused, with or without a limit: other regions and machine types, images of other projects, firewall logs, and an image without `archive`, because that says how large it is. To add one, add a line to the table.
+
+Where something is in doubt, the higher amount counts: a month is the longest one, amounts are rounded up, an instance counts as running all the time, and an archive as if it stayed. The free allowance is printed but not subtracted, because it is for all projects of a billing account together, and boxes may already use it up. Not in the sum are:
+
+- traffic to the internet, and the requests to Cloud Storage;
+- what is deleted by the plan or replaced, for the short time until then;
+- what is not declared, including what a change that was given up may have left.
 
 ### Another boot disk
 

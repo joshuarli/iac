@@ -1,0 +1,128 @@
+##! What the resources of a declaration cost at Google's list prices, and whether that is within a limit. Amounts are whole billionths of a
+##! dollar. Nothing is guessed: what has no price here is refused.
+
+use cloud
+
+## What one of something, or one GB of it, costs for an hour, in billionths of a US dollar, with the day and the page it was read.
+export type Price = {what: Str, region: Str, nanos: Int, read: Str, page: Str}
+
+## List prices for what the engine can make, without discounts. The pages show other regions too; only those that something is declared in are here.
+export const PRICES: List[Price] = [
+  {what: "e2-micro", region: "us-west1", nanos: 8376428, read: "2026-12-20", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
+  # The drill makes one for some minutes.
+  {what: "e2-small", region: "us-west1", nanos: 16752855, read: "2026-12-20", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
+  {what: "pd-standard", region: "us-west1", nanos: 54795, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
+  {what: "pd-balanced", region: "us-west1", nanos: 136986, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
+  {what: "image storage", region: "us-west1", nanos: 68493, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
+  {what: "Cloud Storage", region: "us-west1", nanos: 27397, read: "2026-12-20", page: "https://cloud.google.com/storage/pricing"},
+  # One that an instance uses. One that is reserved and unused costs more, but the engine cannot reserve any.
+  {what: "external IPv4 address", region: "us-west1", nanos: 5000000, read: "2026-12-20", page: "https://cloud.google.com/vpc/network-pricing"},
+]
+
+## What is said beside an estimate, because it depends on more than a declaration.
+export type Note = {text: Str, read: Str, page: Str}
+## What an estimate leaves out.
+export const NOTES: List[Note] = [
+  {
+    text: "free each month for all projects of a billing account together, and not subtracted: one e2-micro, 30 GB pd-standard and 5 GB Cloud Storage", read: "2026-12-20",
+    page: "https://docs.cloud.google.com/free/docs/free-cloud-features",
+  },
+  {
+    text: "not counted: traffic to the internet, of which 1 GB each month is free and more costs $0.12 a GB within North America, and more than that to some places", read: "2026-12-20",
+    page: "https://cloud.google.com/vpc/network-pricing",
+  },
+]
+
+## The longest month. An estimate for a month is for this many hours.
+export const MONTH = 744
+const DOLLAR = 1000000000
+const CENT = 10000000
+
+## One thing that costs something, for an hour.
+export type Line = {name: Str, cost: Str, nanos: Int}
+## What everything declared costs for an hour, and what has no price.
+export type Estimate = {lines: List[Line], unknown: List[Str]}
+## The most that everything may cost, and for how long.
+export type Limit = {nanos: Int, hours: Int}
+
+# What one charge costs for an hour, or null.
+pure priced(charge: cloud.Charge) -> Int? {
+  for price in PRICES { if price.what == charge.what and price.region == charge.region and charge.amount > 0 { return price.nanos * charge.amount } }
+  null
+}
+
+# Where archives are kept until Cloud Storage deletes them. How large they are is known only from the images that are made from them.
+pure stored(wanted: cloud.Declaration, upload: cloud.Upload) -> cloud.Charge {
+  var sizes: Map[Int] = {}
+  for item in wanted.resources {
+    let source = cloud.text(cloud.object(item.fields.get("rawDisk") ?? null).get("source") ?? null)
+    let archive = item.archive
+    if f"/{upload.bucket}/" in source { sizes[source] = if archive == null { 0 } else { cloud.gigabytes(archive.bytes) } }
+  }
+  var amount = 0
+  for {key: _source, value: part} in sizes { amount += part }
+  cloud.Charge(cost: "archives in Cloud Storage", what: "Cloud Storage", amount: if 0 in sizes.values() { 0 } else { amount }, region: upload.location.lower())
+}
+
+## What everything in a declaration costs, whether it exists already or not.
+export pure estimate(wanted: cloud.Declaration) -> Estimate {
+  var lines: List[Line] = []
+  var unknown: List[Str] = []
+  for item in wanted.resources {
+    let due = cloud.charges(wanted.project, item)
+    let name = f"{item.kind} {item.name}"
+    unknown += [f"{name}: {problem}" for problem in due.problems]
+    for charge in due.found {
+      let nanos = priced(charge)
+      if nanos == null { unknown += [unpriced(name, charge)] } else { lines += [Line(name:, cost: charge.cost, nanos:)] }
+    }
+  }
+  let upload = wanted.upload
+  if upload != null {
+    let charge = stored(wanted, upload)
+    let nanos = priced(charge)
+    if nanos == null { unknown += [unpriced("upload", charge)] } else { lines += [Line(name: "upload", cost: charge.cost, nanos:)] }
+  }
+  Estimate(lines:, unknown:)
+}
+
+pure unpriced(name: Str, charge: cloud.Charge) -> Str {
+  if charge.amount == 0 { return f"{name}: how much {charge.what} there will be is not declared, so its cost is not known" }
+  f"{name}: the price of {charge.what} in {charge.region} is not known here; see lib/cloud_prices.xsh"
+}
+
+## What an estimate comes to for some hours, in billionths of a dollar.
+export pure total(found: Estimate, hours: Int) -> Int {
+  var nanos = 0
+  for line in found.lines { nanos += line.nanos * hours }
+  nanos
+}
+
+## An amount in dollars and cents, rounded up.
+export pure dollars(nanos: Int) -> Str {
+  let cents = (nanos + CENT - 1) / CENT
+  let rest = cents % 100
+  "$" + f"{cents / 100}.{if rest < 10 { "0" } else { "" }}{rest}"
+}
+
+## A limit from what was typed: an amount such as 0.50, and whole hours.
+export pure limit(amount: Str, hours: Str) -> Result[Limit, cloud.CloudError] {
+  if !rx"^[0-9]{1,6}([.][0-9]{2})?$".matches(amount) { return Err(cloud.CloudError.Invalid(f"not an amount in dollars, such as 5 or 0.50: {amount}")) }
+  if !rx"^[1-9][0-9]{0,4}$".matches(hours) { return Err(cloud.CloudError.Invalid(f"not a number of hours, such as 24: {hours}")) }
+  let parts = amount.split(".")
+  let cents = if parts.len() == 2 { parts[1].parse_int() ?? 0 } else { 0 }
+  Ok(Limit(nanos: (parts[0].parse_int() ?? 0) * DOLLAR + cents * CENT, hours: hours.parse_int() ?? 0))
+}
+
+## An estimate as text. Refused if something has no price, or if it is above the limit.
+export pure checked(found: Estimate, most: Limit?) -> Result[Str, cloud.CloudError] {
+  if !found.unknown.is_empty() { return Err(cloud.CloudError.Refused(found.unknown.join("\n"))) }
+  if found.lines.is_empty() { return Ok("nothing declared costs anything by itself") }
+  let monthly = [f"all that is declared costs at most {dollars(total(found, MONTH))} for each month of {MONTH} hours, at list prices"]
+    + [f"  {dollars(line.nanos * MONTH)} {line.name}: {line.cost}" for line in found.lines]
+  let notes = [f"  {note.text} ({note.page}, {note.read})" for note in NOTES]
+  if most == null { return Ok((monthly + notes).join("\n")) }
+  let due = total(found, most.hours)
+  let trial = f"that is {dollars(due)} for {most.hours} hours, and the limit is {dollars(most.nanos)}"
+  if due > most.nanos { Err(cloud.CloudError.Refused((monthly + [trial]).join("\n"))) } else { Ok((monthly + notes + [trial]).join("\n")) }
+}

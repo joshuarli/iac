@@ -170,10 +170,23 @@ pure changeable(kind: Kind) -> List[Str] {
   }
 }
 
-type Charges = {costs: List[Str], problems: List[Str]}
+## Something that Google may charge for: `cost` as a declaration names it, then what it is, how many or how many GB of it, and the region. The
+## amount is zero if the declaration does not tell.
+export type Charge = {cost: Str, what: Str, amount: Int, region: Str}
+## What Google may charge for in a resource, and what is wrong with how it is declared.
+export type Charges = {found: List[Charge], problems: List[Str]}
 
-# What Google may charge for in a resource, and what nobody can tell from its declaration.
-pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
+## A number of bytes in GB, as Google counts them, rounded up.
+export pure gigabytes(count: Int) -> Int {
+  (count + 1073741823) / 1073741824
+}
+
+## What Google may charge for in a resource, and what nobody can tell from its declaration.
+export pure charges(project: Str, item: Resource) -> Charges {
+  let kind = item.kind
+  let fields = item.fields
+  let area = item.location.split("/")[-1].split("-")
+  let region = if item.location.starts_with("zones/") { area[..area.len() - 1].join("-") } else { area.join("-") }
   let priced = PRICED.get(f"{kind}") ?? fields.keys()
   let inside = if kind == Instance { [
     f"{field}.{part}"
@@ -191,8 +204,8 @@ pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
   ] } else { [] }
   let problems = [f"{field}: whether this costs something is not known here" for field in [name for name in fields.keys() if name not in priced] + inside]
   match kind {
-    Network | Subnetwork | ServiceAccount => Charges(costs: [], problems:)
-    Firewall => Charges(costs: if value_at(fields, "logConfig.enable") == true { ["firewall logs"] } else { [] }, problems:)
+    Network | Subnetwork | ServiceAccount => Charges(found: [], problems:)
+    Firewall => Charges(found: if value_at(fields, "logConfig.enable") == true { [Charge(cost: "firewall logs", what: "firewall logs", amount: 0, region:)] } else { [] }, problems:)
     Disk => {
       let size = text(fields.get("sizeGb") ?? null)
       let sort_of_disk = text(fields.get("type") ?? null).split("/")[-1]
@@ -200,23 +213,28 @@ pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
       let image = text(fields.get("sourceImage") ?? null)
       let owner = if "projects/" in image { image.split("projects/")[1].split("/")[0] } else { project }
       Charges(
-        costs: [f"{size} GB {sort_of_disk}"] + (if owner == project { [] } else { [f"image of {owner}"] }),
+        found: [Charge(cost: f"{size} GB {sort_of_disk}", what: sort_of_disk, amount: size.parse_int() ?? 0, region:)]
+          + (if owner == project { [] } else { [Charge(cost: f"image of {owner}", what: f"image of {owner}", amount: 1, region:)] }),
         problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] }),
       )
     }
     Image => {
+      let archive = item.archive
+      let amount = if archive == null { 0 } else { gigabytes(archive.bytes) }
       let places = [text(place) for place in items_of(fields.get("storageLocations") ?? null)]
       Charges(
-        costs: [f"image storage in {place}" for place in places],
+        found: [Charge(cost: f"image storage in {place}", what: "image storage", amount:, region: place) for place in places],
         problems: problems + (if places.len() == 1 { [] } else { ["storageLocations must name one place, because that decides the cost"] }),
       )
     }
     Instance => {
+      let machine = text(fields.get("machineType") ?? null).split("/")[-1]
       let attached = items_of(fields.get("disks") ?? null)
       let made = [index for index in range(attached.len()) if text(object(attached[index]).get("source") ?? null) == ""]
       let external = [address for part in items_of(fields.get("networkInterfaces") ?? null) for address in items_of(object(part).get("accessConfigs") ?? null)]
       Charges(
-        costs: [text(fields.get("machineType") ?? null).split("/")[-1]] + ["external IPv4 address" for _address in external],
+        found: [Charge(cost: machine, what: machine, amount: 1, region:)]
+          + [Charge(cost: "external IPv4 address", what: "external IPv4 address", amount: 1, region:) for _address in external],
         problems: problems + [f"disks[{index}]: declare the disk as a resource and link to it" for index in made],
       )
     }
@@ -1022,10 +1040,11 @@ pure creation(item: Resource) -> Step {
 
 # What is wrong with the costs that a resource declares.
 pure unpaid(project: Str, item: Resource) -> List[Str] {
-  let due = charges(project, item.kind, item.fields)
+  let due = charges(project, item)
+  let costs = [charge.cost for charge in due.found]
   let label = f"{item.kind} {item.name}"
-  if canonical(due.costs) == canonical(item.costs) { return [f"{label}: {problem}" for problem in due.problems] }
-  [f"{label}: {problem}" for problem in due.problems] + [f"{label}: Google may charge for {shown(due.costs)}, and its declaration allows {shown(item.costs)} as costs"]
+  if canonical(costs) == canonical(item.costs) { return [f"{label}: {problem}" for problem in due.problems] }
+  [f"{label}: {problem}" for problem in due.problems] + [f"{label}: Google may charge for {shown(costs)}, and its declaration allows {shown(item.costs)} as costs"]
 }
 
 ## How many changes a plan makes, in Google Cloud or only in the records.
