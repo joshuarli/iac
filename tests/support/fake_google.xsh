@@ -145,7 +145,7 @@ pure fingerprints(target: Str, verb: Str, before: Map[Any], body: Map[Any]) -> L
 
 # Every disk of a new instance gets a name in the guest.
 pure attached(disks: List[Any]) -> List[Any] {
-  [object(disks[index]).set("index", index).set("deviceName", f"persistent-disk-{index}") for index in range(disks.len())]
+  [object(disks[index]).set("index", index).set("deviceName", object(disks[index]).get("deviceName") ?? f"persistent-disk-{index}") for index in range(disks.len())]
 }
 
 proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
@@ -175,6 +175,12 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     for item in items_of(now.get("disks") ?? null) {
       if (object(item).get("autoDelete") ?? false) == true { doomed += [text(object(item).get("source") ?? null).split("compute/v1/")[1]] }
     }
+  }
+  if making {
+    for {key: other, value: fields} in before.resources { for item in items_of(fields.get("disks") ?? null) {
+      let source = object(item).get("source") ?? null
+      if source != null and source in [object(own).get("source") ?? null for own in items_of(body.get("disks") ?? null)] { return Ok(refusal(400, f"The disk is already being used by '{other}'")) }
+    } }
   }
   let defaults: Map[Any] = if "/firewalls" in path { {priority: 1000, direction: "INGRESS"} } else if "/networks" in path { {networkFirewallPolicyEnforcementOrder: "AFTER_CLASSIC_FIREWALL"} } else { {} }
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }

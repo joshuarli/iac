@@ -19,14 +19,21 @@ export proc date(value: Str) [time] -> Int {
   if seconds == null { 0 } else { seconds * 1000 }
 }
 
+type Header = {name: Str, value: Str}
+
+## What goes with a request. Google refuses a POST that does not say how long it is, and the runtime does not say so for an empty one.
+export pure headers(method: Str, token: Str, body: Map[Any]?) -> List[Header] {
+  [Header(name: "Authorization", value: f"Bearer {token}"), Header(name: "Content-Type", value: "application/json")]
+    + (if method == "POST" and body == null { [Header(name: "Content-Length", value: "0")] } else { [] })
+}
+
 ## Send one request, following no redirect.
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
   if !url.starts_with(API) { return Err(cloud.CloudError.Refused(f"not a Compute address: {url}")) }
   let token = env.get(TOKEN) ?? ""
   if token == "" { return Err(cloud.CloudError.Invalid(f"{TOKEN} is not set")) }
-  let headers = [{name: "Authorization", value: f"Bearer {token}"}, {name: "Content-Type", value: "application/json"}]
   let payload = bytes.from_text(if body == null { "" } else { json.encode(body)? })
-  let reply = net.request({method: method, url: url, headers: headers, body: payload, timeout: 30s, max_body_bytes: 4194304, redirects: 0})?
+  let reply = net.request({method: method, url: url, headers: headers(method, token, body), body: payload, timeout: 30s, max_body_bytes: 4194304, redirects: 0})?
   let dates = [header.value for header in reply.headers if header.name.lower() == "date"]
   # An error from a proxy in between need not be JSON.
   Ok(cloud.Response(status: reply.status, body: cloud.object(json.decode(reply.body.utf8() ?? "") ?? null), at: if dates.len() == 1 { date(dates[0]) } else { 0 }))

@@ -33,5 +33,6 @@ name = "iac-trial-vm"
 costs = ["e2-micro"]
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-micro"
+deletionProtection = false
 disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = false}]
 networkInterfaces = [{subnetwork = "@subnetwork/iac-trial-subnet"}]

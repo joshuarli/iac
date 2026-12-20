@@ -344,7 +344,7 @@ At the first milestone, boxes' Google Cloud resources are planned and changed by
 | Step | Done when |
 | --- | --- |
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
-| CE-2 Protect and replace (written, not yet shown live) | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step. All of this passes against a pretended Google; what is left is `cloud_drill.xsh -- .work/drill instance` against the real one, which needs the owner |
+| CE-2 Protect and replace (written, not yet shown live) | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step. Disks are protected unless declared otherwise. All of this passes against a pretended Google; what is left is `cloud_drill.xsh -- .work/drill instance` against the real one, which needs the owner |
 | CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
 | CE-4 Sign in without `gcloud` (done) | A token is obtained and renewed by `iac`, and stored only in a private file. Shown on 2026-12-20: after signing in to Google in a browser, the boxes plan was empty with no `gcloud` and no token in the environment |
 | CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Replacing the Ubuntu host with the Alpine image is the intended change, if CE-2 and CE-3 are done by then; OpenTofu remains the way to do it if they are not. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
@@ -392,6 +392,7 @@ Each of these waits for the consumer or finding named here.
 
 - CE-2 runs a second instance for some minutes, which the free tier does not cover.
 - The second copy of the state needs a place and a key.
+- Whether an instance can get another boot disk without being replaced: Google has `stop`, `detachDisk`, `attachDisk` and `start`, each with a request ID. If that works, the Ubuntu host becomes Alpine with the same instance, addresses and ID, and goes back by attaching the old disk, which nothing deletes. Trying it on a throwaway instance costs as much as the CE-2 drill, so both can be one trial. If it works, these become changes that the engine makes in place.
 - CE-5 ends a working setup.
 
 ## Campaign: Infrastructure adoption

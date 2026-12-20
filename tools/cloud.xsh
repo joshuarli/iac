@@ -36,14 +36,15 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
   let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, uptime: cloud_google.uptime, after: nothing)
   match action {
     "plan" => {
-      let found = cloud.plan(schema, wanted, cloud.load(directory, wanted.project)?, cloud.observe(world, wanted)?)?
+      let state = cloud.load(directory, wanted.project)?
+      let found = cloud.plan(schema, wanted, state, cloud.observe(world, wanted, state)?)?
       print (cloud.render(found))
-      if !found.steps.is_empty() or !found.protection.is_empty() { print f"plan {cloud.save_plan(directory, found)?}" }
+      if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, found)?}" }
     }
     "apply" => {
       let reviewed = cloud.saved_plan(directory, args[3])?
       cloud.apply(world, schema, wanted, directory, reviewed)?
-      print f"{reviewed.steps.len() + reviewed.protection.len()} changes made"
+      print f"{cloud.size(reviewed)} changes made"
     }
     "adopt" => { print (cloud.render_adopted(cloud.adopt(world, schema, wanted, directory)?)) }
     "settle" => { print (if cloud.settle(world, schema, directory, wanted.project)? { "finished the interrupted change" } else { "nothing was interrupted" }) }
