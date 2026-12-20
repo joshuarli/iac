@@ -128,7 +128,7 @@ to Threadripper restored service to those clients. The temporary LAN grant and k
 
 **Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
 
-**Cloud engine trial (owner-authorized 2026-12-19):** one slice that creates, updates and deletes a throwaway Google Cloud network and firewall rule. It is an exception to the decision above, and it is done: see the [experiment](cloud-engine.md) and the [proposed campaign](#campaign-cloud-engine-proposed). Going further needs a new owner decision.
+**Cloud engine trial (owner-authorized 2026-12-19):** one slice that creates, updates and deletes a throwaway Google Cloud network and firewall rule. It is an exception to the decision above, and it is done: see the [experiment](cloud-engine.md) and the [proposed campaign](#campaign-cloud-engine-proposed). The owner also approved CE-1, which is done. Going further needs a new owner decision.
 
 **Fewer and faster (owner-authorized 2026-12-17):** a bounded [simplification investigation](#campaign-fewer-and-faster) of transport amplification, duplicated state and Python compatibility artifacts. FF-0 is done (baseline and ranked candidates recorded); FF-1 starts with its top-ranked high-confidence candidates. It adds no engine capability.
 
@@ -318,7 +318,7 @@ Highest benefit for lowest regression risk first. Complexity (what stops existin
 
 ## Campaign: Cloud engine (proposed)
 
-Not approved. Work starts only when the owner says so, one step at a time.
+The owner approved CE-1 on 2026-12-19, and it is done. Nothing after it is approved. Work starts only when the owner says so, one step at a time.
 
 ### Goal
 
@@ -330,11 +330,18 @@ Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, it
 - OpenTofu planned no change after the engine's create and after its update.
 - No default is written down by hand. Which fields can change in place still is, for each kind.
 
+### What CE-1 showed
+
+- Five of the six live resources are adopted: network, subnetwork, firewall rule, disk and instance. The sixth, the service account, is CE-3.
+- Only reads were sent. Google's log has no new operation, and every field of the live resources is as it was.
+- The engine's plan is empty, and so is OpenTofu's.
+- No field had to be declared that OpenTofu's configuration does not declare. Details that Google adds inside lists first looked as if they would need it; see [how it works](cloud-engine.md#how-it-works).
+
 ### Steps
 
 | Step | Done when |
 | --- | --- |
-| CE-1 Adopt without changing | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
+| CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
 | CE-2 Protect and replace | A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
 | CE-3 Other APIs | The service account is adopted. Its API takes no request ID, so recovery there needs its own design and proof |
 | CE-4 Sign in without `gcloud` | A token is obtained and renewed by `iac`, and stored only in a private file |

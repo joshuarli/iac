@@ -5,6 +5,7 @@ const PROJECT = "trial-project"
 const NETWORK = """
 [[resources]]
 kind = "network"
+location = "global"
 name = "iac-trial-net"
 [resources.fields]
 autoCreateSubnetworks = false
@@ -14,6 +15,7 @@ routingConfig = {routingMode = "REGIONAL"}
 const FIREWALL = """
 [[resources]]
 kind = "firewall"
+location = "global"
 name = "iac-trial-ssh"
 [resources.fields]
 network = "@network/iac-trial-net"
@@ -21,6 +23,25 @@ sourceRanges = ["192.0.2.0/24", "198.51.100.0/24"]
 allowed = [{IPProtocol = "tcp", ports = ["22"]}]
 
 """
+# Google adds details to both of these, also inside the list of disks.
+const VM = """
+[[resources]]
+kind = "disk"
+location = "zones/z-1"
+name = "box"
+[resources.fields]
+sizeGb = "30"
+
+[[resources]]
+kind = "instance"
+location = "zones/z-1"
+name = "box"
+[resources.fields]
+labels = {use = "web"}
+disks = [{source = "@disk/box", boot = true}]
+
+"""
+const BOX = "projects/trial-project/zones/z-1/instances/box"
 const RULE = "projects/trial-project/global/firewalls/iac-trial-ssh"
 const NET = "projects/trial-project/global/networks/iac-trial-net"
 const STOP = "IAC_FAKE_STOP"
@@ -82,7 +103,7 @@ proc writes(at: Trial) -> Result[Int, Error] {
 # Someone else sets fields of a resource.
 proc meddle(at: Trial, target: Str, fields: Map[Any]) -> Result[Unit, Error] {
   let now = known(at)?
-  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, resources: now.resources.set(target, {...now.resources.get(target)?, ...fields})})? }
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, resources: now.resources.set(target, {...now.resources.get(target) ?? {}, ...fields})})? }
 }
 
 pure summary(plan: cloud.Plan) -> List[Str] {
@@ -215,11 +236,20 @@ test nothing_else_is_changed_even_if_the_state_says_so { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   make(at, NETWORK)?
   let before = writes(at)?
+  assert applied(at, "", planned(at, "")?, stop_at: "intended") is Err(_)
   let kept = json.encode(cloud.load(at.state, PROJECT)?)?
-  for name in ["boxes-vpc", "iac-trial-x/../boxes-vpc"] {
-    (at.state / "state.json").write(kept.replace("iac-trial-net", with: name))?
-    assert "changes only iac-trial- resources" in message(applied(at, "", planned(at, "")?))
-    assert settled(at) is Err(_) and writes(at)? == before
+  for forged in [
+    kept.replace("iac-trial-net", with: "boxes-vpc"),
+    kept.replace("iac-trial-net", with: "iac-trial-x/../boxes-vpc"),
+    kept.replace("\"global\"", with: "\"global/networks/boxes-vpc/..\""),
+    kept.replace("\"network\"", with: "\"instance\""),
+  ] {
+    (at.state / "state.json").write(forged)?
+    assert forged != kept and "changes only iac-trial- networks" in (match settled(at) {
+      Ok(_) => "accepted"
+      Err(failure) => failure.message
+    })
+    assert writes(at)? == before
   }
 }
 
@@ -239,10 +269,87 @@ test the_order_of_a_list_means_nothing { |ctx|
   assert plan.steps.is_empty() and plan.drift.is_empty()
 }
 
+# A virtual machine made by other means.
+proc machine(at: Trial) -> Result[Unit, Error] {
+  let disk = "projects/trial-project/zones/z-1/disks/box"
+  let attached: Map[Any] = {source: f"https://www.googleapis.com/compute/v1/{disk}", boot: true, index: 0, deviceName: "root"}
+  meddle(at, disk, {id: "50", name: "box", sizeGb: "30", status: "READY"})?
+  meddle(at, BOX, {id: "51", name: "box", status: "RUNNING", labels: {use: "web", owner: "them"}, disks: [attached]})
+}
+
+proc adopted(at: Trial, body: Str) -> Result[List[cloud.Drift], Error] {
+  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.adopt(world(), at.schema, declared(at, body)?, at.state)? }
+}
+
+pure adoption_problem(result: Result[List[cloud.Drift], Error]) -> Str {
+  match result {
+    Ok(_) => "accepted"
+    Err(failure) => failure.message
+  }
+}
+
+test what_others_made_is_adopted_by_reading_only { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  machine(at)?
+  assert "box exists, but was not made here; adopt it first" in problem(planned(at, VM))
+  let text = cloud.render_adopted(adopted(at, VM)?)
+  assert text == """adopted disk box
+adopted instance box
+  not declared: disks[0].deviceName = "root"
+  not declared: labels.owner = "them\"""", text
+  assert cloud.render(planned(at, VM)?) == "nothing to change"
+  assert cloud.render_adopted(adopted(at, VM)?) == "nothing to adopt" and writes(at)? == 0
+}
+
+test a_detail_that_google_added_to_a_list_is_watched { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  machine(at)?
+  let _ = adopted(at, VM)?
+  let disk: Map[Any] = {source: "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/box", boot: true}
+  # The detail is changed, and then every detail is gone.
+  let found: List[Map[Any]] = [{...disk, index: 0, deviceName: "other"}, disk]
+  for attached in found {
+    meddle(at, BOX, {disks: [attached]})?
+    let plan = planned(at, VM)?
+    assert plan.steps.is_empty() and [change.path for item in plan.drift for change in item.changes] == ["disks"]
+  }
+  meddle(at, BOX, {disks: [disk.set("boot", false)]})?
+  assert "instance box: disks is" in problem(planned(at, VM))
+}
+
+test what_differs_or_is_missing_is_not_adopted { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  machine(at)?
+  assert adoption_problem(adopted(at, VM.replace("\"30\"", with: "\"40\""))) == "disk box: sizeGb is \"30\", not \"40\""
+  assert adoption_problem(adopted(at, VM + NETWORK)) == "network iac-trial-net does not exist"
+  assert cloud.load(at.state, PROJECT)?.resources.is_empty()
+}
+
+test what_was_adopted_is_never_changed { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  machine(at)?
+  let _ = adopted(at, VM)?
+  assert "instance box: labels.use is \"web\", not \"db\"; this experiment changes only" in problem(planned(at, VM.replace("\"web\"", with: "\"db\"")))
+  assert "disk box is no longer declared" in problem(planned(at, ""))
+  (at.google / "known.json").remove()?
+  assert "instance box does not exist; this experiment changes only" in problem(planned(at, VM))
+  assert writes(at)? == 0
+}
+
+test leaving_a_detail_out_of_a_list_is_a_change { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK + FIREWALL)?
+  # A rule without ports opens all of them.
+  assert summary(planned(at, NETWORK + FIREWALL.replace(", ports = [\"22\"]", with: ""))?) == ["update firewall"]
+}
+
 test a_declaration_is_checked_without_google { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
+  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 5
   for wrong in [
-    {body: NETWORK.replace("iac-trial-net", with: "boxes-vpc"), says: "network/boxes-vpc: the name must start with iac-trial-"},
+    {body: NETWORK.replace("iac-trial-net", with: "a/b"), says: "network/a/b: not a name that Google accepts"},
+    {body: NETWORK.replace("kind = \"network\"", with: "kind = \"instance\""), says: "instance/iac-trial-net.location: must start with zones/\ninstance/iac-trial-net.autoCreateSubnetworks: Google has no such field\ninstance/iac-trial-net.routingConfig: Google has no such field"},
+    {body: VM.replace("\"web\"", with: "1"), says: "instance/box.labels.use: must be string, not integer"},
     {body: NETWORK.replace("false", with: "\"no\""), says: "network/iac-trial-net.autoCreateSubnetworks: must be boolean, not string"},
     {body: NETWORK.replace("routingMode", with: "mode"), says: "network/iac-trial-net.routingConfig.mode: Google has no such field"},
     {body: NETWORK.replace("autoCreateSubnetworks = false", with: "id = \"1\""), says: "network/iac-trial-net.id: only Google sets this"},

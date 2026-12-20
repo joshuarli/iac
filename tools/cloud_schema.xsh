@@ -31,6 +31,8 @@ pure described(schemas: Map[Any], part: Map[Any]) -> Map[Any] {
     for {key: name, value: inner} in properties { fields[name] = described(schemas, object(inner)) }
     out = {...out, fields: fields}
   }
+  # A map with names that the client chooses, such as labels.
+  if "additionalProperties" in whole { out = {...out, values: described(schemas, object(whole.get("additionalProperties") ?? null))} }
   if "items" in whole { out = {...out, items: described(schemas, object(whole.get("items") ?? null))} }
   out
 }
@@ -39,11 +41,9 @@ cli main(source: Path) {
   let body = source.read_text()?
   let document = json.decode(body)?.require(Map[Any])?
   let schemas = object(document.get("schemas") ?? null)
-  let found: Map[Any] = {
-    revision: document.get("revision")?,
-    sha256: hash.sha256(bytes.from_text(body)).hex(),
-    network: described(schemas, object(schemas.get("Network")?)),
-    firewall: described(schemas, object(schemas.get("Firewall")?)),
+  var found: Map[Any] = {revision: document.get("revision")?, sha256: hash.sha256(bytes.from_text(body)).hex()}
+  for kind in ["network", "subnetwork", "firewall", "disk", "instance"] {
+    found[kind] = described(schemas, object(schemas.get(kind[0..1].upper() + kind[1..])?))
   }
   print (json.encode(found, pretty: true)?)
 }

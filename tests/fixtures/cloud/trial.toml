@@ -2,6 +2,7 @@ project = "default-512823"
 
 [[resources]]
 kind = "firewall"
+location = "global"
 name = "iac-trial-ssh"
 [resources.fields]
 network = "@network/iac-trial-net"
@@ -11,6 +12,7 @@ allowed = [{IPProtocol = "tcp", ports = ["22"]}]
 
 [[resources]]
 kind = "network"
+location = "global"
 name = "iac-trial-net"
 [resources.fields]
 autoCreateSubnetworks = false

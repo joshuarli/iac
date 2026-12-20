@@ -1,6 +1,7 @@
-##! Plan and apply changes to Google Cloud resources, as an experiment: only resources named `iac-trial-...` can be changed.
+##! Plan and apply changes to Google Cloud resources, as an experiment. Others can be adopted and compared, but only
+##! networks and firewall rules named `iac-trial-...` can be changed.
 ##!
-##! What Google fills in by itself is recorded when a resource is made, so there is no table of its defaults here.
+##! What Google fills in by itself is recorded when a resource is made or adopted, so there is no table of its defaults here.
 ##! Each change is written down before it is sent, under an ID that Google also keeps. After a crash, `settle` asks
 ##! Google what became of it.
 
@@ -10,7 +11,7 @@ use files
 export error CloudError = Invalid | Refused | Stale | Unsettled | Unfinished
 
 ## The kinds of resource that can be declared.
-export enum Kind: Str { Network = "network", Firewall = "firewall" }
+export enum Kind: Str { Network = "network", Subnetwork = "subnetwork", Firewall = "firewall", Disk = "disk", Instance = "instance" }
 ## What can be done to one.
 export enum Action: Str { Create = "create", Update = "update", Delete = "delete" }
 
@@ -30,8 +31,8 @@ export type World = {call: Call, pause: Pause, after: AfterStep}
 ## The steps of one change, in order.
 export const STEPS = ["intended", "sent", "finished", "recorded"]
 
-## A resource as declared. Links to other resources are complete.
-export type Resource = {kind: Kind, name: Str, fields: Map[Any]}
+## A resource as declared. Links to other resources are complete. `location` is global, regions/NAME or zones/NAME.
+export type Resource = {kind: Kind, location: Str, name: Str, fields: Map[Any]}
 ## Everything that should exist in a project, each resource after the ones it links to.
 export type Declaration = {project: Str, resources: List[Resource]}
 
@@ -39,25 +40,28 @@ export type Declaration = {project: Str, resources: List[Resource]}
 export type Change = {path: Str, from: Any, to: Any}
 
 ## One change to one resource. `id` is the resource's, and empty when it does not exist yet.
-export type Step = {action: Action, kind: Kind, name: Str, id: Str, body: Map[Any], fields: Map[Any], changes: List[Change]}
+export type Step = {action: Action, kind: Kind, location: Str, name: Str, id: Str, body: Map[Any], fields: Map[Any], changes: List[Change]}
 
-## Something that changed although nobody declared it. It is only reported.
+## What Google reports, or has changed, although nobody declared it. It is only reported.
 export type Drift = {kind: Kind, name: Str, changes: List[Change]}
 ## What would make Google match a declaration, and what else has changed.
 export type Plan = {project: Str, steps: List[Step], drift: List[Drift]}
 
-## A resource that was made here: the fields then declared, and everything Google then reported that can be chosen.
-export type Recorded = {kind: Kind, name: Str, id: Str, fields: Map[Any], settled: Map[Any]}
+## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen.
+export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, fields: Map[Any], settled: Map[Any]}
 
 ## A change that was about to be sent, and the ID it was sent under.
 export type Intent = {request: Str, step: Step}
-## Everything made here, and the change that was interrupted, if any.
+## Everything made or adopted here, and the change that was interrupted, if any.
 export type State = {project: Str, resources: List[Recorded], intent: Intent?}
 
 const API = "https://compute.googleapis.com/compute/v1/"
 const LINK = "https://www.googleapis.com/compute/v1/"
 const PREFIX = "iac-trial-"
+const ONLY = "this experiment changes only iac-trial- networks and firewall rules"
+const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+const LOCATION = rx"^(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)$"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 const POLL_MS = 1000
 const POLLS = 300
@@ -71,25 +75,37 @@ const CHANGEABLE: Map[List[Str]] = {
   ],
 }
 
-# Whether a name is one this experiment may change, and is only a name once it is part of an address.
-pure allowed(name: Str) -> Bool {
-  NAME.matches(name) and name.starts_with(PREFIX)
+# Whether this experiment may change a resource. The name and location must also be safe as part of an address.
+pure allowed(kind: Kind, location: Str, name: Str) -> Bool {
+  kind in [Network, Firewall] and location == "global" and NAME.matches(name) and name.starts_with(PREFIX)
 }
 
 pure collection(kind: Kind) -> Str {
   match kind {
     Network => "networks"
+    Subnetwork => "subnetworks"
     Firewall => "firewalls"
+    Disk => "disks"
+    Instance => "instances"
+  }
+}
+
+# How the location of a kind starts.
+pure scope(kind: Kind) -> Str {
+  match kind {
+    Network | Firewall => "global"
+    Subnetwork => "regions/"
+    Disk | Instance => "zones/"
   }
 }
 
 ## How Google names a resource in another one's fields.
-export pure link(project: Str, kind: Kind, name: Str) -> Str {
-  f"{LINK}projects/{project}/global/{collection(kind)}/{name}"
+export pure link(project: Str, kind: Kind, location: Str, name: Str) -> Str {
+  f"{LINK}projects/{project}/{location}/{collection(kind)}/{name}"
 }
 
-pure address(project: Str, kind: Kind, name: Str) -> Str {
-  f"{API}projects/{project}/global/{collection(kind)}/{name}"
+pure address(project: Str, kind: Kind, location: Str, name: Str) -> Str {
+  f"{API}projects/{project}/{location}/{collection(kind)}/{name}"
 }
 
 ## A JSON value as an object. Anything else is an object without fields.
@@ -138,14 +154,69 @@ export pure differences(want: Any, have: Any, whole: Bool, at: Str = "") -> List
   [Change(path: at, from: have, to: want)]
 }
 
-# A part of Google's API description: {type, output, fields, items}, as tools/cloud_schema.xsh writes it.
+# Whether `have` is `want` with nothing but details added, at any depth. Lists must have their items in the same order.
+pure covers(want: Any, have: Any) -> Bool {
+  if same(want, have) { return true }
+  if want is Map[Any] and have is Map[Any] {
+    let found = object(have)
+    return false not in [covers(inner, found.get(name) ?? null) for {key: name, value: inner} in object(want)]
+  }
+  let wanted = items_of(want)
+  let found = items_of(have)
+  !wanted.is_empty() and wanted.len() == found.len() and false not in [covers(wanted[i], found[i]) for i in range(wanted.len())]
+}
+
+pure items_of(value: Any) -> List[Any] {
+  match value {
+    items is List[Any] => items
+    else => []
+  }
+}
+
+# What `have` adds to a `want` that it covers.
+pure extras(want: Any, have: Any, at: Str) -> List[Change] {
+  if want is Map[Any] and have is Map[Any] {
+    var found: List[Change] = []
+    for {key: name, value: inner} in object(have) { found += extras(object(want).get(name) ?? null, inner, if at == "" { name } else { f"{at}.{name}" }) }
+    return found
+  }
+  if same(have, want) { return [] }
+  if want == null { return [Change(path: at, from: null, to: have)] }
+  var found: List[Change] = []
+  for index, item in items_of(want) { found += extras(item, items_of(have)[index], f"{at}[{index}]") }
+  found
+}
+
+pure value_at(fields: Map[Any], path: Str) -> Any {
+  var here: Any = fields
+  for part in path.split(".") { here = object(here).get(part) ?? null }
+  here
+}
+
+# Where Google departs from a declaration. Google adds details inside a list, so a list that is declared as `before`
+# only has to be covered. One that is declared differently now has to match exactly: leaving out a detail may be the change.
+pure departures(wanted: Map[Any], before: Map[Any], live: Map[Any]) -> List[Change] {
+  [
+    change
+    for change in differences(wanted, live, false)
+    if !holds(wanted, before, change.path, change.from)
+  ]
+}
+
+# Whether the value declared at a path is declared as before, and Google still has all of it.
+pure holds(wanted: Map[Any], before: Map[Any], path: Str, have: Any) -> Bool {
+  let want = value_at(wanted, path)
+  covers(want, have) and canonical(value_at(before, path)) == canonical(want)
+}
+
+# A part of Google's API description: {type, output, fields, values, items}, as tools/cloud_schema.xsh writes it.
 pure chosen(schema: Any, value: Any) -> Any {
   match value {
     fields is Map[Any] => {
       let known = object(object(schema).get("fields") ?? null)
       var kept: Map[Any] = {}
       for {key: name, value: inner} in fields {
-        let part = known.get(name) ?? null
+        let part = known.get(name) ?? object(schema).get("values") ?? null
         if (object(part).get("output") ?? false) != true { kept[name] = chosen(part, inner) }
       }
       kept
@@ -178,7 +249,8 @@ pure mistakes(schema: Any, value: Any, at: Str) -> List[Str] {
       let known = object(part.get("fields") ?? null)
       var found: List[Str] = []
       for {key: name, value: inner} in fields {
-        if name in known { found += mistakes(known.get(name) ?? null, inner, f"{at}.{name}") } else { found += [f"{at}.{name}: Google has no such field"] }
+        let described = known.get(name) ?? part.get("values") ?? null
+        if described == null { found += [f"{at}.{name}: Google has no such field"] } else { found += mistakes(described, inner, f"{at}.{name}") }
       }
       found
     }
@@ -191,25 +263,25 @@ pure mistakes(schema: Any, value: Any, at: Str) -> List[Str] {
   }
 }
 
-type Written = {kind: Kind, name: Str, fields: Map[Any]}
+type Written = {kind: Kind, location: Str, name: Str, fields: Map[Any]}
 type Document = {project: Str, resources: List[Written]}
 
 # Replace each "@KIND/NAME" by the link to that resource.
-pure linked(project: Str, names: List[Str], value: Any) -> Result[Any, CloudError] {
+pure linked(links: Map[Str], value: Any) -> Result[Any, CloudError] {
   match value {
     word is Str if word.starts_with("@") => {
-      if word.byte_slice(1) not in names { return Err(CloudError.Invalid(f"{word} is not declared")) }
-      let parts = word.byte_slice(1).split("/")
-      Ok(link(project, parts[0].require(Kind) ?? Network, parts[1]))
+      let found = links.get(word.byte_slice(1)) ?? ""
+      if found == "" { return Err(CloudError.Invalid(f"{word} is not declared")) }
+      Ok(found)
     }
     fields is Map[Any] => {
       var out: Map[Any] = {}
-      for {key: name, value: inner} in fields { out[name] = linked(project, names, inner)? }
+      for {key: name, value: inner} in fields { out[name] = linked(links, inner)? }
       Ok(out)
     }
     items is List[Any] => {
       var out: List[Any] = []
-      for item in items { out += [linked(project, names, item)?] }
+      for item in items { out += [linked(links, item)?] }
       Ok(out)
     }
     else => Ok(value)
@@ -220,15 +292,18 @@ pure linked(project: Str, names: List[Str], value: Any) -> Result[Any, CloudErro
 export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] {
   let document = toml.decode(body)?.require(Document)?
   let names = [f"{item.kind}/{item.name}" for item in document.resources]
+  var links: Map[Str] = {}
+  for item in document.resources { links[f"{item.kind}/{item.name}"] = link(document.project, item.kind, item.location, item.name) }
   var resources: List[Resource] = []
   var found: List[Str] = if PROJECT.matches(document.project) { [] } else { [f"{document.project} is not a project ID"] }
   for index, item in document.resources {
     if names[index] in names[..index] { found += [f"{names[index]} is declared twice"] }
-    if !allowed(item.name) { found += [f"{names[index]}: the name must start with {PREFIX}"] }
+    if !NAME.matches(item.name) { found += [f"{names[index]}: not a name that Google accepts"] }
+    if !LOCATION.matches(item.location) or !item.location.starts_with(scope(item.kind)) { found += [f"{names[index]}.location: must start with {scope(item.kind)}"] }
     if "name" in item.fields { found += [f"{names[index]}.name: belongs beside kind"] }
-    let fields = object(linked(document.project, names, item.fields)?)
+    let fields = object(linked(links, item.fields)?)
     found += mistakes(schema.get(f"{item.kind}") ?? null, fields, names[index])
-    resources += [Resource(kind: item.kind, name: item.name, fields:)]
+    resources += [Resource(kind: item.kind, location: item.location, name: item.name, fields:)]
   }
   if !found.is_empty() { return Err(CloudError.Invalid(found.join("\n"))) }
   Ok(Declaration(project: document.project, resources: ordered(document.project, resources)?))
@@ -249,7 +324,7 @@ pure ordered(project: Str, resources: List[Resource]) -> Result[List[Resource], 
   var done: List[Resource] = []
   while !left.is_empty() {
     let waiting = left
-    let ready = [item for item in waiting if true not in [mentions(item.fields, link(project, other.kind, other.name)) for other in waiting]]
+    let ready = [item for item in waiting if true not in [mentions(item.fields, link(project, other.kind, other.location, other.name)) for other in waiting]]
     if ready.is_empty() { return Err(CloudError.Invalid("the resources link to each other in a circle")) }
     done += ready
     left = [item for item in waiting if item not in ready]
@@ -257,8 +332,8 @@ pure ordered(project: Str, resources: List[Resource]) -> Result[List[Resource], 
   Ok(done)
 }
 
-proc read(world: World, project: Str, kind: Kind, name: Str) -> Result[Map[Any]?, Error] {
-  let reply = world.call("GET", address(project, kind, name), null)?
+proc read(world: World, project: Str, kind: Kind, location: Str, name: Str) -> Result[Map[Any]?, Error] {
+  let reply = world.call("GET", address(project, kind, location, name), null)?
   match reply.status {
     200 => Ok(reply.body)
     404 => Ok(null)
@@ -292,50 +367,59 @@ pure decides(fields: Map[Any], path: Str) -> Bool {
 
 ## What would make Google match the declaration. Changes nothing.
 export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: State) -> Result[Plan, Error] {
-  if state.intent != null { return Err(CloudError.Unsettled("an earlier change was interrupted; settle it first")) }
+  if state.intent != null { return Err(CloudError.Unsettled(INTERRUPTED)) }
   var steps: List[Step] = []
   var drift: List[Drift] = []
   var problems: List[Str] = []
   for item in wanted.resources {
-    let live = read(world, wanted.project, item.kind, item.name)?
+    let live = read(world, wanted.project, item.kind, item.location, item.name)?
     let known = recorded_as(state, item.kind, item.name)
     let label = f"{item.kind} {item.name}"
     if live == null {
+      if !allowed(item.kind, item.location, item.name) {
+        problems += [f"{label} does not exist; {ONLY}"]
+        continue
+      }
       let body: Map[Any] = {...item.fields, name: item.name}
-      steps += [Step(action: Create, kind: item.kind, name: item.name, id: "", body:, fields: item.fields, changes: [Change(path: field, from: null, to: inner) for {key: field, value: inner} in item.fields])]
+      steps += [Step(action: Create, kind: item.kind, location: item.location, name: item.name, id: "", body:, fields: item.fields, changes: [Change(path: field, from: null, to: inner) for {key: field, value: inner} in item.fields])]
       continue
     }
     let id = text(live.get("id") ?? null)
     if known == null {
-      problems += [f"{label} exists, but was not made here"]
+      problems += [f"{label} exists, but was not made here; adopt it first"]
       continue
     }
     if known.id != id {
-      problems += [f"{label} is not the one made here: someone replaced it"]
+      problems += [f"{label} is not the one recorded here: someone replaced it"]
       continue
     }
     for gone in differences(known.fields, item.fields, false) {
       if gone.from == null { problems += [f"{label}: {gone.path} is no longer declared; declare the value it should have"] }
     }
-    let changes = differences(item.fields, live, false)
+    let changes = departures(item.fields, known.fields, live)
     for change in changes {
-      if top(change.path) not in (CHANGEABLE.get(f"{item.kind}") ?? []) { problems += [f"{label}: {change.path} cannot change without replacing it"] }
+      if !allowed(item.kind, item.location, item.name) {
+        problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {ONLY}"]
+      } else if top(change.path) not in (CHANGEABLE.get(f"{item.kind}") ?? []) { problems += [f"{label}: {change.path} cannot change without replacing it"] }
     }
     if !changes.is_empty() {
       var body: Map[Any] = {}
       for change in changes { body[top(change.path)] = item.fields.get(top(change.path)) ?? null }
-      steps += [Step(action: Update, kind: item.kind, name: item.name, id:, body:, fields: item.fields, changes:)]
+      steps += [Step(action: Update, kind: item.kind, location: item.location, name: item.name, id:, body:, fields: item.fields, changes:)]
     }
     let undeclared = [
       Change(path: change.path, from: change.to, to: change.from)
       for change in differences(known.settled, chosen(schema.get(f"{item.kind}") ?? null, live), true)
-      if !decides(item.fields, change.path)
+      if !decides(item.fields, change.path) or holds(item.fields, known.fields, change.path, change.from)
     ]
     if !undeclared.is_empty() { drift += [Drift(kind: item.kind, name: item.name, changes: undeclared)] }
   }
-  if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
   let names = [f"{item.kind}/{item.name}" for item in wanted.resources]
-  let surplus = [Resource(kind: item.kind, name: item.name, fields: item.fields) for item in state.resources if f"{item.kind}/{item.name}" not in names]
+  let surplus = [Resource(kind: item.kind, location: item.location, name: item.name, fields: item.fields) for item in state.resources if f"{item.kind}/{item.name}" not in names]
+  for item in surplus {
+    if !allowed(item.kind, item.location, item.name) { problems += [f"{item.kind} {item.name} is no longer declared; {ONLY}"] }
+  }
+  if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
   # What links to a resource has to go before it.
   var i = surplus.len()
   let deleted = ordered(wanted.project, surplus)?
@@ -343,9 +427,38 @@ export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: Sta
     i -= 1
     let item = deleted[i]
     let known = recorded_as(state, item.kind, item.name)
-    steps += [Step(action: Delete, kind: item.kind, name: item.name, id: if known == null { "" } else { known.id }, body: {}, fields: {}, changes: [])]
+    steps += [Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id: if known == null { "" } else { known.id }, body: {}, fields: {}, changes: [])]
   }
   Ok(Plan(project: wanted.project, steps:, drift:))
+}
+
+## Record declared resources that exist but were not made here. Changes nothing in Google Cloud. Refuses, recording
+## nothing, unless all are as declared. Returns what Google reports that the declaration leaves open.
+export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory: Path) -> Result[List[Drift], Error] {
+  let _held = locked(directory)?
+  let state = load(directory, wanted.project)?
+  if state.intent != null { return Err(CloudError.Unsettled(INTERRUPTED)) }
+  var added: List[Recorded] = []
+  var found: List[Drift] = []
+  var problems: List[Str] = []
+  for item in wanted.resources {
+    if recorded_as(state, item.kind, item.name) != null { continue }
+    let label = f"{item.kind} {item.name}"
+    let live = read(world, wanted.project, item.kind, item.location, item.name)?
+    if live == null {
+      problems += [f"{label} does not exist"]
+      continue
+    }
+    problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in departures(item.fields, item.fields, live)]
+    let settled = object(chosen(schema.get(f"{item.kind}") ?? null, live))
+    added += [Recorded(kind: item.kind, location: item.location, name: item.name, id: text(live.get("id") ?? null), fields: item.fields, settled:)]
+    if problems.is_empty() {
+      found += [Drift(kind: item.kind, name: item.name, changes: [change for change in extras(item.fields, settled, "") if change.path != "name"])]
+    }
+  }
+  if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
+  let _ = save(directory, {...state, resources: state.resources + added})?
+  Ok(found)
 }
 
 ## The state kept in a directory, or an empty one.
@@ -416,16 +529,16 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   let label = f"{step.action} {step.kind} {step.name}"
   let without = {...state, intent: null}
   let others = [item for item in state.resources if item.kind != step.kind or item.name != step.name]
-  if !allowed(step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: this experiment changes only {PREFIX} resources")) }
+  if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {ONLY}")) }
   var operation = if resumed { started(world, state.project, intent.request)? } else { null }
   if operation == null {
-    let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.name)? }
+    let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.location, step.name)? }
     if live != null and text(live.get("id") ?? null) != step.id {
       let _ = save(directory, without)?
       return Err(CloudError.Refused(f"{label}: someone replaced it"))
     }
     if live == null and step.action == Delete { return save(directory, {...without, resources: others}) }
-    let target = address(state.project, step.kind, step.name)
+    let target = address(state.project, step.kind, step.location, step.name)
     # Google ignores a request whose ID it has already seen, so sending one again is safe.
     let reply = match step.action {
       Create => world.call("POST", f"{API}projects/{state.project}/global/{collection(step.kind)}?requestId={intent.request}", step.body)?
@@ -452,14 +565,14 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
     world.after("recorded")?
     return Ok(done)
   }
-  let live = read(world, state.project, step.kind, step.name)?
+  let live = read(world, state.project, step.kind, step.location, step.name)?
   let id = text(finished.get("targetId") ?? null)
   if live == null or text(live.get("id") ?? null) != id {
     let _ = save(directory, without)?
     return Err(CloudError.Refused(f"{label}: it was done, but someone has removed or replaced it since"))
   }
   let settled = object(chosen(schema.get(f"{step.kind}") ?? null, live))
-  let done = save(directory, {...without, resources: others + [Recorded(kind: step.kind, name: step.name, id:, fields: step.fields, settled:)]})?
+  let done = save(directory, {...without, resources: others + [Recorded(kind: step.kind, location: step.location, name: step.name, id:, fields: step.fields, settled:)]})?
   world.after("recorded")?
   Ok(done)
 }
@@ -476,8 +589,22 @@ proc completed(world: World, project: Str, operation: Map[Any], label: Str) -> R
   Err(CloudError.Unfinished(f"{label}: Google has not finished; settle it later"))
 }
 
+# Google's values can be thousands of bytes long.
 pure shown(value: Any) -> Str {
-  if value == null { "nothing" } else { json.encode(value) ?? "" }
+  if value == null { return "nothing" }
+  let full = json.encode(value) ?? ""
+  if full.byte_len() <= 400 { return full }
+  f"({full.byte_len()} bytes, SHA-256 {hash.sha256(bytes.from_text(full)).hex()[0..12]})"
+}
+
+## What was adopted, as text.
+export pure render_adopted(found: List[Drift]) -> Str {
+  var lines: List[Str] = []
+  for item in found {
+    lines += [f"adopted {item.kind} {item.name}"]
+    for change in item.changes { lines += [f"  not declared: {change.path} = {shown(change.to)}"] }
+  }
+  if lines.is_empty() { "nothing to adopt" } else { lines.join("\n") }
 }
 
 ## The plan as text.
