@@ -3,7 +3,6 @@
 use lib.cloud
 use lib.cloud_google
 use lib.cloud_upload
-use lib.google_login
 
 const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STATE_DIRECTORY
        cloud.xsh apply DECLARATION STATE_DIRECTORY PLAN
@@ -46,13 +45,6 @@ proc carry(action: Str, wanted: cloud.Declaration, source: Path) -> Result[Unit,
   Ok()
 }
 
-# An access token, for this process only.
-proc access_token(project: Str) -> Result[Str, Error] {
-  let given = env.get_or(cloud_google.TOKEN, "")?
-  if given != "" { return Ok(given) }
-  google_login.access(google_login.private_place()?, project, google_login.post)
-}
-
 proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory: Path) -> Result[Unit, Error] {
   let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, uptime: cloud_google.uptime, after: nothing)
   match action {
@@ -88,7 +80,7 @@ proc with_access() -> Result[Unit, Error] {
   let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let wanted = cloud.declared(schema, Path(args[1]).read_text()?)?
   if args[0] == "show" { return perform(args[0], schema, wanted, Path(args[2])) }
-  env ({GOOGLE_OAUTH_ACCESS_TOKEN: access_token(wanted.project)?}) {
+  env ({GOOGLE_OAUTH_ACCESS_TOKEN: cloud_google.access_token(wanted.project)?}) {
     if args[0] in ["upload", "remove"] { carry(args[0], wanted, Path(args[2]))? } else { perform(args[0], schema, wanted, Path(args[2]))? }
   }
 }
