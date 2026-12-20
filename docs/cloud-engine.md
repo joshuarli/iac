@@ -44,7 +44,7 @@ This needs an OAuth client once. In Google's console, in the project that is to 
 
 A sign-in is kept for the project that the client was made in, and `cloud.xsh` uses it only for declarations of that project. Google itself does not limit it so: the token would work for every project the account can reach.
 
-If `GOOGLE_OAUTH_ACCESS_TOKEN` is set, for example from `gcloud auth print-access-token`, it is used instead. The drill needs it.
+If `GOOGLE_OAUTH_ACCESS_TOKEN` holds an access token, that is used instead, and kept nowhere. The drill and the recorder do not use the sign-in, so they need it.
 
 ### An account of its own
 
