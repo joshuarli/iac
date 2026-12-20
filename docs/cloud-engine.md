@@ -62,20 +62,23 @@ $R show >inventory/cloud/roles.json           # after the engine's requests or i
 
 **This program is not part of the engine.** It can change who may do what, and the engine must never be able to.
 
-- It never uses the engine's sign-in. An owner of the project signs in for each run: the program prints an address, the browser ends at a page that does not load, and that page's address is pasted back. The access ends by itself within an hour and is written nowhere. Instead, a token with the scope `cloud-platform` can be given in `IAC_BOOTSTRAP_TOKEN`, which the engine does not read.
-- The program does not withdraw that access when it ends, because Google could then also end the engine's sign-in, if the same person made it with the same client.
+- It never uses the engine's sign-in. An owner of the project signs in for each run: the program prints an address, the browser ends at a page that does not load, and that page's address is pasted back. The program writes that access nowhere. Instead, a token with the scope `cloud-platform` can be given in `IAC_BOOTSTRAP_TOKEN`, which the engine does not read.
+- The access itself ends within an hour, but Google always sends a refresh token along, which does not. The program drops that token without using it, and Google keeps on record that this person allowed this client everything in Google Cloud. The program does not withdraw this: Google then ends all that this person allowed any client of the project, and so the engine's sign-in too, if the same person made it. Another client in the same project would not help. The program says this after each run that had a sign-in. To end it, remove the app at <https://myaccount.google.com/permissions>, and sign the engine in again if needed.
 - The client file is the one from [signing in](#signing-in), from the same project. The Service Usage API must be on there. If one of the two other APIs that are needed is off, the first plan only turns it on.
 - A test fails if a file of the engine names this program, or if this program uses a module that can read the engine's sign-in. Another fails if a role in `inventory/cloud/roles.json` holds a permission to change policies, roles, service accounts or their keys, or to act as another account than that of the instances. `plan` and `apply` refuse such roles too. Only known kinds of resource are let through, so a permission that Google adds later is refused until someone looks at it.
+
+**What it refuses.** The engine can run programs on its instances, and those can do all that the account of the instances may do. So `plan` and `apply` refuse, and name the grants, if the engine or that account has anything else in the policies of the project and of its service accounts, also through `allUsers` or `allAuthenticatedUsers`. What is granted on a folder, on the organization, on single resources such as buckets, or to a group or another set of accounts is not seen. A disabled account is only reported.
 
 **What it changes, and what it leaves alone.**
 
 - All grants on the project are one document at Google. The program reads it, changes only the grants of these four roles to this member, and sends it back with the etag that it was read with. Google refuses it if someone else changed it in between. Only then does the program start again, at most six times.
 - It asks for and sends version 3 of that document. With a lower version Google would drop the conditions of everyone's grants.
 - A grant belongs to its condition. So after the rule about names has changed, `plan` shows that the old grant goes and the new one comes.
-- If others have one of these roles, it says so and leaves their grants.
+- If others have one of these roles, it says so and leaves their grants. If the role itself is changed, made or restored, `plan` also says what that changes for them.
+- Each run reads the policies of all service accounts of the project. If the engine can still act as another one than the one named, from an earlier run, `plan` takes that away.
 - After an interruption, `apply` can be given the same digest again. It does what is left, and refuses if anything else would have to be done by now. `undo` can be repeated too.
 - A new account or role can take Google some minutes to know everywhere. A grant that is refused for that reason is not tried again by itself: run `apply` again.
-- `undo` keeps a role that others still have, an account that it did not make or that others have given more to, and the APIs that were turned on.
+- `undo` keeps a role that others still have on the project or any of its service accounts, an account that it did not make or that others have given more to, and the APIs that were turned on. It refuses if `SERVICE_ACCOUNT` does not exist. If someone else deleted the engine's account, it takes away what Google still lists for it as `deleted:`.
 - Google keeps a deleted role for seven days. `apply` restores it, and then changes it if needed. After that its ID stays blocked, for up to 44 days after the deletion, and nothing can be done but wait.
 
 | Role | What it allows | Where |

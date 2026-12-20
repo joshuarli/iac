@@ -45,6 +45,9 @@ const SERVICE = "serviceAccount:"
 const POLLS = 60
 const POLL_MS = 2000
 const TRIES = 6
+# Members that stand for every account.
+const EVERYONE = ["allUsers", "allAuthenticatedUsers"]
+const UNSEEN = "not seen: what is granted on a folder, on the organization, on single resources such as buckets, or to a group or another set of accounts"
 const RESERVED = "Google keeps the ID of a role that was deleted more than 7 days ago for up to 44 days"
 
 # What a role may be about. Anything else is refused, because Google adds permissions all the time.
@@ -144,14 +147,17 @@ pure held_in(policy: Map[Any]) -> List[Held] {
 # Something that has an IAM policy, and what is granted there.
 type Site = {name: Str, read: Str, options: Map[Any]?, write: Str, grants: List[Held]}
 
-pure sites(wanted: Wanted) -> List[Site] {
-  let project = f"{PROJECTS}projects/{wanted.project}"
-  let account = account_url(wanted.project, wanted.runs_as)
-  let options: Map[Any] = {options: {requestedPolicyVersion: 3}}
-  [
-    Site(name: f"service account {wanted.runs_as}", read: f"{account}:getIamPolicy?options.requestedPolicyVersion=3", options: null, write: f"{account}:setIamPolicy", grants: grants(wanted, cloud_role.Account)),
-    Site(name: f"project {wanted.project}", read: f"{project}:getIamPolicy", options:, write: f"{project}:setIamPolicy", grants: grants(wanted, cloud_role.Project)),
-  ]
+const ON_ACCOUNT = "service account "
+
+pure site_named(wanted: Wanted, name: Str) -> Site {
+  if !name.starts_with(ON_ACCOUNT) {
+    let options: Map[Any] = {options: {requestedPolicyVersion: 3}}
+    let project = f"{PROJECTS}projects/{wanted.project}"
+    return Site(name:, read: f"{project}:getIamPolicy", options:, write: f"{project}:setIamPolicy", grants: grants(wanted, cloud_role.Project))
+  }
+  let address = name.byte_slice(ON_ACCOUNT.byte_len())
+  let account = account_url(wanted.project, address)
+  Site(name:, read: f"{account}:getIamPolicy?options.requestedPolicyVersion=3", options: null, write: f"{account}:setIamPolicy", grants: if address == wanted.runs_as { grants(wanted, cloud_role.Account) } else { [] })
 }
 
 pure grants(wanted: Wanted, place: cloud_role.Place) -> List[Held] {
@@ -170,24 +176,83 @@ proc policy_of(world: World, site: Site) -> Result[Map[Any]?, Error] {
   Ok(reply.body)
 }
 
+# A site, and who has what there now.
+type Place = {site: Site, held: List[Held]}
+# The service accounts of the project by address, and the places where a role of ours can have been granted.
+type Survey = {accounts: Map[Map[Any]], places: List[Place]}
+
+proc accounts_in(world: World, project: Str) -> Result[Map[Map[Any]], Error] {
+  var out: Map[Map[Any]] = {}
+  var page = "?pageSize=100"
+  while page != "" {
+    let reply = world.call("GET", f"{IAM}projects/{project}/serviceAccounts{page}", null)?
+    if reply.status != 200 { return Err(failed("listing the service accounts", reply)) }
+    for item in cloud.items_of(reply.body.get("accounts") ?? null) { out[cloud.text(cloud.object(item).get("email") ?? null)] = cloud.object(item) }
+    let next = cloud.text(reply.body.get("nextPageToken") ?? null).replace("%", with: "%25").replace("+", with: "%2B").replace("/", with: "%2F").replace("=", with: "%3D")
+    page = if next == "" { "" } else { f"?pageSize=100&pageToken={next}" }
+  }
+  Ok(out)
+}
+
+# Every service account is looked at, because an earlier run may have named another one.
+proc surveyed(world: World, wanted: Wanted) -> Result[Survey, Error] {
+  let accounts = accounts_in(world, wanted.project)?
+  if wanted.runs_as not in accounts { return Err(BootstrapError.Invalid(f"service account {wanted.runs_as} does not exist")) }
+  var places: List[Place] = []
+  for name in [f"{ON_ACCOUNT}{address}" for address in accounts.keys() |> sort] + [f"project {wanted.project}"] {
+    let site = site_named(wanted, name)
+    let policy = policy_of(world, site)?
+    if policy == null { return Err(BootstrapError.Stale(f"{name} is gone; run this again")) }
+    places += [Place(site:, held: held_in(policy))]
+  }
+  Ok(Survey(accounts:, places:))
+}
+
 pure ours(wanted: Wanted) -> List[Str] {
   [role_path(wanted.project, role) for role in cloud_role.roles()]
 }
 
+# After an account is deleted, Google shows its grants under another name for up to 60 days.
+pure own(wanted: Wanted, member: Str) -> Bool {
+  member == wanted.member or member.starts_with(f"deleted:{wanted.member}?uid=")
+}
+
 # What differs from the grants that the member should have. Every grant of our roles to the member counts, so one with an older condition goes.
-pure regranting(wanted: Wanted, site: Site, policy: Map[Any], grants: List[Held]) -> List[Step] {
-  let have = [shown(grant) for grant in held_in(policy) if grant.member == wanted.member and grant.role in ours(wanted)]
+pure regranting(wanted: Wanted, place: Place, grants: List[Held]) -> List[Step] {
+  let have = [shown(grant) for grant in place.held if own(wanted, grant.member) and grant.role in ours(wanted)]
   let want = [shown(grant) for grant in grants]
-  let step = Step(deed: Grant, name: site.name, adds: less(want, have), drops: less(have, want))
+  let step = Step(deed: Grant, name: place.site.name, adds: less(want, have), drops: less(have, want))
   if step.adds.is_empty() and step.drops.is_empty() { [] } else { [step] }
 }
 
-pure others_hold(wanted: Wanted, policy: Map[Any]) -> List[Held] {
-  [grant for grant in held_in(policy) if grant.member != wanted.member and grant.role in ours(wanted)]
+# What the member or the account of the instances may do beside our roles. The engine can run programs on its instances, and so use all that their account may do.
+pure beyond(wanted: Wanted, places: List[Place]) -> List[Str] {
+  [
+    f"{shown(grant)} on {place.site.name}" for place in places for grant in place.held
+    if grant.member in EVERYONE + [SERVICE + wanted.runs_as] or (grant.member == wanted.member and grant.role not in ours(wanted))
+  ]
 }
 
-## A policy with some grants taken out and others put in. Everything else stays as it was. Below version 3 Google would drop the conditions.
-export pure revised(policy: Map[Any], member: Str, adds: List[Held], drops: List[Str]) -> Map[Any] {
+pure difference(step: Step) -> List[Str] {
+  [f"+ {item}" for item in step.adds] + [f"- {item}" for item in step.drops]
+}
+
+# What the plan means for others who have a role of ours.
+pure for_others(wanted: Wanted, places: List[Place], steps: List[Step]) -> List[Str] {
+  var out: List[Str] = []
+  for place in places {
+    for grant in place.held {
+      if own(wanted, grant.member) or grant.role not in ours(wanted) { continue }
+      let changes = [step for step in steps if step.name == grant.role.split("/")[-1]]
+      if changes.is_empty() { out += [f"left alone on {place.site.name}: {shown(grant)}"] }
+      for step in changes { out += [f"to {step.deed} {step.name} also changes what {grant.member} may do on {place.site.name}: {difference(step).join(", ")}"] }
+    }
+  }
+  out
+}
+
+# A policy with some grants taken out and others put in. Everything else stays as it was. Below version 3 Google would drop the conditions.
+pure revised(policy: Map[Any], adds: List[Held], drops: List[Str]) -> Map[Any] {
   var bindings: List[Any] = []
   for item in cloud.items_of(policy.get("bindings") ?? null) {
     let binding = cloud.object(item)
@@ -195,9 +260,9 @@ export pure revised(policy: Map[Any], member: Str, adds: List[Held], drops: List
     let role = cloud.text(binding.get("role") ?? null)
     let condition = binding.get("condition") ?? null
     let joining: List[Any] = [grant.member for grant in adds if shown(grant) == shown(held(role, grant.member, condition)) and grant.member not in members]
-    if shown(held(role, member, condition)) in drops {
-      let left = [other for other in members if other != member]
-      if !left.is_empty() { bindings += [binding.set("members", left)] }
+    let staying = [member for member in members if shown(held(role, cloud.text(member), condition)) not in drops]
+    if staying != members {
+      if !staying.is_empty() { bindings += [binding.set("members", staying)] }
     } else if joining.is_empty() { bindings += [item] } else { bindings += [binding.set("members", members + joining)] }
   }
   let there = [shown(grant) for grant in held_in({bindings: bindings})]
@@ -210,9 +275,9 @@ export pure revised(policy: Map[Any], member: Str, adds: List[Held], drops: List
 }
 
 ## What would give the account what it needs. Only reads.
-export proc plan(world: World, wanted: Wanted) -> Result[Planned, Error] {
+export proc plan(world: World, wanted: Wanted, roles: List[cloud_role.Role] = cloud_role.roles()) -> Result[Planned, Error] {
   checked(wanted)?
-  let over = [permission for role in cloud_role.roles() for permission in excess(role)]
+  let over = [permission for role in roles for permission in excess(role)]
   if !over.is_empty() { return Err(BootstrapError.Refused(f"the roles would let the engine change who may do what, or act as another account: {over.join(", ")}")) }
   let off = turned_off(world, wanted.project)?
   if !off.is_empty() {
@@ -221,16 +286,21 @@ export proc plan(world: World, wanted: Wanted) -> Result[Planned, Error] {
       notes: ["the rest can only be read when these are on: apply this, then plan again"],
     ))
   }
+  let survey = surveyed(world, wanted)?
+  let more = beyond(wanted, survey.places)
+  if !more.is_empty() {
+    return Err(BootstrapError.Refused(f"through these grants the engine could do more than its roles allow, itself or with a program on an instance. Take them away, or use another account:\n{more.join("\n")}"))
+  }
   var steps: List[Step] = []
-  var notes: List[Str] = []
+  var notes = [UNSEEN]
   let address = account_of(wanted)
   if address != "" {
-    let account = found_at(world, account_url(wanted.project, address))?
-    if account == null { steps += [Step(deed: CreateAccount, name: address, adds: [], drops: [])] } else if !marked(account) {
+    if address not in survey.accounts { steps += [Step(deed: CreateAccount, name: address, adds: [], drops: [])] } else if !marked(survey.accounts.get(address)?) {
       notes += [f"{address} was not made by this program, so `undo` will leave it"]
     }
   }
-  for role in cloud_role.roles() {
+  notes += [f"{name} is disabled" for {key: name, value: account} in survey.accounts if name in [address, wanted.runs_as] and account.get("disabled") == Ok(true)]
+  for role in roles {
     let name = f"{role.role}"
     let need = facts(role.permissions, "GA")
     let role_there = found_at(world, f"{IAM}{role_path(wanted.project, role)}")?
@@ -242,26 +312,21 @@ export proc plan(world: World, wanted: Wanted) -> Result[Planned, Error] {
     if deleted(role_there) { steps += [Step(deed: RestoreRole, name:, adds: have, drops: [])] }
     if have != need { steps += [Step(deed: ChangeRole, name:, adds: less(need, have), drops: less(have, need))] }
   }
-  for site in sites(wanted) {
-    let policy = policy_of(world, site)?
-    if policy == null { return Err(BootstrapError.Invalid(f"{site.name} does not exist")) }
-    steps += regranting(wanted, site, policy, site.grants)
-    notes += [f"left alone on {site.name}: {shown(grant)}" for grant in others_hold(wanted, policy)]
-  }
+  notes += for_others(wanted, survey.places, steps)
+  for place in survey.places { steps += regranting(wanted, place, place.site.grants) }
   Ok(Planned(plan: Plan(wanted:, steps:), notes:))
 }
 
 ## What would take everything back that `plan` gives. Only reads. APIs stay on, because others may use them by now.
 export proc undoing(world: World, wanted: Wanted) -> Result[Planned, Error] {
   checked(wanted)?
+  let survey = surveyed(world, wanted)?
   var steps: List[Step] = []
-  var notes: List[Str] = []
+  var notes = [UNSEEN]
   var still: List[Held] = []
-  for site in sites(wanted) {
-    let policy = policy_of(world, site)?
-    if policy == null { continue }
-    steps += regranting(wanted, site, policy, [])
-    still += [grant for grant in held_in(policy) if grant.member != wanted.member or grant.role not in ours(wanted)]
+  for place in survey.places {
+    steps += regranting(wanted, place, [])
+    still += [grant for grant in place.held if !own(wanted, grant.member) or grant.role not in ours(wanted)]
   }
   for role in cloud_role.roles() {
     let role_there = found_at(world, f"{IAM}{role_path(wanted.project, role)}")?
@@ -270,10 +335,11 @@ export proc undoing(world: World, wanted: Wanted) -> Result[Planned, Error] {
     if holders.is_empty() { steps += [Step(deed: DeleteRole, name: f"{role.role}", adds: [], drops: [])] } else { notes += [f"{role.role} stays, because others have it: {holders.join(", ")}"] }
   }
   let address = account_of(wanted)
-  let account = if address == "" { null } else { found_at(world, account_url(wanted.project, address))? }
-  if account != null {
+  if address != "" and address not in survey.accounts {
+    notes += [f"{address} does not exist"]
+  } else if address != "" {
     let grants_left = [grant.role for grant in still if grant.member == wanted.member]
-    if !marked(account) {
+    if !marked(survey.accounts.get(address)?) {
       notes += [f"{address} stays, because it was not made by this program"]
     } else if !grants_left.is_empty() {
       notes += [f"{address} stays, because others have granted it: {grants_left.join(", ")}"]
@@ -397,13 +463,13 @@ proc change_role(world: World, project: Str, step: Step, label: Str) -> Result[U
 # Read, change and write the grants of a site. Only when Google says that others changed them in between is that done again, from the start:
 # https://docs.cloud.google.com/iam/docs/policies#etag
 proc regrant(world: World, wanted: Wanted, step: Step, label: Str) -> Result[Unit, Error] {
-  let site = [site for site in sites(wanted) if site.name == step.name][0]
+  let site = site_named(wanted, step.name)
   let adds = [grant for grant in site.grants if shown(grant) in step.adds]
   var delay_ms = 1000
   for _i in range(TRIES) {
     let policy = policy_of(world, site)?
     if policy == null { return Err(BootstrapError.Stale(f"{label}: it is gone; plan again")) }
-    let next: Map[Any] = {policy: revised(policy, wanted.member, adds, step.drops)}
+    let next: Map[Any] = {policy: revised(policy, adds, step.drops)}
     let reply = world.call("POST", site.write, next)?
     if reply.status == 200 {
       let there = [shown(grant) for grant in held_in(reply.body)]
@@ -425,7 +491,7 @@ export pure render(found: Planned) -> Str {
   var lines: List[Str] = []
   for step in found.plan.steps {
     lines += [f"{step.deed} {step.name}"]
-    lines += [f"  + {item}" for item in step.adds] + [f"  - {item}" for item in step.drops]
+    lines += [f"  {line}" for line in difference(step)]
   }
   if lines.is_empty() { lines = ["nothing to change"] }
   (lines + [f"note: {note}" for note in found.notes]).join("\n")
@@ -435,13 +501,14 @@ export pure render(found: Planned) -> Str {
 const READS = [
   rx"^GET https://serviceusage[.]googleapis[.]com/v1/projects/[a-z0-9-]+/services:batchGet[?]names=[a-z0-9/.&=-]+$",
   rx"^GET https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/(roles/iacCloud[A-Za-z]+|serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com)$",
-  rx"^POST https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com:getIamPolicy[?]options[.]requestedPolicyVersion=3$",
+  rx"^GET https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts[?]pageSize=100(&pageToken=[A-Za-z0-9._~%-]+)?$",
+  rx"^POST https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts/[a-z0-9-]+@[a-z0-9.-]+[.]gserviceaccount[.]com:getIamPolicy[?]options[.]requestedPolicyVersion=3$",
   rx"^POST https://cloudresourcemanager[.]googleapis[.]com/v3/projects/[a-z0-9-]+:getIamPolicy$",
 ]
 const CHANGES = [
   rx"^POST https://serviceusage[.]googleapis[.]com/v1/projects/[a-z0-9-]+/services:batchEnable$",
   rx"^GET https://serviceusage[.]googleapis[.]com/v1/operations/[A-Za-z0-9._-]+$",
-  rx"^POST https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/(roles|serviceAccounts|roles/iacCloud[A-Za-z]+:undelete|serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com:setIamPolicy)$",
+  rx"^POST https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/(roles|serviceAccounts|roles/iacCloud[A-Za-z]+:undelete|serviceAccounts/[a-z0-9-]+@[a-z0-9.-]+[.]gserviceaccount[.]com:setIamPolicy)$",
   rx"^PATCH https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/roles/iacCloud[A-Za-z]+[?]updateMask=includedPermissions,stage$",
   rx"^DELETE https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/(roles/iacCloud[A-Za-z]+|serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com)$",
   rx"^POST https://cloudresourcemanager[.]googleapis[.]com/v3/projects/[a-z0-9-]+:setIamPolicy$",
@@ -482,6 +549,12 @@ export type Browse = proc(address: Str) [env, fs, io, net, process, error] -> Re
 ## Post a form to Google's token address.
 export type Exchange = proc(form: Str) [env, fs, net, time, error] -> Result[cloud.Response, Error]
 
+## What a sign-in leaves behind. Withdrawing it here would end all that this person allowed any client of the project, and so the engine's sign-in too:
+## https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke
+export const REMAINS = """If you allowed access in the browser, Google still has that on record, although this program kept nothing of it. Whoever had the
+refresh token that Google sent along could go on using it. To end it, remove the app at https://myaccount.google.com/permissions.
+If the engine signs in as the same person through a client of the same project, that ends its sign-in too."""
+
 const CLOUD = "https://www.googleapis.com/auth/cloud-platform"
 # Nothing has to listen there, because the user copies the address from the browser. Whoever does listen cannot use the code without the verifier.
 const BACK = "http://127.0.0.1:8085"
@@ -503,7 +576,7 @@ pure url_safe(base64: Str) -> Str {
 
 ## An access token from a sign-in that is kept nowhere: https://developers.google.com/identity/protocols/oauth2/native-app
 ##
-## It ends by itself within an hour. Withdrawing it could also end what the engine was allowed by the same person through the same client.
+## It ends by itself within an hour. Google sends a refresh token with it, unasked, which is dropped here but stays valid.
 export proc sign_in(client: Client, browse: Browse, exchange: Exchange) -> Result[Str, Error] {
   for part in [client.client_id, client.client_secret] { if !PLAIN.matches(part) { return Err(BootstrapError.Invalid("the client file is not one that Google made")) } }
   let verifier = secret()?

@@ -8,15 +8,18 @@ const USAGE = """usage: cloud_bootstrap.xsh plan PROJECT MEMBER SERVICE_ACCOUNT 
        cloud_bootstrap.xsh apply DIRECTORY PLAN [CLIENT_FILE]
        cloud_bootstrap.xsh undo PROJECT MEMBER SERVICE_ACCOUNT [CLIENT_FILE]
 
-  plan   show what is missing for MEMBER to have exactly the roles in inventory/cloud/roles.json, save that plan in DIRECTORY,
-         and print its digest; changes nothing. MEMBER is serviceAccount:NAME@PROJECT.iam.gserviceaccount.com, which is made
-         if it does not exist, or user:ADDRESS. SERVICE_ACCOUNT is the address of the one that instances run as
+  plan   show what is missing for MEMBER to have the roles in inventory/cloud/roles.json, save that plan in DIRECTORY, and print
+         its digest; changes nothing. Refuses if MEMBER, or the account that instances run as, has anything else in the policies
+         of the project and its service accounts. Grants on folders or on other resources are not seen.
+         MEMBER is serviceAccount:NAME@PROJECT.iam.gserviceaccount.com, which is made if it does not exist, or user:ADDRESS.
+         SERVICE_ACCOUNT is the address of the one that instances run as
   apply  carry out what is left of the plan with the digest PLAN; refuses if anything else would have to be done by now
-  undo   take the roles from MEMBER, delete those that nobody else has, and delete the account if `apply` made it
+  undo   take the roles from MEMBER, also on other service accounts, delete those that nobody else has, and delete the account if
+         `apply` made it; SERVICE_ACCOUNT must exist
 
 All three can be repeated after an interruption. Access comes from IAC_BOOTSTRAP_TOKEN if it is set. Otherwise CLIENT_FILE is
 needed, the file that Google's console offers for an OAuth client of the type "Desktop app" in PROJECT: you sign in with it in a
-browser, for this run only. The token needs the scope cloud-platform. It is not kept, and the engine's sign-in is never used.
+browser. The token needs the scope cloud-platform. It is not kept, and the engine's sign-in is never used.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud_bootstrap.xsh -- plan my-project serviceAccount:iac-engine@my-project.iam.gserviceaccount.com vm@my-project.iam.gserviceaccount.com .work/cloud ~/Downloads/client.json"""
 
@@ -72,7 +75,10 @@ if args.is_empty() or args[0] not in counts or args.len() not in [counts.get(arg
   exit 2
 }
 let least = counts.get(args[0])?
-if let Err(failure) = perform(args, if args.len() > least { args[least] } else { "" }) {
+let client_file = if args.len() > least { args[least] } else { "" }
+let done = perform(args, client_file)
+if client_file != "" and env.get_or(cloud_bootstrap.TOKEN, "")? == "" { eprint (cloud_bootstrap.REMAINS) }
+if let Err(failure) = done {
   eprint f"cloud-bootstrap: {failure.message}"
   exit 1
 }

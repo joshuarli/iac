@@ -9,6 +9,13 @@
       "query": [],
       "body": null
     },
+    "GET https://iam.googleapis.com/v1/projects/*/serviceAccounts": {
+      "query": [
+        "pageSize",
+        "pageToken"
+      ],
+      "body": null
+    },
     "POST https://iam.googleapis.com/v1/projects/*/serviceAccounts": {
       "query": [],
       "body": {

@@ -270,7 +270,7 @@ test a_grant_with_an_older_condition_is_replaced_and_those_of_others_stay { |ctx
   know(dir, {...now, policies: now.policies.set(PROJECT, policy.set("bindings", cloud.items_of(policy.get("bindings")?) + [shared]))})?
   let plan = planned(dir)?
   assert plan.plan.steps.len() == 1 and plan.plan.steps[0].drops.len() == 1 and plan.plan.steps[0].drops[0].ends_with("if iacCloudChangeNamed: true")
-  assert plan.notes.len() == 1 and "user:friend@example.com" in plan.notes[0]
+  assert plan.notes.len() == 2 and plan.notes[1].starts_with("left alone on project trial-project: ") and "user:friend@example.com" in plan.notes[1]
   let _ = applied(dir)?
   let grants = granted_at(dir, PROJECT)?
   assert grant(f"{PROJECT}/roles/iacCloudChangeNamed", "user:friend@example.com", wide) in grants
@@ -298,7 +298,8 @@ test undoing_leaves_an_account_that_is_not_only_ours { |ctx|
   let dir = project(ctx)?
   let now = known(dir)?
   let older: Map[Any] = {email: ENGINE, uniqueId: "78"}
-  know(dir, {...now, accounts: now.accounts.set(ENGINE, older)})?
+  let empty: Map[Any] = {etag: "ACAB"}
+  know(dir, {...now, accounts: now.accounts.set(ENGINE, older), policies: now.policies.set(f"{PROJECT}/serviceAccounts/{ENGINE}", empty)})?
   assert true in ["was not made by this program" in note for note in planned(dir)?.notes]
   let _ = applied(dir)?
   let _ = undone(dir)?
@@ -312,6 +313,183 @@ test undoing_leaves_an_account_that_is_not_only_ours { |ctx|
   know(given, {...after, policies: after.policies.set(PROJECT, policy.set("bindings", cloud.items_of(policy.get("bindings")?) + [more]))})?
   assert f"{ENGINE} stays, because others have granted it: roles/browser" in undone(given)?.notes
   assert ENGINE in known(given)?.accounts and [grant for grant in granted_at(given, PROJECT)? if ENGINE in grant].len() == 1
+}
+
+const ROBOT_2 = "robot-2@trial-project.iam.gserviceaccount.com"
+
+pure account(address: Str) -> Str {
+  f"{PROJECT}/serviceAccounts/{address}"
+}
+
+# Someone else makes service accounts.
+proc add_accounts(dir: Path, addresses: List[Str]) -> Result[Unit, Error] {
+  var now = known(dir)?
+  for address in addresses {
+    let made: Map[Any] = {email: address, uniqueId: "79"}
+    let empty: Map[Any] = {etag: "ACAB"}
+    now = {...now, accounts: now.accounts.set(address, made), policies: now.policies.set(account(address), empty)}
+  }
+  know(dir, now)
+}
+
+# Someone else grants a role.
+proc give(dir: Path, place: Str, role: Str, member: Str) -> Result[Unit, Error] {
+  let now = known(dir)?
+  let policy = now.policies.get(place)?
+  let more: Map[Any] = {role: role, members: [member]}
+  know(dir, {...now, policies: now.policies.set(place, policy.set("bindings", cloud.items_of(policy.get("bindings") ?? null) + [more]))})
+}
+
+test neither_account_may_hold_anything_else { |ctx|
+  let engine = f"serviceAccount:{ENGINE}"
+  let robot = f"serviceAccount:{ROBOT}"
+  for case in [
+    {place: PROJECT, role: "roles/editor", member: engine}, {place: PROJECT, role: "roles/owner", member: robot}, {place: PROJECT, role: f"{PROJECT}/roles/iacCloudRead", member: robot},
+    {place: account(ROBOT_2), role: "roles/iam.serviceAccountUser", member: engine}, {place: account(ENGINE), role: "roles/iam.serviceAccountTokenCreator", member: robot},
+    {place: PROJECT, role: "roles/viewer", member: "allAuthenticatedUsers"},
+  ] {
+    let dir = project(ctx)?
+    add_accounts(dir, [ENGINE, ROBOT_2])?
+    let reviewed = planned(dir)?
+    assert "not seen: what is granted on a folder" in reviewed.notes[0]
+    give(dir, case.place, case.role, case.member)?
+    for said in [message(planned(dir)), message(carried(dir, reviewed.plan))] {
+      assert "could do more than its roles allow" in said and f"{case.role} to {case.member} on {if case.place == PROJECT { "project trial-project" } else { f"service account {case.place.split("/")[-1]}" }}" in said, said
+    }
+    assert writes(dir)?.is_empty()
+  }
+  # What others have, or a former account of the same name, is no reason.
+  let dir = project(ctx)?
+  for member in ["user:guest@example.com", f"deleted:{robot}?uid=5"] { give(dir, PROJECT, "roles/editor", member)? }
+  assert planned(dir)?.plan.steps.len() == 7
+}
+
+test a_disabled_account_is_reported { |ctx|
+  for address in [ENGINE, ROBOT] {
+    let dir = project(ctx)?
+    add_accounts(dir, [ENGINE])?
+    assert true not in ["is disabled" in note for note in planned(dir)?.notes]
+    let now = known(dir)?
+    know(dir, {...now, accounts: now.accounts.set(address, now.accounts.get(address)?.set("disabled", true))})?
+    assert f"{address} is disabled" in planned(dir)?.notes
+  }
+}
+
+test another_account_for_the_instances_takes_the_place_of_the_first { |ctx|
+  let dir = project(ctx)?
+  # More than Google shows at once, and one of a form that only Google makes.
+  add_accounts(dir, [ROBOT_2, "a-1@trial-project.iam.gserviceaccount.com", "900-compute@developer.gserviceaccount.com", "z-1@trial-project.iam.gserviceaccount.com"])?
+  let later = {...WANTED, runs_as: ROBOT_2}
+  let acting = f"{PROJECT}/roles/iacCloudActAs"
+  let _ = applied(dir)?
+  let steps = planned(dir, later)?.plan.steps
+  assert [f"{step.name} {step.adds.len()} {step.drops.len()}" for step in steps] == [f"service account {ROBOT} 0 1", f"service account {ROBOT_2} 1 0"]
+  let _ = applied(dir, later)?
+  assert granted_at(dir, account(ROBOT))?.is_empty() and granted_at(dir, account(ROBOT_2))? == [grant(acting, WANTED.member, null)]
+  # Undoing finds it wherever it is, and sees who else has the role there.
+  give(dir, account("z-1@trial-project.iam.gserviceaccount.com"), acting, "user:friend@example.com")?
+  let back = undone(dir)?
+  assert "iacCloudActAs stays, because others have it: user:friend@example.com" in back.notes
+  assert granted_at(dir, account(ROBOT_2))?.is_empty() and "deleted" not in known(dir)?.roles.get(acting)? and known(dir)?.roles.get(f"{PROJECT}/roles/iacCloudRead")?.get("deleted")? == true
+}
+
+test undoing_needs_an_account_that_exists { |ctx|
+  let dir = project(ctx)?
+  let _ = applied(dir)?
+  let count = writes(dir)?.len()
+  assert f"service account {ROBOT_2} does not exist" in message(undone(dir, {...WANTED, runs_as: ROBOT_2})) and writes(dir)?.len() == count
+  # A wrong name for the engine finds nothing to take away.
+  let other = "serviceAccount:iac-engima@trial-project.iam.gserviceaccount.com"
+  let back = undone(dir, {...WANTED, member: other})?
+  assert "iac-engima@trial-project.iam.gserviceaccount.com does not exist" in back.notes and writes(dir)?.len() == count
+}
+
+proc delete_engine(dir: Path) -> Result[Unit, Error] {
+  env ({IAC_FAKE_IAM: dir}) { let _ = fake_iam.call("DELETE", f"https://iam.googleapis.com/v1/{account(ENGINE)}", null)? }
+}
+
+test the_grants_of_a_deleted_engine_are_still_ours { |ctx|
+  let dir = project(ctx)?
+  let _ = applied(dir)?
+  delete_engine(dir)?
+  assert true in [f"deleted:serviceAccount:{ENGINE}?uid=" in grant for grant in granted_at(dir, PROJECT)?]
+  let _ = undone(dir)?
+  let now = known(dir)?
+  assert granted_at(dir, PROJECT)? == granted(text_policy(THEIRS)?) and [name for {key: name, value: role} in now.roles if "deleted" not in role].is_empty()
+  # Made anew instead, the account gets its grants, and the old ones go.
+  let again = project(ctx)?
+  let _ = applied(again)?
+  let made = granted_at(again, PROJECT)?
+  delete_engine(again)?
+  let _ = applied(again)?
+  assert granted_at(again, PROJECT)? == made and granted_at(again, account(ROBOT))?.len() == 1
+  # That of another deleted account is not ours, because it can be restored.
+  give(again, PROJECT, f"{PROJECT}/roles/iacCloudRead", "deleted:serviceAccount:friend@trial-project.iam.gserviceaccount.com?uid=5")?
+  assert true in [note.starts_with("iacCloudRead stays") for note in undone(again)?.notes]
+}
+
+test others_are_told_what_a_changed_role_means_for_them { |ctx|
+  let dir = project(ctx)?
+  let name = f"{PROJECT}/roles/iacCloudRead"
+  let now = known(dir)?
+  let theirs: Map[Any] = {name: name, includedPermissions: ["compute.disks.get", "compute.zones.get"], stage: "GA", etag: "etag-x"}
+  know(dir, {...now, roles: now.roles.set(name, theirs)})?
+  give(dir, PROJECT, name, "user:friend@example.com")?
+  let notes = [note for note in planned(dir)?.notes if "user:friend@example.com" in note]
+  assert notes.len() == 1 and notes[0].starts_with("to change role iacCloudRead also changes what user:friend@example.com may do on project trial-project: + ")
+  assert "+ compute.disks.list" in notes[0] and notes[0].ends_with("- compute.zones.get") and "+ compute.disks.get," not in notes[0]
+  # A deleted role allows nothing, until it is restored.
+  know(dir, {...known(dir)?, roles: now.roles.set(name, theirs.set("deleted", true))})?
+  assert [note.split(" also")[0] for note in planned(dir)?.notes if "user:friend@example.com" in note] == ["to restore deleted role iacCloudRead", "to change role iacCloudRead"]
+  let _ = applied(dir)?
+  assert [note.split(":")[0] for note in planned(dir)?.notes if "user:friend@example.com" in note] == ["left alone on project trial-project"]
+}
+
+test the_first_condition_on_a_project_is_kept { |ctx|
+  let dir = project(ctx)?
+  let now = known(dir)?
+  let plain = text_policy("{\"etag\": \"etag-0\", \"bindings\": [{\"role\": \"roles/owner\", \"members\": [\"user:me@example.com\"]}]}")?
+  know(dir, {...now, policies: now.policies.set(PROJECT, plain)})?
+  let _ = applied(dir)?
+  assert grant(f"{PROJECT}/roles/iacCloudChangeNamed", WANTED.member, condition()) in granted_at(dir, PROJECT)?
+}
+
+test a_role_that_someone_else_changes_meanwhile_is_not_written_over { |ctx|
+  let name = f"{PROJECT}/roles/iacCloudRead"
+  for gone in [false, true] {
+    let dir = project(ctx)?
+    let now = known(dir)?
+    let old: Map[Any] = {name: name, includedPermissions: ["compute.disks.get"], stage: "GA", etag: "etag-x"}
+    know(dir, {...now, roles: now.roles.set(name, if gone { old.set("deleted", true) } else { old })})?
+    let reviewed = planned(dir)?.plan
+    # Between reading the role and writing it.
+    (dir / "race").write("1")?
+    assert "concurrent policy changes" in message(carried(dir, reviewed))
+    let kept = known(dir)?.roles.get(name)?
+    assert kept.get("includedPermissions")? == ["compute.zones.get"] and "deleted" in kept == gone
+    # Between looking at everything and reading the role.
+    assert "someone changed it" in message(carried_out(dir, {...reviewed, steps: [step for step in reviewed.steps if step.name == "iacCloudRead"]}))
+    assert known(dir)?.roles.get(name)? == kept
+  }
+}
+
+test an_answer_that_does_not_show_the_change_is_an_error { |ctx|
+  let dir = project(ctx)?
+  (dir / "fault").write("before 6")?
+  let said = message(applied(dir))
+  assert "answered with something else about" in said and "iacCloudActAs to" in said
+  let back = project(ctx)?
+  let _ = applied(back)?
+  (back / "fault").write("before 8")?
+  assert "answered with something else about" in message(undone(back))
+}
+
+test a_plan_is_refused_if_a_role_could_give_access_away { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let roles = cloud_role.roles()
+  let worse = [{...roles[0], permissions: roles[0].permissions + ["resourcemanager.projects.setIamPolicy"]}] + roles[1..]
+  let said = env ({IAC_FAKE_IAM: dir}) { message(cloud_bootstrap.plan(reading(), WANTED, roles: worse)) }?
+  assert "would let the engine change who may do what" in said and "resourcemanager.projects.setIamPolicy" in said
 }
 
 test only_the_reviewed_plan_is_applied { |ctx|
@@ -552,7 +730,7 @@ proc signed(dir: Path) -> Result[Str, Error] {
 test a_sign_in_is_for_one_run_and_is_kept_nowhere { |ctx|
   let dir = test.temp_dir(ctx)?
   let wide = "https://www.googleapis.com/auth/cloud-platform"
-  (dir / "answer").write(json.encode({access_token: "access-1", scope: wide})?)?
+  (dir / "answer").write(json.encode({access_token: "access-1", refresh_token: "refresh-1", scope: wide})?)?
   (dir / "ended").write("http://127.0.0.1:8085/?state=STATE&code=4%2Fcode&scope=x\n")?
   assert signed(dir)? == "access-1"
   let asked = (dir / "asked").read_text()?
@@ -560,8 +738,7 @@ test a_sign_in_is_for_one_run_and_is_kept_nowhere { |ctx|
   let verifier = form.split("&code_verifier=")[1].split("&")[0]
   let challenge = hash.sha256(bytes.from_text(verifier)).base64().replace("+", with: "-").replace("/", with: "_").replace("=", with: "")
   assert f"&code_challenge={challenge}&" in asked and "&code=4%2Fcode&" in form
-  # Nothing is asked for that would outlive the run.
-  assert "offline" not in asked
+  # Google sends a refresh token along. No file holds it but the pretended answer.
   assert ([item.path.name() for item in fs.files(dir)] |> sort) == ["answer", "asked", "ended", "form"]
   (dir / "form").remove()?
   for case in [
@@ -586,5 +763,20 @@ test the_tool_takes_only_the_token_that_was_meant_for_it { |ctx|
     run.capture --text sh $runner xsh $tool -- plan trial-project ${WANTED.member} $ROBOT $plans
   }?
   assert out.status.exit_code()? == 1 and "IAC_BOOTSTRAP_TOKEN is not set, and no CLIENT_FILE" in out.stderr, out.stderr
-  assert "engine-token" not in out.stdout + out.stderr
+  assert "engine-token" not in out.stdout + out.stderr and "Google still has that on record" not in out.stderr
+}
+
+test the_tool_takes_only_a_client_of_the_project_and_says_what_a_sign_in_leaves { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let tool = fs.cwd()? / "tools/cloud_bootstrap.xsh"
+  let runner = fs.cwd()? / "bootstrap/pinned"
+  let client = dir / "client.json"
+  for case in [{project: "other-project", says: "the client was made in other-project, not in trial-project"}, {project: "trial-project", says: "not the address at which this sign-in ended"}] {
+    client.write(json.encode({installed: {project_id: case.project, client_id: CLIENT.client_id, client_secret: CLIENT.client_secret}})?)?
+    let out = env ({IAC_BOOTSTRAP_TOKEN: ""}) {
+      run.capture --text sh $runner xsh $tool -- plan trial-project ${WANTED.member} $ROBOT $dir $client < (b"\n")
+    }?
+    assert out.status.exit_code()? == 1 and case.says in out.stderr and "https://myaccount.google.com/permissions" in out.stderr, out.stderr
+    assert "accounts.google.com" in out.stderr == (case.project == "trial-project")
+  }
 }

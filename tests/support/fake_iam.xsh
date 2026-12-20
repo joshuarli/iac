@@ -2,7 +2,7 @@
 ##!
 ##! Only the requests and fields in tests/fixtures/cloud/iam_requests.json are accepted, which were taken from Google's API descriptions of the
 ##! revisions named there. What is answered was written from https://docs.cloud.google.com/iam/docs. A test changes what happens with files in
-##! that directory: `fault`, `meddle`, `lag`, `purged`, `refuse` and `no-etag`.
+##! that directory: `fault`, `meddle`, `race`, `lag`, `purged`, `refuse` and `no-etag`.
 
 use cloud
 
@@ -106,7 +106,10 @@ export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, er
   let spoiled = if fault.exists()? { fault.read_text()?.split(" ") } else { ["", "0"] }
   let struck = writes()?.len() == spoiled[1].parse_int()?
   if struck and spoiled[0] == "request" { return Err(cloud.CloudError.Unfinished("connection reset")) }
+  let before = known()?
   let reply = respond(method, url, body ?? {})?
+  # The policy as it was, as if the change had been taken but not made.
+  if struck and spoiled[0] == "before" { return Ok(answer(200, as_read(before.policies.get(url.split("/v")[1].split(":")[0].split("/")[1..].join("/"))?, 3))) }
   if struck and spoiled[0] == "answer" { return Err(cloud.CloudError.Unfinished("connection reset")) }
   if struck and spoiled[0] == "operation" { return Ok(answer(200, {name: "operations/1", done: true, error: {code: 9, message: "billing is off"}})) }
   Ok(reply)
@@ -124,7 +127,7 @@ proc respond(method: Str, url: Str, body: Map[Any]) [env, fs, error] -> Result[c
   }
   if path.ends_with(":setIamPolicy") { return policy_write(path.split(":")[0], cloud.object(body.get("policy") ?? null)) }
   if "/roles" in path { return roles(now, method, path, url, body) }
-  accounts(now, method, path, body)
+  accounts(now, method, path, url, body)
 }
 
 proc usage(now: Known, path: Str, url: Str, body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
@@ -209,6 +212,11 @@ proc roles(now: Known, method: Str, path: Str, url: Str, body: Map[Any]) [env, f
   let role = now.roles.get(name)?
   let deleted = (role.get("deleted") ?? false) == true
   if method == "GET" { return Ok(answer(200, role)) }
+  # Someone else changes the role just before the request arrives.
+  if method != "DELETE" and counted("race")? {
+    let _ = role_kept(now, name, role.set("includedPermissions", ["compute.zones.get"]))?
+    return roles(known()?, method, path, url, body)
+  }
   if "etag" in body and body.get("etag") != role.get("etag") { return Ok(refusal(409, "ABORTED", "There were concurrent policy changes.")) }
   if path.ends_with(":undelete") {
     if !deleted { return Ok(refusal(400, "FAILED_PRECONDITION", "The role is not deleted.")) }
@@ -227,7 +235,7 @@ proc role_kept(now: Known, name: Str, role: Map[Any]) [env, fs, error] -> Result
   Ok(answer(200, next))
 }
 
-proc accounts(now: Known, method: Str, path: Str, body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
+proc accounts(now: Known, method: Str, path: Str, url: Str, body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
   if method == "POST" {
     let address = f"{cloud.text(body.get("accountId") ?? null)}@{path.split("/")[1]}.iam.gserviceaccount.com"
     if address in now.accounts { return Ok(refusal(409, "ALREADY_EXISTS", f"Service account {address} already exists.")) }
@@ -235,6 +243,13 @@ proc accounts(now: Known, method: Str, path: Str, body: Map[Any]) [env, fs, erro
     let unset: Map[Any] = {etag: "ACAB"}
     know({...now, accounts: now.accounts.set(address, account), policies: now.policies.set(f"{path}/{address}", unset), next: now.next + 1})?
     return Ok(answer(200, account))
+  }
+  if path.ends_with("/serviceAccounts") {
+    # Two to a page, whatever is asked for.
+    let names = now.accounts.keys() |> sort
+    let from = if "pageToken=" in url { url.split("pageToken=")[1].percent_decode()?.split("+")[0].parse_int()? } else { 0 }
+    let page: Map[Any] = {accounts: [now.accounts.get(names[at])? for at in range(from, names.len()) if at < from + 2]}
+    return Ok(answer(200, if from + 2 < names.len() { page.set("nextPageToken", f"{from + 2}+/=") } else { page }))
   }
   let address = path.split("/")[-1]
   if address not in now.accounts { return Ok(refusal(404, "NOT_FOUND", f"Unknown service account {address}")) }
