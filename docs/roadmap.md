@@ -344,10 +344,29 @@ Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, it
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
 | CE-2 Protect and replace | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
 | CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
-| CE-4 Sign in without `gcloud` (built, waiting for an OAuth client to prove it) | A token is obtained and renewed by `iac`, and stored only in a private file |
-| CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
+| CE-4 Sign in without `gcloud` (done) | A token is obtained and renewed by `iac`, and stored only in a private file. Shown on 2026-12-20: after signing in to Google in a browser, the boxes plan was empty with no `gcloud` and no token in the environment |
+| CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Replacing the Ubuntu host with the Alpine image is the intended change, if CE-2 and CE-3 are done by then; OpenTofu remains the way to do it if they are not. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
 
-CE-4 depends on no other step. CE-5 depends on all of them.
+CE-5 depends on all of the others.
+
+The live instance and its disk stay protected until a backup of the disk has been restored elsewhere and compared.
+
+### Foundations
+
+These go on beside the steps. Each ends in something that a step uses.
+
+| Foundation | Done when |
+| --- | --- |
+| Recorded answers as test data | A recorder keeps each answer with its request, and replaces project, account, addresses, IDs, links, fingerprints, keys and times with stand-ins that stay the same within a recording. A check refuses to commit a file that still holds one. The engine's tests replay the create, update, delete, failure and lost-answer cases from real answers. It records only what the engine itself sends: no proxy |
+| Generated types | XSH types for the five kinds come from the pinned description, a change of its revision shows as a diff of those types, and a mistake in a declaration is found by the checker. What only prose says stays written by hand |
+| Terraform beside OpenTofu | For the same declarations, the plans of the engine, OpenTofu and Terraform are compared by machine, and every difference is explained |
+| A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model |
+| Cost policy | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
+
+Two rules hold meanwhile:
+
+- **One controller.** The Mac holds the only state directory for boxes. A second machine may not change cloud resources until there is a reason to let it.
+- **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. CE-3 adds `devstorage.read_write` for the image. The service account needs `cloud-platform`, which opens everything the owner can do, so it is asked for separately, for adopting only, and not kept.
 
 ### After boxes
 
@@ -355,12 +374,9 @@ Each of these waits for the consumer or finding named here.
 
 | Idea | Starts when |
 | --- | --- |
-| Generated XSH types for declarations | CE-3 shows that checking against Google's description at run time misses mistakes |
 | One writer across machines | A second machine has to change cloud resources |
-| Recorded answers of Google as test data | A fixture without addresses or names is agreed, because observations are not committed here |
-| Showing what a plan would cost | A plan can make something that costs money |
-| Terraform as a second judge | OpenTofu and the engine disagree and OpenTofu is in doubt |
-| A formal model of recovery | A kill test finds a state that the design did not foresee |
+| Shared HTTP and OAuth modules | Another repository needs one of them |
+| A proxy that records other programs' HTTPS | Something has to be recorded that the engine does not send itself |
 | Other providers | Something we run lives there |
 
 ### Stop
@@ -372,7 +388,6 @@ Each of these waits for the consumer or finding named here.
 ### Needs the owner
 
 - CE-2 runs a second instance for some minutes, which the free tier does not cover.
-- CE-4 needs an OAuth client registered in the owner's Google project.
 - CE-5 ends a working setup.
 
 ## Campaign: Infrastructure adoption
