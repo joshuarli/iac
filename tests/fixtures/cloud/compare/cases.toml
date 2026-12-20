@@ -121,6 +121,19 @@ resource = "disk/iac-trial-disk"
 fields = {sourceImage = "https://www.googleapis.com/compute/v1/projects/trial-project/global/images/iac-trial-other"}
 
 [[cases]]
+name = "another boot disk"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-data", boot = true, autoDelete = false}]}
+
+[[cases]]
+name = "another boot disk of a protected instance"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-data", boot = true, autoDelete = false}]}
+beside = {protected = true, detach = "@disk/iac-trial-disk"}
+
+[[cases]]
 name = "disk made larger"
 [[cases.edits]]
 resource = "disk/iac-trial-disk"
@@ -146,6 +159,13 @@ name = "image archive"
 [[cases.edits]]
 resource = "image/iac-trial-image"
 fields = {rawDisk = {source = "https://storage.googleapis.com/iac-trial-archives/second.tar.gz"}}
+
+[[cases]]
+name = "image archive that was uploaded"
+[[cases.edits]]
+resource = "image/iac-trial-image"
+fields = {rawDisk = {source = "https://storage.googleapis.com/iac-trial-archives/2222222222222222222222222222222222222222222222222222222222222222.tar.gz"}}
+beside = {archive = {bytes = 1000, md5 = "AAAAAAAAAAAAAAAAAAAAAA=="}}
 
 [[cases]]
 name = "image description"
@@ -413,6 +433,18 @@ name = "someone turned deletion protection on"
 [[cases.deeds]]
 resource = "instance/iac-trial-vm"
 fields = {deletionProtection = true}
+
+[[cases]]
+name = "someone stopped the instance"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {status = "TERMINATED"}
+
+[[cases]]
+name = "someone changed the boot disk"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{kind = "compute#attachedDisk", type = "PERSISTENT", mode = "READ_WRITE", source = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/disks/iac-trial-data", deviceName = "persistent-disk-0", index = 0, boot = true, autoDelete = false, interface = "SCSI", diskSizeGb = "20", architecture = "X86_64"}]}
 
 [[cases]]
 name = "someone attached a disk"

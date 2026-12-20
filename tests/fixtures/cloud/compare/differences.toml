@@ -10,7 +10,7 @@ differences = [
 ]
 
 [[reviewed]]
-reason = "The engine changes only labels, tags, metadata, deletion protection and the deletion of disks in an instance, and makes a new one for the rest. The provider has a request for each of these changes. For some of them it has to stop the instance, and refuses that while applying unless allow_stopping_for_update is set."
+reason = "The engine changes only labels, tags, metadata, deletion protection, the deletion of disks and the boot disk in an instance, and makes a new one for the rest. The provider has a request for each of these changes. For some of them it has to stop the instance, and refuses that while applying unless allow_stopping_for_update is set."
 differences = [
   {case = "machine type", resource = "instance/iac-trial-vm", plans = ["replace: machineType", "update: machineType", "update: machineType"]},
   {case = "second disk attached", resource = "instance/iac-trial-vm", plans = ["replace: disks", "update: disks", "update: disks"]},
@@ -21,6 +21,14 @@ differences = [
   {case = "ip forwarding", resource = "instance/iac-trial-vm", plans = ["replace: canIpForward", "update: canIpForward", "update: canIpForward"]},
   {case = "someone changed the machine type", resource = "instance/iac-trial-vm", plans = ["replace: machineType", "update: machineType", "update: machineType"]},
   {case = "someone attached a disk", resource = "instance/iac-trial-vm", plans = ["replace: disks", "update: disks", "update: disks"]},
+]
+
+[[reviewed]]
+reason = "Google can exchange the boot disk of an instance that is stopped. The engine stops it, exchanges the disk and starts it again, so the instance stays the same one, also when it is protected and declares that this disk may be taken off. The provider has no request for that and makes a new instance."
+differences = [
+  {case = "another boot disk", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "replace: disks", "replace: disks"]},
+  {case = "another boot disk of a protected instance", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "refuse: prevent_destroy", "refuse: prevent_destroy"]},
+  {case = "someone changed the boot disk", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "replace: disks", "replace: disks"]},
 ]
 
 [[reviewed]]
@@ -65,6 +73,14 @@ reason = "A disk is a copy of its image, and stays when the image is replaced. T
 differences = [
   {case = "image archive", resource = "disk/iac-trial-disk", plans = ["nothing", "replace: sourceImage", "replace: sourceImage"]},
   {case = "image archive", resource = "instance/iac-trial-vm", plans = ["nothing", "replace: disks", "replace: disks"]},
+  {case = "image archive that was uploaded", resource = "disk/iac-trial-disk", plans = ["nothing", "replace: sourceImage", "replace: sourceImage"]},
+  {case = "image archive that was uploaded", resource = "instance/iac-trial-vm", plans = ["nothing", "replace: disks", "replace: disks"]},
+]
+
+[[reviewed]]
+reason = "The old image is deleted before the new one is made. The engine does that only if the size and the MD5 of the new archive are declared, so that it can look whether it is there. The others do not look."
+differences = [
+  {case = "image archive", resource = "image/iac-trial-image", plans = ["refuse: rawDisk.source cannot change without replacing it; declare the new one with another name, which keeps this one until then, or declare the archive here as `upload` prints it, which deletes this one first", "replace: rawDisk", "replace: rawDisk"]},
 ]
 
 [[reviewed]]

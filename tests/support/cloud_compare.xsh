@@ -16,9 +16,9 @@ const RENAMED: Map[Str] = {
   sizeGb: "size", sourceImage: "image",
 }
 
-# Where one of Google's fields is several of the provider's, or the provider repeats one.
+# Where one of Google's fields is several of the provider's, or the provider repeats one. The last is what the engine calls the source of the boot disk.
 const PARTS: Map[Str] = {
-  attached_disk: "disks", boot_disk: "disks", effective_labels: "labels", routing_mode: "routingConfig", terraform_labels: "labels",
+  attached_disk: "disks", boot_disk: "disks", effective_labels: "labels", routing_mode: "routingConfig", terraform_labels: "labels", "boot disk": "disks",
 }
 
 ## Fields of one resource that a case declares otherwise, and fields it no longer declares. `beside` replaces what stands beside them.
@@ -248,7 +248,7 @@ export pure steps(plan: cloud.Plan) -> Map[Outcome] {
   var out: Map[Outcome] = {}
   for step in plan.steps {
     let name = f"{step.kind}/{step.name}"
-    let fields = [top(change.path) for change in step.changes]
+    let fields = [PARTS.get(top(change.path)) ?? top(change.path) for change in step.changes]
     let before = out.get(name) ?? Nothing
     out[name] = match step.action {
       # The deletion before it has said what makes this a replacement.

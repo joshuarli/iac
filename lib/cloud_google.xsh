@@ -7,10 +7,11 @@ use stamp
 
 const COMPUTE = "https://compute.googleapis.com/compute/v1/projects/"
 const ACCOUNT = rx"^https://iam[.]googleapis[.]com/v1/projects/[a-z0-9-]+/serviceAccounts/[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"
+const OBJECT = rx"^GET https://storage[.]googleapis[.]com/storage/v1/b/iac-trial-[a-z0-9-]+/o/[0-9a-f]{64}[.]tar[.]gz$"
 # The requests to Cloud Storage. Each that changes something is for a name starting with iac-trial-, and says what it expects to find.
 const STORAGE = [
   rx"^GET https://storage[.]googleapis[.]com/storage/v1/b[?]project=[a-z0-9-]+&prefix=iac-trial-[a-z0-9-]+$",
-  rx"^GET https://storage[.]googleapis[.]com/storage/v1/b/iac-trial-[a-z0-9-]+/o/[0-9a-f]{64}[.]tar[.]gz$",
+  OBJECT,
   rx"^POST https://storage[.]googleapis[.]com/storage/v1/b[?]project=[a-z0-9-]+$",
   rx"^POST https://storage[.]googleapis[.]com/upload/storage/v1/b/iac-trial-[a-z0-9-]+/o[?]uploadType=resumable&ifGenerationMatch=0&name=[0-9a-f]{64}[.]tar[.]gz$",
   rx"^DELETE https://storage[.]googleapis[.]com/storage/v1/b/iac-trial-[a-z0-9-]+/o/[0-9a-f]{64}[.]tar[.]gz[?]ifGenerationMatch=[1-9][0-9]*$",
@@ -50,9 +51,9 @@ export proc access_token(project: Str) -> Result[Str, Error] {
   google_login.access(google_login.private_place()?, project, google_login.post)
 }
 
-# The exact requests that the engine needs. Of service accounts it only reads one.
+# The exact requests that the engine needs. Of service accounts and archives it only reads one.
 pure known(method: Str, url: Str) -> Bool {
-  url.starts_with(COMPUTE) or (method == "GET" and ACCOUNT.matches(url))
+  url.starts_with(COMPUTE) or (method == "GET" and ACCOUNT.matches(url)) or OBJECT.matches(f"{method} {url}")
 }
 
 type Reply = {status: Int, headers: List[Header], body: Bytes}
@@ -108,7 +109,7 @@ export proc put(session: Str, data: Bytes, offset: Int, archive: cloud_upload.Ar
   }
 }
 
-## Send one request to Compute Engine or IAM, following no redirect.
+## Send one request to Compute Engine or IAM, or ask Cloud Storage about an archive, following no redirect.
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
   if !known(method, url) { return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}")) }
   responded(method, url, body)

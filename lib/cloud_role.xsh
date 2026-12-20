@@ -5,7 +5,7 @@ use cloud
 
 ## Each request that the engine sends, by its method and what its address has after the version, with the permissions that Google's reference
 ## names for it and for the fields that the engine may put into it. Where the reference says "one or more of", those for what the
-## engine never does are left out: making a disk together with an instance, interfaces for Private Service Connect, replacing an object.
+## engine never does are left out: making a disk together with an instance or with attaching it, interfaces for Private Service Connect, replacing an object.
 export const REQUESTS: Map[List[Str]] = {
   # https://docs.cloud.google.com/compute/docs/reference/rest/v1/networks
   "GET projects/*/global/networks/*": ["compute.networks.get"],
@@ -46,6 +46,10 @@ export const REQUESTS: Map[List[Str]] = {
   # For an instance that has a service account: https://docs.cloud.google.com/compute/docs/metadata/setting-custom-metadata
   "POST projects/*/zones/*/instances/*/setMetadata": ["compute.instances.get", "compute.instances.setMetadata", "iam.serviceAccounts.actAs"],
   "POST projects/*/zones/*/instances/*/setTags": ["compute.instances.setTags"],
+  "POST projects/*/zones/*/instances/*/stop": ["compute.instances.stop"],
+  "POST projects/*/zones/*/instances/*/detachDisk": ["compute.instances.detachDisk"],
+  "POST projects/*/zones/*/instances/*/attachDisk": ["compute.disks.use", "compute.instances.attachDisk"],
+  "POST projects/*/zones/*/instances/*/start": ["compute.instances.start"],
   "DELETE projects/*/zones/*/instances/*": ["compute.instances.delete"],
   # https://docs.cloud.google.com/compute/docs/reference/rest/v1/globalOperations, and the same for regions and zones
   "GET projects/*/global/operations": ["compute.globalOperations.list"],
@@ -159,8 +163,8 @@ export pure revoking(project: Str, member: Str, runs_as: Str) -> Result[List[Str
 
 ## Things that the engine never does, some of which would let it give itself more. Only a sample: Google has thousands.
 export const OUTSIDE = [
-  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.attachDisk", "compute.instances.osAdminLogin",
-  "compute.instances.setIamPolicy", "compute.instances.stop", "compute.projects.setCommonInstanceMetadata", "compute.routes.create", "iam.roles.create",
+  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.addAccessConfig", "compute.instances.osAdminLogin",
+  "compute.instances.setIamPolicy", "compute.instances.setMachineType", "compute.projects.setCommonInstanceMetadata", "compute.routes.create", "iam.roles.create",
   "iam.roles.update", "iam.serviceAccountKeys.create", "iam.serviceAccounts.create", "iam.serviceAccounts.getAccessToken",
   "iam.serviceAccounts.implicitDelegation", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",
   "resourcemanager.projects.setIamPolicy", "secretmanager.versions.access", "serviceusage.services.enable", "storage.buckets.setIamPolicy",

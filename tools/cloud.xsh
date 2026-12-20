@@ -2,13 +2,17 @@
 
 use lib.cloud
 use lib.cloud_google
+use lib.cloud_prices
 use lib.cloud_upload
 
-const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STATE_DIRECTORY
+const USAGE = """usage: cloud.xsh plan DECLARATION STATE_DIRECTORY [DOLLARS HOURS]
+       cloud.xsh settle|abandon|adopt|show DECLARATION STATE_DIRECTORY
        cloud.xsh apply DECLARATION STATE_DIRECTORY PLAN
        cloud.xsh upload|remove DECLARATION ARCHIVE
 
-  plan    show what would change, save that plan in the state directory, and print its digest
+  plan    show what would change and what everything declared costs at list prices, save that plan in the state directory, and print
+          its digest; with DOLLARS and HOURS, refuse if everything would cost more than that in that time; also refuse if
+          the price of something is not known
   apply   carry out exactly the plan with the digest PLAN; refuses if anything has changed since
   settle  find out what became of an interrupted change, and finish it
   abandon give up an interrupted change that can no longer be settled, after you have looked at what it left in Google
@@ -17,7 +21,7 @@ const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STA
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
   upload  put the .tar.gz archive of a disk image into the bucket that the declaration names, making that if needed, and print
-          the address for the image's declaration; Cloud Storage deletes the archive some time after a day
+          what the image's declaration needs; Cloud Storage deletes the archive some time after a day
   remove  delete that archive from the bucket, and then the bucket; both commands can be repeated after an interruption
 
 Only resources named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
@@ -41,7 +45,9 @@ proc carry(action: Str, wanted: cloud.Declaration, source: Path) -> Result[Unit,
   }
   let there = cloud_upload.upload(world, wanted.project, place, archive)?
   print f"uploaded at {cloud.text(there.get("timeCreated") ?? null)}; Cloud Storage deletes it some time after a day, so make the image within one"
-  print (cloud_upload.address(place, archive))
+  print "declare the image with these two lines, the first beside kind and the second under its fields:"
+  print f"archive = {{bytes = {archive.size}, md5 = \"{archive.md5}\"}}"
+  print f"rawDisk = {{source = \"{cloud_upload.address(place, archive)}\"}}"
   Ok()
 }
 
@@ -49,9 +55,13 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
   let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, uptime: cloud_google.uptime, after: nothing)
   match action {
     "plan" => {
+      # This follows from the declaration alone, so it can refuse before Google is asked.
+      let most = if args.len() == 5 { cloud_prices.limit(args[3], args[4])? } else { null }
+      let cost = cloud_prices.checked(cloud_prices.estimate(schema, wanted), most)?
       let state = cloud.load(directory, wanted.project)?
       let found = cloud.plan(schema, wanted, state, cloud.observe(world, wanted, state)?)?
       print (cloud.render(found))
+      print (cost)
       if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, found)?}" }
     }
     "apply" => {
@@ -71,7 +81,7 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
   Ok()
 }
 
-if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "adopt", "show", "upload", "remove"] or args.len() != (if args[0] == "apply" { 4 } else { 3 }) {
+if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "adopt", "show", "upload", "remove"] or args.len() not in (if args[0] == "apply" { [4] } else if args[0] == "plan" { [3, 5] } else { [3] }) {
   eprint (USAGE)
   exit 2
 }

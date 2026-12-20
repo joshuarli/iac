@@ -1,5 +1,6 @@
 use cloud
 use cloud_google
+use cloud_story
 use fake_google
 
 const PROJECT = "trial-project"
@@ -623,12 +624,7 @@ test an_instance_is_replaced_and_its_disk_stays { |ctx|
   let after = known(at)?.resources
   assert planned(at, bigger)?.steps.is_empty() and after.get(MACHINE_AT)?.get("id")? != before.get(MACHINE_AT)?.get("id")?
   assert json.encode(after.remove(MACHINE_AT))? == json.encode(before.remove(MACHINE_AT))?
-  # It gets another disk in the same way, and the old one goes last.
-  let other = DISK.replace("iac-trial-disk", with: "iac-trial-next") + MACHINE.replace("iac-trial-disk", with: "iac-trial-next").replace("e2-micro", with: "e2-small")
-  assert [f"{step.action} {step.name}" for step in planned(at, other)?.steps] == ["delete iac-trial-vm", "create iac-trial-next", "create iac-trial-vm", "delete iac-trial-disk"]
-  make(at, other)?
-  assert planned(at, other)?.steps.is_empty() and known(at)?.resources.len() == 2
-  assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances and images; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
+  assert "disk iac-trial-disk: sizeGb cannot change without replacing it, which is done only for instances and images; declare one with another name" in problem(planned(at, bigger.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
 }
 
 test a_replacement_interrupted_anywhere_is_finished_without_acting_twice { |ctx|
@@ -691,19 +687,31 @@ test the_live_drill_covers_every_kind_of_change { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   let source = (fs.cwd()? / "tests/fixtures/cloud/trial-instance.toml").read_text()?
   let body = source.lines()[1..].join("\n")
-  make(at, body)?
-  let held = body.replace("autoDelete = false", with: "autoDelete = true").replace("deletionProtection = false", with: "deletionProtection = true")
-  for wanted in [held, body] {
-    assert [step.verb for step in planned(at, wanted)?.steps] == ["setDeletionProtection", "setDiskAutoDelete"]
+  let there = MACHINE_AT.replace("z-1", with: "us-west1-b")
+  var done: List[List[Str]] = []
+  for chapter in cloud_story.machine_chapters(f"project = \"{PROJECT}\"\n{body}") {
+    let wanted = chapter.body.lines()[1..].join("\n")
+    let before = known(at)?.resources.get(there) ?? {}
+    done += [doings(planned(at, wanted)?)]
     make(at, wanted)?
     # The drill stops at any drift, and the engine's own changes must not look like it.
-    assert planned(at, wanted)?.drift.is_empty()
+    assert planned(at, wanted)?.steps.is_empty() and planned(at, wanted)?.drift.is_empty()
+    if chapter.keeps {
+      let now = known(at)?.resources.get(there)?
+      assert now.get("id")? == before.get("id")? and now.get("status")? == "RUNNING"
+    }
   }
-  let changed = body.replace("e2-micro", with: "e2-small").replace("purpose = \"drill\"", with: "purpose = \"drilled\"")
-  assert [f"{step.action} {step.kind} {step.verb}" for step in planned(at, changed)?.steps] == ["delete instance ", "update disk setLabels", "create instance "]
-  make(at, changed)?
-  assert planned(at, changed)?.drift.is_empty()
-  assert summary(planned(at, "")?) == ["delete instance", "delete subnetwork", "delete disk", "delete network"]
+  assert done == [
+    ["create iac-trial-net", "create iac-trial-disk", "create iac-trial-subnet", "create iac-trial-vm"],
+    ["setDeletionProtection iac-trial-vm", "setDiskAutoDelete iac-trial-vm"],
+    ["setDeletionProtection iac-trial-vm", "setDiskAutoDelete iac-trial-vm"],
+    ["create iac-trial-next"],
+    SWAP_STEPS,
+    SWAP_STEPS,
+    ["delete iac-trial-vm", "setLabels iac-trial-disk", "create iac-trial-vm", "delete iac-trial-next"],
+    ["delete iac-trial-vm", "delete iac-trial-subnet", "delete iac-trial-disk", "delete iac-trial-net"],
+  ]
+  assert known(at)?.resources.is_empty()
 }
 
 test a_declaration_that_google_already_meets_changes_only_the_records { |ctx|
@@ -861,13 +869,285 @@ test an_instance_gives_up_its_disk_before_another_gets_it { |ctx|
   let renamed = named.replace("iac-trial-vm", with: "iac-trial-other")
   assert summary(planned(at, renamed)?) == ["delete instance", "create instance"]
   make(at, renamed)?
-  # Two of them can swap their disks, because both are gone before either is made again.
+  # Two of them can swap their disks, because both have given theirs up before either gets another.
   let two = DISK.replace("iac-trial-disk", with: "iac-trial-next") + MACHINE.replace("iac-trial-disk", with: "iac-trial-next")
   make(at, renamed + two)?
   let swapped = (renamed + two).replace("@disk/iac-trial-disk", with: "@disk/x").replace("@disk/iac-trial-next", with: "@disk/iac-trial-disk").replace("@disk/x", with: "@disk/iac-trial-next")
-  assert summary(planned(at, swapped)?) == ["delete instance", "delete instance", "create instance", "create instance"]
+  assert doings(planned(at, swapped)?) == [
+    "stop iac-trial-other", "detachDisk iac-trial-other", "stop iac-trial-vm", "detachDisk iac-trial-vm", "attachDisk iac-trial-other", "start iac-trial-other", "attachDisk iac-trial-vm", "start iac-trial-vm",
+  ]
   make(at, swapped)?
   assert cloud.size(planned(at, swapped)?) == 0
+  # The same if both are replaced for another reason.
+  let grown = (renamed + two).replace("e2-micro", with: "e2-small")
+  assert summary(planned(at, grown)?) == ["delete instance", "delete instance", "create instance", "create instance"]
+  make(at, grown)?
+  assert cloud.size(planned(at, grown)?) == 0
+}
+
+# The steps of a plan by what they do, and to what.
+pure doings(plan: cloud.Plan) -> List[Str] {
+  [f"{if step.verb == "" { f"{step.action}" } else { step.verb }} {step.name}" for step in plan.steps]
+}
+
+const NEXT_AT = "projects/trial-project/zones/z-1/disks/iac-trial-next"
+const LINKED_NEXT = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/iac-trial-next"
+const SWAP_STEPS = ["stop iac-trial-vm", "detachDisk iac-trial-vm", "attachDisk iac-trial-vm", "start iac-trial-vm"]
+
+pure disks() -> Str {
+  DISK + DISK.replace("iac-trial-disk", with: "iac-trial-next")
+}
+
+# A machine with an external address that nobody has reserved, and two disks, one of which it has.
+pure wired() -> Str {
+  disks() + MACHINE.replace("tags =", with: "networkInterfaces = [{stackType = \"IPV4_ONLY\", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]}]\ntags =").replace("costs = [\"e2-micro\"]", with: "costs = [\"e2-micro\", \"external IPv4 address\"]")
+}
+
+pure from_next(body: Str) -> Str {
+  body.replace("@disk/iac-trial-disk", with: "@disk/iac-trial-next")
+}
+
+proc machine_now(at: Trial) -> Result[Map[Any], Error] {
+  known(at)?.resources.get(MACHINE_AT)
+}
+
+pure booted_from(machine: Map[Any]) -> Str {
+  [cloud.text(cloud.object(disk).get("source") ?? null).split("/")[-1] for disk in cloud.items_of(machine.get("disks") ?? null) if cloud.object(disk).get("boot") == Ok(true)].join(",")
+}
+
+test an_instance_gets_another_boot_disk_and_goes_back { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let before = known(at)?.resources
+  for case in [{wanted: from_next(wired()), disk: "iac-trial-next"}, {wanted: wired(), disk: "iac-trial-disk"}] {
+    let plan = planned(at, case.wanted)?
+    assert doings(plan) == SWAP_STEPS and plan.halfway.is_empty()
+    applied(at, case.wanted, plan)?
+    let now = machine_now(at)?
+    assert booted_from(now) == case.disk and now.get("status")? == "RUNNING" and now.get("id")? == before.get(MACHINE_AT)?.get("id")?
+    # Its new address is what we brought about, not what someone changed.
+    assert json.encode(now.get("networkInterfaces")?)? != json.encode(before.get(MACHINE_AT)?.get("networkInterfaces")?)?
+    assert cloud.render(planned(at, case.wanted)?) == "nothing to change"
+  }
+  assert json.encode(known(at)?.resources.remove(MACHINE_AT))? == json.encode(before.remove(MACHINE_AT))?
+  let shown = cloud.render(planned(at, from_next(wired()))?)
+  assert "stop instance iac-trial-vm\n  Google may charge for: e2-micro, external IPv4 address\n  status: \"RUNNING\" -> \"TERMINATED\"\n  networkInterfaces[0].accessConfigs[0].natIP: \"192.0.2." in shown, shown
+  assert f"detach the boot disk of instance iac-trial-vm" in shown and f"  boot disk: \"{LINKED_DISK}\" -> nothing" in shown and f"  boot disk: nothing -> \"{LINKED_NEXT}\"" in shown, shown
+}
+
+test a_swap_interrupted_anywhere_is_finished_and_the_instance_runs { |ctx|
+  for step in cloud.STEPS + ["request", "answer"] {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    make(at, wired().replace("autoDelete = false", with: "autoDelete = true"))?
+    let id = machine_now(at)?.get("id")?
+    var sent = writes(at)?
+    for wanted in [from_next(wired()), wired()] {
+      while true {
+        let plan = planned(at, wanted)?
+        if plan.steps.is_empty() { break }
+        if step in cloud.STEPS { assert applied(at, wanted, plan, stop_at: step) is Err(_) } else {
+          (at.google / "fault").write(step)?
+          assert applied(at, wanted, plan) is Err(_)
+          if step == "request" { sent += 1 }
+        }
+        assert settled(at)? == (step != "recorded") and !settled(at)?
+        sent += 1
+        assert writes(at)? == sent, f"{step}: {writes(at)?} requests for {sent} changes"
+        let left = planned(at, wanted)?
+        assert left.drift.is_empty() and left.steps.len() == plan.steps.len() - 1, cloud.render(left)
+      }
+      let now = machine_now(at)?
+      assert now.get("status")? == "RUNNING" and now.get("id")? == id and booted_from(now) == (if wanted == wired() { "iac-trial-disk" } else { "iac-trial-next" })
+    }
+    assert DISK_AT in known(at)?.resources and NEXT_AT in known(at)?.resources
+    assert true not in [item.restart for item in cloud.load(at.state, PROJECT)?.resources]
+  }
+}
+
+test auto_delete_is_off_before_a_boot_disk_is_taken_off { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired().replace("autoDelete = false", with: "autoDelete = true"))?
+  let wanted = from_next(wired())
+  assert doings(planned(at, wanted)?) == ["setDiskAutoDelete iac-trial-vm"] + SWAP_STEPS
+  assert "instance iac-trial-vm: its new boot disk must be declared with autoDelete = false" in problem(planned(at, wanted.replace("autoDelete = false", with: "autoDelete = true")))
+  # Someone ties it again after the instance was stopped.
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_)
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_)
+  let plan = planned(at, wanted)?
+  assert doings(plan) == SWAP_STEPS[1..]
+  assert applied(at, wanted, plan, stop_at: "intended") is Err(_)
+  let tied = {source: LINKED_DISK, boot: true, deviceName: "persistent-disk-0", index: 0, autoDelete: true}
+  meddle(at, MACHINE_AT, {disks: [tied]})?
+  let before = writes(at)?
+  assert "Google would delete the disk iac-trial-disk with it" in failed(settled(at)) and writes(at)? == before
+  give_up(at)?
+  assert doings(planned(at, wanted)?) == ["setDiskAutoDelete iac-trial-vm"] + SWAP_STEPS[1..]
+  make(at, wanted)?
+  assert booted_from(machine_now(at)?) == "iac-trial-next" and machine_now(at)?.get("status")? == "RUNNING"
+}
+
+test an_instance_that_was_off_stays_off { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  for status in ["TERMINATED", "STOPPED"] {
+    meddle(at, MACHINE_AT, {status: status})?
+    let wanted = if status == "STOPPED" { wired() } else { from_next(wired()) }
+    assert doings(planned(at, wanted)?) == ["detachDisk iac-trial-vm", "attachDisk iac-trial-vm"]
+    make(at, wanted)?
+    assert machine_now(at)?.get("status")? == status and planned(at, wanted)?.steps.is_empty()
+  }
+  # Nothing is begun while it is neither on nor off.
+  meddle(at, MACHINE_AT, {status: "SUSPENDED"})?
+  assert "instance iac-trial-vm: it is SUSPENDED; plan again when it is RUNNING or TERMINATED" in problem(planned(at, from_next(wired())))
+}
+
+pure naming(body: Str, disk: Str) -> Str {
+  body.replace("protected = true", with: f"protected = true\ndetach = \"@disk/{disk}\"")
+}
+
+test a_protected_instance_gives_up_only_the_disk_that_is_named { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let kept = disks() + protected(MACHINE)
+  make(at, kept)?
+  let wanted = from_next(kept)
+  let refusal = "instance iac-trial-vm: it is protected; declare detach = \"@disk/iac-trial-disk\" for it to allow that it is stopped and that disk taken off"
+  # Neither the wrong disk nor lifting the protection in the same plan is enough.
+  for body in [wanted, naming(wanted, "iac-trial-next"), wanted.replace("protected = true\n", with: "")] { assert refusal in problem(planned(at, body)), problem(planned(at, body)) }
+  let allowed = naming(wanted, "iac-trial-disk")
+  # It stays allowed between the steps.
+  for left in [4, 3, 2, 1] {
+    let plan = planned(at, allowed)?
+    assert plan.steps.len() == left and applied(at, allowed, plan, stop_at: "recorded") is Err(_)
+  }
+  assert cloud.size(planned(at, allowed)?) == 0 and cloud.load(at.state, PROJECT)?.resources[-1].protected
+  # What was allowed once does not allow the way back.
+  assert "declare detach = \"@disk/iac-trial-next\"" in problem(planned(at, naming(kept, "iac-trial-disk")))
+  make(at, naming(kept, "iac-trial-next"))?
+  assert booted_from(machine_now(at)?) == "iac-trial-disk"
+  assert "instance/iac-trial-vm.detach: must be the boot disk of an instance" in failed(declared(at, naming(kept, "iac-trial-next").replace("\"@disk/iac-trial-next\"\n", with: "\"iac-trial-next\"\n")))
+  assert "@disk/gone is not declared" in failed(declared(at, naming(kept, "gone")))
+}
+
+test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let wanted = from_next(wired())
+  # Another instance has taken the disk since.
+  let plan = planned(at, wanted)?
+  meddle(at, BOX, {id: "51", disks: [{source: LINKED_NEXT, boot: true}]})?
+  assert "attach a boot disk to instance iac-trial-vm: HTTP 400" in message(applied(at, wanted, plan))
+  let state = "instance iac-trial-vm is TERMINATED, without a boot disk; it ran before it was stopped here"
+  let left = planned(at, wanted)?
+  assert cloud.render(left).lines()[0] == state and doings(left) == SWAP_STEPS[2..]
+  # It is said too if something else keeps it from going on.
+  assert state in problem(planned(at, wanted.replace("costs = [\"e2-micro\", \"external IPv4 address\"]", with: ""))).lines()
+  # Going back is the same with the old disk.
+  assert doings(planned(at, wired())?) == SWAP_STEPS[2..]
+  (at.google / "fault").write("operation")?
+  assert "QUOTA_EXCEEDED" in message(applied(at, wired(), planned(at, wired())?))
+  assert applied(at, wired(), planned(at, wired())?, stop_at: "recorded") is Err(_)
+  let off = planned(at, wired())?
+  assert off.halfway == ["instance iac-trial-vm is TERMINATED, with the boot disk iac-trial-disk; it ran before it was stopped here"] and doings(off) == ["start iac-trial-vm"]
+  # It runs again before anything else is changed, and the rest is not lost.
+  let edited = wired().replace("labels = {use = \"web\"}\nnetworkInterfaces", with: "labels = {use = \"db\"}\nnetworkInterfaces")
+  assert doings(planned(at, edited)?) == ["start iac-trial-vm", "setLabels iac-trial-vm"]
+  make(at, edited)?
+  assert cloud.size(planned(at, edited)?) == 0 and machine_now(at)?.get("status")? == "RUNNING"
+}
+
+test a_stop_that_was_given_up_is_still_made_good { |ctx|
+  for happened in [true, false] {
+    let at = trial(test.temp_dir(ctx)? / f"{happened}")?
+    make(at, wired())?
+    let wanted = from_next(wired())
+    assert applied(at, wanted, planned(at, wanted)?, stop_at: if happened { "sent" } else { "intended" }) is Err(_)
+    # Google has forgotten the change by the time that someone looks.
+    let now = known(at)?
+    env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, operations: []})? }?
+    give_up(at)?
+    if happened { assert doings(planned(at, wired())?) == ["start iac-trial-vm"] } else {
+      # It never stopped, so there is nothing to do but to forget that it would have.
+      assert cloud.render(planned(at, wired())?).lines()[1..] == ["only record, because Google has it: instance iac-trial-vm", "  status: \"TERMINATED\" -> \"RUNNING\""]
+    }
+    make(at, wired())?
+    assert cloud.size(planned(at, wired())?) == 0 and machine_now(at)?.get("status")? == "RUNNING"
+    meddle(at, MACHINE_AT, {status: "TERMINATED"})?
+    assert cloud.size(planned(at, wired())?) == 0
+  }
+}
+
+test a_late_step_of_a_swap_changes_nothing { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let wanted = from_next(wired())
+  let calls = "https://compute.googleapis.com/compute/v1/"
+  var sent: List[Str] = []
+  for step in planned(at, wanted)?.steps {
+    assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+    let intent = cloud.load(at.state, PROJECT)?.intent
+    let device = if step.verb == "detachDisk" { "&deviceName=persistent-disk-0" } else { "" }
+    sent += [f"{calls}{MACHINE_AT}/{step.verb}?requestId={intent?.request ?? ""}{device}"]
+    assert settled(at)?
+  }
+  let before = machine_now(at)?
+  # Every request once more, as if a copy had been under way all the time. The new disk has the device name of the old one.
+  for url in sent {
+    let disk: Map[Any] = {source: LINKED_NEXT, boot: true, autoDelete: false}
+    let body = if "/attachDisk" in url { disk } else { null }
+    let reply = env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", url, body)? }?
+    assert reply.status == 200
+  }
+  assert json.encode(machine_now(at)?)? == json.encode(before)? and cloud.size(planned(at, wanted)?) == 0
+}
+
+test what_someone_else_did_to_the_disks_meanwhile_is_not_undone { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let wanted = from_next(wired())
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_)
+  # They finish it by hand while the detaching is interrupted. Their disk has the same device name.
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+  meddle(at, MACHINE_AT, {disks: [{source: LINKED_NEXT, boot: true, deviceName: "persistent-disk-0", index: 0}]})?
+  let before = writes(at)?
+  assert "someone changed boot disk since this was planned" in failed(settled(at)) and writes(at)? == before
+  give_up(at)?
+  assert doings(planned(at, wanted)?) == ["start iac-trial-vm"]
+  make(at, wanted)?
+  assert "only record, because Google has it: instance iac-trial-vm" in cloud.render(planned(at, wanted)?)
+  make(at, wanted)?
+  assert cloud.size(planned(at, wanted)?) == 0
+}
+
+test a_new_disk_is_made_before_anything_stops_and_the_old_one_is_kept { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let next = DISK.replace("iac-trial-disk", with: "iac-trial-next")
+  let wanted = from_next(MACHINE)
+  assert doings(planned(at, DISK + next + wanted)?) == ["create iac-trial-next"] + SWAP_STEPS
+  let kept = "disk iac-trial-disk is no longer declared, but an instance is only now to give it up, and may have to go back to it; delete it with a later plan"
+  assert kept in problem(planned(at, next + wanted))
+  assert applied(at, DISK + next + wanted, planned(at, DISK + next + wanted)?, stop_at: "recorded") is Err(_)
+  for _step in [1, 2] { assert applied(at, DISK + next + wanted, planned(at, DISK + next + wanted)?, stop_at: "recorded") is Err(_) }
+  assert doings(planned(at, DISK + next + wanted)?) == SWAP_STEPS[2..] and kept in problem(planned(at, next + wanted))
+  make(at, DISK + next + wanted)?
+  # Once the new one is in place, the old one is like any other disk.
+  assert doings(planned(at, next + wanted)?) == ["delete iac-trial-disk"]
+  assert "its new boot disk must be a declared disk in zones/z-1" in problem(planned(at, next + DISK.replace("z-1", with: "z-2") + MACHINE))
+}
+
+test the_other_disks_stay_where_they_are { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let third = DISK.replace("iac-trial-disk", with: "iac-trial-data")
+  let body = disks() + third + MACHINE.replace("autoDelete = false}]", with: "autoDelete = false}, {source = \"@disk/iac-trial-data\"}]")
+  make(at, body)?
+  for wanted in [from_next(body), body] {
+    while !planned(at, wanted)?.steps.is_empty() {
+      assert planned(at, wanted)?.drift.is_empty() and applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_)
+    }
+    assert cloud.size(planned(at, wanted)?) == 0 and machine_now(at)?.get("status")? == "RUNNING" and cloud.items_of(machine_now(at)?.get("disks") ?? null).len() == 2
+  }
+  # If anything else about the disks is to change, the instance is replaced as before.
+  assert summary(planned(at, from_next(body).replace(", {source = \"@disk/iac-trial-data\"}", with: ""))?) == ["delete instance", "create instance"]
 }
 
 test the_order_of_an_instances_disks_is_not_a_change { |ctx|
@@ -1037,23 +1317,27 @@ proc refused_address(method: Str, url: Str) -> Str {
 
 test nothing_else_is_asked_of_google { |_ctx|
   let account = "https://iam.googleapis.com/v1/projects/p/serviceAccounts/a@p.iam.gserviceaccount.com"
-  for right in [["GET", account], ["DELETE", "https://compute.googleapis.com/compute/v1/projects/p/global/networks/n"]] {
+  let archive = f"https://storage.googleapis.com/storage/v1/b/iac-trial-box/o/{ONE}.tar.gz"
+  for right in [["GET", account], ["GET", archive], ["DELETE", "https://compute.googleapis.com/compute/v1/projects/p/global/networks/n"]] {
     assert refused_address(right[0], right[1]) == "GOOGLE_OAUTH_ACCESS_TOKEN is not set"
   }
-  for wrong in [["DELETE", account], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
+  for wrong in [["DELETE", account], ["DELETE", archive], ["GET", archive.replace("iac-trial-", with: "")], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
     assert "not a request that is needed here" in refused_address(wrong[0], wrong[1]), wrong[1]
   }
 }
 
+const ONE = "1111111111111111111111111111111111111111111111111111111111111111"
+const TWO = "2222222222222222222222222222222222222222222222222222222222222222"
 const IMAGE = """
 [[resources]]
 kind = "image"
 location = "global"
 name = "iac-trial-image"
 protected = false
+archive = {bytes = 1000, md5 = "AAAAAAAAAAAAAAAAAAAAAA=="}
 costs = ["image storage in us-west1"]
 [resources.fields]
-rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/one.tar.gz"}
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/1111111111111111111111111111111111111111111111111111111111111111.tar.gz"}
 storageLocations = ["us-west1"]
 architecture = "X86_64"
 guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]
@@ -1088,7 +1372,7 @@ test an_image_outlives_its_archive_when_its_labels_change { |ctx|
   let plain = IMAGE.replace("protected = false\n", with: "")
   make(at, plain)?
   let id = known(at)?.resources.get(IMAGE_AT)?.get("id")?
-  (at.google / "archives").write("")?
+  (at.google / "archives").write("{}")?
   let edited = plain.replace("architecture =", with: "labels = {use = \"web\"}\ndescription = \"a box\"\nfamily = \"box\"\narchitecture =")
   for wanted in [edited, edited.replace("\"web\"", with: "\"db\"").replace("a box", with: "the box").replace("\"box\"", with: "\"boxes\"")] {
     let plan = planned(at, wanted)?
@@ -1098,7 +1382,7 @@ test an_image_outlives_its_archive_when_its_labels_change { |ctx|
   }
   # Without a word about it, an image is protected like a disk.
   let before = writes(at)?
-  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, plain.replace("one", with: "two")))
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, plain.replace(ONE, with: TWO)))
   assert "it is protected" in problem(planned(at, "")) and writes(at)? == before
 }
 
@@ -1149,17 +1433,18 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
   let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
   for step in cloud.STEPS {
     let at = trial(test.temp_dir(ctx)? / step)?
+    has_archives(at, [ours(ONE), ours(TWO)])?
     var sent = 0
     for wanted in [
-      IMAGE + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz") + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("X86_64", with: "ARM64") + disk,
-      IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("UEFI_COMPATIBLE", with: "GVNIC") + disk, "",
+      IMAGE + disk, IMAGE.replace(ONE, with: TWO) + disk, IMAGE.replace(ONE, with: TWO).replace("X86_64", with: "ARM64") + disk,
+      IMAGE.replace(ONE, with: TWO).replace("UEFI_COMPATIBLE", with: "GVNIC") + disk, "",
     ] {
       while true {
         let plan = planned(at, wanted)?
         if plan.steps.is_empty() { break }
         assert "update image" not in summary(plan)
         let replaces = "delete image" in summary(plan) and "create image" in summary(plan)
-        let warned = "  its archive must be in Cloud Storage now, because the old image is deleted first: https://storage.googleapis.com/iac-trial-box/two.tar.gz" in cloud.render(plan)
+        let warned = f"  only if the archive of the new one is in Cloud Storage by then: {archive_at(TWO)}, 1000 bytes" in cloud.render(plan)
         assert warned == replaces
         assert applied(at, wanted, plan, stop_at: step) is Err(_) and settled(at)? == (step != "recorded")
         sent += 1
@@ -1171,6 +1456,85 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
   }
 }
 
+# What Cloud Storage says of the archive that IMAGE declares.
+type Stored = {digest: Str, size: Str, md5Hash: Str}
+
+pure ours(digest: Str) -> Stored {
+  Stored(digest:, size: "1000", md5Hash: "AAAAAAAAAAAAAAAAAAAAAA==")
+}
+
+pure archive_at(digest: Str) -> Str {
+  f"https://storage.googleapis.com/iac-trial-box/{digest}.tar.gz"
+}
+
+proc has_archives(at: Trial, stored: List[Stored]) -> Result[Unit, Error] {
+  var archives: Map[Stored] = {}
+  for item in stored { archives[archive_at(item.digest)] = item }
+  let _ = (at.google / "archives").write(json.encode(archives)?)?
+  Ok()
+}
+
+test an_image_is_not_deleted_for_an_archive_that_is_not_there { |ctx|
+  let wanted = IMAGE.replace(ONE, with: TWO)
+  for case in [
+    {name: "missing", stored: ours(ONE), says: "is not in Cloud Storage; upload it again"}, {name: "longer", stored: {...ours(TWO), size: "1001"}, says: "size is \"1001\", not \"1000\""},
+    {name: "other", stored: {...ours(TWO), md5Hash: "BAAAAAAAAAAAAAAAAAAAAA=="}, says: "md5Hash is \"BAAAAAAAAAAAAAAAAAAAAA==\", not"}, {name: "silent", stored: {...ours(TWO), size: ""}, says: "size is \"\", not \"1000\""},
+  ] {
+    let at = trial(test.temp_dir(ctx)? / case.name)?
+    make(at, IMAGE)?
+    let before = known(at)?
+    has_archives(at, [case.stored])?
+    assert case.says in message(applied(at, wanted, planned(at, wanted)?)), message(applied(at, wanted, planned(at, wanted)?))
+    assert writes(at)? == 1 and known(at)? == before and !settled(at)?
+    # Once it is there, the same declaration goes through.
+    has_archives(at, [ours(TWO)])?
+    make(at, wanted)?
+    assert cloud.render(planned(at, wanted)?) == "nothing to change"
+  }
+  # An interrupted deletion is not sent again either, and stays open, because the first request may still come.
+  let at = trial(test.temp_dir(ctx)? / "again")?
+  make(at, IMAGE)?
+  has_archives(at, [ours(TWO)])?
+  let plan = planned(at, wanted)?
+  (at.google / "fault").write("request")?
+  assert applied(at, wanted, plan) is Err(_) and writes(at)? == 2
+  has_archives(at, [])?
+  assert "is not in Cloud Storage" in failed(settled(at)) and writes(at)? == 2 and IMAGE_AT in known(at)?.resources
+  has_archives(at, [ours(TWO)])?
+  assert settled(at)? and writes(at)? == 3 and IMAGE_AT not in known(at)?.resources
+  # Without knowing what must be there, it is not even planned.
+  let undeclared = trial(test.temp_dir(ctx)? / "undeclared")?
+  make(undeclared, IMAGE)?
+  let silent_plan = planned(undeclared, wanted.replace("archive = {bytes = 1000, md5 = \"AAAAAAAAAAAAAAAAAAAAAA==\"}\n", with: ""))
+  assert "declare the new one with another name" in problem(silent_plan), problem(silent_plan)
+}
+
+# A new archive gets an image of another name, so nothing is taken away before the new image is in use.
+test a_new_version_of_an_image_leaves_the_old_one_until_nobody_declares_it { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let first = IMAGE.replace("iac-trial-image", with: "iac-trial-image-1").replace("protected = false\n", with: "")
+  let second = first.replace("iac-trial-image-1", with: "iac-trial-image-2").replace(ONE, with: TWO)
+  let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image-1\"\nsizeGb =")
+  let next = disk.replace("iac-trial-disk", with: "iac-trial-next").replace("image-1", with: "image-2")
+  has_archives(at, [ours(ONE)])?
+  make(at, first + disk + MACHINE)?
+  let before = machine_now(at)?
+  # Its archive is missing, so the new image cannot be made. What there was goes on.
+  let wanted = first + second + disk + next + from_next(MACHINE)
+  assert doings(planned(at, wanted)?) == ["create iac-trial-image-2", "create iac-trial-next"] + SWAP_STEPS
+  assert applied(at, wanted, planned(at, wanted)?) is Err(_) and machine_now(at)? == before
+  has_archives(at, [ours(TWO)])?
+  make(at, wanted)?
+  assert booted_from(machine_now(at)?) == "iac-trial-next" and machine_now(at)?.get("status")? == "RUNNING"
+  # The old image goes only when that is declared twice: that it is no longer protected, and that it is not needed.
+  let left = second + next + from_next(MACHINE)
+  assert "image iac-trial-image-1 is no longer declared, but it is protected" in problem(planned(at, left))
+  make(at, first.replace("costs =", with: "protected = false\ncosts =") + disk + left)?
+  assert doings(planned(at, left)?) == ["delete iac-trial-disk", "delete iac-trial-image-1"]
+  make(at, left)?
+  assert machine_now(at)?.get("status")? == "RUNNING" and [target for target in known(at)?.resources.keys() if "/images/" in target] == [f"{IMAGE_AT}-2"]
+}
+
 test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   for wrong in [
@@ -1178,9 +1542,13 @@ test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
     {body: IMAGE.replace("storageLocations = [\"us-west1\"]", with: ""), says: "storageLocations must name one place, because that decides the cost"},
     {body: IMAGE.replace("architecture = \"X86_64\"", with: "licenses = [\"x\"]"), says: "image iac-trial-image: licenses: whether this costs something is not known here"},
     {body: IMAGE.replace("https://storage.googleapis.com/", with: "gs://"), says: "image/iac-trial-image.rawDisk.source: must be the address of an archive, starting with https://storage.googleapis.com/"},
+    {body: IMAGE.replace("bytes = 1000", with: "bytes = 0"), says: "image/iac-trial-image.archive: must be the size and the MD5 that"},
+    {body: IMAGE.replace("md5 = \"AA", with: "md5 = \""), says: "image/iac-trial-image.archive: must be the size and the MD5 that"},
+    {body: IMAGE.replace(ONE, with: "one"), says: "image/iac-trial-image.archive: must be the size and the MD5 that"},
+    {body: DISK.replace("costs =", with: "archive = {bytes = 1, md5 = \"AAAAAAAAAAAAAAAAAAAAAA==\"}\ncosts ="), says: "disk/iac-trial-disk.archive: must be"},
     {body: IMAGE.replace("iac-trial-image", with: "box"), says: "image box does not exist; this experiment changes only"},
   ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
   assert writes(at)? == 0
   make(at, protected(IMAGE))?
-  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace("one", with: "two")))
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace(ONE, with: TWO)))
 }
