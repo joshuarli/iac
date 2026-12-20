@@ -1,16 +1,18 @@
-##! Change disposable Google Cloud resources to match a declaration. An experiment; see docs/cloud-engine.md.
+##! Compare Google Cloud resources with a declaration, and change disposable ones to match. An experiment; see docs/cloud-engine.md.
 
 use lib.cloud
 use lib.cloud_google
 
-const USAGE = """usage: cloud.xsh plan|apply|settle|show DECLARATION STATE_DIRECTORY
+const USAGE = """usage: cloud.xsh plan|apply|settle|adopt|show DECLARATION STATE_DIRECTORY
 
   plan    show what would change, and save that plan in the state directory
   apply   carry out exactly the saved plan; refuses if anything has changed since
   settle  find out what became of an interrupted change, and finish it
+  adopt   record declared resources that exist but were not made here, if they are as declared;
+          prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
 
-Only resources named iac-trial-... can be changed. GOOGLE_OAUTH_ACCESS_TOKEN holds the access token.
+Only networks and firewall rules named iac-trial-... can be changed. GOOGLE_OAUTH_ACCESS_TOKEN holds the access token.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""
 
@@ -22,7 +24,7 @@ proc perform(action: Str, source: Path, directory: Path) -> Result[Unit, Error] 
   let root = process.script_path()?.resolve()?.parent().parent()
   let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let wanted = cloud.declared(schema, source.read_text()?)?
-  let world = cloud.World(call: cloud_google.call, pause: cloud_google.pause, after: nothing)
+  let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, after: nothing)
   let saved = directory / "plan.json"
   match action {
     "plan" => {
@@ -38,13 +40,14 @@ proc perform(action: Str, source: Path, directory: Path) -> Result[Unit, Error] 
       saved.remove()?
       print f"{reviewed.steps.len()} changes made"
     }
+    "adopt" => { print (cloud.render_adopted(cloud.adopt(world, schema, wanted, directory)?)) }
     "settle" => { print (if cloud.settle(world, schema, directory, wanted.project)? { "finished the interrupted change" } else { "nothing was interrupted" }) }
     else => { print (json.encode(cloud.load(directory, wanted.project)?, pretty: true)?) }
   }
   Ok()
 }
 
-if args.len() != 3 or args[0] not in ["plan", "apply", "settle", "show"] {
+if args.len() != 3 or args[0] not in ["plan", "apply", "settle", "adopt", "show"] {
   eprint (USAGE)
   exit 2
 }

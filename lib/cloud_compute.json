@@ -1,4 +1,278 @@
 {
+  "disk": {
+    "fields": {
+      "accessMode": {
+        "type": "string"
+      },
+      "architecture": {
+        "type": "string"
+      },
+      "asyncPrimaryDisk": {
+        "fields": {
+          "consistencyGroupPolicy": {
+            "output": true,
+            "type": "string"
+          },
+          "consistencyGroupPolicyId": {
+            "output": true,
+            "type": "string"
+          },
+          "disk": {
+            "type": "string"
+          },
+          "diskId": {
+            "output": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "asyncSecondaryDisks": {
+        "output": true,
+        "type": "object"
+      },
+      "creationTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "diskEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "enableConfidentialCompute": {
+        "type": "boolean"
+      },
+      "guestOsFeatures": {
+        "items": {
+          "fields": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "id": {
+        "output": true,
+        "type": "string"
+      },
+      "kind": {
+        "output": true,
+        "type": "string"
+      },
+      "labelFingerprint": {
+        "type": "string"
+      },
+      "labels": {
+        "type": "object",
+        "values": {
+          "type": "string"
+        }
+      },
+      "lastAttachTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "lastDetachTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "licenseCodes": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "licenses": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "locationHint": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "options": {
+        "type": "string"
+      },
+      "params": {
+        "fields": {
+          "resourceManagerTags": {
+            "type": "object",
+            "values": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "physicalBlockSizeBytes": {
+        "type": "string"
+      },
+      "provisionedIops": {
+        "type": "string"
+      },
+      "provisionedThroughput": {
+        "type": "string"
+      },
+      "region": {
+        "output": true,
+        "type": "string"
+      },
+      "replicaZones": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "resourcePolicies": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "resourceStatus": {
+        "output": true,
+        "type": "object"
+      },
+      "satisfiesPzi": {
+        "output": true,
+        "type": "boolean"
+      },
+      "satisfiesPzs": {
+        "output": true,
+        "type": "boolean"
+      },
+      "selfLink": {
+        "output": true,
+        "type": "string"
+      },
+      "sizeGb": {
+        "type": "string"
+      },
+      "sourceConsistencyGroupPolicy": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceConsistencyGroupPolicyId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceDisk": {
+        "type": "string"
+      },
+      "sourceDiskId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceImage": {
+        "type": "string"
+      },
+      "sourceImageEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sourceImageId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceInstantSnapshot": {
+        "type": "string"
+      },
+      "sourceInstantSnapshotId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceSnapshot": {
+        "type": "string"
+      },
+      "sourceSnapshotEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sourceSnapshotId": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceStorageObject": {
+        "type": "string"
+      },
+      "status": {
+        "output": true,
+        "type": "string"
+      },
+      "storagePool": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "users": {
+        "output": true,
+        "type": "array"
+      },
+      "zone": {
+        "output": true,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
   "firewall": {
     "fields": {
       "allowed": {
@@ -82,7 +356,10 @@
       "params": {
         "fields": {
           "resourceManagerTags": {
-            "type": "object"
+            "type": "object",
+            "values": {
+              "type": "string"
+            }
           }
         },
         "type": "object"
@@ -123,6 +400,848 @@
           "type": "string"
         },
         "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "instance": {
+    "fields": {
+      "advancedMachineFeatures": {
+        "fields": {
+          "enableNestedVirtualization": {
+            "type": "boolean"
+          },
+          "enableUefiNetworking": {
+            "type": "boolean"
+          },
+          "performanceMonitoringUnit": {
+            "type": "string"
+          },
+          "threadsPerCore": {
+            "type": "integer"
+          },
+          "turboMode": {
+            "type": "string"
+          },
+          "visibleCoreCount": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "canIpForward": {
+        "type": "boolean"
+      },
+      "confidentialInstanceConfig": {
+        "fields": {
+          "confidentialInstanceType": {
+            "type": "string"
+          },
+          "enableConfidentialCompute": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "cpuPlatform": {
+        "output": true,
+        "type": "string"
+      },
+      "creationTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "deletionProtection": {
+        "type": "boolean"
+      },
+      "description": {
+        "type": "string"
+      },
+      "disks": {
+        "items": {
+          "fields": {
+            "architecture": {
+              "output": true,
+              "type": "string"
+            },
+            "autoDelete": {
+              "type": "boolean"
+            },
+            "boot": {
+              "type": "boolean"
+            },
+            "deviceName": {
+              "type": "string"
+            },
+            "diskEncryptionKey": {
+              "fields": {
+                "kmsKeyName": {
+                  "type": "string"
+                },
+                "kmsKeyServiceAccount": {
+                  "type": "string"
+                },
+                "rawKey": {
+                  "type": "string"
+                },
+                "rsaEncryptedKey": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "diskSizeGb": {
+              "type": "string"
+            },
+            "forceAttach": {
+              "type": "boolean"
+            },
+            "guestOsFeatures": {
+              "items": {
+                "fields": {
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "index": {
+              "output": true,
+              "type": "integer"
+            },
+            "initializeParams": {
+              "fields": {
+                "architecture": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "diskName": {
+                  "type": "string"
+                },
+                "diskSizeGb": {
+                  "type": "string"
+                },
+                "diskType": {
+                  "type": "string"
+                },
+                "enableConfidentialCompute": {
+                  "type": "boolean"
+                },
+                "labels": {
+                  "type": "object",
+                  "values": {
+                    "type": "string"
+                  }
+                },
+                "licenses": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "onUpdateAction": {
+                  "type": "string"
+                },
+                "provisionedIops": {
+                  "type": "string"
+                },
+                "provisionedThroughput": {
+                  "type": "string"
+                },
+                "replicaZones": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "resourceManagerTags": {
+                  "type": "object",
+                  "values": {
+                    "type": "string"
+                  }
+                },
+                "resourcePolicies": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "sourceImage": {
+                  "type": "string"
+                },
+                "sourceImageEncryptionKey": {
+                  "fields": {
+                    "kmsKeyName": {
+                      "type": "string"
+                    },
+                    "kmsKeyServiceAccount": {
+                      "type": "string"
+                    },
+                    "rawKey": {
+                      "type": "string"
+                    },
+                    "rsaEncryptedKey": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "sourceSnapshot": {
+                  "type": "string"
+                },
+                "sourceSnapshotEncryptionKey": {
+                  "fields": {
+                    "kmsKeyName": {
+                      "type": "string"
+                    },
+                    "kmsKeyServiceAccount": {
+                      "type": "string"
+                    },
+                    "rawKey": {
+                      "type": "string"
+                    },
+                    "rsaEncryptedKey": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "storagePool": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "interface": {
+              "type": "string"
+            },
+            "kind": {
+              "output": true,
+              "type": "string"
+            },
+            "licenses": {
+              "output": true,
+              "type": "array"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "savedState": {
+              "output": true,
+              "type": "string"
+            },
+            "shieldedInstanceInitialState": {
+              "output": true,
+              "type": "object"
+            },
+            "source": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "displayDevice": {
+        "fields": {
+          "enableDisplay": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "fingerprint": {
+        "type": "string"
+      },
+      "guestAccelerators": {
+        "items": {
+          "fields": {
+            "acceleratorCount": {
+              "type": "integer"
+            },
+            "acceleratorType": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "hostname": {
+        "type": "string"
+      },
+      "id": {
+        "output": true,
+        "type": "string"
+      },
+      "instanceEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "keyRevocationActionType": {
+        "type": "string"
+      },
+      "kind": {
+        "output": true,
+        "type": "string"
+      },
+      "labelFingerprint": {
+        "type": "string"
+      },
+      "labels": {
+        "type": "object",
+        "values": {
+          "type": "string"
+        }
+      },
+      "lastStartTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "lastStopTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "lastSuspendedTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "localSsdEncryptionMode": {
+        "type": "string"
+      },
+      "machineType": {
+        "type": "string"
+      },
+      "metadata": {
+        "fields": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "fields": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "output": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "minCpuPlatform": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "networkInterfaces": {
+        "items": {
+          "fields": {
+            "accessConfigs": {
+              "items": {
+                "fields": {
+                  "externalIpv6": {
+                    "type": "string"
+                  },
+                  "externalIpv6PrefixLength": {
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "output": true,
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "natIP": {
+                    "type": "string"
+                  },
+                  "networkTier": {
+                    "type": "string"
+                  },
+                  "publicPtrDomainName": {
+                    "type": "string"
+                  },
+                  "securityPolicy": {
+                    "type": "string"
+                  },
+                  "setPublicPtr": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "aliasIpRanges": {
+              "items": {
+                "fields": {
+                  "ipCidrRange": {
+                    "type": "string"
+                  },
+                  "subnetworkRangeName": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "aliasIpv6Ranges": {
+              "items": {
+                "fields": {
+                  "ipCidrRange": {
+                    "type": "string"
+                  },
+                  "subnetworkRangeName": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "enableVpcScopedDns": {
+              "type": "boolean"
+            },
+            "fingerprint": {
+              "type": "string"
+            },
+            "igmpQuery": {
+              "type": "string"
+            },
+            "internalIpv6PrefixLength": {
+              "type": "integer"
+            },
+            "ipv6AccessConfigs": {
+              "items": {
+                "fields": {
+                  "externalIpv6": {
+                    "type": "string"
+                  },
+                  "externalIpv6PrefixLength": {
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "output": true,
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "natIP": {
+                    "type": "string"
+                  },
+                  "networkTier": {
+                    "type": "string"
+                  },
+                  "publicPtrDomainName": {
+                    "type": "string"
+                  },
+                  "securityPolicy": {
+                    "type": "string"
+                  },
+                  "setPublicPtr": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "ipv6AccessType": {
+              "output": true,
+              "type": "string"
+            },
+            "ipv6Address": {
+              "type": "string"
+            },
+            "kind": {
+              "output": true,
+              "type": "string"
+            },
+            "name": {
+              "output": true,
+              "type": "string"
+            },
+            "network": {
+              "type": "string"
+            },
+            "networkAttachment": {
+              "type": "string"
+            },
+            "networkIP": {
+              "type": "string"
+            },
+            "nicType": {
+              "type": "string"
+            },
+            "parentNicName": {
+              "type": "string"
+            },
+            "queueCount": {
+              "type": "integer"
+            },
+            "serviceClassId": {
+              "type": "string"
+            },
+            "stackType": {
+              "type": "string"
+            },
+            "subnetwork": {
+              "type": "string"
+            },
+            "vlan": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "networkPerformanceConfig": {
+        "fields": {
+          "totalEgressBandwidthTier": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "params": {
+        "fields": {
+          "requestValidForDuration": {
+            "fields": {
+              "nanos": {
+                "type": "integer"
+              },
+              "seconds": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "resourceManagerTags": {
+            "type": "object",
+            "values": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "privateIpv6GoogleAccess": {
+        "type": "string"
+      },
+      "reservationAffinity": {
+        "fields": {
+          "consumeReservationType": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "resourcePolicies": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "resourceStatus": {
+        "output": true,
+        "type": "object"
+      },
+      "satisfiesPzi": {
+        "output": true,
+        "type": "boolean"
+      },
+      "satisfiesPzs": {
+        "output": true,
+        "type": "boolean"
+      },
+      "scheduling": {
+        "fields": {
+          "automaticRestart": {
+            "type": "boolean"
+          },
+          "availabilityDomain": {
+            "type": "integer"
+          },
+          "exposeHostTopology": {
+            "type": "boolean"
+          },
+          "gracefulShutdown": {
+            "fields": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "maxDuration": {
+                "fields": {
+                  "nanos": {
+                    "type": "integer"
+                  },
+                  "seconds": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "hostErrorTimeoutSeconds": {
+            "type": "integer"
+          },
+          "instanceTerminationAction": {
+            "type": "string"
+          },
+          "localSsdRecoveryTimeout": {
+            "fields": {
+              "nanos": {
+                "type": "integer"
+              },
+              "seconds": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "locationHint": {
+            "type": "string"
+          },
+          "maxRunDuration": {
+            "fields": {
+              "nanos": {
+                "type": "integer"
+              },
+              "seconds": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "minNodeCpus": {
+            "type": "integer"
+          },
+          "nodeAffinities": {
+            "items": {
+              "fields": {
+                "key": {
+                  "type": "string"
+                },
+                "operator": {
+                  "type": "string"
+                },
+                "values": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "onHostMaintenance": {
+            "type": "string"
+          },
+          "onInstanceStopAction": {
+            "fields": {
+              "discardLocalSsd": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "preemptible": {
+            "type": "boolean"
+          },
+          "preemptionNoticeDuration": {
+            "fields": {
+              "nanos": {
+                "type": "integer"
+              },
+              "seconds": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "provisioningModel": {
+            "type": "string"
+          },
+          "skipGuestOsShutdown": {
+            "type": "boolean"
+          },
+          "terminationTime": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "selfLink": {
+        "output": true,
+        "type": "string"
+      },
+      "serviceAccounts": {
+        "items": {
+          "fields": {
+            "email": {
+              "type": "string"
+            },
+            "scopes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "shieldedInstanceConfig": {
+        "fields": {
+          "enableIntegrityMonitoring": {
+            "type": "boolean"
+          },
+          "enableSecureBoot": {
+            "type": "boolean"
+          },
+          "enableVtpm": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "shieldedInstanceIntegrityPolicy": {
+        "fields": {
+          "updateAutoLearnPolicy": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "sourceMachineImage": {
+        "type": "string"
+      },
+      "sourceMachineImageEncryptionKey": {
+        "fields": {
+          "kmsKeyName": {
+            "type": "string"
+          },
+          "kmsKeyServiceAccount": {
+            "type": "string"
+          },
+          "rawKey": {
+            "type": "string"
+          },
+          "rsaEncryptedKey": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "startRestricted": {
+        "output": true,
+        "type": "boolean"
+      },
+      "status": {
+        "output": true,
+        "type": "string"
+      },
+      "statusMessage": {
+        "output": true,
+        "type": "string"
+      },
+      "tags": {
+        "fields": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "workloadIdentityConfig": {
+        "fields": {
+          "identity": {
+            "type": "string"
+          },
+          "identityCertificateEnabled": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "zone": {
+        "output": true,
+        "type": "string"
       }
     },
     "type": "object"
@@ -179,7 +1298,10 @@
       "params": {
         "fields": {
           "resourceManagerTags": {
-            "type": "object"
+            "type": "object",
+            "values": {
+              "type": "string"
+            }
           }
         },
         "type": "object"
@@ -229,5 +1351,171 @@
     "type": "object"
   },
   "revision": "20261210",
-  "sha256": "5d67896b9d6144a125ce9737314b9da485e6cc531df8e5db5c3c47d9abc40ee2"
+  "sha256": "0917a536d5b4fca795c7898be11e14ab2f6d989fdc9ae12d26c86a4640a79d21",
+  "subnetwork": {
+    "fields": {
+      "allowSubnetCidrRoutesOverlap": {
+        "type": "boolean"
+      },
+      "creationTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "enableFlowLogs": {
+        "type": "boolean"
+      },
+      "externalIpv6Prefix": {
+        "type": "string"
+      },
+      "fingerprint": {
+        "type": "string"
+      },
+      "gatewayAddress": {
+        "output": true,
+        "type": "string"
+      },
+      "id": {
+        "output": true,
+        "type": "string"
+      },
+      "internalIpv6Prefix": {
+        "type": "string"
+      },
+      "ipCidrRange": {
+        "type": "string"
+      },
+      "ipCollection": {
+        "type": "string"
+      },
+      "ipv6AccessType": {
+        "type": "string"
+      },
+      "ipv6CidrRange": {
+        "output": true,
+        "type": "string"
+      },
+      "ipv6GceEndpoint": {
+        "output": true,
+        "type": "string"
+      },
+      "kind": {
+        "output": true,
+        "type": "string"
+      },
+      "logConfig": {
+        "fields": {
+          "aggregationInterval": {
+            "type": "string"
+          },
+          "enable": {
+            "type": "boolean"
+          },
+          "filterExpr": {
+            "type": "string"
+          },
+          "flowSampling": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "string"
+          },
+          "metadataFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "name": {
+        "type": "string"
+      },
+      "network": {
+        "type": "string"
+      },
+      "params": {
+        "fields": {
+          "resourceManagerTags": {
+            "type": "object",
+            "values": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "privateIpGoogleAccess": {
+        "type": "boolean"
+      },
+      "privateIpv6GoogleAccess": {
+        "type": "string"
+      },
+      "purpose": {
+        "type": "string"
+      },
+      "region": {
+        "type": "string"
+      },
+      "reservedInternalRange": {
+        "type": "string"
+      },
+      "resolveSubnetMask": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string"
+      },
+      "secondaryIpRanges": {
+        "items": {
+          "fields": {
+            "ipCidrRange": {
+              "type": "string"
+            },
+            "ipCollection": {
+              "type": "string"
+            },
+            "ipVersion": {
+              "type": "string"
+            },
+            "rangeName": {
+              "type": "string"
+            },
+            "reservedInternalRange": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "selfLink": {
+        "output": true,
+        "type": "string"
+      },
+      "stackType": {
+        "type": "string"
+      },
+      "state": {
+        "output": true,
+        "type": "string"
+      },
+      "systemReservedExternalIpv6Ranges": {
+        "output": true,
+        "type": "array"
+      },
+      "systemReservedInternalIpv6Ranges": {
+        "output": true,
+        "type": "array"
+      },
+      "utilizationDetails": {
+        "output": true,
+        "type": "object"
+      }
+    },
+    "type": "object"
+  }
 }

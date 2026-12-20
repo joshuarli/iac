@@ -19,6 +19,12 @@ export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -
   Ok(cloud.Response(status: reply.status, body: cloud.object(json.decode(reply.body.utf8() ?? "") ?? null)))
 }
 
+## Send one request, if it is one that changes nothing.
+export proc look(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
+  if method != "GET" { return Err(cloud.CloudError.Refused(f"{method} {url}: only reading is allowed here")) }
+  call(method, url, body)
+}
+
 ## Wait.
 export proc pause(ms: Int) [env, fs, time, error] -> Result[Unit, Error] {
   time.sleep(time.millis(ms))?
