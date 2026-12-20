@@ -60,8 +60,9 @@ export type Redeclared = {kind: Kind, name: Str, fields: Map[Any], settled: Map[
 ## What Google reports, or has changed, although nobody declared it. It is only reported.
 export type Drift = {kind: Kind, name: Str, changes: List[Change]}
 ## What would make Google match a declaration, and what else has changed. `unseen` names, as KIND/NAME, what the access in use does not let
-## us read, so that nothing is known about it. `halfway` says how instances are whose boot disk is being changed.
-export type Plan = {project: Str, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], drift: List[Drift], unseen: List[Str], halfway: List[Str]}
+## us read, so that nothing is known about it. `halfway` says how instances are whose boot disk is being changed. `later` names
+## the disks that are no longer declared, but are not deleted by a plan that also makes, stops or starts an instance.
+export type Plan = {project: Str, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], later: List[Str], drift: List[Drift], unseen: List[Str], halfway: List[Str]}
 ## What adopting recorded, with what Google reports beyond the declaration, and what could not be read.
 export type Adopted = {added: List[Drift], unseen: List[Str]}
 
@@ -980,7 +981,6 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
   var first: List[Step] = []
   var taken: List[Step] = []
   var machines: List[Step] = []
-  var given_up: List[Str] = []
   var between: List[Str] = []
   for declared_item in wanted.resources {
     if f"{declared_item.kind}/{declared_item.name}" in observed.unseen { continue }
@@ -1039,7 +1039,6 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
           let free = if detaching.is_empty() { 0 } else { detaching[-1] }
           taken += parts[..free]
           machines += parts[free..]
-          if true in [part.verb in SWAP for part in parts] { given_up += sources(known.fields) + sources(live) }
         }
       } else {
         let fixed = [change.path for change in changes if top(change.path) not in changeable(item.kind) or top(change.path).starts_with("disks") or change.path == "ipv6AccessType"]
@@ -1075,12 +1074,15 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let label = f"{item.kind} {item.name} is no longer declared"
     if !allowed(item.kind, item.location, item.name) { problems += [f"{label}; {limit(item.kind)}"] }
     if item.protected { problems += [f"{label}, but it is protected; declare it as not protected and apply that first"] }
-    if link(wanted.project, item.kind, item.location, item.name) in given_up { problems += [f"{label}, but an instance is only now to give it up, and may have to go back to it; delete it with a later plan"] }
     let live = seen(observed, item.kind, item.name)
     if live != null { problems += [f"{label}: {obstacle}" for obstacle in obstacles(live)] }
   }
   if !problems.is_empty() { return Err(CloudError.Refused((problems + between).join("\n"))) }
   var last: List[Step] = []
+  var later: List[Str] = []
+  # An instance that does not start from its new disk may have to go back to its old one. Which disk that is, nothing records once another one is
+  # attached, so no disk is deleted before every instance has been made and started.
+  let begins = true in [step.action == Create or step.verb in SWAP + ["updateShieldedInstanceConfig"] for step in taken + machines]
   # What links to a resource has to go before it.
   var i = surplus.len()
   let deleted = ordered(wanted.project, surplus)?
@@ -1089,9 +1091,9 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let item = deleted[i]
     let known = recorded_as(state.resources, item.kind, item.name)
     let step = Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id: if known == null { "" } else { known.id }, verb: "", body: {}, fields: {}, protected: false, costs: [], changes: [])
-    if item.kind == Instance { first += [step] } else { last += [step] }
+    if item.kind == Instance { first += [step] } else if item.kind == Disk and begins { later += [f"{item.kind} {item.name}"] } else { last += [step] }
   }
-  Ok(Plan(project: wanted.project, protection:, redeclared:, steps: first + steps + taken + machines + last, drift:, unseen: observed.unseen, halfway: between))
+  Ok(Plan(project: wanted.project, protection:, redeclared:, steps: first + steps + taken + machines + last, later:, drift:, unseen: observed.unseen, halfway: between))
 }
 
 # The archive that must be there before an image is deleted to be made anew.
@@ -1541,6 +1543,7 @@ export pure render(plan: Plan) -> Str {
       lines += [f"  only if the archive of the new one is in Cloud Storage by then: {text(step.body.get("source") ?? null)}, {text(step.body.get("size") ?? null)} bytes"]
     }
   }
+  for name in plan.later { lines += [f"not deleted yet, because an instance may have to go back to it; plan again afterwards: {name}"] }
   for item in plan.drift {
     lines += [f"not declared, but changed: {item.kind} {item.name}"]
     for change in item.changes { lines += [f"  {change.path}: {shown(change.from)} -> {shown(change.to)}"] }

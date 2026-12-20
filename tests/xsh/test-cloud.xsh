@@ -1128,15 +1128,35 @@ test a_new_disk_is_made_before_anything_stops_and_the_old_one_is_kept { |ctx|
   let next = DISK.replace("iac-trial-disk", with: "iac-trial-next")
   let wanted = from_next(MACHINE)
   assert doings(planned(at, DISK + next + wanted)?) == ["create iac-trial-next"] + SWAP_STEPS
-  let kept = "disk iac-trial-disk is no longer declared, but an instance is only now to give it up, and may have to go back to it; delete it with a later plan"
-  assert kept in problem(planned(at, next + wanted))
+  let kept = "not deleted yet, because an instance may have to go back to it; plan again afterwards: disk iac-trial-disk"
+  let first = planned(at, next + wanted)?
+  assert doings(first) == ["create iac-trial-next"] + SWAP_STEPS and kept in cloud.render(first).lines()
   assert applied(at, DISK + next + wanted, planned(at, DISK + next + wanted)?, stop_at: "recorded") is Err(_)
-  for _step in [1, 2] { assert applied(at, DISK + next + wanted, planned(at, DISK + next + wanted)?, stop_at: "recorded") is Err(_) }
-  assert doings(planned(at, DISK + next + wanted)?) == SWAP_STEPS[2..] and kept in problem(planned(at, next + wanted))
-  make(at, DISK + next + wanted)?
-  # Once the new one is in place, the old one is like any other disk.
+  # It is kept after every step, also after the new one is attached.
+  for done in range(4) {
+    let plan = planned(at, next + wanted)?
+    assert doings(plan) == SWAP_STEPS[done..] and plan.later == ["disk iac-trial-disk"]
+    assert applied(at, next + wanted, plan, stop_at: "recorded") is Err(_)
+  }
+  # Once the instance runs with the new one, the old one is like any other disk.
   assert doings(planned(at, next + wanted)?) == ["delete iac-trial-disk"]
   assert "its new boot disk must be a declared disk in zones/z-1" in problem(planned(at, next + DISK.replace("z-1", with: "z-2") + MACHINE))
+}
+
+test a_replaced_instance_keeps_its_old_disk_until_it_runs { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let wanted = DISK.replace("iac-trial-disk", with: "iac-trial-next") + from_next(MACHINE).replace("e2-micro", with: "e2-small")
+  let steps = ["delete iac-trial-vm", "create iac-trial-next", "create iac-trial-vm"]
+  for done in range(3) {
+    let plan = planned(at, wanted)?
+    assert doings(plan) == steps[done..] and plan.later == ["disk iac-trial-disk"], cloud.render(plan)
+    assert applied(at, wanted, plan, stop_at: "recorded") is Err(_)
+  }
+  assert doings(planned(at, wanted)?) == ["delete iac-trial-disk"]
+  # An instance that is deleted for good has nothing to go back to.
+  make(at, wanted)?
+  assert doings(planned(at, "")?) == ["delete iac-trial-vm", "delete iac-trial-next"]
 }
 
 test the_other_disks_stay_where_they_are { |ctx|
