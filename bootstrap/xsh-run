@@ -10,10 +10,11 @@ for path_entry in /usr/sbin /sbin; do
 done
 export PATH
 fail() { printf 'xsh-run: %s\n' "$*" >&2; exit 1; }
-[ "$#" -ge 3 ] || fail 'expected TARGET LOCK ENTRY [ARGS...]'
+[ "$#" -ge 4 ] || fail 'expected TARGET LOCK SMOKE ENTRY [ARGS...]'
 target=$1
 lock=$2
-shift 2
+smoke=$3
+shift 3
 url='' size='' digest='' revision=''
 while read -r row_target row_url row_size row_digest row_revision extra || [ -n "$row_target" ]; do
     [ -z "$extra" ] || fail 'invalid runtime lock record'
@@ -195,7 +196,7 @@ else
     verify "$candidate" || fail 'runtime size or SHA-256 mismatch'
     chmod 700 "$candidate"
     touch -t 200001010000 "$candidate"
-    "$candidate" --startup || fail 'verified runtime failed its startup smoke check'
+    "$candidate" "$smoke" >/dev/null || fail 'verified runtime failed its startup smoke check'
     # An exclusive hard link publishes only complete bytes, without replacing
     # a concurrent verified install or moving into a directory at this name.
     mv "$candidate" "$stage/$digest"
