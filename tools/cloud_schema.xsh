@@ -1,0 +1,49 @@
+##! Extract from Google's API description what lib/cloud.xsh needs to know about its kinds of resource.
+##! Usage: bootstrap/pinned xsh tools/cloud_schema.xsh -- DISCOVERY_JSON >lib/cloud_compute.json
+##! DISCOVERY_JSON is https://www.googleapis.com/discovery/v1/apis/compute/v1/rest. The output records its revision and digest.
+
+pure object(value: Any) -> Map[Any] {
+  let none: Map[Any] = {}
+  match value {
+    fields is Map[Any] => fields
+    else => none
+  }
+}
+
+pure text(value: Any) -> Str {
+  match value {
+    found is Str => found
+    else => ""
+  }
+}
+
+# Google marks some fields as its own only in their description.
+pure described(schemas: Map[Any], part: Map[Any]) -> Map[Any] {
+  let output = (part.get("readOnly") ?? false) == true or "[Output Only]" in text(part.get("description") ?? null)
+  let named = text(part.get("$ref") ?? null)
+  let whole = if named == "" { part } else { object(schemas.get(named) ?? null) }
+  var out: Map[Any] = {type: text(whole.get("type") ?? null)}
+  # What only Google sets needs no more detail.
+  if output { return {...out, output: true} }
+  let properties = object(whole.get("properties") ?? null)
+  if !properties.is_empty() {
+    var fields: Map[Any] = {}
+    for {key: name, value: inner} in properties { fields[name] = described(schemas, object(inner)) }
+    out = {...out, fields: fields}
+  }
+  if "items" in whole { out = {...out, items: described(schemas, object(whole.get("items") ?? null))} }
+  out
+}
+
+cli main(source: Path) {
+  let body = source.read_text()?
+  let document = json.decode(body)?.require(Map[Any])?
+  let schemas = object(document.get("schemas") ?? null)
+  let found: Map[Any] = {
+    revision: document.get("revision")?,
+    sha256: hash.sha256(bytes.from_text(body)).hex(),
+    network: described(schemas, object(schemas.get("Network")?)),
+    firewall: described(schemas, object(schemas.get("Firewall")?)),
+  }
+  print (json.encode(found, pretty: true)?)
+}

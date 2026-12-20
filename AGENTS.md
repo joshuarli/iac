@@ -29,6 +29,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
 - `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill on XSH, and `deploy-units.sh`.
+- `lib/cloud.xsh`, `lib/cloud_google.xsh`, `tools/cloud*.xsh`: an [experiment](docs/cloud-engine.md) that changes disposable Google Cloud resources; nothing depends on it.
 - `tests/xsh/`: native XSH tests (`xsht test`), with fake targets in `tests/support/`.
 - `tests/delegation/`: sibling delegation tests (`make delegation`); `tests/drills/`: the `make accept-life` drill; `tests/fixtures/`: fixtures.
 
