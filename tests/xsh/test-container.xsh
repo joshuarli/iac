@@ -17,11 +17,11 @@ type Case = {work: Work, found: fake_target.Fixture, plan: container.Plan}
 
 type Context = {core_dir: Path, file: Path, name: Str, temp_root: Path, xsh_bin: Path}
 
-proc fixture(work: Work, release: Str, entries: List[Map[Any]] = [fake_target.file_entry("activate.mjs")]) [fs, time, error] -> Result[fake_target.Fixture, Error] {
+proc fixture(work: Work, release: Str, entries: List[Map[Any]] = [fake_target.file_entry("activate.mjs")]) [env, fs, time, error] -> Result[fake_target.Fixture, Error] {
   fake_container.fixture(fp"{work.dir}/fixtures/{release}.{lifecycle.token(4)?}", release, entries)
 }
 
-proc begin(dir: Path, release: Str = RELEASE, environment: Str = "iac-preview") [fs, time, error] -> Result[Case, Error] {
+proc begin(dir: Path, release: Str = RELEASE, environment: Str = "iac-preview") [env, fs, time, error] -> Result[Case, Error] {
   let work = Work(dir:, state: fp"{dir}/state", fake: fp"{dir}/target.json")
   let found = fake_container.fixture(fp"{dir}/fixtures/{release}.{lifecycle.token(4)?}", release, [fake_target.file_entry("activate.mjs")], environment:)?
   let plan = fake_container.make_plan(found.descriptor)?

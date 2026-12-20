@@ -561,13 +561,9 @@ const BACK = "http://127.0.0.1:8085"
 # What needs no escaping in a form. A code comes out of an address, so it is escaped already.
 const PLAIN = rx"^[A-Za-z0-9._~%/-]+$"
 
-# 32 bytes that nobody can guess, as an address can carry them. The random module is not meant for secrets.
+# 32 bytes that nobody can guess, as an address can carry them.
 proc secret() -> Result[Str, Error] {
-  let source = unix.open_fd(p"/dev/urandom")?
-  defer { let _ = unix.close_fd(source) }
-  let data = unix.read_fd(source, 32)?
-  if data.len() != 32 { return Err(BootstrapError.Refused("the system gave too few random bytes")) }
-  Ok(url_safe(data.base64()))
+  Ok(url_safe(random.secure_bytes(32)?.base64()))
 }
 
 pure url_safe(base64: Str) -> Str {

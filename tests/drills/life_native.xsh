@@ -167,7 +167,7 @@ pure message_of(error: lifecycle.LifecycleError) -> Str {
   }
 }
 
-proc build(drill: Drill, release: Str, reports: Str? = null) [fs, time, error] -> Result[Built, Error] {
+proc build(drill: Drill, release: Str, reports: Str? = null) [env, fs, time, error] -> Result[Built, Error] {
   let reported = reports ?? release
   let tree = fp"{drill.work}/tree-{release}-{lifecycle.token(4)?}"
   let out = fp"{drill.work}/out-{release}-{lifecycle.token(4)?}"

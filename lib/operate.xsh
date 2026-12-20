@@ -189,14 +189,14 @@ proc load(source: Path) [fs, time, error] -> Result[records.Descriptor, OperateE
   }
 }
 
-proc store_bytes(directory: Path, name: Str, data: Bytes) [fs, process, error] -> Result[Unit, OperateError] {
+proc store_bytes(directory: Path, name: Str, data: Bytes) [env, fs, process, error] -> Result[Unit, OperateError] {
   match lifecycle.atomic_bytes(directory, name, data) {
     Ok(_) => Ok()
     Err(error) => Err(failed(error))
   }
 }
 
-proc random_suffix() [fs, error] -> Result[Str, OperateError] {
+proc random_suffix() [env, error] -> Result[Str, OperateError] {
   match lifecycle.token(4) {
     Ok(found) => Ok(found)
     Err(error) => Err(failed(error))
@@ -404,7 +404,7 @@ proc observation(link: lifecycle.Link, host: inventory.Host, workload: records.W
   }
 }
 
-proc new_run() [fs, time, error] -> Result[Str, OperateError] {
+proc new_run() [env, fs, time, error] -> Result[Str, OperateError] {
   match lifecycle.new_run() {
     Ok(found) => Ok(found)
     Err(error) => Err(failed(error))

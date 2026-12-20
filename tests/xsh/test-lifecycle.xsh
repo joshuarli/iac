@@ -20,7 +20,7 @@ proc start(dir: Path, entries: List[Map[Any]]) [fs, error] -> Result[Work, Error
   Ok(Work(dir:, state: fp"{dir}/state", fake:))
 }
 
-proc fixture(work: Work, release: Str, entries: List[Map[Any]] = [fake_target.file_entry()]) [fs, time, error] -> Result[fake_target.Fixture, Error] {
+proc fixture(work: Work, release: Str, entries: List[Map[Any]] = [fake_target.file_entry()]) [env, fs, time, error] -> Result[fake_target.Fixture, Error] {
   fake_target.fixture(fp"{work.dir}/fixtures/{release}.{lifecycle.token(4)?}", release, entries)
 }
 
@@ -961,7 +961,7 @@ pure message_of(error: lifecycle.LifecycleError) -> Str {
   }
 }
 
-proc fresh(ctx: Context) [fs, error] -> Result[Path, Error] {
+proc fresh(ctx: Context) [env, fs, error] -> Result[Path, Error] {
   Ok(fp"{test.temp_dir(ctx)?}/fresh-{lifecycle.token(4)?}/state")
 }
 

@@ -1355,11 +1355,9 @@ export proc locked(directory: Path) -> Result[FsLock, Error] {
 }
 
 ## A unique UUID, the form in which Google takes a request's ID.
-# XSH seeds `random.bytes` from the clock alone, so two processes that start together can draw the same bytes. Google
-# takes a repeated ID for a retry, and would report a change as done without making it.
+# Google takes a repeated ID for a retry, and would report a change as done without making it.
 export proc request_id() -> Result[Str, Error] {
-  let here = bytes.from_text(f"{process.current_pid()?} {time.now()}")
-  let digits = hash.sha256(bytes.concat([random.bytes(32)?, here])).hex()
+  let digits = random.secure_bytes(16)?.hex()
   Ok(f"{digits[0..8]}-{digits[8..12]}-4{digits[13..16]}-a{digits[17..20]}-{digits[20..32]}")
 }
 
