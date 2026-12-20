@@ -10,25 +10,43 @@ differences = [
 ]
 
 [[reviewed]]
-reason = "The engine changes only labels, tags, metadata, deletion protection, the deletion of disks and the boot disk in an instance, and makes a new one for the rest. The provider has a request for each of these changes. For some of them it has to stop the instance, and refuses that while applying unless allow_stopping_for_update is set."
+reason = "The engine changes only labels, tags, metadata, deletion protection, shieldedInstanceConfig and the disks of an instance, and makes a new one for the rest. The provider has a request for each of these changes. For some of them it has to stop the instance, and refuses that while applying unless allow_stopping_for_update is set."
 differences = [
   {case = "machine type", resource = "instance/iac-trial-vm", plans = ["replace: machineType", "update: machineType", "update: machineType"]},
-  {case = "second disk attached", resource = "instance/iac-trial-vm", plans = ["replace: disks", "update: disks", "update: disks"]},
-  {case = "secure boot turned off", resource = "instance/iac-trial-vm", plans = ["replace: shieldedInstanceConfig", "update: shieldedInstanceConfig", "update: shieldedInstanceConfig"]},
   {case = "account scopes", resource = "instance/iac-trial-vm", plans = ["replace: serviceAccounts", "update: serviceAccounts", "update: serviceAccounts"]},
   {case = "host maintenance", resource = "instance/iac-trial-vm", plans = ["replace: scheduling", "update: scheduling", "update: scheduling"]},
   {case = "external address", resource = "instance/iac-trial-vm", plans = ["replace: networkInterfaces", "update: networkInterfaces", "update: networkInterfaces"]},
   {case = "ip forwarding", resource = "instance/iac-trial-vm", plans = ["replace: canIpForward", "update: canIpForward", "update: canIpForward"]},
   {case = "someone changed the machine type", resource = "instance/iac-trial-vm", plans = ["replace: machineType", "update: machineType", "update: machineType"]},
-  {case = "someone attached a disk", resource = "instance/iac-trial-vm", plans = ["replace: disks", "update: disks", "update: disks"]},
 ]
 
 [[reviewed]]
 reason = "Google can exchange the boot disk of an instance that is stopped. The engine stops it, exchanges the disk and starts it again, so the instance stays the same one, also when it is protected and declares that this disk may be taken off. The provider has no request for that and makes a new instance."
 differences = [
   {case = "another boot disk", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "replace: disks", "replace: disks"]},
+  {case = "another boot disk and no secure boot", resource = "instance/iac-trial-vm", plans = ["update: disks, shieldedInstanceConfig, status", "replace: disks", "replace: disks"]},
+  {case = "another boot disk and the old one no longer declared", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "replace: disks", "replace: disks"]},
   {case = "another boot disk of a protected instance", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "refuse: prevent_destroy", "refuse: prevent_destroy"]},
   {case = "someone changed the boot disk", resource = "instance/iac-trial-vm", plans = ["update: disks, status", "replace: disks", "replace: disks"]},
+]
+
+[[reviewed]]
+reason = "Google changes shieldedInstanceConfig only while the instance is stopped. The engine's plan says that it stops and starts it. The provider has to do the same, but says so only while applying, and refuses it then unless allow_stopping_for_update is set."
+differences = [
+  {case = "secure boot turned off", resource = "instance/iac-trial-vm", plans = ["update: shieldedInstanceConfig, status", "update: shieldedInstanceConfig", "update: shieldedInstanceConfig"]},
+  {case = "someone turned secure boot off", resource = "instance/iac-trial-vm", plans = ["update: shieldedInstanceConfig, status", "update: shieldedInstanceConfig", "update: shieldedInstanceConfig"]},
+]
+
+[[reviewed]]
+reason = "The engine does not stop a protected instance for this alone. prevent_destroy only keeps it from being deleted."
+differences = [
+  {case = "secure boot of a protected instance turned off", resource = "instance/iac-trial-vm", plans = ["refuse: it is protected, and shieldedInstanceConfig can change only while it is stopped; change that together with its boot disk, or stop it first", "update: shieldedInstanceConfig", "update: shieldedInstanceConfig"]},
+]
+
+[[reviewed]]
+reason = "The instance may have to go back to its old boot disk if it does not start from the new one, so the engine leaves that disk to a later plan. The others delete it in the same run."
+differences = [
+  {case = "another boot disk and the old one no longer declared", resource = "disk/iac-trial-disk", plans = ["delete later", "delete", "delete"]},
 ]
 
 [[reviewed]]
@@ -36,6 +54,8 @@ reason = "The engine replaces only instances and images, and wants anything else
 differences = [
   {case = "boot disk image", resource = "disk/iac-trial-disk", plans = ["refuse: sourceImage cannot change without replacing it, which is done only for instances and images; declare one with another name", "replace: sourceImage", "replace: sourceImage"]},
   {case = "boot disk image", resource = "instance/iac-trial-vm", plans = ["nothing", "replace: disks", "replace: disks"]},
+  {case = "features of a disk", resource = "disk/iac-trial-disk", plans = ["refuse: guestOsFeatures cannot change without replacing it, which is done only for instances and images; declare one with another name", "replace: guestOsFeatures", "replace: guestOsFeatures"]},
+  {case = "features of a disk", resource = "instance/iac-trial-vm", plans = ["nothing", "replace: disks", "replace: disks"]},
   {case = "disk type", resource = "disk/iac-trial-disk", plans = ["refuse: type cannot change without replacing it, which is done only for instances and images; declare one with another name", "replace: type", "replace: type"]},
   {case = "disk type", resource = "instance/iac-trial-vm", plans = ["nothing", "replace: disks", "replace: disks"]},
   {case = "firewall direction", resource = "firewall/iac-trial-ssh", plans = ["refuse: sourceRanges is no longer declared; declare the value it should have; direction cannot change without replacing it, which is done only for instances and images; declare one with another name", "replace: direction", "replace: direction"]},

@@ -51,6 +51,14 @@ proc carry(action: Str, wanted: cloud.Declaration, source: Path) -> Result[Unit,
   Ok()
 }
 
+# Stopping an instance is the one change that must not be missed, whatever else went wrong.
+proc tell_what_is_off(world: cloud.World, directory: Path, project: Str) {
+  match cloud.left_off(world, directory, project) {
+    Ok(lines) => { for line in lines { eprint (line) } }
+    Err(failure) => { eprint f"whether an instance is off now is not known: {failure.message}" }
+  }
+}
+
 proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory: Path) -> Result[Unit, Error] {
   let world = cloud.World(call: if action in ["apply", "settle"] { cloud_google.call } else { cloud_google.look }, pause: cloud_google.pause, uptime: cloud_google.uptime, after: nothing)
   match action {
@@ -62,15 +70,24 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
       let found = cloud.plan(schema, wanted, state, cloud.observe(world, wanted, state)?)?
       print (cloud.render(found))
       print (cost)
-      if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, found)?}" }
+      if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, {...found, limit: most})?}" }
     }
     "apply" => {
       let reviewed = cloud.saved_plan(directory, args[3])?
-      cloud.apply(world, schema, wanted, directory, reviewed)?
+      # The prices known here, or the declaration, can have changed since.
+      let _ = cloud_prices.checked(cloud_prices.estimate(schema, wanted), reviewed.limit)?
+      let outcome = cloud.apply(world, schema, wanted, directory, reviewed)
+      if outcome is Err(_) { tell_what_is_off(world, directory, wanted.project) }
+      outcome?
       print f"{cloud.size(reviewed)} changes made"
     }
     "adopt" => { print (cloud.render_adopted(cloud.adopt(world, schema, wanted, directory)?)) }
-    "settle" => { print (if cloud.settle(world, schema, directory, wanted.project)? { "finished the interrupted change" } else { "nothing was interrupted" }) }
+    "settle" => {
+      let outcome = cloud.settle(world, schema, directory, wanted.project)
+      if let Ok(done) = outcome { print (if done == null { "nothing was interrupted" } else { f"finished the interrupted change: {cloud.named(done)}" }) }
+      tell_what_is_off(world, directory, wanted.project)
+      let _ = outcome?
+    }
     "abandon" => {
       let given_up = cloud.abandon(world, directory, wanted.project)?
       let step = given_up.intent.step

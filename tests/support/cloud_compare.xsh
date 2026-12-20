@@ -16,10 +16,13 @@ const RENAMED: Map[Str] = {
   sizeGb: "size", sourceImage: "image",
 }
 
-# Where one of Google's fields is several of the provider's, or the provider repeats one. The last is what the engine calls the source of the boot disk.
+# Where one of Google's fields is several of the provider's, or the provider repeats one.
 const PARTS: Map[Str] = {
-  attached_disk: "disks", boot_disk: "disks", effective_labels: "labels", routing_mode: "routingConfig", terraform_labels: "labels", "boot disk": "disks",
+  attached_disk: "disks", boot_disk: "disks", effective_labels: "labels", routing_mode: "routingConfig", terraform_labels: "labels",
 }
+
+# How the engine names a disk that it attaches, detaches or keeps from being deleted with its instance.
+const DISK = rx"^(autoDelete of )?(boot disk|disk .+)$"
 
 ## Fields of one resource that a case declares otherwise, and fields it no longer declares. `beside` replaces what stands beside them.
 export type Edit = {resource: Str, fields: Map[Any], without: List[Str], beside: Map[Any]}
@@ -29,9 +32,9 @@ export type Deed = {resource: Str, fields: Map[Any]}
 ## are in no state, `undeclared` are no longer declared, and `gone` were deleted by someone else.
 export type Case = {name: Str, edits: List[Edit], deeds: List[Deed], created: List[Str], unrecorded: List[Str], undeclared: List[Str], gone: List[Str]}
 
-## What a program plans for a resource. A replacement names the fields that force it, and a refusal says why. Only the engine reports: that
-## someone else has changed a field which nobody declared.
-export enum Outcome { Nothing, Report(List[Str]), Create, Delete, Update(List[Str]), Replace(List[Str]), Refuse(Str) }
+## What a program plans for a resource. A replacement names the fields that force it, and a refusal says why. Only the engine reports that
+## someone else has changed a field which nobody declared, or leaves a disk that is no longer declared to a later plan.
+export enum Outcome { Nothing, Report(List[Str]), Create, Delete, Update(List[Str]), Replace(List[Str]), Refuse(Str), Later }
 ## What each program plans for one resource in a case.
 export type Verdict = {case: Str, resource: Str, engine: Outcome, opentofu: Outcome, terraform: Outcome}
 ## A difference as the table has it: what the engine, OpenTofu and Terraform plan, in this order, as `said` writes it.
@@ -49,6 +52,7 @@ export pure said(outcome: Outcome) -> Str {
     Report(fields) => f"report: {fields.join(", ")}"
     Create => "create"
     Delete => "delete"
+    Later => "delete later"
     Update(fields) => f"update: {fields.join(", ")}"
     Replace(fields) => f"replace: {fields.join(", ")}"
     Refuse(why) => f"refuse: {why}"
@@ -248,7 +252,7 @@ export pure steps(plan: cloud.Plan) -> Map[Outcome] {
   var out: Map[Outcome] = {}
   for step in plan.steps {
     let name = f"{step.kind}/{step.name}"
-    let fields = [PARTS.get(top(change.path)) ?? top(change.path) for change in step.changes]
+    let fields = [if DISK.matches(change.path) { "disks" } else { top(change.path) } for change in step.changes]
     let before = out.get(name) ?? Nothing
     out[name] = match step.action {
       # The deletion before it has said what makes this a replacement.
@@ -260,6 +264,7 @@ export pure steps(plan: cloud.Plan) -> Map[Outcome] {
       cloud.Delete => if fields.is_empty() { Delete } else { Replace(once(fields)) }
     }
   }
+  for name in plan.later { out[name.replace(" ", with: "/")] = Later }
   for item in plan.drift {
     let name = f"{item.kind}/{item.name}"
     if name not in out { out[name] = Report(once([top(change.path) for change in item.changes])) }

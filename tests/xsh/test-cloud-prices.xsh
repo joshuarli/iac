@@ -1,5 +1,6 @@
 use cloud
 use cloud_prices
+use files
 
 const DISK = """
 [[resources]]
@@ -49,10 +50,16 @@ name = "iac-trial-ssh"
 logConfig = {enable = true}
 """
 
+proc described() -> Result[Map[Any], Error] {
+  json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])
+}
+
+proc declared(body: Str) -> Result[cloud.Declaration, Error] {
+  cloud.declared(described()?, if body.starts_with("project") or body.starts_with("#") { body } else { f"project = \"trial-project\"\n{body}" })
+}
+
 proc estimated(body: Str) -> Result[cloud_prices.Estimate, Error] {
-  let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
-  let wanted = cloud.declared(schema, if body.starts_with("project") or body.starts_with("#") { body } else { f"project = \"trial-project\"\n{body}" })?
-  Ok(cloud_prices.estimate(schema, wanted))
+  Ok(cloud_prices.estimate(described()?, declared(body)?))
 }
 
 proc committed(name: Str) -> Result[Str, Error] {
@@ -77,6 +84,20 @@ test what_is_committed_has_a_price { |_ctx|
   assert boxes.unknown == [] and cloud_prices.total(boxes, 1) == 8376428 + 30 * 54795
   let trial = committed("tests/fixtures/cloud/trial-instance.toml")?
   for body in [committed("tests/fixtures/cloud/trial.toml")?, trial, trial.replace("e2-micro", with: "e2-small")] { assert estimated(body)?.unknown == [] }
+}
+
+# An archive is uploaded before its image can be declared.
+test an_upload_without_an_image_is_counted_at_its_declared_size { |_ctx|
+  let upload = IMAGE.split("[[resources]]")[0] + "[[resources]]" + DISK.split("[[resources]]")[1]
+  let says = "upload: how much Cloud Storage there will be is not declared, so its cost is not known; add costs = [\"N GB Cloud Storage in US-WEST1\"] under [upload]"
+  for costs in ["[]", "[\"1 GB Cloud Storage in US-EAST1\"]", "[\"some GB Cloud Storage in US-WEST1\"]"] { assert says in estimated(upload.replace("costs = []", with: f"costs = {costs}"))?.unknown.join("\n"), costs }
+  let sized = "costs = [\"3 GB Cloud Storage in US-WEST1\"]"
+  let found = estimated(upload.replace("costs = []", with: sized))?
+  assert found.unknown.is_empty() and 3 * 27397 in [line.nanos for line in found.lines if line.name == "upload"]
+  # With an image the larger of the two counts.
+  for case in [{body: IMAGE.replace("costs = []", with: sized), gigabytes: 3}, {body: IMAGE.replace("costs = []", with: sized.replace("3", with: "1")), gigabytes: 2}] {
+    assert [line.nanos for line in estimated(case.body)?.lines if line.name == "upload"] == [case.gigabytes * 27397]
+  }
 }
 
 test what_has_no_price_is_refused { |_ctx|
@@ -132,5 +153,26 @@ test a_plan_above_its_limit_is_not_saved { |ctx|
     let most = case.most
     let out = env ({GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) { run.capture --text sh $runner xsh $tool -- plan $declaration $state @most }?
     assert !out.status.ok and case.says in out.stderr and !state.exists()?, out.stderr
+  }
+}
+
+# The same for applying. The plan is empty, so nothing but the limit can refuse it before Google is asked.
+test a_plan_is_held_against_its_limit_again_when_it_is_applied { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let declaration = dir / "here.toml"
+  let state = dir / "state"
+  files.private_directory(state)?
+  let runner = fs.cwd()? / "bootstrap/pinned"
+  let tool = fs.cwd()? / "tools/cloud.xsh"
+  let nothing = declared("resources = []\n")?
+  let plan = cloud.plan(described()?, nothing, cloud.load(state, "trial-project")?, cloud.Live(resources: {}, unseen: []))?
+  for case in [
+    {body: DISK, most: cloud_prices.limit("0.01", "24")?, says: "that is $0.02 for 24 hours, and the limit is $0.01"},
+    {body: DISK.replace("us-west1", with: "us-east5"), most: cloud_prices.limit("9", "24")?, says: "the price of pd-standard in us-east5 is not known here"},
+  ] {
+    let digest = cloud.save_plan(state, {...plan, limit: case.most})?
+    declaration.write(f"project = \"trial-project\"\n{case.body}")?
+    let out = env ({GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) { run.capture --text sh $runner xsh $tool -- apply $declaration $state $digest }?
+    assert !out.status.ok and case.says in out.stderr, out.stderr
   }
 }

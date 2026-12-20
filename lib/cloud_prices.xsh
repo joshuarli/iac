@@ -42,8 +42,6 @@ const CENT = 10000000
 export type Line = {name: Str, cost: Str, nanos: Int}
 ## What everything declared costs for an hour, and what has no price.
 export type Estimate = {lines: List[Line], unknown: List[Str]}
-## The most that everything may cost, and for how long.
-export type Limit = {nanos: Int, hours: Int}
 
 # What one charge costs for an hour, or null.
 pure priced(charge: cloud.Charge) -> Int? {
@@ -51,17 +49,23 @@ pure priced(charge: cloud.Charge) -> Int? {
   null
 }
 
-# Where archives are kept until Cloud Storage deletes them. How large they are is known only from the images that are made from them.
+# The archives in a bucket until Cloud Storage deletes them: as large as `upload` may make one, or as all that images are made from, if that is more.
 pure stored(wanted: cloud.Declaration, upload: cloud.Upload) -> cloud.Charge {
   var sizes: Map[Int] = {}
   for item in wanted.resources {
-    let source = cloud.text(cloud.object(item.fields.get("rawDisk") ?? null).get("source") ?? null)
     let archive = item.archive
-    if f"/{upload.bucket}/" in source { sizes[source] = if archive == null { 0 } else { cloud.gigabytes(archive.bytes) } }
+    if archive != null { sizes[cloud.text(cloud.object(item.fields.get("rawDisk") ?? null).get("source") ?? null)] = cloud.gigabytes(archive.bytes) }
   }
   var amount = 0
-  for {key: _source, value: part} in sizes { amount += part }
-  cloud.Charge(cost: "archives in Cloud Storage", what: "Cloud Storage", amount: if 0 in sizes.values() { 0 } else { amount }, region: upload.location.lower())
+  for {key: source, value: part} in sizes { if f"/{upload.bucket}/" in source { amount += part } }
+  for cost in upload.costs {
+    let words = cost.split(" ")
+    if words[1..].join(" ") == f"GB Cloud Storage in {upload.location}" {
+      let most = words[0].parse_int() ?? 0
+      if most > amount { amount = most }
+    }
+  }
+  cloud.Charge(cost: "archives in Cloud Storage", what: "Cloud Storage", amount:, region: upload.location.lower())
 }
 
 ## What everything in a declaration costs, whether it exists already or not.
@@ -87,7 +91,8 @@ export pure estimate(schema: Map[Any], wanted: cloud.Declaration) -> Estimate {
   if upload != null {
     let charge = stored(wanted, upload)
     let nanos = priced(charge)
-    if nanos == null { unknown += [unpriced("upload", charge)] } else { lines += [Line(name: "upload", cost: charge.cost, nanos:)] }
+    let missing = if charge.amount == 0 { f"; add costs = [\"N GB Cloud Storage in {upload.location}\"] under [upload], with the size of the archive in whole GB" } else { "" }
+    if nanos == null { unknown += [unpriced("upload", charge) + missing] } else { lines += [Line(name: "upload", cost: charge.cost, nanos:)] }
   }
   Estimate(lines:, unknown:)
 }
@@ -112,16 +117,16 @@ export pure dollars(nanos: Int) -> Str {
 }
 
 ## A limit from what was typed: an amount such as 0.50, and whole hours.
-export pure limit(amount: Str, hours: Str) -> Result[Limit, cloud.CloudError] {
+export pure limit(amount: Str, hours: Str) -> Result[cloud.Limit, cloud.CloudError] {
   if !rx"^[0-9]{1,6}([.][0-9]{2})?$".matches(amount) { return Err(cloud.CloudError.Invalid(f"not an amount in dollars, such as 5 or 0.50: {amount}")) }
   if !rx"^[1-9][0-9]{0,4}$".matches(hours) { return Err(cloud.CloudError.Invalid(f"not a number of hours, such as 24: {hours}")) }
   let parts = amount.split(".")
   let cents = if parts.len() == 2 { parts[1].parse_int() ?? 0 } else { 0 }
-  Ok(Limit(nanos: (parts[0].parse_int() ?? 0) * DOLLAR + cents * CENT, hours: hours.parse_int() ?? 0))
+  Ok(cloud.Limit(nanos: (parts[0].parse_int() ?? 0) * DOLLAR + cents * CENT, hours: hours.parse_int() ?? 0))
 }
 
 ## An estimate as text. Refused if something has no price, or if it is above the limit.
-export pure checked(found: Estimate, most: Limit?) -> Result[Str, cloud.CloudError] {
+export pure checked(found: Estimate, most: cloud.Limit?) -> Result[Str, cloud.CloudError] {
   if !found.unknown.is_empty() { return Err(cloud.CloudError.Refused(found.unknown.join("\n"))) }
   if found.lines.is_empty() { return Ok("nothing declared costs anything by itself") }
   let monthly = [f"all that is declared costs at most {dollars(total(found, MONTH))} for each month of {MONTH} hours, at list prices"]

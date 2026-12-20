@@ -35,6 +35,7 @@ type AttachedDisk = {
 ## What can be declared about a resource of the kind Disk.
 export type Disk = {
   description: Str?,
+  guestOsFeatures: List[GuestOsFeature]?,
   labels: Map[Str]?,
   sizeGb: Str?,
   sourceImage: Str?,

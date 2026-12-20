@@ -63,7 +63,7 @@ const FIELDS: Map[List[Str]] = {
   # An address of one's own choice would be a reserved one, which can cost more.
   AccessConfig: ["name", "networkTier", "type"],
   AttachedDisk: ["autoDelete", "boot", "deviceName", "mode", "source"],
-  Disk: ["description", "labels", "sizeGb", "sourceImage", "type"],
+  Disk: ["description", "guestOsFeatures", "labels", "sizeGb", "sourceImage", "type"],
   Image: ["architecture", "description", "family", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
   Instance: [
     "canIpForward", "deletionProtection", "description", "disks", "hostname", "labels", "machineType", "metadata",

@@ -90,6 +90,39 @@ resource = "instance/iac-trial-vm"
 fields = {shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}}
 
 [[cases]]
+name = "secure boot of a protected instance turned off"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}}
+beside = {protected = true}
+
+[[cases]]
+name = "second disk attached to a protected instance"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-disk", boot = true, autoDelete = false}, {source = "@disk/iac-trial-data", autoDelete = false}]}
+beside = {protected = true}
+
+[[cases]]
+name = "another boot disk and no secure boot"
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-data", boot = true, autoDelete = false}], shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}}
+
+[[cases]]
+name = "another boot disk and the old one no longer declared"
+undeclared = ["disk/iac-trial-disk"]
+[[cases.edits]]
+resource = "instance/iac-trial-vm"
+fields = {disks = [{source = "@disk/iac-trial-data", boot = true, autoDelete = false}]}
+
+[[cases]]
+name = "features of a disk"
+[[cases.edits]]
+resource = "disk/iac-trial-disk"
+fields = {guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]}
+
+[[cases]]
 name = "account scopes"
 [[cases.edits]]
 resource = "instance/iac-trial-vm"
@@ -433,6 +466,12 @@ name = "someone turned deletion protection on"
 [[cases.deeds]]
 resource = "instance/iac-trial-vm"
 fields = {deletionProtection = true}
+
+[[cases]]
+name = "someone turned secure boot off"
+[[cases.deeds]]
+resource = "instance/iac-trial-vm"
+fields = {shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}}
 
 [[cases]]
 name = "someone stopped the instance"

@@ -52,6 +52,12 @@
         "description": {
           "type": "string"
         },
+        "guestOsFeatures": {
+          "items": {
+            "$ref": "GuestOsFeature"
+          },
+          "type": "array"
+        },
         "labels": {
           "additionalProperties": {
             "type": "string"
