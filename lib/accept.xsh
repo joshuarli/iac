@@ -22,8 +22,14 @@ export error AcceptError = Unknown(message: Str)
 export type Report = {scope: Str, plan: plan.Plan?, files: List[adapters.RenderedFile], errors: List[Str]}
 
 # The function the batch script defines: a file's mode and owner, then its digest, under the file's path; or the last line saying why not.
-const CHECK = r"""check() {
-  if out=$(stat -c '%a %U %G' "$1" 2>&1 && sha256sum "$1" 2>&1); then
+# The mode/owner lookup probes once per batch: GNU stat takes -c, BSD stat takes -f.
+const CHECK = r"""if stat -c '%a %U %G' /dev/null >/dev/null 2>&1; then
+  file_stat() { stat -c '%a %U %G' "$1"; }
+else
+  file_stat() { stat -f '%Lp %Su %Sg' "$1"; }
+fi
+check() {
+  if out=$(file_stat "$1" 2>&1 && sha256sum "$1" 2>&1); then
     printf '@ok %s\n%s\n' "$1" "$out"
   else
     printf '@bad %s\n%s\n' "$1" "$(printf '%s\n' "$out" | tail -n 1)"
