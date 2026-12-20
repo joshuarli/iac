@@ -2038,3 +2038,14 @@ test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
   make(at, protected(IMAGE))?
   assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace(ONE, with: TWO)))
 }
+
+
+# Google answers a deletion of an instance while it is still stopping it, and finishes later.
+test an_instance_that_google_is_still_deleting_is_settled { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  assert applied(at, DISK, planned(at, DISK)?, stop_at: "sent") is Err(_)
+  assert known(at)?.resources.get(MACHINE_AT)?.get("status")? == "STOPPING"
+  assert settled(at)? and MACHINE_AT not in known(at)?.resources and cloud.size(planned(at, DISK)?) == 0
+}
+
