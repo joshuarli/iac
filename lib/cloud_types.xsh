@@ -165,7 +165,6 @@ type MetadataItems = {
 }
 
 type Metadata = {
-  fingerprint: Str?,
   items: List[MetadataItems]?,
 }
 
@@ -296,6 +295,5 @@ type SubnetworkSecondaryRange = {
 }
 
 type Tags = {
-  fingerprint: Str?,
   items: List[Str]?,
 }

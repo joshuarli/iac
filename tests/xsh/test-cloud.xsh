@@ -1559,6 +1559,9 @@ test nothing_that_costs_money_is_planned_unless_declared { |ctx|
     {body: NETWORK + SUBNET.replace("stackType", with: "enableFlowLogs = false\nstackType"), says: "subnetwork iac-trial-subnet: enableFlowLogs: whether this costs something is not known here"},
     {body: both.replace("tags =", with: "guestAccelerators = []\ntags ="), says: "instance iac-trial-vm: guestAccelerators: whether this costs something is not known here"},
     {body: both.replace("tags =", with: "minCpuPlatform = \"\"\ntags ="), says: "instance iac-trial-vm: minCpuPlatform: whether this costs something is not known here"},
+    # Google sets these anew with each change, so a plan would never be empty.
+    {body: both.replace("items = [\"web\"]", with: "items = [\"web\"], fingerprint = \"x\""), says: "instance iac-trial-vm: tags.fingerprint: whether this costs something is not known here"},
+    {body: both.replace("metadata = {", with: "metadata = {fingerprint = \"x\", "), says: "instance iac-trial-vm: metadata.fingerprint: whether this costs something is not known here"},
     {body: both.replace("boot = true", with: "boot = true, forceAttach = false"), says: "instance iac-trial-vm: disks.forceAttach: whether this costs something is not known here"},
   ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
   assert writes(at)? == 0 and "Google may charge for: e2-micro" in cloud.render(planned(at, both)?)

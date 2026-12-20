@@ -69,9 +69,12 @@ const FIELDS: Map[List[Str]] = {
     "canIpForward", "deletionProtection", "description", "disks", "hostname", "labels", "machineType", "metadata",
     "networkInterfaces", "scheduling", "serviceAccounts", "shieldedInstanceConfig", "tags",
   ],
+  # Google sets the fingerprints of these anew with each change.
+  Metadata: ["items"],
   NetworkInterface: ["accessConfigs", "ipv6AccessConfigs", "network", "networkIP", "stackType", "subnetwork"],
   Scheduling: ["automaticRestart", "onHostMaintenance", "preemptible", "provisioningModel"],
   Subnetwork: ["description", "ipCidrRange", "ipv6AccessType", "network", "privateIpGoogleAccess", "secondaryIpRanges", "stackType"],
+  Tags: ["items"],
 }
 
 # Google marks some fields as its own only in their description.

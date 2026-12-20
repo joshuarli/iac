@@ -335,9 +335,6 @@
     },
     "Metadata": {
       "properties": {
-        "fingerprint": {
-          "type": "string"
-        },
         "items": {
           "items": {
             "properties": {
@@ -578,9 +575,6 @@
     },
     "Tags": {
       "properties": {
-        "fingerprint": {
-          "type": "string"
-        },
         "items": {
           "items": {
             "type": "string"
