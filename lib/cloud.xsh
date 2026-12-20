@@ -1232,13 +1232,27 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   Ok(Adopted(added: found, unseen: observed.unseen))
 }
 
+# An intent whose step does not say whether it needs an archive needs none.
+pure recalled(intent: Any) -> Any {
+  if !(intent is Map[Any]) { return intent }
+  object(intent).set("step", merged({needs: null}, object(object(intent).get("step") ?? null)))
+}
+
+## The state that a file of the engine holds, also if an earlier engine wrote it.
+export pure state_of(body: Str) -> Result[State, Error] {
+  let document = json.decode(body)?.require(Map[Any])?
+  # The first records say nothing about protection or restarting, nor the first states about changes that were given up.
+  let given_up = [object(item).set("intent", recalled(object(item).get("intent") ?? null)) for item in items_of(document.get("abandoned") ?? null)]
+  let whole = merged(document, {intent: recalled(document.get("intent") ?? null), abandoned: given_up})
+  let state = filled_in(whole, {restart: null})?.require(State)?
+  Ok(state)
+}
+
 ## The state kept in a directory, or an empty one.
 export proc load(directory: Path, project: Str) -> Result[State, Error] {
   let source = directory / "state.json"
   if !source.exists()? { return Ok(State(project:, resources: [], intent: null, abandoned: [])) }
-  # The first records say nothing about protection or restarting, nor the first states about changes that were given up.
-  let unspoken: Map[Any] = {abandoned: []}
-  let state = filled_in(merged(unspoken, json.decode(source.read_text()?)?.require(Map[Any])?), {restart: null})?.require(State)?
+  let state = state_of(source.read_text()?)?
   if state.project != project { return Err(CloudError.Invalid(f"the state is for project {state.project}, not {project}")) }
   Ok(state)
 }

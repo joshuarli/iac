@@ -125,8 +125,7 @@ proc locked(directory: Path) -> Result[FsLock, Error] {
 proc state_in(directory: Path) -> Result[cloud.State?, Error] {
   let source = directory / "state.json"
   if !source.exists()? { return Ok(null) }
-  let project = json.decode(source.read_text()?)?.require(Map[Any])?.get("project")?.require(Str)?
-  Ok(cloud.load(directory, project)?)
+  Ok(cloud.state_of(source.read_text()?)?)
 }
 
 # When the state in a directory last changed.
@@ -194,7 +193,7 @@ export proc restore(rage: Path, place: Destination, name: Str, directory: Path, 
   let sealed = fetched(place, name)?
   let opened = run.capture --text --timeout=60s $rage --decrypt -i $private_key < (sealed)
   if !opened.status.ok { return Err(BackupError.Refused(f"{private_key} does not open {name}: {last(bytes.from_text(opened.stderr))}")) }
-  let state = json.decode(opened.stdout)?.require(cloud.State)?
+  let state = cloud.state_of(opened.stdout)?
   files.private_directory(directory)?
   let _held = locked(directory)?
   let before = state_in(directory)?

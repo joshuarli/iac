@@ -1485,6 +1485,19 @@ test a_state_from_before_protection_can_be_read { |ctx|
   assert "protected" not in (at.state / "state.json").read_text()? and planned(at, NETWORK)?.steps.is_empty()
 }
 
+test a_state_with_changes_that_an_earlier_engine_began_can_be_read { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, NETWORK)?
+  assert applied(at, NETWORK + FIREWALL, planned(at, NETWORK + FIREWALL)?, stop_at: "intended") is Err(_)
+  let stopped = cloud.load(at.state, PROJECT)?
+  let whole = json.encode({...stopped, abandoned: [{intent: stopped.intent, at: 0, found: ""}]})?
+  let old = whole.replace("\"needs\":null,", with: "").replace("\"restart\":null,", with: "")
+  assert "needs" not in old and "restart" not in old
+  (at.state / "state.json").write(old)?
+  assert json.encode(cloud.load(at.state, PROJECT)?)? == whole
+  assert settled(at)? and planned(at, NETWORK + FIREWALL)?.steps.is_empty()
+}
+
 test a_disk_is_not_deleted_with_its_instance { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   let tied = DISK + MACHINE.replace("autoDelete = false", with: "autoDelete = true")
