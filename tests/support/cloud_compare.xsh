@@ -24,6 +24,17 @@ const PARTS: Map[Str] = {
 # How the engine names a disk that it attaches, detaches or keeps from being deleted with its instance.
 const DISK = rx"^(autoDelete of )?(boot disk|disk .+)$"
 
+## A program or provider to download, as it is pinned.
+export type Archive = {name: Str, platform: Str, url: Str, size: Int, sha256: Str}
+
+## What a file holds, if that is the pinned archive.
+export proc verified(pin: Archive, source: Path) -> Result[Bytes, Error] {
+  let body = source.read_bytes()?
+  let digest = hash.sha256(body).hex()
+  if body.len() != pin.size or digest != pin.sha256 { fail f"{source}: {body.len()} bytes with the SHA-256 {digest} are not what is pinned for {pin.url}; delete it to download it again" }
+  Ok(body)
+}
+
 ## Fields of one resource that a case declares otherwise, and fields it no longer declares. `beside` replaces what stands beside them.
 export type Edit = {resource: Str, fields: Map[Any], without: List[Str], beside: Map[Any]}
 ## What someone else has changed at Google.

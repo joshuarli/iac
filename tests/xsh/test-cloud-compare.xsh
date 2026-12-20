@@ -90,6 +90,15 @@ test what_the_others_plan_is_read_with_googles_names { |_ctx|
   assert "unknown actions" in failed(cloud_compare.planned(known, entry(["forget"], old, none, none, [])))
 }
 
+test only_the_pinned_archive_is_used { |ctx|
+  let source = test.temp_dir(ctx)? / "archive"
+  source.write("pinned")?
+  let pin = cloud_compare.Archive(name: "a", platform: "p", url: "https://example.com/a.zip", size: 6, sha256: hash.sha256(b"pinned").hex())
+  assert cloud_compare.verified(pin, source)? == b"pinned"
+  source.write("forged")?
+  assert "are not what is pinned for https://example.com/a.zip" in failed(cloud_compare.verified(pin, source))
+}
+
 # The words of OpenTofu 1.13.12 and Terraform 1.17.3.
 const OPENTOFU = "Resource instance google_compute_disk.iac-trial-data has prevent_destroy set, but the plan calls for it to be destroyed.\n\nTo proceed, either disable"
 const TERRAFORM = "Resource google_compute_disk.iac-trial-data has lifecycle.prevent_destroy set, but the plan calls for this resource to be destroyed. To avoid this"

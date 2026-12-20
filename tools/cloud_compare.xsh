@@ -6,18 +6,18 @@
 ##! programs read from a pretended Google on 127.0.0.1, and their way to anything else is blocked.
 
 use lib.cloud
+use lib.files
 use tests.support.cloud_compare
 
-type Archive = {name: Str, platform: Str, url: Str, size: Int, sha256: Str}
-type Pins = {provider: Str, archives: List[Archive]}
+type Pins = {provider: Str, archives: List[cloud_compare.Archive]}
 # Who makes a program, and the name that the provider goes by in their registry.
 type Maker = {name: Str, executable: Str, registry: Str}
 const OPENTOFU = Maker(name: "opentofu", executable: "tofu", registry: "registry.opentofu.org")
 const TERRAFORM = Maker(name: "terraform", executable: "terraform", registry: "registry.terraform.io")
-# A program to compare with: its executable, the directory in which it was set up, and the state in which every case begins.
-type Program = {executable: Path, home: Path, state: Map[Any]}
+# A program to compare with: its executable, the directory in which it was set up, one for its sockets, and the state in which every case begins.
+type Program = {executable: Path, home: Path, sockets: Path, state: Map[Any]}
 type Ran = {ok: Bool, stdout: Str, stderr: Str}
-type Places = {work: Path, cache: Path, port: Int}
+type Places = {work: Path, cache: Path, sockets: Path, port: Int}
 # Everything that a case is compared with.
 type Bench = {places: Places, schema: Map[Any], version: Str, base: Str, live: Map[Map[Any]], opentofu: Program, terraform: Program}
 
@@ -66,20 +66,20 @@ proc reply(connection: TcpConnection, status: Str, body: Str) -> Result[Unit, Er
   Ok()
 }
 
-# The contents of an archive, downloaded if it is not there yet. Only a verified one is ever unpacked under its digest.
-proc unpacked(pin: Archive, cache: Path) -> Result[Path, Error] {
-  let place = cache / pin.sha256
-  if place.exists()? { return Ok(place) }
+# Unpack an archive, downloaded if it is not there yet. What is kept is the archive, and it is compared with its digest each time.
+proc unpack(pin: cloud_compare.Archive, cache: Path, place: Path) -> Result[Unit, Error] {
   cache.mkdir(parents: true)?
-  eprint f"cloud_compare: downloading {pin.url}"
-  let got = cache / f"{pin.sha256}.part"
-  let _ = net.download({url: pin.url, dest: got, timeout: 600s, redirects: 5, max_body_bytes: pin.size, overwrite: true, fail_status: true})?
-  let size = fs.stat(got)?.size
-  let digest = hash.sha256(got)?.hex()
-  if size != pin.size or digest != pin.sha256 { fail f"{pin.url}: {size} bytes with the SHA-256 {digest} are not what is pinned" }
-  if pin.url.ends_with(".zip") { archive.extract(got, place, .Zip)? } else { archive.extract(got, place, .Tar, compression: .Gzip)? }
-  got.remove()?
-  Ok(place)
+  let kept = cache / f"{pin.sha256}.archive"
+  if !kept.exists()? {
+    eprint f"cloud_compare: downloading {pin.url}"
+    let part = cache / f"{pin.sha256}.part"
+    let _ = net.download({url: pin.url, dest: part, timeout: 600s, redirects: 5, max_body_bytes: pin.size, overwrite: true, fail_status: true})?
+    let _ = cloud_compare.verified(pin, part)?
+    part.rename(to: kept)?
+  }
+  let body = cloud_compare.verified(pin, kept)?
+  if pin.url.ends_with(".zip") { archive.extract(body, place, .Zip)? } else { archive.extract(body, place, .Tar, compression: .Gzip)? }
+  Ok()
 }
 
 proc platform() -> Result[Str, Error] {
@@ -96,7 +96,7 @@ proc platform() -> Result[Str, Error] {
 proc program(one: Program, place: Path, argv: List[Str]) -> Result[Ran, Error] {
   let blocked = "http://127.0.0.1:9"
   let settings = [
-    f"HOME={one.home}", "PATH=/usr/bin:/bin", f"TMPDIR={one.home}", f"TF_CLI_CONFIG_FILE={one.home / "settings.tfrc"}", f"TF_DATA_DIR={one.home / "data"}",
+    f"HOME={one.home}", "PATH=/usr/bin:/bin", f"TMPDIR={one.sockets}", f"TF_CLI_CONFIG_FILE={one.home / "settings.tfrc"}", f"TF_DATA_DIR={one.home / "data"}",
     "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1", f"HTTPS_PROXY={blocked}", f"HTTP_PROXY={blocked}", "NO_PROXY=127.0.0.1",
   ]
   let out = run.capture --text env -i @settings ${one.executable} f"-chdir={place}" @argv
@@ -132,13 +132,14 @@ proc ready(pins: Pins, maker: Maker, places: Places, beginning: cloud.Declaratio
   let home = places.work / maker.name
   home.mkdir()?
   let here = platform()?
-  let found = [unpacked(pin, places.cache)? for wanted in [maker.name, f"{maker.name}-google"] for pin in pins.archives if pin.name == wanted and pin.platform == here]
+  let found = [pin for wanted in [maker.name, f"{maker.name}-google"] for pin in pins.archives if pin.name == wanted and pin.platform == here]
   if found.len() != 2 { fail f"{maker.name} and its provider are not pinned for {here}" }
+  unpack(found[0], places.cache, home / "program")?
   let mirror = home / "providers" / maker.registry / "hashicorp/google" / pins.provider
   mirror.mkdir(parents: true)?
-  (mirror / here).symlink(to: found[1])?
+  unpack(found[1], places.cache, mirror / here)?
   (home / "settings.tfrc").write(f"provider_installation {{\n  filesystem_mirror {{\n    path = \"{home / "providers"}\"\n  }}\n}}\n")?
-  let begun = Program(executable: found[0] / maker.executable, home:, state: {})
+  let begun = Program(executable: home / "program" / maker.executable, home:, sockets: places.sockets, state: {})
   write_json(home / "provider.tf.json", provider(pins.provider, places.port, "beginning"))?
   write_json(home / "main.tf.json", cloud_compare.configuration(beginning, true)?)?
   let _ = succeeded(begun, home, ["init", "-input=false", "-no-color"])?
@@ -221,7 +222,12 @@ proc compare(root: Path) -> Result[Unit, Error] {
   let server = spawn run sh ${root / "bootstrap/pinned"} xsh ${root / "tools/cloud_compare.xsh"} -- serve ${work / "cases"} 2> ${work / "server.log"} ?
   defer { server.cancel()? }
   let port = within 10s { listening(work / "cases/port")? }?
-  let places = Places(work:, cache: place / "cache", port:)
+  # A provider makes its socket here, and macOS allows 104 bytes for the path of one.
+  let short = Path(env.get("HOME")?) / ".s"
+  files.private_directory(short)?
+  let sockets = fs.tempdir_in(short)?
+  defer { let _ = sockets.close() }
+  let places = Places(work:, cache: place / "cache", sockets: sockets.host_path()?, port:)
   let beginning = cloud.declared(schema, base)?
   let bench = Bench(
     places:, schema:, version: pins.provider, base:, live:,
