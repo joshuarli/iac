@@ -155,6 +155,12 @@ pure attached(disks: List[Any]) -> List[Any] {
   [object(disks[index]).set("index", index).set("deviceName", object(disks[index]).get("deviceName") ?? f"persistent-disk-{index}") for index in range(disks.len())]
 }
 
+# Whether the archive that an image is to be made from exists. A test removes it by writing the file `archives`.
+proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
+  let source = directory() / "archives"
+  Ok(!source.exists()? or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in source.read_text()?.lines())
+}
+
 proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
   let before = known()?
   let request = query.get("requestId")?
@@ -163,7 +169,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     for operation in before.operations { if operation.get("name")? == name { return Ok(answer(200, operation)) } }
   }
   let words = path.split("/")
-  let making = method == "POST" and words[-1] in ["networks", "subnetworks", "firewalls", "disks", "instances"]
+  let making = method == "POST" and words[-1] in ["networks", "subnetworks", "firewalls", "disks", "instances", "images"]
   let verb = if method == "POST" and !making { words[-1] } else { "" }
   let target = if making { f"{path}/{text(body.get("name") ?? null)}" } else if verb != "" { words[..words.len() - 1].join("/") } else { path }
   let name = target.split("/")[-1]
@@ -189,6 +195,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
       if (object(item).get("autoDelete") ?? false) == true { doomed += [text(object(item).get("source") ?? null).split("compute/v1/")[1]] }
     }
   }
+  if making and "/images" in path and !archived(body)? { return Ok(refusal(400, "Invalid value for field 'resource.rawDisk.source': the referenced object cannot be found")) }
   if making {
     for {key: other, value: fields} in before.resources { for item in items_of(fields.get("disks") ?? null) {
       let source = object(item).get("source") ?? null
@@ -199,7 +206,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
   let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
-  let full = if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
+  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { body.set("disks", attached(items_of(body.get("disks") ?? null))) } else { body }
   var resources = before.resources
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))

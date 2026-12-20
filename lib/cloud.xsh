@@ -11,7 +11,7 @@ use files
 export error CloudError = Invalid | Refused | Stale | Unsettled | Unfinished | Uncovered
 
 ## The kinds of resource that can be declared.
-export enum Kind: Str { Network = "network", Subnetwork = "subnetwork", Firewall = "firewall", Disk = "disk", Instance = "instance", ServiceAccount = "service-account" }
+export enum Kind: Str { Network = "network", Subnetwork = "subnetwork", Firewall = "firewall", Disk = "disk", Instance = "instance", Image = "image", ServiceAccount = "service-account" }
 ## What can be done to one.
 export enum Action: Str { Create = "create", Update = "update", Delete = "delete" }
 
@@ -74,6 +74,7 @@ export type State = {project: Str, resources: List[Recorded], intent: Intent?, a
 const API = "https://compute.googleapis.com/compute/v1/"
 const IAM = "https://iam.googleapis.com/v1/"
 const LINK = "https://www.googleapis.com/compute/v1/"
+const ARCHIVES = "https://storage.googleapis.com/"
 const PREFIX = "iac-trial-"
 const ONLY = "this experiment changes only what is named iac-trial-..."
 const INTERRUPTED = "an earlier change was interrupted; settle it first"
@@ -110,6 +111,7 @@ const VERBS: Map[Map[Str]] = {
 const PRICED: Map[List[Str]] = {
   subnetwork: ["description", "ipCidrRange", "ipv6AccessType", "network", "privateIpGoogleAccess", "secondaryIpRanges", "stackType"],
   disk: ["description", "labels", "sizeGb", "sourceImage", "type"],
+  image: ["architecture", "description", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
   instance: [
     "canIpForward", "deletionProtection", "description", "disks", "hostname", "labels", "machineType", "metadata",
     "networkInterfaces", "scheduling", "serviceAccounts", "shieldedInstanceConfig", "tags",
@@ -172,6 +174,13 @@ pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
         problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] }),
       )
     }
+    Image => {
+      let places = [text(place) for place in items_of(fields.get("storageLocations") ?? null)]
+      Charges(
+        costs: [f"image storage in {place}" for place in places],
+        problems: problems + (if places.len() == 1 { [] } else { ["storageLocations must name one place, because that decides the cost"] }),
+      )
+    }
     Instance => {
       let attached = items_of(fields.get("disks") ?? null)
       let made = [index for index in range(attached.len()) if text(object(attached[index]).get("source") ?? null) == ""]
@@ -198,6 +207,7 @@ pure collection(kind: Kind) -> Str {
     Firewall => "firewalls"
     Disk => "disks"
     Instance => "instances"
+    Image => "images"
     ServiceAccount => "serviceAccounts"
   }
 }
@@ -205,7 +215,7 @@ pure collection(kind: Kind) -> Str {
 # How the location of a kind starts.
 pure scope(kind: Kind) -> Str {
   match kind {
-    Network | Firewall | ServiceAccount => "global"
+    Network | Firewall | Image | ServiceAccount => "global"
     Subnetwork => "regions/"
     Disk | Instance => "zones/"
   }
@@ -377,6 +387,12 @@ pure kind_of(value: Any) -> Str {
   }
 }
 
+# Google does not say what an image was made from: https://github.com/GoogleCloudPlatform/magic-modules/blob/main/mmv1/products/compute/Image.yaml
+# marks rawDisk with ignore_read. What was declared can only be compared with a later declaration.
+pure unreported(kind: Kind, path: Str) -> Bool {
+  kind == Image and top(path) == "rawDisk"
+}
+
 # What is wrong with a declared value, according to Google's description of it.
 pure mistakes(schema: Any, value: Any, at: Str) -> List[Str] {
   let part = object(schema)
@@ -415,6 +431,14 @@ pure vague(names: List[Str], value: Any, at: Str) -> List[Str] {
   }
   for index, item in items_of(value) { found += vague(names, item, f"{at}[{index}]") }
   found
+}
+
+pure linking(kind: Kind) -> List[Str] {
+  match kind {
+    Disk => LINKS + ["type"]
+    Image => [name for name in LINKS if name != "source"]
+    else => LINKS
+  }
 }
 
 type Document = {project: Str, resources: List[Resource]}
@@ -465,7 +489,9 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
     if !LOCATION.matches(item.location) or !item.location.starts_with(scope(item.kind)) { found += [f"{names[index]}.location: must start with {scope(item.kind)}"] }
     if "name" in item.fields { found += [f"{names[index]}.name: belongs beside kind"] }
     let fields = object(linked(links, item.fields)?)
-    found += mistakes(schema.get(f"{item.kind}") ?? null, fields, names[index]) + vague(if item.kind == Disk { LINKS + ["type"] } else { LINKS }, fields, names[index])
+    found += mistakes(schema.get(f"{item.kind}") ?? null, fields, names[index]) + vague(linking(item.kind), fields, names[index])
+    let archive = text(value_at(fields, "rawDisk.source"))
+    if item.kind == Image and !archive.starts_with(ARCHIVES) { found += [f"{names[index]}.rawDisk.source: must be the address of an archive, starting with {ARCHIVES}"] }
     resources += [{...item, fields: fields}]
   }
   if !found.is_empty() { return Err(CloudError.Invalid(found.join("\n"))) }
@@ -701,7 +727,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let changes = [
       change
       for change in departures(item.fields, known.fields, live)
-      if change.path not in forgotten or canonical(change.to) != canonical(known.fields.get(change.path) ?? null)
+      if !(change.path in forgotten or unreported(item.kind, change.path)) or canonical(change.to) != canonical(value_at(known.fields, change.path))
     ]
     let now = object(chosen(schema.get(f"{item.kind}") ?? null, live))
     let planned = steps.len()
@@ -713,7 +739,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
       if parts != null { steps += parts } else {
         let fixed = [change.path for change in changes if top(change.path) not in changeable(item.kind) or change.path in ["disks", "ipv6AccessType"]]
         let why = f"{label}: {fixed.join(", ")} cannot change without replacing it"
-        if item.kind != Instance { problems += [f"{why}, which is done only for instances; declare one with another name"] }
+        if item.kind not in [Instance, Image] { problems += [f"{why}, which is done only for instances and images; declare one with another name"] }
         if known.protected or item.protected { problems += [f"{why}, and it is protected{if item.protected { "" } else { "; first apply a plan that only lifts that" }}"] }
         problems += [f"{why}: {obstacle}" for obstacle in obstacles(live)]
         first += [Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id:, verb: "", body: {}, fields: {}, protected: false, costs: [], changes:)]
@@ -727,6 +753,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let undeclared = [
       Change(path: change.path, from: change.to, to: change.from)
       for change in differences(chosen(schema.get(f"{item.kind}") ?? null, known.settled), now, true)
+      if !unreported(item.kind, change.path)
       if !decides(item.fields, change.path) or holds(item.fields, known.fields, change.path, change.from)
         or (item.kind == Instance and change.path == "disks" and canonical(shape(change.from)) != canonical(shape(change.to)))
     ]
@@ -802,12 +829,14 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
       problems += [f"{label} does not exist"]
       continue
     }
-    problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in departures(item.fields, item.fields, live)]
+    let different = departures(item.fields, item.fields, live)
+    problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in different if !unreported(item.kind, change.path)]
     let settled = object(chosen(schema.get(f"{item.kind}") ?? null, live))
     # Only a plan that says so lifts a protection.
     added += [Recorded(kind: item.kind, location: item.location, name: item.name, id: identity(live), protected: item.protected or (known != null and known.protected), fields: item.fields, settled:)]
     if problems.is_empty() {
-      found += [Drift(kind: item.kind, name: item.name, changes: [change for change in extras(item.fields, settled, "") if change.path != "name"])]
+      let unsaid = [Change(path: change.path, from: change.to, to: null) for change in different if unreported(item.kind, change.path)]
+      found += [Drift(kind: item.kind, name: item.name, changes: [change for change in extras(item.fields, settled, "") if change.path != "name"] + unsaid)]
     }
   }
   if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
@@ -1094,7 +1123,7 @@ export pure render_adopted(found: Adopted) -> Str {
   var lines: List[Str] = []
   for item in found.added {
     lines += [f"adopted {item.kind} {item.name}"]
-    for change in item.changes { lines += [f"  not declared: {change.path} = {shown(change.to)}"] }
+    for change in item.changes { lines += [if change.to == null { f"  not reported, so taken from the declaration: {change.path}" } else { f"  not declared: {change.path} = {shown(change.to)}" }] }
   }
   if lines.is_empty() { lines = ["nothing to adopt"] }
   (lines + not_seen(found.unseen)).join("\n")

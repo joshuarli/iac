@@ -628,7 +628,7 @@ test an_instance_is_replaced_and_its_disk_stays { |ctx|
   assert [f"{step.action} {step.name}" for step in planned(at, other)?.steps] == ["delete iac-trial-vm", "create iac-trial-next", "create iac-trial-vm", "delete iac-trial-disk"]
   make(at, other)?
   assert planned(at, other)?.steps.is_empty() and known(at)?.resources.len() == 2
-  assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
+  assert "disk iac-trial-next: sizeGb cannot change without replacing it, which is done only for instances and images; declare one with another name" in problem(planned(at, other.replace("\"10\"", with: "\"20\"").replace("10 GB", with: "20 GB")))
 }
 
 test a_replacement_interrupted_anywhere_is_finished_without_acting_twice { |ctx|
@@ -1041,4 +1041,73 @@ test nothing_else_is_asked_of_google { |_ctx|
   for wrong in [["DELETE", account], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
     assert "not a request that is needed here" in refused_address(wrong[0], wrong[1]), wrong[1]
   }
+}
+
+const IMAGE = """
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-image"
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/one.tar.gz"}
+storageLocations = ["us-west1"]
+architecture = "X86_64"
+guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]
+
+"""
+const IMAGE_AT = "projects/trial-project/global/images/iac-trial-image"
+
+test an_image_is_not_compared_with_what_google_does_not_say { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, IMAGE)?
+  # Google may say nothing of the archive, or that it does not say.
+  for reported in ["{\"containerType\": \"TAR\", \"source\": \"\"}", "null", "{\"containerType\": \"TAR\"}"] {
+    meddle(at, IMAGE_AT, {rawDisk: json.decode(reported)?})?
+    assert cloud.render(planned(at, IMAGE)?) == "nothing to change", reported
+  }
+  (at.state / "state.json").remove()?
+  let found = cloud.render_adopted(adopted(at, IMAGE)?)
+  assert "  not reported, so taken from the declaration: rawDisk.source" in found.lines(), found
+  assert cloud.render(planned(at, IMAGE)?) == "nothing to change"
+  # An image that nobody may change is compared all the same.
+  meddle(at, IMAGE_AT, {description: "theirs"})?
+  assert [change.path for item in planned(at, IMAGE)?.drift for change in item.changes] == ["description"]
+}
+
+test an_image_is_made_anew_when_its_declaration_changes { |ctx|
+  let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
+  for step in cloud.STEPS {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    var sent = 0
+    for wanted in [
+      IMAGE + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz") + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("X86_64", with: "ARM64") + disk,
+      IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("UEFI_COMPATIBLE", with: "GVNIC") + disk, "",
+    ] {
+      while true {
+        let plan = planned(at, wanted)?
+        if plan.steps.is_empty() { break }
+        assert "update image" not in summary(plan)
+        assert applied(at, wanted, plan, stop_at: step) is Err(_) and settled(at)? == (step != "recorded")
+        sent += 1
+        assert writes(at)? == sent
+      }
+    }
+    # The image is made, replaced three times and deleted. The disk is made and deleted once.
+    assert sent == 10 and known(at)?.resources.is_empty()
+  }
+}
+
+test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  for wrong in [
+    {body: IMAGE.replace("costs = [\"image storage in us-west1\"]", with: ""), says: "image iac-trial-image: Google may charge for [\"image storage in us-west1\"], and its declaration allows [] as costs"},
+    {body: IMAGE.replace("storageLocations = [\"us-west1\"]", with: ""), says: "storageLocations must name one place, because that decides the cost"},
+    {body: IMAGE.replace("architecture = \"X86_64\"", with: "licenses = [\"x\"]"), says: "image iac-trial-image: licenses: whether this costs something is not known here"},
+    {body: IMAGE.replace("https://storage.googleapis.com/", with: "gs://"), says: "image/iac-trial-image.rawDisk.source: must be the address of an archive, starting with https://storage.googleapis.com/"},
+    {body: IMAGE.replace("iac-trial-image", with: "box"), says: "image box does not exist; this experiment changes only"},
+  ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
+  assert writes(at)? == 0
+  make(at, protected(IMAGE))?
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace("one", with: "two")))
 }

@@ -58,12 +58,12 @@ cli main(compute: Path, iam: Path) {
   let document = json.decode(body)?.require(Map[Any])?
   let schemas = object(document.get("schemas") ?? null)
   var found: Map[Any] = {revision: document.get("revision")?, sha256: hash.sha256(bytes.from_text(body)).hex(), iam: {revision: accounts.get("revision")?, sha256: hash.sha256(bytes.from_text(account)).hex()}}
-  for kind in ["network", "subnetwork", "firewall", "disk", "instance"] {
+  for kind in ["network", "subnetwork", "firewall", "disk", "instance", "image"] {
     found[kind] = described(schemas, object(schemas.get(kind[0..1].upper() + kind[1..])?))
   }
   let named = object(accounts.get("schemas") ?? null)
   found["service-account"] = described(named, object(named.get("ServiceAccount")?))
-  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "globalOperations", "regionOperations", "zoneOperations"]
+  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "globalOperations", "regionOperations", "zoneOperations"]
   found["requests"] = requests(object(document.get("resources") ?? null), collections)?
   print (json.encode(found, pretty: true)?)
 }
