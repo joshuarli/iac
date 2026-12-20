@@ -108,6 +108,39 @@ $R probe inventory/cloud/boxes.toml tests/fixtures/cloud/trial.toml
 
 To clean up, plan and apply a declaration that has only the line `project = "PROJECT"`, with the same state directory. `undo` then takes the roles back.
 
+### Keeping a copy of the state
+
+The state directory is the only record of what the engine made. `tools/cloud_backup.xsh` keeps encrypted copies of it on another machine.
+
+```sh
+B="sh bootstrap/pinned xsh tools/cloud_backup.xsh --"
+$B key KEY_FILE                                        # once: writes the private key, and prints the public one
+$B save STATE_DIRECTORY HOST:DIRECTORY PUBLIC_KEY      # prints the name of the new copy
+$B list HOST:DIRECTORY
+$B check HOST:DIRECTORY                                # compares every copy with the digest in its name; needs no key
+$B restore HOST:DIRECTORY NAME STATE_DIRECTORY KEY_FILE
+```
+
+Without `HOST:` the directory is on this machine. `ssh` must reach the host without asking anything. Use one directory there for each state directory.
+
+The copies are [age](https://age-encryption.org/v1) files, made by the `rage` that `bootstrap/rage.lock` pins. The first use downloads it. The state is encrypted before it leaves this machine, and only the private key opens it.
+
+To recover after this machine is lost, these are needed, and none of them is in a copy:
+
+- The private key. Move `KEY_FILE` off this machine right after making it, to where its loss would not be the loss of this machine too. Without it every copy is worthless.
+- The public key, to go on making copies. `~/.cache/iac-tools/rage-DIGEST keygen -y KEY_FILE` prints it again.
+- This repository, with the declarations.
+- Access to the machine that has the copies.
+- The client file, and [signing in](#signing-in) again. Access that is kept on this machine is not copied, on purpose.
+
+Then `restore` and `plan`. The plan compares the copy with what Google has, and so shows what was changed after the copy was made. A resource made after it is reported as existing: `adopt` it. If the copy was made after an interrupted change, `settle` comes first, as without a copy.
+
+- Save after each `apply`. Nothing does it by itself.
+- A copy has only `state.json`. Plans are not copied; make them anew.
+- `save` takes the engine's lock, so it never copies a state in the middle of a change to it. It writes to a hidden name ending in `.partial`, reads that back, and only then renames it. A copy is never changed, and nothing is ever deleted, also not what an interrupted `save` left.
+- `restore` refuses if the directory has a state of another project, one that shares no resource with the copy, or one written at or after the time in the copy's name. It goes by the file's time, so a state directory that was itself copied without its times counts as newer. Move such a directory away to restore anyway.
+- The digest in a name finds damage, not forgery. Whoever can write to the directory and knows the public key can put a false copy there. Compare the name with the one that `save` printed if that matters.
+
 ### Declarations
 
 `inventory/cloud/boxes.toml` repeats what `infra/main.tf` in boxes declares. Change both together. If a value changes only there, `plan` refuses and names the field; a field added only there shows up as drift.
@@ -184,4 +217,4 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - The roles and the probe have been tested against a pretended Google only. Google documents for instances and disks that a condition is checked with the name of what is being made, and not for the other kinds. It does not name the permission for reading the archive of an image; the role allows reading the objects of our own buckets. If one of these is different, Google refuses the request.
 - The account's setup has been tested against a pretended Google only, `tests/support/fake_iam.xsh`. It accepts just the requests and fields that Google's API descriptions list, as copied into `tests/fixtures/cloud/iam_requests.json`. What it answers was written from Google's guides. Those do not say what Google answers about a role whose ID is blocked.
 - `probe` cannot ask whether something may be made under a name, nor about buckets. Only a trial shows that.
-- The state directory is the only record of what was made or adopted here. If it is lost, adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.
+- The state directory is the only record of what was made or adopted here. If it is lost and there is no [copy](#keeping-a-copy-of-the-state), adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.
