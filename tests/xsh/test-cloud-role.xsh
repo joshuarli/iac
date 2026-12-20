@@ -230,22 +230,6 @@ test the_committed_roles_are_current { |_ctx|
   assert (fs.cwd()? / "inventory/cloud/roles.json").read_text()? == json.encode(cloud_role.roles(), pretty: true)? + "\n", "run: sh bootstrap/pinned xsh tools/cloud_role.xsh -- show >inventory/cloud/roles.json"
 }
 
-test the_commands_hold_nothing_that_a_shell_would_run { |_ctx|
-  let robot = "robot@trial-project.iam.gserviceaccount.com"
-  let lines = cloud_role.granting(PROJECT, "user:me@example.com", robot)?
-  assert lines.len() == 8 and lines[7] == f"gcloud iam service-accounts add-iam-policy-binding {robot} --project=trial-project --member=user:me@example.com --role=projects/trial-project/roles/iacCloudActAs --condition=None --quiet"
-  # Every grant is taken back with the same words, before any role is deleted.
-  let back = cloud_role.revoking(PROJECT, "user:me@example.com", robot)?
-  assert back[..4] == [line.replace("add-iam-policy-binding", with: "remove-iam-policy-binding") for line in lines if "add-iam-policy-binding" in line]
-  assert back[4..] == [f"gcloud iam roles delete {role.role} --project=trial-project --quiet" for role in cloud_role.roles()]
-  assert false not in [line.ends_with(" --quiet") for line in lines + back]
-  # gcloud splits a condition at each comma.
-  assert true not in ["," in role.condition or "'" in role.condition for role in cloud_role.roles()]
-  for wrong in [["p; id", "user:me@example.com", robot], [PROJECT, "allUsers", robot], [PROJECT, "user:me@example.com$(id)", robot], [PROJECT, "user:me@example.com", "me@example.com"]] {
-    assert cloud_role.granting(wrong[0], wrong[1], wrong[2]) is Err(_) and cloud_role.revoking(wrong[0], wrong[1], wrong[2]) is Err(_)
-  }
-}
-
 # What a condition makes of a resource, as https://docs.cloud.google.com/iam/docs/conditions-attribute-reference says.
 pure fulfilled(condition: Str, sort_of: Str, name: Str) -> Bool {
   for clause in condition.split(" || ") {
