@@ -45,21 +45,38 @@ If `GOOGLE_OAUTH_ACCESS_TOKEN` is set, for example from `gcloud auth print-acces
 
 ### An account of its own
 
-The engine's rule about names protects only against its own mistakes. For Google to refuse everything else, the engine has to act as an account that may do no more than its requests need. The roles for that exist, but nobody has made them in Google Cloud yet.
+The engine's rule about names protects only against its own mistakes. For Google to refuse everything else, the engine has to act as an account that may do no more than its requests need. `tools/cloud_bootstrap.xsh` makes that account, its roles and their grants. Nobody has run it against Google yet.
 
 ```sh
+B="sh bootstrap/pinned xsh tools/cloud_bootstrap.xsh --"
+E=serviceAccount:iac-engine@PROJECT.iam.gserviceaccount.com
+$B plan PROJECT $E SERVICE_ACCOUNT .work/cloud ~/Downloads/client.json    # changes nothing; prints what is missing, and a digest
+$B apply .work/cloud DIGEST ~/Downloads/client.json
+$B undo PROJECT $E SERVICE_ACCOUNT ~/Downloads/client.json                # takes all of it back, without asking
 R="sh bootstrap/pinned xsh tools/cloud_role.xsh --"
-$R commands PROJECT MEMBER SERVICE_ACCOUNT    # prints the gcloud commands that make and grant the roles; runs nothing
-$R undo PROJECT MEMBER SERVICE_ACCOUNT        # prints those that take the grants back and delete the roles; runs nothing
 $R probe DECLARATION...                       # asks Google what the access in use may do; changes nothing
 $R show >inventory/cloud/roles.json           # after the engine's requests or its rule about names have changed
 ```
 
-`MEMBER` is the engine's account, as `user:ADDRESS` or `serviceAccount:ADDRESS`. `SERVICE_ACCOUNT` is the address of the account that instances run as. The commands ask no questions. `gcloud` would otherwise warn that Google still tests two of the permissions in roles like these: `compute.networks.update` and `compute.instances.setDeletionProtection`.
+`SERVICE_ACCOUNT` is the address of the account that instances run as. It must exist. The second argument says who gets the roles: a service account of the project, which is made if it is missing, or a person, as `user:ADDRESS`.
 
-If only the permissions change, run the new `gcloud iam roles create` commands with `update` in place of `create`; the grants stay. Do not delete a role for that: its ID stays blocked for weeks.
+**This program is not part of the engine.** It can change who may do what, and the engine must never be able to.
 
-**Before changing the rule about names, take the old grants back.** A grant belongs to its condition, so granting again with a new one leaves the old one in place. While the old rule is still in the code, run the four `remove-iam-policy-binding` commands that `undo` prints. Then change the rule and grant again, with `update` as above.
+- It never uses the engine's sign-in. An owner of the project signs in for each run: the program prints an address, the browser ends at a page that does not load, and that page's address is pasted back. The access ends by itself within an hour and is written nowhere. Instead, a token with the scope `cloud-platform` can be given in `IAC_BOOTSTRAP_TOKEN`, which the engine does not read.
+- The program does not withdraw that access when it ends, because Google could then also end the engine's sign-in, if the same person made it with the same client.
+- The client file is the one from [signing in](#signing-in), from the same project. The Service Usage API must be on there. If one of the two other APIs that are needed is off, the first plan only turns it on.
+- A test fails if a file of the engine names this program, or if this program uses a module that can read the engine's sign-in. Another fails if a role in `inventory/cloud/roles.json` holds a permission to change policies, roles, service accounts or their keys, or to act as another account than that of the instances. `plan` and `apply` refuse such roles too. Only known kinds of resource are let through, so a permission that Google adds later is refused until someone looks at it.
+
+**What it changes, and what it leaves alone.**
+
+- All grants on the project are one document at Google. The program reads it, changes only the grants of these four roles to this member, and sends it back with the etag that it was read with. Google refuses it if someone else changed it in between. Only then does the program start again, at most six times.
+- It asks for and sends version 3 of that document. With a lower version Google would drop the conditions of everyone's grants.
+- A grant belongs to its condition. So after the rule about names has changed, `plan` shows that the old grant goes and the new one comes.
+- If others have one of these roles, it says so and leaves their grants.
+- After an interruption, `apply` can be given the same digest again. It does what is left, and refuses if anything else would have to be done by now. `undo` can be repeated too.
+- A new account or role can take Google some minutes to know everywhere. A grant that is refused for that reason is not tried again by itself: run `apply` again.
+- `undo` keeps a role that others still have, an account that it did not make or that others have given more to, and the APIs that were turned on.
+- Google keeps a deleted role for seven days. `apply` restores it, and then changes it if needed. After that its ID stays blocked, for up to 44 days after the deletion, and nothing can be done but wait.
 
 | Role | What it allows | Where |
 | --- | --- | --- |
@@ -78,18 +95,11 @@ Two narrower ways were not taken: conditions on tags, because attaching tags nee
 
 A probe that passes does not show that the account may do nothing else. What should be refused is only a sample; only reading the IAM policies of the project and of its service accounts shows everything that is granted. A condition that is too wide is noticed only if it covers a declared name that is not ours, such as those of boxes. With `i` in place of `iac-trial-` it covers none of them, and the probe passes.
 
-**Signing in as that account.** Make a Google account that is used for nothing else, grant it the roles, and sign in as it with `cloud_login.xsh`. That needs no new code and no wider scope, and what is then kept on this machine opens only what the roles allow.
+**Signing in as that account** is not decided for a service account, and nothing here does it. As a person it works today: make a Google account that is used for nothing else, give it the roles, and sign in as it with `cloud_login.xsh`. What is then kept on this machine opens only what the roles allow.
 
-The other way is a service account, for which the owner's sign-in would get tokens (`generateAccessToken`). That is not built, because the sign-in kept here would then open more than it does today. Google's reference page names two scopes for this call, `cloud-platform` and `iam`; its API description and its list of scopes name only `cloud-platform`. Either would let the owner's token give itself access to other service accounts too.
-
-For a trial, `gcloud` can get one such token, which is not kept. It needs the IAM Service Account Credentials API turned on:
+For a trial of the roles, with access as that account:
 
 ```sh
-E=iac-engine@PROJECT.iam.gserviceaccount.com
-gcloud iam service-accounts create iac-engine --project=PROJECT
-gcloud iam service-accounts add-iam-policy-binding $E --project=PROJECT --member=user:OWNER --role=roles/iam.serviceAccountTokenCreator --condition=None
-$R commands PROJECT serviceAccount:$E SERVICE_ACCOUNT    # read these, then run them, and wait some minutes
-export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token --impersonate-service-account=$E)"
 S=.work/tmp/trial-state
 $X plan tests/fixtures/cloud/trial.toml $S               # a network and a firewall rule, both free
 $X apply tests/fixtures/cloud/trial.toml $S DIGEST
@@ -172,5 +182,6 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - An archive that nobody removes goes away at an unknown time. Google says that a new rule can take up to 24 hours to take effect, and that it deletes some time after an object is a day old, without naming a limit. It also says that it does not charge for the time after that day.
 - Replacing an image needs its archive in Cloud Storage at that moment. The engine does not look whether it is there. If it is not, the old image is deleted and the new one cannot be made until the archive is uploaded again.
 - The roles and the probe have been tested against a pretended Google only. Google documents for instances and disks that a condition is checked with the name of what is being made, and not for the other kinds. It does not name the permission for reading the archive of an image; the role allows reading the objects of our own buckets. If one of these is different, Google refuses the request.
+- The account's setup has been tested against a pretended Google only, `tests/support/fake_iam.xsh`. It accepts just the requests and fields that Google's API descriptions list, as copied into `tests/fixtures/cloud/iam_requests.json`. What it answers was written from Google's guides. Those do not say what Google answers about a role whose ID is blocked.
 - `probe` cannot ask whether something may be made under a name, nor about buckets. Only a trial shows that.
 - The state directory is the only record of what was made or adopted here. If it is lost, adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.

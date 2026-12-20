@@ -1,0 +1,184 @@
+{
+  "revisions": {
+    "iam": "20261214",
+    "cloudresourcemanager": "20261210",
+    "serviceusage": "20261211"
+  },
+  "requests": {
+    "GET https://iam.googleapis.com/v1/projects/*/serviceAccounts/*": {
+      "query": [],
+      "body": null
+    },
+    "POST https://iam.googleapis.com/v1/projects/*/serviceAccounts": {
+      "query": [],
+      "body": {
+        "accountId": "string",
+        "serviceAccount": {
+          "name": "string",
+          "displayName": "string",
+          "description": "string",
+          "etag": "string"
+        }
+      }
+    },
+    "DELETE https://iam.googleapis.com/v1/projects/*/serviceAccounts/*": {
+      "query": [],
+      "body": null
+    },
+    "POST https://iam.googleapis.com/v1/projects/*/serviceAccounts/*:getIamPolicy": {
+      "query": [
+        "options.requestedPolicyVersion"
+      ],
+      "body": null
+    },
+    "POST https://iam.googleapis.com/v1/projects/*/serviceAccounts/*:setIamPolicy": {
+      "query": [],
+      "body": {
+        "updateMask": "string",
+        "policy": {
+          "version": "integer",
+          "etag": "string",
+          "bindings": [
+            {
+              "role": "string",
+              "members": [
+                "string"
+              ],
+              "condition": {
+                "expression": "string",
+                "location": "string",
+                "title": "string",
+                "description": "string"
+              }
+            }
+          ],
+          "auditConfigs": [
+            {
+              "auditLogConfigs": [
+                {
+                  "exemptedMembers": [
+                    "string"
+                  ],
+                  "logType": "LOG_TYPE_UNSPECIFIED|ADMIN_READ|DATA_WRITE|DATA_READ"
+                }
+              ],
+              "service": "string"
+            }
+          ]
+        }
+      }
+    },
+    "GET https://iam.googleapis.com/v1/projects/*/roles/*": {
+      "query": [],
+      "body": null
+    },
+    "POST https://iam.googleapis.com/v1/projects/*/roles": {
+      "query": [],
+      "body": {
+        "role": {
+          "etag": "string",
+          "includedPermissions": [
+            "string"
+          ],
+          "description": "string",
+          "title": "string",
+          "name": "string",
+          "stage": "ALPHA|BETA|GA|DEPRECATED|DISABLED|EAP",
+          "deleted": "boolean"
+        },
+        "roleId": "string"
+      }
+    },
+    "PATCH https://iam.googleapis.com/v1/projects/*/roles/*": {
+      "query": [
+        "updateMask"
+      ],
+      "body": {
+        "etag": "string",
+        "includedPermissions": [
+          "string"
+        ],
+        "description": "string",
+        "title": "string",
+        "name": "string",
+        "stage": "ALPHA|BETA|GA|DEPRECATED|DISABLED|EAP",
+        "deleted": "boolean"
+      }
+    },
+    "DELETE https://iam.googleapis.com/v1/projects/*/roles/*": {
+      "query": [
+        "etag"
+      ],
+      "body": null
+    },
+    "POST https://iam.googleapis.com/v1/projects/*/roles/*:undelete": {
+      "query": [],
+      "body": {
+        "etag": "string"
+      }
+    },
+    "POST https://cloudresourcemanager.googleapis.com/v3/projects/*:getIamPolicy": {
+      "query": [],
+      "body": {
+        "options": {
+          "requestedPolicyVersion": "integer"
+        }
+      }
+    },
+    "POST https://cloudresourcemanager.googleapis.com/v3/projects/*:setIamPolicy": {
+      "query": [],
+      "body": {
+        "updateMask": "string",
+        "policy": {
+          "version": "integer",
+          "etag": "string",
+          "auditConfigs": [
+            {
+              "auditLogConfigs": [
+                {
+                  "exemptedMembers": [
+                    "string"
+                  ],
+                  "logType": "LOG_TYPE_UNSPECIFIED|ADMIN_READ|DATA_WRITE|DATA_READ"
+                }
+              ],
+              "service": "string"
+            }
+          ],
+          "bindings": [
+            {
+              "members": [
+                "string"
+              ],
+              "condition": {
+                "title": "string",
+                "location": "string",
+                "expression": "string",
+                "description": "string"
+              },
+              "role": "string"
+            }
+          ]
+        }
+      }
+    },
+    "GET https://serviceusage.googleapis.com/v1/*/*/services:batchGet": {
+      "query": [
+        "names"
+      ],
+      "body": null
+    },
+    "POST https://serviceusage.googleapis.com/v1/*/*/services:batchEnable": {
+      "query": [],
+      "body": {
+        "serviceIds": [
+          "string"
+        ]
+      }
+    },
+    "GET https://serviceusage.googleapis.com/v1/operations/*": {
+      "query": [],
+      "body": null
+    }
+  }
+}
