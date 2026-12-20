@@ -76,25 +76,25 @@ export proc new_key(rage: Path, target: Path) -> Result[Str, Error] {
   if target.exists()? { return Err(BackupError.Refused(f"{target} exists, and copies may depend on it")) }
   # It also writes the public key to its error output.
   let made = run.capture --text $rage keygen
-  if !made.status.ok { return Err(BackupError.Refused(f"no key was made: {last(made.stderr)}")) }
+  if !made.status.ok { return Err(BackupError.Refused(f"no key was made: {last(bytes.from_text(made.stderr))}")) }
   let _ = files.write_atomic(target.parent(), target.name(), made.stdout)?
   let public = run.text $rage keygen -y $target
   Ok(public.trim())
 }
 
 # The last line that a command wrote about why it failed.
-pure last(text: Str) -> Str {
-  let lines = text.trim().lines()
+pure last(text: Bytes) -> Str {
+  let lines = (text.utf8() ?? "").trim().lines()
   if lines.is_empty() { "no reason given" } else { lines[-1] }
 }
 
-# Run a script at the destination, with some input, and return its output.
-proc there(place: Destination, script: Str, input: Str) -> Result[Str, Error] {
+# Run a script at the destination, with some input, and return its output. What is damaged need not be text.
+proc there(place: Destination, script: Str, input: Bytes) -> Result[Bytes, Error] {
   let local = ["sh", "-c", PATHS + script]
   let argv = if place.host == "" { local } else {
     ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={transport.CONNECT_TIMEOUT}", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "--", place.host, transport.join(local)]
   }
-  let out = run.capture --text --timeout=120s @argv < (bytes.from_text(input))
+  let out = run.capture --bytes --timeout=120s @argv < (input)
   if !out.status.ok { return Err(BackupError.Unreachable(f"{shown(place)}: {last(out.stderr)}")) }
   Ok(out.stdout)
 }
@@ -107,11 +107,7 @@ pure digest_of(name: Str) -> Str {
   name.split("Z-")[1].split(".")[0]
 }
 
-pure digest(body: Str) -> Str {
-  hash.sha256(bytes.from_text(body)).hex()
-}
-
-# When a copy was made, in nanoseconds since 1970.
+# When the state in a copy last changed, in nanoseconds since 1970.
 proc time_of(name: Str) [time] -> Int {
   (stamp.parse(name.byte_slice(6, length: 20).replace(".", with: ":")) ?? 0) * 1000000000
 }
@@ -133,6 +129,11 @@ proc state_in(directory: Path) -> Result[cloud.State?, Error] {
   Ok(cloud.load(directory, project)?)
 }
 
+# When the state in a directory last changed.
+proc changed(directory: Path) -> Result[Str, Error] {
+  stamp.format(fs.stat(directory / "state.json")?.mtime_ns)
+}
+
 type Taken = {body: Str, at: Str}
 
 proc taken(directory: Path) -> Result[Taken, Error] {
@@ -140,32 +141,35 @@ proc taken(directory: Path) -> Result[Taken, Error] {
   let _held = locked(directory)?
   let state = state_in(directory)?
   if state == null { return Err(BackupError.Invalid(f"there is no state in {directory}")) }
-  Ok(Taken(body: json.encode(state, pretty: true)? + "\n", at: stamp.now()?))
+  Ok(Taken(body: json.encode(state, pretty: true)? + "\n", at: changed(directory)?))
 }
 
 ## Encrypt the state for a public key, put the copy at the destination, read it back, and only then give it its name, which is returned.
+##
+## The name says when the state last changed, not when the copy was made: a late copy of an old state is an old one.
 export proc save(rage: Path, directory: Path, place: Destination, public_key: Str) -> Result[Str, Error] {
   if !PUBLIC_KEY.matches(public_key) { return Err(BackupError.Invalid(f"not a public key of age: {public_key}")) }
   let state = taken(directory)?
-  let sealed = run.text --timeout=60s $rage --encrypt --armor -r $public_key < (bytes.from_text(state.body))
-  let name = f"state-{state.at.replace(":", with: ".")}-{digest(sealed)}.age"
+  let sealed = run.bytes --timeout=60s $rage --encrypt --armor -r $public_key < (bytes.from_text(state.body))
+  let name = f"state-{state.at.replace(":", with: ".")}-{hash.sha256(sealed).hex()}.age"
   let partial = f"{place.directory}/.{name}.partial"
   if there(place, f"mkdir -p {place.directory} && cat >{partial} && chmod 400 {partial} && sync {partial} && cat {partial}", sealed)? != sealed {
     return Err(BackupError.Damaged(f"what arrived at {shown(place)} is not what was sent; it was left as .{name}.partial"))
   }
-  let _ = there(place, f"mv {partial} {place.directory}/{name} && sync {place.directory}", "")?
+  let _ = there(place, f"mv {partial} {place.directory}/{name} && sync {place.directory}", b"")?
   Ok(name)
 }
 
-## The names of the copies at a destination, oldest first.
+## The names of the copies at a destination, that of the oldest state first.
 export proc list(place: Destination) -> Result[List[Str], Error] {
-  Ok([name for name in there(place, f"cd {place.directory} && ls", "")?.lines() if NAME.matches(name)] |> sort)
+  Ok([name for name in there(place, f"cd {place.directory} && printf '%s\\n' state-*.age", b"")?.utf8()?.lines() if NAME.matches(name)] |> sort)
 }
 
-proc fetched(place: Destination, name: Str) -> Result[Str, Error] {
+proc fetched(place: Destination, name: Str) -> Result[Bytes, Error] {
   if !NAME.matches(name) { return Err(BackupError.Invalid(f"not the name of a copy: {name}")) }
-  let sealed = there(place, f"cat {place.directory}/{name}", "")?
-  if digest(sealed) != digest_of(name) { return Err(BackupError.Damaged(f"{name} is not what was saved")) }
+  # A file that the other machine cannot read is as bad as a changed one, and no reason not to look at the next.
+  let sealed = there(place, f"cat {place.directory}/{name} || true", b"")?
+  if hash.sha256(sealed).hex() != digest_of(name) { return Err(BackupError.Damaged(f"{name} is not what was saved, or cannot be read")) }
   Ok(sealed)
 }
 
@@ -182,22 +186,31 @@ export proc damaged(place: Destination, names: List[Str]) -> Result[List[Str], E
   Ok(out)
 }
 
-## Bring a copy back. Refuses if the directory has a state that is not certainly an older one of the same resources.
-export proc restore(rage: Path, place: Destination, name: Str, directory: Path, private_key: Path) -> Result[cloud.State, Error] {
+## A state that was brought back, and the file that now holds the one it replaced.
+export type Restored = {state: cloud.State, kept: Path?}
+
+## Bring a copy back. Refuses if the directory has a state that is not certainly an older one of the same resources, and keeps what it replaces.
+export proc restore(rage: Path, place: Destination, name: Str, directory: Path, private_key: Path) -> Result[Restored, Error] {
   let sealed = fetched(place, name)?
-  let opened = run.capture --text --timeout=60s $rage --decrypt -i $private_key < (bytes.from_text(sealed))
-  if !opened.status.ok { return Err(BackupError.Refused(f"{private_key} does not open {name}: {last(opened.stderr)}")) }
+  let opened = run.capture --text --timeout=60s $rage --decrypt -i $private_key < (sealed)
+  if !opened.status.ok { return Err(BackupError.Refused(f"{private_key} does not open {name}: {last(bytes.from_text(opened.stderr))}")) }
   let state = json.decode(opened.stdout)?.require(cloud.State)?
   files.private_directory(directory)?
   let _held = locked(directory)?
   let before = state_in(directory)?
-  if before != null and before != state {
+  if before == state { return Ok(Restored(state:, kept: null)) }
+  var kept: Path? = null
+  if before != null {
     let away = "Move that directory away first if you are sure"
     if !related(before, state) { return Err(BackupError.Refused(f"{directory} has a state of other resources. {away}")) }
     if fs.stat(directory / "state.json")?.mtime_ns >= time_of(name) { return Err(BackupError.Refused(f"the state in {directory} is newer than {name}. {away}")) }
+    let there_now = (directory / "state.json").read_text()?
+    kept = files.write_atomic(directory, f"replaced-{changed(directory)?.replace(":", with: ".")}-{hash.sha256(bytes.from_text(there_now)).hex()}.json", there_now)?
   }
-  let _ = files.write_atomic(directory, "state.json", opened.stdout)?
-  Ok(state)
+  let written = files.write_atomic(directory, "state.json", opened.stdout)?
+  # Otherwise a copy of it would pass for a newer state.
+  fs.set_times(written, mtime_ns: time_of(name))?
+  Ok(Restored(state:, kept:))
 }
 
 # Two directories can be about different resources of the same project.

@@ -126,22 +126,25 @@ $B restore HOST:DIRECTORY NAME STATE_DIRECTORY KEY_FILE
 
 Without `HOST:` the directory is on this machine. `ssh` must reach the host without asking anything. Use one directory there for each state directory.
 
-The copies are [age](https://age-encryption.org/v1) files, made by the `rage` that `bootstrap/rage.lock` pins. The first use downloads it. The state is encrypted before it leaves this machine, and only the private key opens it.
+The copies are [age](https://age-encryption.org/v1) files, made by the `rage` that `bootstrap/rage.lock` pins. The first use on a machine downloads it once, as `bootstrap/pinned` does with XSH, and so does the first run of the tests. After that it is taken from `~/.cache/iac-tools` and compared with the lock each time. The state is encrypted before it leaves this machine, and only the private key opens it.
 
 To recover after this machine is lost, these are needed, and none of them is in a copy:
 
 - The private key. Move `KEY_FILE` off this machine right after making it, to where its loss would not be the loss of this machine too. Without it every copy is worthless.
 - The public key, to go on making copies. `~/.cache/iac-tools/rage-DIGEST keygen -y KEY_FILE` prints it again.
-- This repository, with the declarations.
+- This repository, with the declarations, and access to GitHub for `rage`. Without it any other program for age files opens a copy: what is inside is `state.json`.
 - Access to the machine that has the copies.
 - The client file, and [signing in](#signing-in) again. Access that is kept on this machine is not copied, on purpose.
 
 Then `restore` and `plan`. The plan compares the copy with what Google has, and so shows what was changed after the copy was made. A resource made after it is reported as existing: `adopt` it. If the copy was made after an interrupted change, `settle` comes first, as without a copy.
 
+- The time in a copy's name says when the state last changed, not when it was saved. So a late copy of an old directory does not pass for a new one, and the last in `list` has the newest state.
 - Save after each `apply`. Nothing does it by itself.
 - A copy has only `state.json`. Plans are not copied; make them anew.
 - `save` takes the engine's lock, so it never copies a state in the middle of a change to it. It writes to a hidden name ending in `.partial`, reads that back, and only then renames it. A copy is never changed, and nothing is ever deleted, also not what an interrupted `save` left.
-- `restore` refuses if the directory has a state of another project, one that shares no resource with the copy, or one written at or after the time in the copy's name. It goes by the file's time, so a state directory that was itself copied without its times counts as newer. Move such a directory away to restore anyway.
+- `restore` refuses if the directory has a state of another project, one that shares no resource with the copy, or one that changed at or after the time in the copy's name. Move such a directory away to restore anyway. Both times come from the file, so a state directory that was itself copied without its times counts as newer than it is.
+- `restore` destroys nothing. The state that it replaces stays in the same directory as `replaced-TIME-DIGEST.json`, and it prints that name.
+- `check` names each damaged or unreadable copy, looks at the others all the same, and fails if there is one, or no copy at all.
 - The digest in a name finds damage, not forgery. Whoever can write to the directory and knows the public key can put a false copy there. Compare the name with the one that `save` printed if that matters.
 
 ### Declarations

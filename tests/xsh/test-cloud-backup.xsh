@@ -99,12 +99,16 @@ proc saved(all: Kept) -> Result[Str, Error] {
   cloud_backup.save(rage()?, all.state, here(all.copies), all.public)
 }
 
-proc restored(all: Kept, name: Str, directory: Path) -> Result[cloud.State, Error] {
+proc restored(all: Kept, name: Str, directory: Path) -> Result[cloud_backup.Restored, Error] {
   cloud_backup.restore(rage()?, here(all.copies), name, directory, all.key)
 }
 
+proc changed_at(directory: Path) -> Result[Int, Error] {
+  Ok(fs.stat(directory / "state.json")?.mtime_ns)
+}
+
 proc aged(directory: Path) -> Result[Unit, Error] {
-  fs.set_times(directory / "state.json", mtime_ns: fs.stat(directory / "state.json")?.mtime_ns - DAY_NS)
+  fs.set_times(directory / "state.json", mtime_ns: changed_at(directory)? - DAY_NS)
 }
 
 test a_lost_state_is_restored_and_nothing_is_left_to_change { |ctx|
@@ -114,8 +118,8 @@ test a_lost_state_is_restored_and_nothing_is_left_to_change { |ctx|
   all.state.remove()?
   # Without the state, the engine no longer knows that these are its own.
   assert "exists" in message(planned(all.google, all.state, TRIAL + FIREWALL))
-  let state = restored(all, name, all.state)?
-  assert state.resources.len() == 2 and (all.state / "state.json").read_text()? == before
+  let back = restored(all, name, all.state)?
+  assert back.state.resources.len() == 2 and back.kept == null and (all.state / "state.json").read_text()? == before
   assert fs.stat(all.state / "state.json")?.mode % 512 == 0o600
   assert cloud.render(planned(all.google, all.state, TRIAL + FIREWALL)?) == "nothing to change"
   # The engine can go on from there, also with deleting.
@@ -172,7 +176,7 @@ test a_state_that_is_being_changed_is_not_copied { |ctx|
   let held = fs.lock(all.state / "lock", nonblocking: true)?
   assert "another command is changing these resources" in message(restored(all, name, all.state))
   fs.unlock(held)?
-  assert restored(all, name, all.state)?.resources.len() == 2
+  assert restored(all, name, all.state)?.state.resources.len() == 2
 }
 
 test a_newer_or_unrelated_state_is_not_written_over { |ctx|
@@ -181,9 +185,28 @@ test a_newer_or_unrelated_state_is_not_written_over { |ctx|
   applied(all.google, all.state, TRIAL, go_on)?
   let newer = (all.state / "state.json").read_text()?
   assert "is newer than" in message(restored(all, name, all.state)) and (all.state / "state.json").read_text()? == newer
-  # An older one of the same resources is.
+  # Nor is one that changed later in the same second, or at its start, because the copy's name has no more than that.
+  let second = changed_at(all.state)? / 1000000000 * 1000000000
+  let other = all.key.parent() / "other"
+  other.mkdir()?
+  (other / "state.json").write(newer)?
+  let late = {...all, state: other}
+  for part in [0, 900000000] {
+    fs.set_times(other / "state.json", mtime_ns: second)?
+    let named = cloud_backup.save(rage()?, other, here(all.copies), all.public)?
+    applied(all.google, all.state, TRIAL + FIREWALL, go_on)?
+    fs.set_times(all.state / "state.json", mtime_ns: second + part)?
+    assert "is newer than" in message(restored(late, named, all.state)), f"{part}"
+    applied(all.google, all.state, TRIAL, go_on)?
+  }
+  # An older one of the same resources is, and it is kept.
   aged(all.state)?
-  assert restored(all, name, all.state)?.resources.len() == 2
+  let old = changed_at(all.state)?
+  let before = (all.state / "state.json").read_text()?
+  let back = restored(all, name, all.state)?
+  assert back.state.resources.len() == 2 and back.kept != null
+  let kept = back.kept ?? p"/nowhere"
+  assert kept.parent() == all.state and kept.read_text()? == before and kept.name().starts_with(f"replaced-{time.format(old, "%Y-%m-%dT%H.%M.%SZ", utc: true)?}-") and fs.stat(kept)?.mode % 512 == 0o600
   # One of another project, and one of other resources in the same project, are not, however old.
   let elsewhere = all.key.parent() / "elsewhere"
   applied(all.google, elsewhere / "b", TRIAL.replace("iac-trial-net", with: "iac-trial-two"), go_on)?
@@ -200,6 +223,25 @@ test a_newer_or_unrelated_state_is_not_written_over { |ctx|
   assert restored(all, name, elsewhere / "a") is Err(_) and (elsewhere / "a/state.json").read_text()? == "{"
 }
 
+test a_late_copy_of_an_old_state_is_an_old_one { |ctx|
+  let all = prepared(ctx)?
+  let first = saved(all)?
+  # The state moves to another directory, and is changed there.
+  let moved = all.key.parent() / "moved"
+  let _ = restored(all, first, moved)?
+  assert changed_at(moved)? == changed_at(all.state)? / 1000000000 * 1000000000
+  time.sleep(time.millis(1100))?
+  applied(all.google, moved, TRIAL, go_on)?
+  let newer = (moved / "state.json").read_text()?
+  let second = cloud_backup.save(rage()?, moved, here(all.copies), all.public)?
+  # Only now is the directory saved that was left behind.
+  let late = saved(all)?
+  assert "is newer than" in message(restored(all, late, moved)) and (moved / "state.json").read_text()? == newer
+  assert cloud_backup.list(here(all.copies))?[-1] == second
+  # The other way round is fine.
+  assert restored(all, second, all.state)?.state.resources.len() == 1
+}
+
 test a_damaged_copy_is_found_and_not_restored { |ctx|
   let all = prepared(ctx)?
   let name = saved(all)?
@@ -211,6 +253,23 @@ test a_damaged_copy_is_found_and_not_restored { |ctx|
   assert cloud_backup.damaged(place, cloud_backup.list(place)?)? == [name]
   assert "is not what was saved" in message(restored(all, name, all.state))
   assert "not the name of a copy" in message(restored(all, "../state.json", all.state))
+  # The same for bytes that are no text, and for a file that cannot be read. The rest is looked at all the same.
+  let third = saved(all)?
+  (all.copies / name).write(bytes.concat([b"\xff\xfe", (all.copies / second).read_bytes()?]))?
+  (all.copies / second).remove()?
+  (all.copies / second).mkdir()?
+  assert cloud_backup.damaged(place, [name, second, third])? == [name, second]
+  assert "is not what was saved" in message(restored(all, name, all.state))
+  let command = ["sh", "bootstrap/pinned", "xsh", "tools/cloud_backup.xsh", "--", "check", all.copies.display()]
+  let said = run.capture --text @command
+  assert said.status.exit_code()? == 1 and (said.stdout.lines() |> sort) == (["3 copies, 2 damaged", f"damaged: {name}", f"damaged: {second}"] |> sort), said.stdout + said.stderr
+  for bad in [name, second] { (all.copies / bad).remove()? }
+  let fine = run.capture --text @command
+  assert fine.status.ok and fine.stdout.trim() == "1 copies, 0 damaged"
+  # A destination without any copy is nothing to rely on.
+  (all.copies / third).remove()?
+  let none = run.capture --text @command
+  assert none.status.exit_code()? == 1 and none.stdout.trim() == "0 copies, 0 damaged"
 }
 
 # A pretended ssh: notes what it is asked to do, and does it on this machine. With the file `cut` it loses the end of what it is sent.
@@ -234,7 +293,7 @@ test another_machine_gets_only_the_encrypted_state { |ctx|
     assert false not in ["BatchMode=yes" in line and " -- backup-host sh -c " in line for line in asked.lines()]
     assert (fake / "sent").read_text()? == (all.copies / name).read_text()?
     all.state.remove()?
-    assert cloud_backup.restore(rage()?, place, name, all.state, all.key)?.resources.len() == 2
+    assert cloud_backup.restore(rage()?, place, name, all.state, all.key)?.state.resources.len() == 2
     # What did not arrive whole never gets a name.
     (fake / "cut").write("")?
     assert "is not what was sent" in message(cloud_backup.save(rage()?, all.state, place, all.public))
@@ -264,5 +323,41 @@ test a_program_that_is_not_the_pinned_one_is_not_run { |ctx|
     assert cloud_backup.rage(lock)? == program
     program.write("another one")?
     assert cloud_backup.rage(lock) is Err(_)
+  }
+}
+
+# Answers one request with the file that is named first, and writes its port to the second.
+const SERVE = """
+let listener = net.listen("127.0.0.1", 0)?
+Path(f"{args[1]}.new").write(f"{listener.port}")?
+Path(f"{args[1]}.new").rename(to: Path(args[1]))?
+let body = Path(args[0]).read_bytes()?
+let peer = listener.accept(timeout: 20s)?
+let _ = peer.recv(65536, timeout: 20s)?
+peer.send(bytes.concat([bytes.from_text(f"HTTP/1.1 200 OK\\r\\nContent-Length: {body.len()}\\r\\nConnection: close\\r\\n\\r\\n"), body]))?
+"""
+
+test an_archive_that_is_not_the_pinned_one_is_not_unpacked { |ctx|
+  let dir = test.temp_dir(ctx)?
+  (dir / "rage").write("the real one")?
+  (dir / "license").write("not a program")?
+  archive.create(dir / "rage.tar.xz", dir, [p"license", p"rage"], .Tar, compression: .Xz)?
+  let body = (dir / "rage.tar.xz").read_bytes()?
+  let program = hash.sha256(b"the real one").hex()
+  let runner = fs.cwd()? / "bootstrap/pinned"
+  let server = dir / "serve.xsh"
+  server.write(SERVE)?
+  for case in [{archive: hash.sha256(b"another").hex(), says: "is not what"}, {archive: hash.sha256(body).hex(), says: "accepted"}] {
+    let port = dir / f"port-{case.archive}"
+    let archived = dir / "rage.tar.xz"
+    let serving = spawn run sh $runner xsh $server -- $archived $port ?
+    for _i in range(200) { if !port.exists()? { time.sleep(time.millis(50))? } }
+    let lock = dir / "rage.lock"
+    lock.write([f"{target} http://127.0.0.1:{port.read_text()?}/rage {body.len()} {case.archive} {program} 0\n" for target in ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]].join(""))?
+    let said = env ({XDG_CACHE_HOME: dir / "cache"}) { message(cloud_backup.rage(lock)) }?
+    let _ = wait serving?
+    assert case.says in said, said
+    let cached = dir / f"cache/iac-tools/rage-{program}"
+    assert (if cached.exists()? { cached.read_text()? } else { "" }) == (if case.says == "accepted" { "the real one" } else { "" })
   }
 }
