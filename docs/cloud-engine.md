@@ -17,7 +17,7 @@ $X plan inventory/cloud/boxes.toml ~/.local/state/iac/cloud/boxes     # compare;
 sh bootstrap/pinned xsh tools/cloud_drill.xsh -- .work/drill    # kills real changes at every step
 ```
 
-`inventory/cloud/boxes.toml` repeats what `infra/main.tf` in boxes declares. Change both together: once Google has the new value, `plan` refuses and names the field that the old copy has wrong.
+`inventory/cloud/boxes.toml` repeats what `infra/main.tf` in boxes declares. Change both together. If a value changes only there, `plan` refuses and names the field; a field added only there shows up as drift.
 
 A resource that the declaration no longer has is deleted, if it may be changed at all. `@network/NAME` in a field links to a declared resource, and these links decide the order.
 

@@ -199,8 +199,14 @@ pure departures(wanted: Map[Any], before: Map[Any], live: Map[Any]) -> List[Chan
   [
     change
     for change in differences(wanted, live, false)
-    if !(covers(change.to, change.from) and canonical(value_at(before, change.path)) == canonical(change.to))
+    if !holds(wanted, before, change.path, change.from)
   ]
+}
+
+# Whether the value declared at a path is declared as before, and Google still has all of it.
+pure holds(wanted: Map[Any], before: Map[Any], path: Str, have: Any) -> Bool {
+  let want = value_at(wanted, path)
+  covers(want, have) and canonical(value_at(before, path)) == canonical(want)
 }
 
 # A part of Google's API description: {type, output, fields, values, items}, as tools/cloud_schema.xsh writes it.
@@ -404,7 +410,7 @@ export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: Sta
     let undeclared = [
       Change(path: change.path, from: change.to, to: change.from)
       for change in differences(known.settled, chosen(schema.get(f"{item.kind}") ?? null, live), true)
-      if !decides(item.fields, change.path) or added_to(value_at(item.fields, change.path), change.from)
+      if !decides(item.fields, change.path) or holds(item.fields, known.fields, change.path, change.from)
     ]
     if !undeclared.is_empty() { drift += [Drift(kind: item.kind, name: item.name, changes: undeclared)] }
   }
@@ -424,11 +430,6 @@ export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: Sta
     steps += [Step(action: Delete, kind: item.kind, location: item.location, name: item.name, id: if known == null { "" } else { known.id }, body: {}, fields: {}, changes: [])]
   }
   Ok(Plan(project: wanted.project, steps:, drift:))
-}
-
-# Whether `have` has details that a declared list does not mention.
-pure added_to(want: Any, have: Any) -> Bool {
-  covers(want, have) and !same(want, have)
 }
 
 ## Record declared resources that exist but were not made here. Changes nothing in Google Cloud. Refuses, recording

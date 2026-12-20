@@ -305,11 +305,15 @@ test a_detail_that_google_added_to_a_list_is_watched { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   machine(at)?
   let _ = adopted(at, VM)?
-  let disk = {source: "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/box", boot: true}
-  meddle(at, BOX, {disks: [{...disk, index: 0, deviceName: "other"}]})?
-  let plan = planned(at, VM)?
-  assert plan.steps.is_empty() and [change.path for item in plan.drift for change in item.changes] == ["disks"]
-  meddle(at, BOX, {disks: [{...disk, boot: false}]})?
+  let disk: Map[Any] = {source: "https://www.googleapis.com/compute/v1/projects/trial-project/zones/z-1/disks/box", boot: true}
+  # The detail is changed, and then every detail is gone.
+  let found: List[Map[Any]] = [{...disk, index: 0, deviceName: "other"}, disk]
+  for attached in found {
+    meddle(at, BOX, {disks: [attached]})?
+    let plan = planned(at, VM)?
+    assert plan.steps.is_empty() and [change.path for item in plan.drift for change in item.changes] == ["disks"]
+  }
+  meddle(at, BOX, {disks: [disk.set("boot", false)]})?
   assert "instance box: disks is" in problem(planned(at, VM))
 }
 
