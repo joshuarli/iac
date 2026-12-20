@@ -43,6 +43,47 @@ A sign-in is kept for the project that the client was made in, and `cloud.xsh` u
 
 If `GOOGLE_OAUTH_ACCESS_TOKEN` is set, for example from `gcloud auth print-access-token`, it is used instead. The drill needs it.
 
+### An account of its own
+
+The engine's rule about names protects only against its own mistakes. For Google to refuse everything else, the engine has to act as an account that may do no more than its requests need. The roles for that exist, but nobody has made them in Google Cloud yet.
+
+```sh
+R="sh bootstrap/pinned xsh tools/cloud_role.xsh --"
+$R commands PROJECT MEMBER SERVICE_ACCOUNT    # prints the gcloud commands that make and grant the roles; runs nothing
+$R probe inventory/cloud/boxes.toml           # asks Google what the access in use may do; changes nothing
+$R show >inventory/cloud/roles.json           # after the engine's requests or its rule about names have changed
+```
+
+`MEMBER` is the engine's account, as `user:ADDRESS` or `serviceAccount:ADDRESS`. `SERVICE_ACCOUNT` is the address of the account that instances run as. If a role exists already, replace `create` by `update` in its command.
+
+| Role | What it allows | Where |
+| --- | --- | --- |
+| `iacCloudRead` | reading each kind of resource; planning and adopting need nothing else | the whole project |
+| `iacCloudChange` | changing networks and subnetworks, looking up operations, listing buckets | the whole project |
+| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them | only what is named `iac-trial-...` |
+| `iacCloudActAs` | giving an instance its service account | only that service account |
+
+Applying needs all four. They follow from one table in `lib/cloud_role.xsh`, which has the permissions that Google's reference names for each request. A test sends every request to the pretended Google, and fails if one is missing there or if one there is never sent.
+
+**Names limit only some of it.** Google's conditions cannot look at the name of a network, a subnetwork, an operation or a service account. So the account can change every network and subnetwork of the project, and delete those that nothing uses. It can also attach firewall rules of its own, named `iac-trial-...`, to any network. It can read every resource of these kinds, including the metadata of instances.
+
+`probe` asks about the project and about each declared disk, image, instance, firewall rule and service account. It fails if something needed is refused, if something is allowed that should not be, or if a question stays open. Questions about the project and about service accounts need a token with the scope `cloud-platform`, and the Cloud Resource Manager API turned on.
+
+**Signing in as that account.** Make a Google account that is used for nothing else, grant it the roles, and sign in as it with `cloud_login.xsh`. That needs no new code and no wider scope, and what is then kept on this machine opens only what the roles allow.
+
+The other way is a service account, for which the owner's sign-in would get tokens (`generateAccessToken`). That is not built, because the sign-in kept here would then open more than it does today. Google's reference page names two scopes for this call, `cloud-platform` and `iam`; its API description and its list of scopes name only `cloud-platform`. Either would let the owner's token give itself access to other service accounts too.
+
+For a trial, `gcloud` can get one such token, which is not kept. It needs the IAM Service Account Credentials API turned on:
+
+```sh
+E=iac-engine@PROJECT.iam.gserviceaccount.com
+gcloud iam service-accounts create iac-engine --project=PROJECT
+gcloud iam service-accounts add-iam-policy-binding $E --project=PROJECT --member=user:OWNER --role=roles/iam.serviceAccountTokenCreator --condition=None
+$R commands PROJECT serviceAccount:$E SERVICE_ACCOUNT    # read these, then run them, and wait some minutes
+export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token --impersonate-service-account=$E)"
+$R probe inventory/cloud/boxes.toml
+```
+
 ### Declarations
 
 `inventory/cloud/boxes.toml` repeats what `infra/main.tf` in boxes declares. Change both together. If a value changes only there, `plan` refuses and names the field; a field added only there shows up as drift.
@@ -111,9 +152,11 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - A label can be changed but not removed, and what only others declared as labels stays.
 - Anything that others attach to an instance, such as another disk, makes the plan replace it, unless it is declared too. The plan says so, and is refused if the instance is protected.
 - Changing and replacing subnetworks, disks and instances has been tested against a pretended Google only. It accepts just the requests that Google's description lists, but what it answers for these kinds was written by hand.
-- A service account is only compared. Google's IAM API lets it be read only with the scope `cloud-platform`, which opens everything that the account may do, so signing in does not ask for it. A plan without it says that the account was not looked at. To adopt or compare it, set `GOOGLE_OAUTH_ACCESS_TOKEN` to a token that has that scope. Whether the account is disabled is not compared.
+- A service account is only compared. Reading it needs the scope `cloud-platform`, which opens everything that the account may do, so signing in does not ask for it. (Google's reference page also names `iam`, which its API description does not.) A plan without it says that the account was not looked at. To adopt or compare it, set `GOOGLE_OAUTH_ACCESS_TOKEN` to a token that has that scope. Whether the account is disabled is not compared.
 - Images, uploads and service accounts have been tested against a pretended Google only. What it answers was written from Google's documentation. If Google reports a bucket or an image in another form than expected, the engine refuses to go on, or wants to make the image anew; it does not change anything by mistake.
 - A bucket can be named in a request only by its name. If a deletion of the bucket arrives late, and the same account has by then made another empty one of that name, also in another project, that one is deleted. The model shows this.
 - An archive that nobody removes goes away at an unknown time. Google says that a new rule can take up to 24 hours to take effect, and that it deletes some time after an object is a day old, without naming a limit. It also says that it does not charge for the time after that day.
 - Replacing an image needs its archive in Cloud Storage at that moment. The engine does not look whether it is there. If it is not, the old image is deleted and the new one cannot be made until the archive is uploaded again.
+- The roles and the probe have been tested against a pretended Google only. Google documents for instances and disks that a condition is checked with the name of what is being made, and not for the other kinds. It does not name the permission for reading the archive of an image; the role allows reading the objects of our own buckets. If one of these is different, Google refuses the request.
+- `probe` cannot ask whether something may be made under a name, nor about buckets. Only a trial shows that.
 - The state directory is the only record of what was made or adopted here. If it is lost, adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.
