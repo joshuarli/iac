@@ -16,7 +16,8 @@ Example: bootstrap/pinned xsh tools/cloud_login.xsh -- login me@example.com ~/Do
 type Downloaded = {installed: Map[Any]}
 
 proc show(address: Str) [env, fs, net, process, error] -> Result[Unit, Error] {
-  print f"Open this address in a browser on this machine:\n\n{address}\n"
+  # print and eprint may hold text back until the program ends, and it now waits for the browser.
+  let _ = unix.write_fd(2, bytes.from_text(f"Open this address in a browser on this machine:\n\n{address}\n\n"))?
   Ok()
 }
 
