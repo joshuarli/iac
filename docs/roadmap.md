@@ -128,6 +128,8 @@ to Threadripper restored service to those clients. The temporary LAN grant and k
 
 **Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
 
+**Cloud engine trial (owner-authorized 2026-12-19):** one slice that creates, updates and deletes a throwaway Google Cloud network and firewall rule. It is an exception to the decision above, and it is done: see the [experiment](cloud-engine.md) and the [proposed campaign](#campaign-cloud-engine-proposed). Going further needs a new owner decision.
+
 **Fewer and faster (owner-authorized 2026-12-17):** a bounded [simplification investigation](#campaign-fewer-and-faster) of transport amplification, duplicated state and Python compatibility artifacts. FF-0 is done (baseline and ranked candidates recorded); FF-1 starts with its top-ranked high-confidence candidates. It adds no engine capability.
 
 **The XSH port closed on 2026-12-15.** `bin/iac` runs only the pinned XSH runtime. The bounded reliability pass at `41b5ec3` covered file lookup failures and lock contention. The close audit checks the implementation digest, revision, date and verdict in [the report](report.md#review). The owner accepted this pass for closeout without a separate ultrareview.
@@ -313,6 +315,42 @@ Highest benefit for lowest regression risk first. Complexity (what stops existin
 **Measured and not worth doing first.** Lazy inventory load for `hosts` (at most 19 ms, inside the 60 ms floor). Observing hosts in parallel (acceleration, 3.4 s to about 1 s; do after candidates 4 and 7 remove work). SSH `ControlMaster` (adds socket state; batching removes the sessions instead). No consumer needs `pyjson`'s exact bytes; dropping non-ASCII escaping would change plan digests only for non-ASCII observations (no committed data has any) and waits for the encoder option below.
 
 **XSH deficiencies met**, rechecked on XSH release `a82cf23f` (2026-12-17): (1) a warm hit reopens and rereads each imported source once per import edge (177 opens of 39 files and 370 `readlink` per `validate`, against 179 and 1,630 on `a9b1734f`): filed as laputa-systems/xsh XSH-527. (2) Fixed upstream: `json.encode(value, ensure_ascii: true, spaced: true)` now writes the ASCII-escaped, spaced form; deleting `pyjson.xsh` waits for a runtime pin bump and a byte comparison of its callers. (3) Not a deficiency: `run.capture --text --timeout=… CMD @argv < $bytes` captures stdout and stderr in memory with no temporary file; `transport.execute` could use it for stderr, but its stdout goes to a file by design and captures are capped at 16 MiB, so measure before changing it. (4) Fixed in usr's `xsh-run` and adopted by candidate 8. On the way, usr's `sh` and `bash` PATH shims were found grepping the 813 KB busybox `/bin/sh` on every call, about 100 ms each; usr `1da5985c` greps only `#!` candidates (50 `sh -c :` runs 5.13 s to 0.21 s).
+
+## Campaign: Cloud engine (proposed)
+
+Not approved. Work starts only when the owner says so, one step at a time.
+
+### Goal
+
+Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, its Google provider, `gcloud` and the Python that `gcloud` needs are no longer installed. No resource is recreated on the way. The consumer is boxes' six resources; the reason is owning the tool, not a failing of OpenTofu.
+
+### What the trial showed
+
+- 30 real changes were killed, at each step and while a request was on its way. All were settled. Google's log has one operation for each intended change, and no failed one.
+- OpenTofu planned no change after the engine's create and after its update.
+- No default is written down by hand. Which fields can change in place still is, for each kind.
+
+### Steps
+
+| Step | Done when |
+| --- | --- |
+| CE-1 Adopt without changing | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
+| CE-2 Protect and replace | A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
+| CE-3 Other APIs | The service account is adopted. Its API takes no request ID, so recovery there needs its own design and proof |
+| CE-4 Sign in without `gcloud` | A token is obtained and renewed by `iac`, and stored only in a private file |
+| CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
+
+### Stop
+
+- Adoption needs a hand-written value for a field nobody declares.
+- OpenTofu and the engine disagree, and the engine is wrong for a reason that would come back with each new kind.
+- A step would put the live instance or its disk at risk.
+
+### Needs the owner
+
+- CE-2 runs a second instance for some minutes, which the free tier does not cover.
+- CE-4 needs an OAuth client registered in the owner's Google project.
+- CE-5 ends a working setup.
 
 ## Campaign: Infrastructure adoption
 

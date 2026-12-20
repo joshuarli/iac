@@ -1,0 +1,17 @@
+project = "default-512823"
+
+[[resources]]
+kind = "firewall"
+name = "iac-trial-ssh"
+[resources.fields]
+network = "@network/iac-trial-net"
+sourceRanges = ["192.0.2.0/24", "198.51.100.0/24"]
+targetTags = ["iac-trial"]
+allowed = [{IPProtocol = "tcp", ports = ["22"]}]
+
+[[resources]]
+kind = "network"
+name = "iac-trial-net"
+[resources.fields]
+autoCreateSubnetworks = false
+routingConfig = {routingMode = "REGIONAL"}

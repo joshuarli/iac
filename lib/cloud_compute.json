@@ -1,0 +1,233 @@
+{
+  "firewall": {
+    "fields": {
+      "allowed": {
+        "items": {
+          "fields": {
+            "IPProtocol": {
+              "type": "string"
+            },
+            "ports": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "creationTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "denied": {
+        "items": {
+          "fields": {
+            "IPProtocol": {
+              "type": "string"
+            },
+            "ports": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "description": {
+        "type": "string"
+      },
+      "destinationRanges": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "direction": {
+        "type": "string"
+      },
+      "disabled": {
+        "type": "boolean"
+      },
+      "id": {
+        "output": true,
+        "type": "string"
+      },
+      "kind": {
+        "output": true,
+        "type": "string"
+      },
+      "logConfig": {
+        "fields": {
+          "enable": {
+            "type": "boolean"
+          },
+          "metadata": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": {
+        "type": "string"
+      },
+      "network": {
+        "type": "string"
+      },
+      "params": {
+        "fields": {
+          "resourceManagerTags": {
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "priority": {
+        "type": "integer"
+      },
+      "selfLink": {
+        "output": true,
+        "type": "string"
+      },
+      "sourceRanges": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "sourceServiceAccounts": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "sourceTags": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "targetServiceAccounts": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "targetTags": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "network": {
+    "fields": {
+      "IPv4Range": {
+        "type": "string"
+      },
+      "autoCreateSubnetworks": {
+        "type": "boolean"
+      },
+      "creationTimestamp": {
+        "output": true,
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "enableUlaInternalIpv6": {
+        "type": "boolean"
+      },
+      "firewallPolicy": {
+        "output": true,
+        "type": "string"
+      },
+      "gatewayIPv4": {
+        "output": true,
+        "type": "string"
+      },
+      "id": {
+        "output": true,
+        "type": "string"
+      },
+      "internalIpv6Range": {
+        "type": "string"
+      },
+      "kind": {
+        "output": true,
+        "type": "string"
+      },
+      "mtu": {
+        "type": "integer"
+      },
+      "name": {
+        "type": "string"
+      },
+      "networkFirewallPolicyEnforcementOrder": {
+        "type": "string"
+      },
+      "networkProfile": {
+        "type": "string"
+      },
+      "params": {
+        "fields": {
+          "resourceManagerTags": {
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "peerings": {
+        "output": true,
+        "type": "array"
+      },
+      "routingConfig": {
+        "fields": {
+          "bgpAlwaysCompareMed": {
+            "type": "boolean"
+          },
+          "bgpBestPathSelectionMode": {
+            "type": "string"
+          },
+          "bgpInterRegionCost": {
+            "type": "string"
+          },
+          "effectiveBgpAlwaysCompareMed": {
+            "output": true,
+            "type": "boolean"
+          },
+          "effectiveBgpInterRegionCost": {
+            "output": true,
+            "type": "string"
+          },
+          "routingMode": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "selfLink": {
+        "output": true,
+        "type": "string"
+      },
+      "selfLinkWithId": {
+        "output": true,
+        "type": "string"
+      },
+      "subnetworks": {
+        "output": true,
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "revision": "20261210",
+  "sha256": "5d67896b9d6144a125ce9737314b9da485e6cc531df8e5db5c3c47d9abc40ee2"
+}
