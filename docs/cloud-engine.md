@@ -16,6 +16,8 @@ $X plan inventory/cloud/boxes.toml ~/.local/state/iac/cloud/boxes     # compare;
 sh bootstrap/pinned xsh tools/cloud_drill.xsh -- .work/drill    # kills real changes at every step
 ```
 
+Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them.
+
 ### Signing in
 
 ```sh
