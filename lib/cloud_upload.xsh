@@ -33,11 +33,16 @@ const GIGABYTE = 1073741824
 # https://docs.cloud.google.com/storage/docs/performing-resumable-uploads#chunked-upload
 const PART = 8388608
 
-## Read an archive's size and checksums.
-export proc measured(source: Path) -> Result[Archive, Error] {
+## Read an archive's size and checksums. Each checksum is a reading of its own, so a file that changes in between is refused: its name would
+## not be that of its content.
+export proc measured(source: Path, after: cloud.AfterStep) -> Result[Archive, Error] {
   let size = fs.stat(source)?.size
   if size == 0 { return Err(cloud.CloudError.Invalid(f"{source} is empty")) }
-  Ok(Archive(source:, name: f"{hash.digest_file(source, "sha256")?.hex()}.tar.gz", size:, md5: hash.digest_file(source, "md5")?.base64()))
+  let digest = hash.digest_file(source, "sha256")?.hex()
+  after("named")?
+  let md5 = hash.digest_file(source, "md5")?.base64()
+  if hash.digest_file(source, "sha256")?.hex() != digest or fs.stat(source)?.size != size { return Err(cloud.CloudError.Stale(f"{source} changed while it was read")) }
+  Ok(Archive(source:, name: f"{digest}.tar.gz", size:, md5:))
 }
 
 ## The address that the declaration of an image needs.
@@ -104,14 +109,25 @@ pure reason(reply: Answer) -> Str {
   cloud.reason(told) + (if cloud.uncovered(told) { ". Sign in again with access to Cloud Storage; see tools/cloud_login.xsh" } else { "" })
 }
 
+# The buckets in a listing, or null if it is not a whole one, so that nothing can be called missing because of it.
+pure listed_in(body: Map[Any]) -> List[Map[Any]]? {
+  let items = body.get("items") ?? null
+  if body.get("kind") != Ok("storage#buckets") or "nextPageToken" in body or !cloud.items_of(body.get("unreachable") ?? null).is_empty() or !(items == null or items is List[Any]) { return null }
+  let found = [cloud.object(item) for item in cloud.items_of(items)]
+  if "" in [cloud.text(item.get("name") ?? null) for item in found] { null } else { found }
+}
+
 # Only the project's own buckets are listed, so one of that name in another project is never taken for this one.
 proc look(world: World, project: Str, place: cloud.Upload, archive: Archive) -> Result[Seen, Error] {
   let listed = world.ask("GET", f"{API}?project={project}&prefix={place.bucket}", null)?
   if listed.status != 200 { return Err(cloud.CloudError.Refused(f"looking for the bucket {place.bucket}: {reason(listed)}")) }
-  let found = [cloud.object(item) for item in cloud.items_of(listed.body.get("items") ?? null) if cloud.object(item).get("name") == Ok(place.bucket)]
+  let buckets = listed_in(listed.body)
+  if buckets == null { return Err(cloud.CloudError.Refused(f"looking for the bucket {place.bucket}: Cloud Storage did not answer with a whole list, so nobody knows whether it is there")) }
+  let found = [item for item in buckets if item.get("name") == Ok(place.bucket)]
   if found.is_empty() { return Ok(Seen(bucket: null, object: null)) }
   let reply = world.ask("GET", f"{API}/{place.bucket}/o/{archive.name}", null)?
   match reply.status {
+    200 if reply.body.get("kind") != Ok("storage#object") or reply.body.get("name") != Ok(archive.name) => Err(cloud.CloudError.Refused(f"looking for {archive.name}: what Cloud Storage answered does not describe it"))
     200 => Ok(Seen(bucket: found[0], object: reply.body))
     404 => Ok(Seen(bucket: found[0], object: null))
     else => Err(cloud.CloudError.Refused(f"looking for {archive.name}: {reason(reply)}"))
@@ -179,7 +195,7 @@ proc reach(world: World, goal: Goal, project: Str, place: cloud.Upload, archive:
     if act in tried {
       let hint = match act {
         MakeBucket => ". The name may be taken in another project"
-        DeleteBucket => ". What others put there, or an upload that came late, is deleted a day after it arrived"
+        DeleteBucket => ". What others put there, or an upload that came late, is deleted some time after a day"
         else => ""
       }
       return Err(cloud.CloudError.Unfinished(f"could not {act}: {answer}{hint}. Run the same command again to go on"))

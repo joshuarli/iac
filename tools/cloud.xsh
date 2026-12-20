@@ -18,7 +18,7 @@ const USAGE = """usage: cloud.xsh plan|settle|abandon|adopt|show DECLARATION STA
           prints what Google reports that the declaration leaves open; changes nothing in Google Cloud
   show    print the recorded state
   upload  put the .tar.gz archive of a disk image into the bucket that the declaration names, making that if needed, and print
-          the address for the image's declaration; Cloud Storage deletes the archive after a day
+          the address for the image's declaration; Cloud Storage deletes the archive some time after a day
   remove  delete that archive from the bucket, and then the bucket; both commands can be repeated after an interruption
 
 Only resources named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
@@ -34,14 +34,14 @@ proc carry(action: Str, wanted: cloud.Declaration, source: Path) -> Result[Unit,
   let place = wanted.upload
   if place == null { return Err(cloud.CloudError.Invalid("the declaration has no [upload]")) }
   let world = cloud_upload.World(ask: cloud_google.ask, put: cloud_google.put, after: nothing)
-  let archive = cloud_upload.measured(source)?
+  let archive = cloud_upload.measured(source, nothing)?
   if action == "remove" {
     cloud_upload.remove(world, wanted.project, place, archive)?
-    print f"nothing is left of {source} in Cloud Storage"
+    print f"{wanted.project} has no bucket {place.bucket} in Cloud Storage, so nothing of {source} is left there"
     return Ok()
   }
   let there = cloud_upload.upload(world, wanted.project, place, archive)?
-  print f"uploaded at {cloud.text(there.get("timeCreated") ?? null)}; Cloud Storage deletes it a day later"
+  print f"uploaded at {cloud.text(there.get("timeCreated") ?? null)}; Cloud Storage deletes it some time after a day, so make the image within one"
   print (cloud_upload.address(place, archive))
   Ok()
 }

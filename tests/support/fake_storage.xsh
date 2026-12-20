@@ -44,7 +44,7 @@ export pure with_bucket(known: Known, project: Str, name: Str, fields: Map[Any])
 
 ## Make or replace an object.
 export pure with_object(known: Known, bucket: Str, name: Str, size: Int, md5: Str) -> Known {
-  let made: Map[Any] = {name: name, bucket: bucket, size: f"{size}", md5Hash: md5, generation: f"{known.next}", timeCreated: "2026-12-20T11:00:00.000Z"}
+  let made: Map[Any] = {kind: "storage#object", name: name, bucket: bucket, size: f"{size}", md5Hash: md5, generation: f"{known.next}", timeCreated: "2026-12-20T11:00:00.000Z"}
   {...known, objects: known.objects.set(f"{bucket}/{name}", made), next: known.next + 1}
 }
 
@@ -66,7 +66,7 @@ export pure done(known: Known, project: Str, method: Str, url: Str, body: Map[An
     if asked != project { return refusal(known, 403, "The caller does not have access to this project.") }
     if method == "GET" {
       let prefix = query.get("prefix") ?? ""
-      return said(known, 200, {items: [bucket.remove("project").remove("made") for {key: name, value: bucket} in known.buckets if name.starts_with(prefix) and bucket.get("project") == Ok(project)]})
+      return said(known, 200, {kind: "storage#buckets", items: [bucket.remove("project").remove("made") for {key: name, value: bucket} in known.buckets if name.starts_with(prefix) and bucket.get("project") == Ok(project)]})
     }
     let fields = cloud.object(body)
     let name = cloud.text(fields.get("name") ?? null)

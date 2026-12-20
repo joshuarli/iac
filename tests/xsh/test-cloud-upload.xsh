@@ -23,7 +23,7 @@ proc trial(dir: Path, body: Bytes = b"a disk image") -> Result[Trial, Error] {
   storage.mkdir(parents: true)?
   let source = dir / "image.tar.gz"
   source.write(body)?
-  Ok(Trial(storage:, archive: cloud_upload.measured(source)?))
+  Ok(Trial(storage:, archive: cloud_upload.measured(source, stop)?))
 }
 
 proc without_token(method: Str, url: Str, body: Map[Any]?) -> Result[cloud_upload.Answer, Error] {
@@ -34,11 +34,31 @@ proc without_token(method: Str, url: Str, body: Map[Any]?) -> Result[cloud_uploa
 proc ask(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud_upload.Answer, Error] {
   let found = problem(without_token(method, url, body))
   if found != "GOOGLE_OAUTH_ACCESS_TOKEN is not set" { fail found }
+  let source = Path(env.get(fake_storage.VARIABLE)?) / "instead"
+  if method == "GET" and source.exists()? {
+    let instead = json.decode(source.read_text()?)?.require(Instead)?
+    let of_object = "/o/" in url
+    if of_object == instead.of_object { return Ok(cloud_upload.Answer(status: instead.status, body: instead.body, location: "", range: "")) }
+  }
   fake_storage.ask(method, url, body)
 }
 
+# What is answered instead of the truth to each look for the bucket, or for the object.
+type Instead = {of_object: Bool, status: Int, body: Map[Any]}
+
+proc put(session: Str, data: Bytes, offset: Int, archive: cloud_upload.Archive) [env, fs, net, time, error] -> Result[cloud_upload.Answer, Error] {
+  # A file named after an offset holds the Range header of the one answer that asks for more there, whatever was sent.
+  let source = Path(env.get(fake_storage.VARIABLE)?) / f"range-{offset}"
+  if source.exists()? {
+    let range = source.read_text()?
+    source.remove()?
+    return Ok(cloud_upload.Answer(status: 308, body: {}, location: "", range:))
+  }
+  fake_storage.put(session, data, offset, archive)
+}
+
 pure world() -> cloud_upload.World {
-  cloud_upload.World(ask:, put: fake_storage.put, after: stop)
+  cloud_upload.World(ask:, put:, after: stop)
 }
 
 proc uploaded(at: Trial, stop_at: Str = "", place: cloud.Upload = PLACE) -> Result[Map[Any], Error] {
@@ -206,6 +226,8 @@ test a_bucket_that_is_not_from_here_is_left_alone { |ctx|
     {change: r"""{"storageClass": "ARCHIVE"}""", says: "storageClass"},
     {change: r"""{"versioning": {"enabled": true}}""", says: "versioning.enabled"},
     {change: r"""{"retentionPolicy": {"retentionPeriod": "86400"}}""", says: "retentionPolicy.retentionPeriod"},
+    {change: r"""{"defaultEventBasedHold": true}""", says: "defaultEventBasedHold"},
+    {change: r"""{"objectRetention": {"mode": "Enabled"}}""", says: "objectRetention.mode"},
   ] {
     let fields: Map[Any] = {...right, ...json.decode(wrong.change)?.require(Map[Any])?}
     know(at, fake_storage.with_bucket(fake_storage.empty(), PROJECT, "iac-trial-box", fields))?
@@ -214,6 +236,76 @@ test a_bucket_that_is_not_from_here_is_left_alone { |ctx|
     assert known(at)? == there
   }
   assert writes(at)?.len() == sent
+}
+
+test only_a_whole_and_readable_answer_says_that_something_is_missing { |ctx|
+  for index, case in [
+    {of_object: false, status: 403, body: r"""{"error": {"message": "no access"}}""", says: "looking for the bucket iac-trial-box: HTTP 403 no access"},
+    {of_object: false, status: 200, body: "{}", says: "did not answer with a whole list"},
+    {of_object: false, status: 200, body: r"""{"kind": "storage#buckets", "nextPageToken": "x"}""", says: "did not answer with a whole list"},
+    {of_object: false, status: 200, body: r"""{"kind": "storage#buckets", "unreachable": ["projects/_/buckets/iac-trial-box"]}""", says: "did not answer with a whole list"},
+    {of_object: false, status: 200, body: r"""{"kind": "storage#buckets", "items": {}}""", says: "did not answer with a whole list"},
+    {of_object: false, status: 200, body: r"""{"kind": "storage#buckets", "items": [{}]}""", says: "did not answer with a whole list"},
+    {of_object: true, status: 403, body: r"""{"error": {"message": "no access"}}""", says: ".tar.gz: HTTP 403 no access"},
+    {of_object: true, status: 503, body: "{}", says: ".tar.gz: HTTP 503"},
+    {of_object: true, status: 200, body: "{}", says: "what Cloud Storage answered does not describe it"},
+  ] {
+    let at = trial(test.temp_dir(ctx)? / f"{index}")?
+    let _ = uploaded(at)?
+    let before = known(at)?
+    (at.storage / "instead").write(json.encode(Instead(of_object: case.of_object, status: case.status, body: json.decode(case.body)?.require(Map[Any])?))?)?
+    for result in [problem(uploaded(at)), problem(removed(at))] { assert case.says in result, f"{index}: {result}" }
+    assert known(at)? == before and writes(at)?.len() == 3
+  }
+}
+
+test a_bucket_whose_name_only_starts_the_same_is_another_one { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  know(at, fake_storage.with_bucket(fake_storage.empty(), PROJECT, "iac-trial-box-2", cloud_upload.settings(PLACE)))?
+  removed(at)?
+  assert writes(at)?.is_empty()
+  let _ = uploaded(at)?
+  assert (known(at)?.buckets.keys() |> sort) == ["iac-trial-box", "iac-trial-box-2"]
+  removed(at)?
+  assert known(at)?.buckets.keys() == ["iac-trial-box-2"]
+}
+
+test cloud_storage_cannot_say_that_it_has_more_or_less_than_it_was_sent { |ctx|
+  for index, case in [
+    {offset: 0, range: ""}, {offset: 0, range: "bytes=5-9"}, {offset: 0, range: "bytes=0-9999999"}, {offset: 8388608, range: "bytes=0-8388607"}, {offset: 8388608, range: "bytes=0-99"},
+    {offset: 16777216, range: "bytes=0-16789560"},
+  ] {
+    let at = trial(test.temp_dir(ctx)? / f"{index}", body: random.bytes(2 * 8388608 + 12345)?)?
+    (at.storage / f"range-{case.offset}").write(case.range)?
+    let result = problem(uploaded(at))
+    assert "could not send the archive: Cloud Storage did not take what was sent" in result, f"{case.range}: {result}"
+    assert known(at)?.objects.is_empty()
+  }
+}
+
+proc rewrite(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
+  if step == "named" { Path(env.get("IAC_FAKE_ARCHIVE")?).write(env.get("IAC_FAKE_CONTENT")?)? }
+  Ok()
+}
+
+proc remeasured(source: Path, content: Str) -> Result[cloud_upload.Archive, Error] {
+  env ({IAC_FAKE_ARCHIVE: source, IAC_FAKE_CONTENT: content}) { cloud_upload.measured(source, rewrite)? }
+}
+
+test an_archive_that_changes_while_it_is_measured_is_refused { |ctx|
+  let source = test.temp_dir(ctx)? / "image.tar.gz"
+  for content in ["b disk image", "a longer disk image"] {
+    source.write("a disk image")?
+    let found = problem(remeasured(source, content))
+    assert "changed while it was read" in found, found
+  }
+}
+
+test the_address_of_an_upload_is_in_no_message { |ctx|
+  let session = "https://storage.googleapis.com/upload/storage/v1/b/iac-trial-box/o?upload_id=abc"
+  test.mock(ctx, "net.request", {url: session, method: "PUT"}, Err(error.failure(f"cannot connect to {session}")))?
+  let archive = cloud_upload.Archive(source: p"unused", name: "x", size: 1, md5: "")
+  assert problem(cloud_google.put(session, b"x", 0, archive)) == "the connection failed while sending the bytes from 0"
 }
 
 test another_archive_under_the_same_name_is_left_alone { |ctx|
@@ -233,7 +325,7 @@ test a_bucket_with_something_else_in_it_stays { |ctx|
   let _ = uploaded(at)?
   know(at, fake_storage.with_object(known(at)?, "iac-trial-box", "theirs", 1, "dGhlaXJz"))?
   let said = problem(removed(at))
-  assert "not empty" in said and "deleted a day after it arrived" in said, said
+  assert "not empty" in said and "deleted some time after a day" in said, said
   assert known(at)?.objects.keys() == ["iac-trial-box/theirs"]
 }
 
