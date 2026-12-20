@@ -113,7 +113,9 @@ proc schema() -> Result[Map[Any], Error] {
 proc trial(dir: Path) -> Result[Trial, Error] {
   let google = dir / "google"
   google.mkdir()?
-  Ok(Trial(schema: schema()?, google:, state: dir / "state"))
+  let at = Trial(schema: schema()?, google:, state: dir / "state")
+  has_archives(at, [ours(ONE), ours(TWO)])?
+  Ok(at)
 }
 
 proc declared(at: Trial, body: Str) -> Result[cloud.Declaration, Error] {
@@ -232,6 +234,16 @@ test a_change_that_google_fails_is_reported_and_not_recorded { |ctx|
     assert cloud.load(at.state, PROJECT)? == before and planned(at, wanted)? == plan
     make(at, wanted)?
   }
+}
+
+test the_limit_of_a_plan_is_kept_with_it { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let limit = cloud.Limit(nanos: 5, hours: 1)
+  let digest = cloud.save_plan(at.state, {...planned(at, NETWORK)?, limit: limit})?
+  let saved = cloud.saved_plan(at.state, digest)?
+  assert saved.limit == limit
+  applied(at, NETWORK, saved)?
+  assert planned(at, NETWORK)?.steps.is_empty()
 }
 
 test only_the_reviewed_plan_is_applied { |ctx|
@@ -1710,7 +1722,6 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
   let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
   for step in cloud.STEPS {
     let at = trial(test.temp_dir(ctx)? / step)?
-    has_archives(at, [ours(ONE), ours(TWO)])?
     var sent = 0
     for wanted in [
       IMAGE + disk, IMAGE.replace(ONE, with: TWO) + disk, IMAGE.replace(ONE, with: TWO).replace("X86_64", with: "ARM64") + disk,
@@ -1720,9 +1731,9 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
         let plan = planned(at, wanted)?
         if plan.steps.is_empty() { break }
         assert "update image" not in summary(plan)
-        let replaces = "delete image" in summary(plan) and "create image" in summary(plan)
-        let warned = f"  only if the archive of the new one is in Cloud Storage by then: {archive_at(TWO)}, 1000 bytes" in cloud.render(plan)
-        assert warned == replaces
+        let makes = "create image" in summary(plan)
+        let warned = f"  only if this archive is in Cloud Storage by then: {archive_at(if wanted == IMAGE + disk { ONE } else { TWO })}, 1000 bytes" in cloud.render(plan)
+        assert warned == makes
         assert applied(at, wanted, plan, stop_at: step) is Err(_) and settled(at)? == (step != "recorded")
         sent += 1
         assert writes(at)? == sent
@@ -1761,6 +1772,9 @@ test an_image_is_not_deleted_for_an_archive_that_is_not_there { |ctx|
     make(at, IMAGE)?
     let before = known(at)?
     has_archives(at, [case.stored])?
+    # One that is made for the first time costs what its archive says, so that is compared too.
+    let another = IMAGE + wanted.replace("iac-trial-image", with: "iac-trial-other")
+    assert case.says in message(applied(at, another, planned(at, another)?)), message(applied(at, another, planned(at, another)?))
     assert case.says in message(applied(at, wanted, planned(at, wanted)?)), message(applied(at, wanted, planned(at, wanted)?))
     assert writes(at)? == 1 and known(at)? == before and !settled(at)?
     # Once it is there, the same declaration goes through.

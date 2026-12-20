@@ -115,9 +115,9 @@ Beside `kind`, a resource can have:
 
 ### What it costs
 
-`plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more.
+`plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more. The limit is saved with the plan, and `apply` holds everything declared against it once more before it asks Google anything.
 
-The prices are in `lib/cloud_prices.xsh`, each with its day and page. Look them up again before relying on them; nothing does that by itself. They are for Oregon (`us-west1`) only. Anything without a price there is refused, with or without a limit: other regions and machine types, images of other projects, firewall logs, and an image without `archive`, because that says how large it is. To add one, add a line to the table.
+The prices are in `lib/cloud_prices.xsh`, each with its day and page. Look them up again before relying on them; nothing does that by itself. They are for Oregon (`us-west1`) only. Anything without a price there is refused, with or without a limit: other regions and machine types, images of other projects, firewall logs, and an image without `archive`, because that says how large it is. To add one, add a line to the table. An archive in Cloud Storage counts with the size in `[upload]`, such as `costs = ["1 GB Cloud Storage in US-WEST1"]`, which `upload` insists on, or with what the declared images are made from, if that is more. So a declaration without an image yet can be planned too.
 
 Where something is in doubt, the higher amount counts: a month is the longest one, amounts are rounded up, an instance counts as running all the time, and an archive as if it stayed. The free allowance is printed but not subtracted, because it is for all projects of a billing account together, and boxes may already use it up. Not in the sum are:
 
@@ -160,7 +160,8 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 
 **A new archive gets a new image with another name,** such as `iac-trial-image-2`. Declare it beside the old one, with a new disk made from it, and give the instance [that disk](#another-boot-disk). If the new image cannot be made, nothing else has changed. The old image stays as long as it is declared. Once nothing needs it, declare it with `protected = false`, apply that, and take it out of the declaration; images are deleted last in a plan.
 
-Replacing an image under its name deletes the old one first, so for a while there is none, and if the new one cannot be made there is nothing to go back to. It is still useful if something outside the declaration refers to the image by its name, or for trials, where nobody needs the old one. It needs `protected = false` and `archive = {bytes = ..., md5 = "..."}` beside `kind`, as `upload` prints it. Just before the deletion is sent, also when an interrupted one is sent again, the engine asks Cloud Storage for the archive. Unless it is there with that size and MD5, nothing is deleted. This needs a sign-in with `storage`.
+Replacing an image under its name deletes the old one first, so for a while there is none, and if the new one cannot be made there is nothing to go back to. It is still useful if something outside the declaration refers to the image by its name, or for trials, where nobody needs the old one. It needs `protected = false` and `archive = {bytes = ..., md5 = "..."}` beside `kind`, as `upload` prints it. 
+Just before an image with `archive` is made, or deleted to be made anew, also when an interrupted request is sent again, the engine asks Cloud Storage for the archive. Unless it is there with that size and MD5, nothing is sent. So what the image costs is also right the first time. This needs a sign-in with `storage`.
 
 `upload` and `remove` can be interrupted anywhere and started again. Make the image within a day: some time after that Cloud Storage deletes the archive by itself. Keep the archive on this machine until it is removed there, because its checksums say what may be deleted. This needs a sign-in with `storage`, as above.
 

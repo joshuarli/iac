@@ -70,10 +70,12 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
       let found = cloud.plan(schema, wanted, state, cloud.observe(world, wanted, state)?)?
       print (cloud.render(found))
       print (cost)
-      if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, found)?}" }
+      if cloud.size(found) > 0 { print f"plan {cloud.save_plan(directory, {...found, limit: most})?}" }
     }
     "apply" => {
       let reviewed = cloud.saved_plan(directory, args[3])?
+      # The prices known here, or the declaration, can have changed since.
+      let _ = cloud_prices.checked(cloud_prices.estimate(wanted), reviewed.limit)?
       let outcome = cloud.apply(world, schema, wanted, directory, reviewed)
       if outcome is Err(_) { tell_what_is_off(world, directory, wanted.project) }
       outcome?
