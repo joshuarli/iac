@@ -174,7 +174,11 @@ The answers for the network and the firewall rule are real ones, from `recorded.
 
 `lib/cloud_types.xsh` has a record for each kind that this engine can change: the fields that a declaration may have, and the values of those for which Google lists them. None of the fields is required, because Google's description requires only the name. Service accounts have no record: nothing about them has listed values or costs money.
 
-Which fields there are is decided in `FIELDS` in `tools/cloud_schema.xsh`: for subnetworks, disks, images and instances those that cost nothing or whose cost the engine names, and for networks and firewall rules all that a client can set. The rest comes from Google. To make the file again from the newest description:
+Which fields there are is decided in `FIELDS` in `tools/cloud_schema.xsh`: for subnetworks, disks, images and instances those that cost nothing or whose cost the engine names, and for networks and firewall rules all that a client can set. The rest comes from Google.
+
+The engine reads each declaration as such a record. A value that Google does not list is refused at once, and so is a field that the record does not have when a change is planned, because nobody knows whether it costs something. If Google adds a value, the file has to be made again before that value can be declared. What Google answers is not held to these lists.
+
+To make the file again from the newest description:
 
 ```sh
 curl -fsS 'https://www.googleapis.com/discovery/v1/apis/compute/v1/rest' >COMPUTE_JSON

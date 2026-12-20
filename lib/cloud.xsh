@@ -5,6 +5,7 @@
 ##! Each change is written down before it is sent, under an ID that Google also keeps. After a crash, `settle` asks
 ##! Google what became of it.
 
+use cloud_types
 use files
 
 ## Why cloud resources could not be planned or changed.
@@ -83,6 +84,7 @@ const ONLY = "this experiment changes only what is named iac-trial-..."
 const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 const LOCATION = rx"^(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)$"
+const INDEX = rx"\[[0-9]+\]"
 const DEVICE = rx"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 # Google ignores a request whose ID it has seen, but does not say for how long it remembers one.
@@ -112,28 +114,6 @@ export const VERBS: Map[Map[Str]] = {
   instance: {deletionProtection: "setDeletionProtection", disks: "setDiskAutoDelete", labels: "setLabels", metadata: "setMetadata", tags: "setTags"},
 }
 
-# Fields that cost nothing, or whose cost `charges` names. Whether others cost something is unknown here.
-const PRICED: Map[List[Str]] = {
-  subnetwork: ["description", "ipCidrRange", "ipv6AccessType", "network", "privateIpGoogleAccess", "secondaryIpRanges", "stackType"],
-  disk: ["description", "labels", "sizeGb", "sourceImage", "type"],
-  image: ["architecture", "description", "family", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
-  instance: [
-    "canIpForward", "deletionProtection", "description", "disks", "hostname", "labels", "machineType", "metadata",
-    "networkInterfaces", "scheduling", "serviceAccounts", "shieldedInstanceConfig", "tags",
-  ],
-}
-
-# The same for what is inside some of the fields of an instance. Some of the rest also let Google delete an instance by itself, or
-# are never reported, so that they would look changed for good.
-const PRICED_INSIDE: Map[List[Str]] = {
-  disks: ["autoDelete", "boot", "deviceName", "mode", "source"],
-  networkInterfaces: ["accessConfigs", "ipv6AccessConfigs", "network", "networkIP", "stackType", "subnetwork"],
-  scheduling: ["automaticRestart", "onHostMaintenance", "preemptible", "provisioningModel"],
-}
-
-# The same for the external addresses in a network interface. An address of one's own choice would be a reserved one, which can cost more.
-const PRICED_ADDRESS = ["name", "networkTier", "type"]
-
 # Fields that link to another resource, at any depth.
 const LINKS = ["machineType", "network", "source", "sourceImage", "subnetwork"]
 
@@ -157,53 +137,75 @@ pure changeable(kind: Kind) -> List[Str] {
 
 type Charges = {costs: List[Str], problems: List[Str]}
 
+# A record needs all of its fields, so what is not declared becomes null.
+pure filled(schema: Any, value: Any) -> Any {
+  match value {
+    fields is Map[Any] => {
+      var out = fields
+      for {key: name, value: part} in object(object(schema).get("fields") ?? null) { out[name] = filled(part, fields.get(name) ?? null) }
+      out
+    }
+    items is List[Any] => [filled(object(schema).get("items") ?? null, item) for item in items]
+    else => value
+  }
+}
+
+# Declared fields that can become a record: only what was read from a text can.
+pure complete(schema: Map[Any], kind: Kind, fields: Map[Any]) -> Result[Any, Error] {
+  json.decode(json.encode(filled(schema.get(f"{kind}") ?? null, fields))?)
+}
+
+# The part of complete fields that lib/cloud_types.xsh knows. An error if a value is none of those that Google lists.
+pure typed(kind: Kind, full: Any) -> Result[Any, Error] {
+  json.decode(match kind {
+    Network => json.encode(full.require_stripped(cloud_types.Network)?)?
+    Subnetwork => json.encode(full.require_stripped(cloud_types.Subnetwork)?)?
+    Firewall => json.encode(full.require_stripped(cloud_types.Firewall)?)?
+    Disk => json.encode(full.require_stripped(cloud_types.Disk)?)?
+    Instance => json.encode(full.require_stripped(cloud_types.Instance)?)?
+    Image => json.encode(full.require_stripped(cloud_types.Image)?)?
+    ServiceAccount => json.encode(full)?
+  })
+}
+
 # What Google may charge for in a resource, and what nobody can tell from its declaration.
-pure charges(project: Str, kind: Kind, fields: Map[Any]) -> Charges {
-  let priced = PRICED.get(f"{kind}") ?? fields.keys()
-  let inside = if kind == Instance { [
-    f"{field}.{part}"
-    for {key: field, value: known} in PRICED_INSIDE
-    for item in each(fields.get(field) ?? null)
-    for part in object(item).keys()
-    if part not in known
-  ] + [
-    f"networkInterfaces.{field}.{part}"
-    for item in each(fields.get("networkInterfaces") ?? null)
-    for field in ["accessConfigs", "ipv6AccessConfigs"]
-    for address in each(object(item).get(field) ?? null)
-    for part in object(address).keys()
-    if part not in PRICED_ADDRESS
-  ] } else { [] }
-  let problems = [f"{field}: whether this costs something is not known here" for field in [name for name in fields.keys() if name not in priced] + inside]
+pure charges(schema: Map[Any], project: Str, kind: Kind, fields: Map[Any]) -> Result[Charges, Error] {
+  let full = complete(schema, kind, fields)?
+  let problems = [f"{INDEX.replace(change.path, with: "")}: whether this costs something is not known here" for change in extras(typed(kind, full)?, fields, "")]
   match kind {
-    Network | Subnetwork | ServiceAccount => Charges(costs: [], problems:)
-    Firewall => Charges(costs: if value_at(fields, "logConfig.enable") == true { ["firewall logs"] } else { [] }, problems:)
+    Network | Subnetwork | ServiceAccount => Ok(Charges(costs: [], problems:))
+    Firewall => {
+      let logs = full.require(cloud_types.Firewall)?.logConfig
+      Ok(Charges(costs: if logs != null and (logs.enable ?? false) { ["firewall logs"] } else { [] }, problems:))
+    }
     Disk => {
-      let size = text(fields.get("sizeGb") ?? null)
-      let sort_of_disk = text(fields.get("type") ?? null).split("/")[-1]
+      let disk = full.require(cloud_types.Disk)?
+      let size = disk.sizeGb ?? ""
+      let sort_of_disk = (disk.type ?? "").split("/")[-1]
       # Some images have a licence fee.
-      let image = text(fields.get("sourceImage") ?? null)
+      let image = disk.sourceImage ?? ""
       let owner = if "projects/" in image { image.split("projects/")[1].split("/")[0] } else { project }
-      Charges(
+      Ok(Charges(
         costs: [f"{size} GB {sort_of_disk}"] + (if owner == project { [] } else { [f"image of {owner}"] }),
         problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] }),
-      )
+      ))
     }
     Image => {
-      let places = [text(place) for place in items_of(fields.get("storageLocations") ?? null)]
-      Charges(
+      let places = full.require(cloud_types.Image)?.storageLocations ?? []
+      Ok(Charges(
         costs: [f"image storage in {place}" for place in places],
         problems: problems + (if places.len() == 1 { [] } else { ["storageLocations must name one place, because that decides the cost"] }),
-      )
+      ))
     }
     Instance => {
-      let attached = items_of(fields.get("disks") ?? null)
-      let made = [index for index in range(attached.len()) if text(object(attached[index]).get("source") ?? null) == ""]
-      let external = [address for part in items_of(fields.get("networkInterfaces") ?? null) for address in items_of(object(part).get("accessConfigs") ?? null)]
-      Charges(
-        costs: [text(fields.get("machineType") ?? null).split("/")[-1]] + ["external IPv4 address" for _address in external],
+      let machine = full.require(cloud_types.Instance)?
+      let attached = machine.disks ?? []
+      let made = [index for index in range(attached.len()) if (attached[index].source ?? "") == ""]
+      let external = [address for wire in machine.networkInterfaces ?? [] for address in wire.accessConfigs ?? []]
+      Ok(Charges(
+        costs: [(machine.machineType ?? "").split("/")[-1]] + ["external IPv4 address" for _address in external],
         problems: problems + [f"disks[{index}]: declare the disk as a resource and link to it" for index in made],
-      )
+      ))
     }
   }
 }
@@ -317,14 +319,6 @@ export pure items_of(value: Any) -> List[Any] {
   match value {
     items is List[Any] => items
     else => []
-  }
-}
-
-# The items of a list, or the one value that is not a list.
-pure each(value: Any) -> List[Any] {
-  match value {
-    items is List[Any] => items
-    else => [value]
   }
 }
 
@@ -519,7 +513,14 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
     if !LOCATION.matches(item.location) or !item.location.starts_with(scope(item.kind)) { found += [f"{names[index]}.location: must start with {scope(item.kind)}"] }
     if "name" in item.fields { found += [f"{names[index]}.name: belongs beside kind"] }
     let fields = object(linked(links, item.fields)?)
-    found += mistakes(schema.get(f"{item.kind}") ?? null, fields, names[index]) + vague(linking(item.kind), fields, names[index])
+    let wrong = mistakes(schema.get(f"{item.kind}") ?? null, fields, names[index])
+    found += wrong + vague(linking(item.kind), fields, names[index])
+    if wrong.is_empty() {
+      match typed(item.kind, complete(schema, item.kind, fields)?) {
+        Ok(_) => {}
+        Err(failure) => { found += [f"{names[index]}: {failure.message}"] }
+      }
+    }
     let archive = text(value_at(fields, "rawDisk.source"))
     if item.kind == Image and !archive.starts_with(ARCHIVES) { found += [f"{names[index]}.rawDisk.source: must be the address of an archive, starting with {ARCHIVES}"] }
     resources += [{...item, fields: fields}]
@@ -748,7 +749,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
         problems += [f"{label} does not exist; {limit(item.kind)}"]
         continue
       }
-      problems += unpaid(wanted.project, item)
+      problems += unpaid(schema, wanted.project, item)
       steps += [creation(item)]
       continue
     }
@@ -775,7 +776,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     if !changes.is_empty() and !allowed(item.kind, item.location, item.name) {
       problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {limit(item.kind)}" for change in changes]
     } else if !changes.is_empty() {
-      problems += unpaid(wanted.project, item)
+      problems += unpaid(schema, wanted.project, item)
       let parts = updates(item, known, live, changes)
       if parts != null { steps += parts } else {
         let fixed = [change.path for change in changes if top(change.path) not in changeable(item.kind) or change.path in ["disks", "ipv6AccessType"]]
@@ -788,7 +789,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
       }
     }
     if steps.len() == planned and canonical(known.fields) != canonical(item.fields) {
-      problems += unpaid(wanted.project, item)
+      problems += unpaid(schema, wanted.project, item)
       redeclared += [Redeclared(kind: item.kind, name: item.name, fields: item.fields, settled: object(accepted(item.fields, known.settled, now)), changes: differences(item.fields, known.fields, true))]
     }
     let undeclared = [
@@ -834,9 +835,12 @@ pure creation(item: Resource) -> Step {
 }
 
 # What is wrong with the costs that a resource declares.
-pure unpaid(project: Str, item: Resource) -> List[Str] {
-  let due = charges(project, item.kind, item.fields)
+pure unpaid(schema: Map[Any], project: Str, item: Resource) -> List[Str] {
   let label = f"{item.kind} {item.name}"
+  let due = match charges(schema, project, item.kind, item.fields) {
+    Ok(found) => found
+    Err(failure) => { return [f"{label}: {failure.message}"] }
+  }
   if canonical(due.costs) == canonical(item.costs) { return [f"{label}: {problem}" for problem in due.problems] }
   [f"{label}: {problem}" for problem in due.problems] + [f"{label}: Google may charge for {shown(due.costs)}, and its declaration allows {shown(item.costs)} as costs"]
 }

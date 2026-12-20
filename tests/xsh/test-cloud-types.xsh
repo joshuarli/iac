@@ -1,3 +1,5 @@
+use cloud
+
 # What `types` of tools/cloud_schema.xsh makes of a description, or what it says if it makes nothing.
 proc made(source: Path) -> Result[Str, Error] {
   let root = fs.cwd()?
@@ -49,5 +51,23 @@ test a_description_that_cannot_give_the_types_is_refused { |ctx|
     place.write_atomic(json.encode(with_disk(source, {type: case.part})?)?)?
     let said = made(place)?
     assert case.says in said, said
+  }
+}
+
+test a_value_that_google_does_not_list_is_refused { |_ctx|
+  let schema = read("lib/cloud_compute.json")?
+  let body = (fs.cwd()? / "tests/fixtures/cloud/compare/declared.toml").read_text()?
+  let _ = cloud.declared(schema, body)?
+  for case in [
+    {from: "\"INGRESS\"", to: "\"INGRES\"", says: "firewall/iac-trial-ssh: schema check failed at direction: "},
+    {from: "\"REGIONAL\"", to: "\"regional\"", says: "network/iac-trial-net: schema check failed at routingConfig.routingMode: "},
+    {from: "\"IPV4_ONLY\"\nprivate", to: "\"IPV4\"\nprivate", says: "subnetwork/iac-trial-subnet: schema check failed at stackType: "},
+    {from: "family =", to: "architecture = \"AMD64\"\nfamily =", says: "image/iac-trial-image: schema check failed at architecture: "},
+    {from: "boot = true", to: "boot = true, mode = \"READ\"", says: "instance/iac-trial-vm: schema check failed at disks[0].mode: "},
+  ] {
+    match cloud.declared(schema, body.replace(case.from, with: case.to)) {
+      Ok(_) => { assert false, f"accepted {case.to}" }
+      Err(failure) => { assert failure.message.starts_with(case.says), failure.message }
+    }
   }
 }
