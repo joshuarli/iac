@@ -120,43 +120,6 @@ export pure roles() -> List[Role] {
   ]
 }
 
-const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
-const MEMBER = rx"^(user|serviceAccount):[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"
-const RUNS_AS = rx"^[a-z0-9-]+@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"
-
-# The end of a gcloud command that grants a role, or takes it back. gcloud needs the condition for both.
-pure binding(project: Str, member: Str, runs_as: Str, role: Role, change: Str) -> Str {
-  let condition = if role.condition == "" { "None" } else { f"'title={role.role},expression={role.condition}'" }
-  let where = if role.on == Project { f"projects {change} {project}" } else { f"iam service-accounts {change} {runs_as} --project={project}" }
-  f"gcloud {where} --member={member} --role=projects/{project}/roles/{role.role} --condition={condition} --quiet"
-}
-
-pure checked(project: Str, member: Str, runs_as: Str) -> Result[Unit, cloud.CloudError] {
-  if !PROJECT.matches(project) { return Err(cloud.CloudError.Invalid(f"not a project ID: {project}")) }
-  if !MEMBER.matches(member) { return Err(cloud.CloudError.Invalid(f"not user:ADDRESS or serviceAccount:ADDRESS: {member}")) }
-  if !RUNS_AS.matches(runs_as) { return Err(cloud.CloudError.Invalid(f"not the address of a service account: {runs_as}")) }
-  Ok()
-}
-
-## The commands with which the owner makes the roles and grants them to a member such as `user:...` or `serviceAccount:...`. `runs_as` is the
-## address of the service account that instances run as. No command asks anything, because a question would swallow the next pasted line.
-export pure granting(project: Str, member: Str, runs_as: Str) -> Result[List[Str], cloud.CloudError] {
-  checked(project, member, runs_as)?
-  Ok([
-    line for role in roles()
-    for line in [
-      f"gcloud iam roles create {role.role} --project={project} --title={role.role} --stage=GA --permissions={role.permissions.join(",")} --quiet",
-      binding(project, member, runs_as, role, "add-iam-policy-binding"),
-    ]
-  ])
-}
-
-## The commands that take back what `granting` grants: first every grant, then the roles.
-export pure revoking(project: Str, member: Str, runs_as: Str) -> Result[List[Str], cloud.CloudError] {
-  checked(project, member, runs_as)?
-  Ok([binding(project, member, runs_as, role, "remove-iam-policy-binding") for role in roles()] + [f"gcloud iam roles delete {role.role} --project={project} --quiet" for role in roles()])
-}
-
 ## Things that the engine never does, some of which would let it give itself more. Only a sample: Google has thousands.
 export const OUTSIDE = [
   "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.attachDisk", "compute.instances.osAdminLogin",
