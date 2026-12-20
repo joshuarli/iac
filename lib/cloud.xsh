@@ -72,8 +72,9 @@ export type Later = {disk: Resource, why: Str}
 ## the disks that are no longer declared, but are not deleted while an instance may have to go back to them. `limit` is
 ## what it was planned under, which whoever applies it has to hold everything declared against once more.
 export type Plan = {project: Str, limit: Limit?, protection: List[Protection], redeclared: List[Redeclared], steps: List[Step], later: List[Later], drift: List[Drift], unseen: List[Str], halfway: List[Str]}
-## What adopting recorded, with what Google reports beyond the declaration, and what could not be read.
-export type Adopted = {added: List[Drift], unseen: List[Str]}
+## What adopting recorded, with what Google reports beyond the declaration, and what could not be read. `off` names the instances that are off and stay
+## so, although the one that each replaces was still to be started again here.
+export type Adopted = {added: List[Drift], unseen: List[Str], off: List[Str]}
 
 ## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen. An instance that was to
 ## be stopped here, and was not started here since, has in `restart` when Google last started it before that.
@@ -1278,6 +1279,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   if state.intent != null { return Err(CloudError.Unsettled(INTERRUPTED)) }
   var added: List[Recorded] = []
   var found: List[Drift] = []
+  var off: List[Str] = []
   var problems: List[Str] = []
   let observed = observe(world, wanted, state)?
   for item in wanted.resources {
@@ -1300,6 +1302,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
     let unsaid = [change for change in different if unreported(item.kind, change.path) and (change.from == null or change.from == "")]
     problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}" for change in different if change not in unsaid]
     let settled = object(chosen(schema.get(f"{item.kind}") ?? null, live))
+    if known != null and known.restart != null and status_of(live) != RUNNING { off += [item.name] }
     # Only a plan that says so lifts a protection.
     added += [Recorded(kind: item.kind, location: item.location, name: item.name, id: identity(live), protected: item.protected or (known != null and known.protected), restart: null, fields:, settled:)]
     if problems.is_empty() {
@@ -1308,7 +1311,7 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   }
   if !problems.is_empty() { return Err(CloudError.Refused(problems.join("\n"))) }
   let _ = save(directory, {...state, resources: [item for item in state.resources if recorded_as(added, item.kind, item.name) == null] + added})?
-  Ok(Adopted(added: found, unseen: observed.unseen))
+  Ok(Adopted(added: found, unseen: observed.unseen, off:))
 }
 
 # An intent whose step does not say whether it needs an archive needs none.
@@ -1701,6 +1704,7 @@ export pure render_adopted(found: Adopted) -> Str {
     lines += [f"adopted {item.kind} {item.name}"]
     for change in item.changes { lines += [if change.to == null { f"  not reported, so taken from the declaration: {change.path}" } else { f"  not declared: {change.path} = {shown(change.to)}" }] }
   }
+  for name in found.off { lines += [f"instance {name} is off and stays so; the one that it replaces was stopped here and still to be started again"] }
   if lines.is_empty() { lines = ["nothing to adopt"] }
   (lines + not_seen(found.unseen)).join("\n")
 }

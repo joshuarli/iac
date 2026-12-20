@@ -1093,6 +1093,25 @@ test a_protected_instance_gives_up_only_the_disk_that_is_named { |ctx|
   assert "@disk/gone is not declared" in failed(declared(at, naming(kept, "gone")))
 }
 
+test adopting_does_not_lose_a_start_that_is_owed { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, wired())?
+  let wanted = from_next(wired())
+  for _step in [1, 2] { assert applied(at, wanted, planned(at, wanted)?, stop_at: "recorded") is Err(_) }
+  assert cloud.render_adopted(adopted(at, wanted)?) == "nothing to adopt" and doings(planned(at, wanted)?) == SWAP_STEPS[2..]
+  # Someone makes another instance under its name. Only adopting leads on from there, so it is not refused, but says what is dropped.
+  let owed = (at.state / "state.json").read_text()?
+  let said = "instance iac-trial-vm is off and stays so; the one that it replaces was stopped here and still to be started again"
+  for status in ["RUNNING", "TERMINATED"] {
+    (at.state / "state.json").write(owed)?
+    meddle(at, MACHINE_AT, {id: "77", status: status, disks: [{source: LINKED_NEXT, boot: true, deviceName: "persistent-disk-0", index: 0}]})?
+    assert "someone replaced it; adopt it to accept that" in problem(planned(at, wanted))
+    let told = said in cloud.render_adopted(adopted(at, wanted)?)
+    assert told == (status == "TERMINATED"), status
+    assert planned(at, wanted)?.steps.is_empty() and machine_now(at)?.get("status")? == status
+  }
+}
+
 test a_swap_that_cannot_finish_says_how_the_instance_is { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   make(at, wired())?
