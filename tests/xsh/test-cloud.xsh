@@ -1317,23 +1317,27 @@ proc refused_address(method: Str, url: Str) -> Str {
 
 test nothing_else_is_asked_of_google { |_ctx|
   let account = "https://iam.googleapis.com/v1/projects/p/serviceAccounts/a@p.iam.gserviceaccount.com"
-  for right in [["GET", account], ["DELETE", "https://compute.googleapis.com/compute/v1/projects/p/global/networks/n"]] {
+  let archive = f"https://storage.googleapis.com/storage/v1/b/iac-trial-box/o/{ONE}.tar.gz"
+  for right in [["GET", account], ["GET", archive], ["DELETE", "https://compute.googleapis.com/compute/v1/projects/p/global/networks/n"]] {
     assert refused_address(right[0], right[1]) == "GOOGLE_OAUTH_ACCESS_TOKEN is not set"
   }
-  for wrong in [["DELETE", account], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
+  for wrong in [["DELETE", account], ["DELETE", archive], ["GET", archive.replace("iac-trial-", with: "")], ["GET", account + "/keys"], ["GET", "https://iam.googleapis.com/v1/projects/p/roles"], ["GET", "https://compute.googleapis.com.example.com/compute/v1/projects/p"], ["GET", "https://storage.googleapis.com/storage/v1/b/x"]] {
     assert "not a request that is needed here" in refused_address(wrong[0], wrong[1]), wrong[1]
   }
 }
 
+const ONE = "1111111111111111111111111111111111111111111111111111111111111111"
+const TWO = "2222222222222222222222222222222222222222222222222222222222222222"
 const IMAGE = """
 [[resources]]
 kind = "image"
 location = "global"
 name = "iac-trial-image"
 protected = false
+archive = {bytes = 1000, md5 = "AAAAAAAAAAAAAAAAAAAAAA=="}
 costs = ["image storage in us-west1"]
 [resources.fields]
-rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/one.tar.gz"}
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-box/1111111111111111111111111111111111111111111111111111111111111111.tar.gz"}
 storageLocations = ["us-west1"]
 architecture = "X86_64"
 guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]
@@ -1368,7 +1372,7 @@ test an_image_outlives_its_archive_when_its_labels_change { |ctx|
   let plain = IMAGE.replace("protected = false\n", with: "")
   make(at, plain)?
   let id = known(at)?.resources.get(IMAGE_AT)?.get("id")?
-  (at.google / "archives").write("")?
+  (at.google / "archives").write("{}")?
   let edited = plain.replace("architecture =", with: "labels = {use = \"web\"}\ndescription = \"a box\"\nfamily = \"box\"\narchitecture =")
   for wanted in [edited, edited.replace("\"web\"", with: "\"db\"").replace("a box", with: "the box").replace("\"box\"", with: "\"boxes\"")] {
     let plan = planned(at, wanted)?
@@ -1378,7 +1382,7 @@ test an_image_outlives_its_archive_when_its_labels_change { |ctx|
   }
   # Without a word about it, an image is protected like a disk.
   let before = writes(at)?
-  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, plain.replace("one", with: "two")))
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, plain.replace(ONE, with: TWO)))
   assert "it is protected" in problem(planned(at, "")) and writes(at)? == before
 }
 
@@ -1429,17 +1433,18 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
   let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image\"\nsizeGb =")
   for step in cloud.STEPS {
     let at = trial(test.temp_dir(ctx)? / step)?
+    has_archives(at, [ours(ONE), ours(TWO)])?
     var sent = 0
     for wanted in [
-      IMAGE + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz") + disk, IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("X86_64", with: "ARM64") + disk,
-      IMAGE.replace("one.tar.gz", with: "two.tar.gz").replace("UEFI_COMPATIBLE", with: "GVNIC") + disk, "",
+      IMAGE + disk, IMAGE.replace(ONE, with: TWO) + disk, IMAGE.replace(ONE, with: TWO).replace("X86_64", with: "ARM64") + disk,
+      IMAGE.replace(ONE, with: TWO).replace("UEFI_COMPATIBLE", with: "GVNIC") + disk, "",
     ] {
       while true {
         let plan = planned(at, wanted)?
         if plan.steps.is_empty() { break }
         assert "update image" not in summary(plan)
         let replaces = "delete image" in summary(plan) and "create image" in summary(plan)
-        let warned = "  its archive must be in Cloud Storage now, because the old image is deleted first: https://storage.googleapis.com/iac-trial-box/two.tar.gz" in cloud.render(plan)
+        let warned = f"  only if the archive of the new one is in Cloud Storage by then: {archive_at(TWO)}, 1000 bytes" in cloud.render(plan)
         assert warned == replaces
         assert applied(at, wanted, plan, stop_at: step) is Err(_) and settled(at)? == (step != "recorded")
         sent += 1
@@ -1451,6 +1456,85 @@ test an_image_is_made_anew_when_its_declaration_changes { |ctx|
   }
 }
 
+# What Cloud Storage says of the archive that IMAGE declares.
+type Stored = {digest: Str, size: Str, md5Hash: Str}
+
+pure ours(digest: Str) -> Stored {
+  Stored(digest:, size: "1000", md5Hash: "AAAAAAAAAAAAAAAAAAAAAA==")
+}
+
+pure archive_at(digest: Str) -> Str {
+  f"https://storage.googleapis.com/iac-trial-box/{digest}.tar.gz"
+}
+
+proc has_archives(at: Trial, stored: List[Stored]) -> Result[Unit, Error] {
+  var archives: Map[Stored] = {}
+  for item in stored { archives[archive_at(item.digest)] = item }
+  let _ = (at.google / "archives").write(json.encode(archives)?)?
+  Ok()
+}
+
+test an_image_is_not_deleted_for_an_archive_that_is_not_there { |ctx|
+  let wanted = IMAGE.replace(ONE, with: TWO)
+  for case in [
+    {name: "missing", stored: ours(ONE), says: "is not in Cloud Storage; upload it again"}, {name: "longer", stored: {...ours(TWO), size: "1001"}, says: "size is \"1001\", not \"1000\""},
+    {name: "other", stored: {...ours(TWO), md5Hash: "BAAAAAAAAAAAAAAAAAAAAA=="}, says: "md5Hash is \"BAAAAAAAAAAAAAAAAAAAAA==\", not"}, {name: "silent", stored: {...ours(TWO), size: ""}, says: "size is \"\", not \"1000\""},
+  ] {
+    let at = trial(test.temp_dir(ctx)? / case.name)?
+    make(at, IMAGE)?
+    let before = known(at)?
+    has_archives(at, [case.stored])?
+    assert case.says in message(applied(at, wanted, planned(at, wanted)?)), message(applied(at, wanted, planned(at, wanted)?))
+    assert writes(at)? == 1 and known(at)? == before and !settled(at)?
+    # Once it is there, the same declaration goes through.
+    has_archives(at, [ours(TWO)])?
+    make(at, wanted)?
+    assert cloud.render(planned(at, wanted)?) == "nothing to change"
+  }
+  # An interrupted deletion is not sent again either, and stays open, because the first request may still come.
+  let at = trial(test.temp_dir(ctx)? / "again")?
+  make(at, IMAGE)?
+  has_archives(at, [ours(TWO)])?
+  let plan = planned(at, wanted)?
+  (at.google / "fault").write("request")?
+  assert applied(at, wanted, plan) is Err(_) and writes(at)? == 2
+  has_archives(at, [])?
+  assert "is not in Cloud Storage" in failed(settled(at)) and writes(at)? == 2 and IMAGE_AT in known(at)?.resources
+  has_archives(at, [ours(TWO)])?
+  assert settled(at)? and writes(at)? == 3 and IMAGE_AT not in known(at)?.resources
+  # Without knowing what must be there, it is not even planned.
+  let undeclared = trial(test.temp_dir(ctx)? / "undeclared")?
+  make(undeclared, IMAGE)?
+  let silent_plan = planned(undeclared, wanted.replace("archive = {bytes = 1000, md5 = \"AAAAAAAAAAAAAAAAAAAAAA==\"}\n", with: ""))
+  assert "declare the new one with another name" in problem(silent_plan), problem(silent_plan)
+}
+
+# A new archive gets an image of another name, so nothing is taken away before the new image is in use.
+test a_new_version_of_an_image_leaves_the_old_one_until_nobody_declares_it { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let first = IMAGE.replace("iac-trial-image", with: "iac-trial-image-1").replace("protected = false\n", with: "")
+  let second = first.replace("iac-trial-image-1", with: "iac-trial-image-2").replace(ONE, with: TWO)
+  let disk = DISK.replace("sizeGb =", with: "sourceImage = \"@image/iac-trial-image-1\"\nsizeGb =")
+  let next = disk.replace("iac-trial-disk", with: "iac-trial-next").replace("image-1", with: "image-2")
+  has_archives(at, [ours(ONE)])?
+  make(at, first + disk + MACHINE)?
+  let before = machine_now(at)?
+  # Its archive is missing, so the new image cannot be made. What there was goes on.
+  let wanted = first + second + disk + next + from_next(MACHINE)
+  assert doings(planned(at, wanted)?) == ["create iac-trial-image-2", "create iac-trial-next"] + SWAP_STEPS
+  assert applied(at, wanted, planned(at, wanted)?) is Err(_) and machine_now(at)? == before
+  has_archives(at, [ours(TWO)])?
+  make(at, wanted)?
+  assert booted_from(machine_now(at)?) == "iac-trial-next" and machine_now(at)?.get("status")? == "RUNNING"
+  # The old image goes only when that is declared twice: that it is no longer protected, and that it is not needed.
+  let left = second + next + from_next(MACHINE)
+  assert "image iac-trial-image-1 is no longer declared, but it is protected" in problem(planned(at, left))
+  make(at, first.replace("costs =", with: "protected = false\ncosts =") + disk + left)?
+  assert doings(planned(at, left)?) == ["delete iac-trial-disk", "delete iac-trial-image-1"]
+  make(at, left)?
+  assert machine_now(at)?.get("status")? == "RUNNING" and [target for target in known(at)?.resources.keys() if "/images/" in target] == [f"{IMAGE_AT}-2"]
+}
+
 test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   for wrong in [
@@ -1458,9 +1542,13 @@ test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
     {body: IMAGE.replace("storageLocations = [\"us-west1\"]", with: ""), says: "storageLocations must name one place, because that decides the cost"},
     {body: IMAGE.replace("architecture = \"X86_64\"", with: "licenses = [\"x\"]"), says: "image iac-trial-image: licenses: whether this costs something is not known here"},
     {body: IMAGE.replace("https://storage.googleapis.com/", with: "gs://"), says: "image/iac-trial-image.rawDisk.source: must be the address of an archive, starting with https://storage.googleapis.com/"},
+    {body: IMAGE.replace("bytes = 1000", with: "bytes = 0"), says: "image/iac-trial-image.archive: must be the size and the MD5 that"},
+    {body: IMAGE.replace("md5 = \"AA", with: "md5 = \""), says: "image/iac-trial-image.archive: must be the size and the MD5 that"},
+    {body: IMAGE.replace(ONE, with: "one"), says: "image/iac-trial-image.archive: must be the size and the MD5 that"},
+    {body: DISK.replace("costs =", with: "archive = {bytes = 1, md5 = \"AAAAAAAAAAAAAAAAAAAAAA==\"}\ncosts ="), says: "disk/iac-trial-disk.archive: must be"},
     {body: IMAGE.replace("iac-trial-image", with: "box"), says: "image box does not exist; this experiment changes only"},
   ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
   assert writes(at)? == 0
   make(at, protected(IMAGE))?
-  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace("one", with: "two")))
+  assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace(ONE, with: TWO)))
 }

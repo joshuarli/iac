@@ -134,12 +134,16 @@ If nothing else about the instance's disks changes, the plan makes the new disk,
 Compute Engine makes an image from an archive in Cloud Storage. `tests/fixtures/cloud/trial-image.toml` shows a declaration with both the image and, in `[upload]`, the bucket for its archive. A bucket's name is taken for everyone, and must start with `iac-trial-`.
 
 ```sh
-$X upload DECLARATION image.tar.gz      # prints the address that the image's rawDisk.source needs
+$X upload DECLARATION image.tar.gz      # prints what the image's declaration needs: rawDisk, and archive beside kind
 $X plan DECLARATION STATE_DIRECTORY     # then apply, as above
 $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucket; the image stays
 ```
 
 `protected = false` in that file is for a trial only: without it, an image is neither deleted nor replaced.
+
+**A new archive gets a new image with another name,** such as `iac-trial-image-2`. Declare it beside the old one, with a new disk made from it, and give the instance [that disk](#another-boot-disk). If the new image cannot be made, nothing else has changed. The old image stays as long as it is declared. Once nothing needs it, declare it with `protected = false`, apply that, and take it out of the declaration; images are deleted last in a plan.
+
+Replacing an image under its name deletes the old one first, so for a while there is none, and if the new one cannot be made there is nothing to go back to. It is still useful if something outside the declaration refers to the image by its name, or for trials, where nobody needs the old one. It needs `protected = false` and `archive = {bytes = ..., md5 = "..."}` beside `kind`, as `upload` prints it. Just before the deletion is sent, also when an interrupted one is sent again, the engine asks Cloud Storage for the archive. Unless it is there with that size and MD5, nothing is deleted. This needs a sign-in with `storage`.
 
 `upload` and `remove` can be interrupted anywhere and started again. Make the image within a day: some time after that Cloud Storage deletes the archive by itself. Keep the archive on this machine until it is removed there, because its checksums say what may be deleted. This needs a sign-in with `storage`, as above.
 
@@ -159,7 +163,7 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - **Google's clock measures those minutes.** The engine asks Google for the time before it writes a change down and before it sends one again. Without an answer that has a time, it does neither. It also sends nothing if this machine slept for more than a minute since the answer.
 - **Giving up is one write.** The state file holds both the interrupted change and the list of those given up, so a crash leaves a change in one or the other.
 - **What may still arrive blocks everything else.** If `settle` finds that an interrupted change cannot be sent again, for example because someone else has changed the resource since, the change stays pending until it can be abandoned. A deletion names a resource, not its ID, so one that arrives late would otherwise delete whatever has been made under that name since.
-- **An image is replaced only if `protected = false` was applied first.** Anything but labels, description and family needs that. The old image is deleted before the new one is made, so the plan says that the archive must be in Cloud Storage. Disks made from an image stay.
+- **An image is replaced only if `protected = false` was applied first.** Anything but labels, description and family needs that, and the archive has to be there, [as said above](#making-an-image). Disks made from an image stay.
 - **What an image was made from is compared with the earlier declaration.** Google is not known to report `rawDisk.source`. Adopting an image takes it from the declaration if Google leaves it out, and says so; if Google reports another one, adopting is refused.
 - **Labels of an image are the one change without a request ID,** because Google takes none for it. If it was interrupted, `settle` looks at the image: if it has the new labels, the change is done. If it still has the old ones, the request is sent again for at most ten minutes, and Google's fingerprint lets only one of the two through.
 - **Uploading and removing keep no record,** because Cloud Storage takes no request ID. Each step follows from what Cloud Storage has now, is tried once, and is then looked at again, whether an answer came or not. What makes this safe is in the requests:
@@ -193,7 +197,7 @@ $X remove DECLARATION image.tar.gz      # deletes the archive and then the bucke
 - Images, uploads and service accounts have been tested against a pretended Google only. What it answers was written from Google's documentation. If Google reports a bucket or an image in another form than expected, the engine refuses to go on, or wants to make the image anew; it does not change anything by mistake.
 - A bucket can be named in a request only by its name. If a deletion of the bucket arrives late, and the same account has by then made another empty one of that name, also in another project, that one is deleted. The model shows this.
 - An archive that nobody removes goes away at an unknown time. Google says that a new rule can take up to 24 hours to take effect, and that it deletes some time after an object is a day old, without naming a limit. It also says that it does not charge for the time after that day.
-- Replacing an image needs its archive in Cloud Storage at that moment. The engine does not look whether it is there. If it is not, the old image is deleted and the new one cannot be made until the archive is uploaded again.
+- The archive of an image is looked at just before the old image is deleted. If it disappears between that and the making of the new one, which are seconds apart unless the engine is interrupted there, the new one cannot be made until the archive is uploaded again. So upload it on the same day. Whether Google can make an image of it shows only when it does.
 - The roles and the probe have been tested against a pretended Google only. Google documents for instances and disks that a condition is checked with the name of what is being made, and not for the other kinds. It does not name the permission for reading the archive of an image; the role allows reading the objects of our own buckets. If one of these is different, Google refuses the request.
 - `probe` cannot ask whether something may be made under a name, nor about buckets. Only a trial shows that.
 - The state directory is the only record of what was made or adopted here. If it is lost, adopt again; a test shows that this gives the same records, with protection as declared. Drift from before, and changes that were given up, are then no longer visible.

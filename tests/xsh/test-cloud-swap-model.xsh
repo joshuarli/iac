@@ -34,12 +34,12 @@ pure fields_with(disk: Str, tied: Bool) -> Map[Any] {
 
 pure disk(name: Str) -> cloud.Resource {
   let fields: Map[Any] = {sizeGb: "10", type: "x/pd-standard"}
-  cloud.Resource(kind: cloud.Disk, location: "zones/z-1", name:, protected: false, detach: "", costs: ["10 GB pd-standard"], fields:)
+  cloud.Resource(kind: cloud.Disk, location: "zones/z-1", name:, protected: false, detach: "", archive: null, costs: ["10 GB pd-standard"], fields:)
 }
 
 pure planned(schema: Map[Any], now: State) -> Next {
   let disks = [disk("old"), disk("new")]
-  let machine = cloud.Resource(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", protected: false, detach: "", costs: [""], fields: fields_with(now.goal, false))
+  let machine = cloud.Resource(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", protected: false, detach: "", archive: null, costs: [""], fields: fields_with(now.goal, false))
   var live: Map[Map[Any]] = {"instance/iac-trial-vm": now.machine}
   var resources = [now.kept]
   for item in disks {

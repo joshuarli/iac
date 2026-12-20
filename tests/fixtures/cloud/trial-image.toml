@@ -1,4 +1,4 @@
-# An image for a trial. `tools/cloud.xsh upload` prints the address that rawDisk needs.
+# An image for a trial. Each new archive gets a new image with another name; see docs/cloud-engine.md.
 project = "default-512823"
 
 [upload]
@@ -6,10 +6,11 @@ bucket = "iac-trial-default-512823"
 location = "US-WEST1"
 costs = ["1 GB Cloud Storage in US-WEST1"]
 
+# `tools/cloud.xsh upload` prints the lines `archive`, which belongs beside kind, and `rawDisk`.
 [[resources]]
 kind = "image"
 location = "global"
-name = "iac-trial-image"
+name = "iac-trial-image-1"
 protected = false
 costs = ["image storage in us-west1"]
 [resources.fields]

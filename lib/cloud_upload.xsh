@@ -105,8 +105,7 @@ export pure request(project: Str, place: cloud.Upload, archive: Archive, act: Ac
 
 pure reason(reply: Answer) -> Str {
   if reply.status == 0 { return cloud.text(cloud.object(reply.body.get("error") ?? null).get("message") ?? null) }
-  let told = cloud.Response(status: reply.status, body: reply.body, at: 0)
-  cloud.reason(told) + (if cloud.uncovered(told) { ". Sign in again with access to Cloud Storage; see tools/cloud_login.xsh" } else { "" })
+  cloud.storage_reason(cloud.Response(status: reply.status, body: reply.body, at: 0))
 }
 
 # The buckets in a listing, or null if it is not a whole one, so that nothing can be called missing because of it.

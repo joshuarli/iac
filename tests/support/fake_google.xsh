@@ -199,10 +199,26 @@ pure attached(disks: List[Any]) -> List[Any] {
   [object(disks[index]).set("index", index).set("deviceName", object(disks[index]).get("deviceName") ?? f"persistent-disk-{index}") for index in range(disks.len())]
 }
 
-# Whether the archive that an image is to be made from exists. A test removes it by writing the file `archives`.
-proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
+# What Cloud Storage has, by the addresses that images are made from, or null if no test has written the file `archives`.
+proc archives() [env, fs, error] -> Result[Map[Map[Any]]?, Error] {
   let source = directory() / "archives"
-  Ok(!source.exists()? or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in source.read_text()?.lines())
+  if source.exists()? { json.decode(source.read_text()?)?.require(Map[Map[Any]]) } else { Ok(null) }
+}
+
+# What Cloud Storage answers about an archive.
+proc stored(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, Error] {
+  if method != "GET" { fail f"nothing may change an archive here: {method} {url}" }
+  let words = url.split("/storage/v1/b/")[1].split("/o/")
+  match (archives()? ?? {}).get(f"https://storage.googleapis.com/{words[0]}/{words[1]}") {
+    Ok(found) => Ok(answer(200, found))
+    Err(_) => Ok(refusal(404, "No such object"))
+  }
+}
+
+# Whether the archive that an image is to be made from exists. It does unless a test says otherwise.
+proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
+  let there = archives()?
+  Ok(there == null or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in there)
 }
 
 proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
@@ -299,6 +315,7 @@ proc account(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, E
 
 proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
   if url.starts_with("https://iam.googleapis.com/v1/projects/") { return account(method, url) }
+  if url.starts_with("https://storage.googleapis.com/storage/v1/b/") { return stored(method, url) }
   let parts = url.split("compute/v1/")[1].split("?")
   var query: Map[Str] = {}
   if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }
