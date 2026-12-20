@@ -30,7 +30,7 @@ proc declared(schema: Map[Any], source: Path) -> Result[cloud.Declaration, Error
 
 proc planned(at: At, source: Path) -> Result[cloud.Plan, Error] {
   let wanted = declared(at.schema, source)?
-  cloud.plan(world(no_stop), at.schema, wanted, cloud.load(at.work / "state", wanted.project)?)
+  Ok(cloud.plan(at.schema, wanted, cloud.load(at.work / "state", wanted.project)?, cloud.observe(world(no_stop), wanted)?)?)
 }
 
 # Let another process make the next change and die at a step, or at a moment while its request is on its way.
@@ -78,7 +78,7 @@ proc perform() -> Result[Unit, Error] {
   if args[0] == "crash" {
     let state = Path(args[1])
     let wanted = declared(schema, Path(args[2]))?
-    return cloud.apply(world(die), schema, wanted, state, cloud.plan(world(no_stop), schema, wanted, cloud.load(state, wanted.project)?)?)
+    return cloud.apply(world(die), schema, wanted, state, cloud.plan(schema, wanted, cloud.load(state, wanted.project)?, cloud.observe(world(no_stop), wanted)?)?)
   }
   let work = Path(args[0])
   work.mkdir(parents: true)?

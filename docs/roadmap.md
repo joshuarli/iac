@@ -128,7 +128,7 @@ to Threadripper restored service to those clients. The temporary LAN grant and k
 
 **Owner decision, 2026-12-16: demand-driven maintenance after the XSH port.** Maintain existing deployment contracts, reliability and named integration needs (including Niceforge's imported smolrunners engine). No speculative deployment-engine expansion; preserve the separate live-change authorization boundary and existing acceptance gates.
 
-**Cloud engine trial (owner-authorized 2026-12-19):** one slice that creates, updates and deletes a throwaway Google Cloud network and firewall rule. It is an exception to the decision above, and it is done: see the [experiment](cloud-engine.md) and the [proposed campaign](#campaign-cloud-engine-proposed). The owner also approved CE-1, which is done. Going further needs a new owner decision.
+**Cloud engine trial (owner-authorized 2026-12-19):** one slice that creates, updates and deletes a throwaway Google Cloud network and firewall rule. It is an exception to the decision above, and it is done: see the [experiment](cloud-engine.md) and the [campaign](#campaign-cloud-engine), which now carries the owner's direction.
 
 **Fewer and faster (owner-authorized 2026-12-17):** a bounded [simplification investigation](#campaign-fewer-and-faster) of transport amplification, duplicated state and Python compatibility artifacts. FF-0 is done (baseline and ranked candidates recorded); FF-1 starts with its top-ranked high-confidence candidates. It adds no engine capability.
 
@@ -316,9 +316,9 @@ Highest benefit for lowest regression risk first. Complexity (what stops existin
 
 **XSH deficiencies met**, rechecked on XSH release `a82cf23f` (2026-12-17): (1) a warm hit reopens and rereads each imported source once per import edge (177 opens of 39 files and 370 `readlink` per `validate`, against 179 and 1,630 on `a9b1734f`): filed as laputa-systems/xsh XSH-527. (2) Fixed upstream: `json.encode(value, ensure_ascii: true, spaced: true)` now writes the ASCII-escaped, spaced form; deleting `pyjson.xsh` waits for a runtime pin bump and a byte comparison of its callers. (3) Not a deficiency: `run.capture --text --timeout=… CMD @argv < $bytes` captures stdout and stderr in memory with no temporary file; `transport.execute` could use it for stderr, but its stdout goes to a file by design and captures are capped at 16 MiB, so measure before changing it. (4) Fixed in usr's `xsh-run` and adopted by candidate 8. On the way, usr's `sh` and `bash` PATH shims were found grepping the 813 KB busybox `/bin/sh` on every call, about 100 ms each; usr `1da5985c` greps only `#!` candidates (50 `sh -c :` runs 5.13 s to 0.21 s).
 
-## Campaign: Cloud engine (proposed)
+## Campaign: Cloud engine
 
-The owner approved CE-1 on 2026-12-19, and it is done. Nothing after it is approved. Work starts only when the owner says so, one step at a time.
+**Owner direction, 2026-12-19:** engineering and offline tests may go ahead for every step, in parallel where they do not depend on each other. These still need the owner each time: spending, any change to live resources, and anything that cannot be undone.
 
 ### Goal
 
@@ -342,10 +342,26 @@ Boxes' Google Cloud resources are planned and changed by `iac`, and OpenTofu, it
 | Step | Done when |
 | --- | --- |
 | CE-1 Adopt without changing (done) | The network, subnetwork, firewall rule, instance and disk of boxes are recorded. The engine sends only reads, its plan is empty, and OpenTofu's is too |
-| CE-2 Protect and replace | A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
-| CE-3 Other APIs | The service account is adopted. Its API takes no request ID, so recovery there needs its own design and proof |
-| CE-4 Sign in without `gcloud` | A token is obtained and renewed by `iac`, and stored only in a private file |
+| CE-2 Protect and replace | Nothing is sent that could overwrite a change made since the last read, where Google offers a fingerprint to check. A resource marked as protected cannot be deleted or replaced by any plan. A throwaway instance is replaced, and recovers from being killed at every step |
+| CE-3 Other APIs | The service account is adopted, and a disk image is uploaded to Cloud Storage and deleted again, which replacing the Ubuntu host needs. Neither of these APIs takes the request ID that Compute does, so recovery there needs its own design and proof |
+| CE-4 Sign in without `gcloud` (built, waiting for an OAuth client to prove it) | A token is obtained and renewed by `iac`, and stored only in a private file |
 | CE-5 Switch | Boxes makes one real change through the engine, and OpenTofu agrees. Then boxes removes OpenTofu, its state, `gcloud` and that Python |
+
+CE-4 depends on no other step. CE-5 depends on all of them.
+
+### After boxes
+
+Each of these waits for the consumer or finding named here.
+
+| Idea | Starts when |
+| --- | --- |
+| Generated XSH types for declarations | CE-3 shows that checking against Google's description at run time misses mistakes |
+| One writer across machines | A second machine has to change cloud resources |
+| Recorded answers of Google as test data | A fixture without addresses or names is agreed, because observations are not committed here |
+| Showing what a plan would cost | A plan can make something that costs money |
+| Terraform as a second judge | OpenTofu and the engine disagree and OpenTofu is in doubt |
+| A formal model of recovery | A kill test finds a state that the design did not foresee |
+| Other providers | Something we run lives there |
 
 ### Stop
 
