@@ -5,8 +5,6 @@ use status
 const VALID = "tests/fixtures/obs/valid.json"
 const EXPECTED = [
   "inventory/threadripper-agent-mail-hub",
-  "inventory/threadripper-agentctl-node",
-  "inventory/threadripper-agentctl-workerd",
   "inventory/threadripper-nanoshop-native",
   "inventory/threadripper-openorange-rollout-watchdog",
   "inventory/threadripper-smolrunners",
@@ -58,7 +56,6 @@ test inventory_scope_records {
     assert !item.apply, name
     assert item.evidence.starts_with(f"obs:{item.host}:"), name
   }
-  assert loaded.resources.get("inventory/threadripper-agentctl-workerd")?.protocol == "workerd"
 }
 
 test removed_entry_fails { |ctx|

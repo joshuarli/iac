@@ -29,7 +29,7 @@ pure make_resource(id: Str, state = "active", writer = "iac", legacy: Str? = nul
   let parts = id.split("/")
   inventory.Resource(
     id:, scope: parts[0], kind: "service", host: parts[0], name: parts[1], owner: "owner", writer:, legacy_writer: legacy,
-    removal_item: removal, state:, apply: state == "active", evidence: "obs", protocol: null,
+    removal_item: removal, state:, apply: state == "active", evidence: "obs",
   )
 }
 

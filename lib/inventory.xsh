@@ -24,7 +24,7 @@ const HOST_KEYS = [
 const PROVISIONER_KEYS = ["profile", "revision"]
 const SCOPE_KEYS = ["kind", "description", "hosts", "production_apply"]
 const RESOURCE_KEYS = [
-  "id", "kind", "host", "name", "owner", "writer", "legacy_writer", "removal_item", "state", "apply", "evidence", "protocol",
+  "id", "kind", "host", "name", "owner", "writer", "legacy_writer", "removal_item", "state", "apply", "evidence",
 ]
 const TRANSPORT_FIELDS = ["ssh", "ssh_config", "ssh_host", "port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump", "container"]
 
@@ -69,7 +69,6 @@ export type Resource = {
   state: Str,
   apply: Bool,
   evidence: Str,
-  protocol: Str?,
 }
 
 ## The validated inventory of one checkout.
@@ -390,7 +389,6 @@ pure parse_resource(
     return Err(check.invalid(file, f"{location}.apply", f"{state} {scope.kind} resources cannot apply"))
   }
   let evidence = check.string(check.optional(raw, "evidence"), f"{location}.evidence", file)?
-  let protocol = optional_string(raw, "protocol", location, file)?
   let legacy_writer = optional_string(raw, "legacy_writer", location, file)?
   let removal_item = optional_string(raw, "removal_item", location, file)?
   if legacy_writer == null and removal_item != null {
@@ -399,7 +397,7 @@ pure parse_resource(
   if legacy_writer != null and removal_item == null {
     return Err(check.invalid(file, f"{location}.removal_item", "a legacy writer needs its removal item"))
   }
-  Ok(Resource(id:, scope: scope.id, kind:, host:, name:, owner:, writer:, legacy_writer:, removal_item:, state:, apply:, evidence:, protocol:))
+  Ok(Resource(id:, scope: scope.id, kind:, host:, name:, owner:, writer:, legacy_writer:, removal_item:, state:, apply:, evidence:))
 }
 
 ## Validate one ledger file's resources, adding them to those already known.
@@ -530,5 +528,5 @@ export pure resource_json(resource: Resource) -> Map[Any] {
     apply: resource.apply,
     evidence: resource.evidence,
   }
-  optional_field(document, "protocol", resource.protocol)
+  document
 }

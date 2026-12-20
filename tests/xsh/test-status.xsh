@@ -83,11 +83,11 @@ pure joined(report: status.Report) -> Str {
 
 test committed_ledger {
   let loaded = inventory.load(fs.cwd()?)?
-  assert loaded.resources.len() >= 39
+  assert loaded.resources.len() >= 37
   assert [item for item in loaded.resources.values() if item.host == "lisa"].len() == 0
   assert [item for item in loaded.resources.values() if item.legacy_writer != null].len() == 3
   let report = status.ledger(loaded, null)
-  assert report.resources.len() >= 39
+  assert report.resources.len() >= 37
   assert status.ok(report)
 }
 
@@ -209,7 +209,7 @@ test status_command { |ctx|
   let listed = status.command(loaded, root, args_of(["status", "--json"]), owned)
   assert listed.code == 0 and listed.err.is_empty()
   let data = json.decode(listed.out[0])?.require(Listing)?
-  assert data.resources >= 39
+  assert data.resources >= 37
   assert data.legacy_writers == 3
   let scope_states = [item.state for item in data.ownership.scopes if item.id == "usr"]
   assert scope_states == ["delegated"]

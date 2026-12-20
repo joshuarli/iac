@@ -38,8 +38,6 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 | Workload | Environment | Kind | Host | Live release |
 | --- | --- | --- | --- | --- |
 | tansu | production | native | threadripper | `448545ccf0df` |
-| agentctl | production (node) | native | threadripper | `85411881b8ed` |
-| agentctl | workerd | container | threadripper | `dfc2f8bdd98d` |
 | agent-mail-hub | production | native | threadripper | `685f50f5177e` |
 | discover | production, preview, wine | container | threadripper | per mode |
 | discover | iac-preview (disposable) | container | threadripper | `3b90d9219924` |
@@ -117,7 +115,7 @@ The probe command may use `{port}`, `{health_host}` and `{release}`. With
 `release_field`, the engine parses the probe's last output line as JSON and
 requires that field to equal the expected release, so a stale process that
 still answers cannot pass. Tansu probes `/api/v2/health` for `ok == true`
-and its release; Discover and agentctl-workerd compare `release`.
+and its release; Discover compares `release`.
 
 ## Artifact descriptor
 

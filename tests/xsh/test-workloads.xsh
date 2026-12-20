@@ -207,8 +207,8 @@ test ambiguous_workload {
     s: inventory.Scope(id: "s", kind: "deployment", description: "s", hosts: ["threadripper"], production_apply: true),
   }
   let resources: Map[inventory.Resource] = {
-    a: inventory.Resource(id: "a", scope: "w", kind: "service", host: "threadripper", name: "a", owner: "other", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e", protocol: null),
-    b: inventory.Resource(id: "b", scope: "s", kind: "service", host: "threadripper", name: "b", owner: "w", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e", protocol: null),
+    a: inventory.Resource(id: "a", scope: "w", kind: "service", host: "threadripper", name: "a", owner: "other", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e"),
+    b: inventory.Resource(id: "b", scope: "s", kind: "service", host: "threadripper", name: "b", owner: "w", writer: "x", legacy_writer: null, removal_item: null, state: "active", apply: false, evidence: "e"),
   }
   let hosts: Map[inventory.Host] = {threadripper: host}
   let custom = inventory.Inventory(root: inv.root, hosts:, scopes:, resources:)
