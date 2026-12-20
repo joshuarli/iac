@@ -50,8 +50,10 @@ export type Plan = {project: Str, steps: List[Step], drift: List[Drift]}
 ## A resource that was made or adopted here: the fields then declared, and everything Google then reported that can be chosen.
 export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, fields: Map[Any], settled: Map[Any]}
 
-## A change that was about to be sent, and the ID it was sent under.
-export type Intent = {request: Str, step: Step}
+## A change that was about to be sent, when, in milliseconds since 1970, and the ID it was sent under.
+export type Intent = {request: Str, at: Int, step: Step}
+## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out.
+export type Live = Map[Map[Any]]
 ## Everything made or adopted here, and the change that was interrupted, if any.
 export type State = {project: Str, resources: List[Recorded], intent: Intent?}
 
@@ -63,6 +65,8 @@ const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 const LOCATION = rx"^(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)$"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+# Google ignores a request whose ID it has seen, but does not say for how long it remembers one.
+const REPEATABLE_MS = 600000
 const POLL_MS = 1000
 const POLLS = 300
 
@@ -365,16 +369,37 @@ pure decides(fields: Map[Any], path: Str) -> Bool {
   true
 }
 
-## What would make Google match the declaration. Changes nothing.
-export proc plan(world: World, schema: Map[Any], wanted: Declaration, state: State) -> Result[Plan, Error] {
+## Read every declared resource.
+export proc observe(world: World, wanted: Declaration) -> Result[Live, Error] {
+  var found: Live = {}
+  for item in wanted.resources {
+    let live = read(world, wanted.project, item.kind, item.location, item.name)?
+    if live != null { found[f"{item.kind}/{item.name}"] = live }
+  }
+  Ok(found)
+}
+
+pure seen(observed: Live, kind: Kind, name: Str) -> Map[Any]? {
+  match observed.get(f"{kind}/{name}") {
+    Ok(live) => live
+    Err(_) => null
+  }
+}
+
+## What would make Google match the declaration, judging only by what was read.
+export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: Live) -> Result[Plan, CloudError] {
   if state.intent != null { return Err(CloudError.Unsettled(INTERRUPTED)) }
   var steps: List[Step] = []
   var drift: List[Drift] = []
   var problems: List[Str] = []
   for item in wanted.resources {
-    let live = read(world, wanted.project, item.kind, item.location, item.name)?
+    let live = seen(observed, item.kind, item.name)
     let known = recorded_as(state, item.kind, item.name)
     let label = f"{item.kind} {item.name}"
+    if known != null and known.location != item.location {
+      problems += [f"{label} is recorded in {known.location}, not {item.location}, and cannot move"]
+      continue
+    }
     if live == null {
       if !allowed(item.kind, item.location, item.name) {
         problems += [f"{label} does not exist; {ONLY}"]
@@ -441,10 +466,11 @@ export proc adopt(world: World, schema: Map[Any], wanted: Declaration, directory
   var added: List[Recorded] = []
   var found: List[Drift] = []
   var problems: List[Str] = []
+  let observed = observe(world, wanted)?
   for item in wanted.resources {
     if recorded_as(state, item.kind, item.name) != null { continue }
     let label = f"{item.kind} {item.name}"
-    let live = read(world, wanted.project, item.kind, item.location, item.name)?
+    let live = seen(observed, item.kind, item.name)
     if live == null {
       problems += [f"{label} does not exist"]
       continue
@@ -494,9 +520,9 @@ proc request_id() -> Result[Str, Error] {
 export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory: Path, reviewed: Plan) -> Result[Unit, Error] {
   let _held = locked(directory)?
   var state = load(directory, wanted.project)?
-  if json.encode(plan(world, schema, wanted, state)?)? != json.encode(reviewed)? { return Err(CloudError.Stale("something changed since this plan was made; plan again")) }
+  if json.encode(plan(schema, wanted, state, observe(world, wanted)?)?)? != json.encode(reviewed)? { return Err(CloudError.Stale("something changed since this plan was made; plan again")) }
   for step in reviewed.steps {
-    let intent = Intent(request: request_id()?, step:)
+    let intent = Intent(request: request_id()?, at: time.now(), step:)
     state = save(directory, {...state, intent: intent})?
     world.after("intended")?
     state = carry_out(world, schema, directory, state, intent, false)?
@@ -532,6 +558,11 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {ONLY}")) }
   var operation = if resumed { started(world, state.project, intent.request)? } else { null }
   if operation == null {
+    let age = time.now() - intent.at
+    if resumed and (age < 0 or age > REPEATABLE_MS) {
+      let _ = save(directory, without)?
+      return Err(CloudError.Refused(f"{label}: Google has no record of this change, and it is too old to send again safely. Nothing was sent; plan again"))
+    }
     let live = if step.action == Create { null } else { read(world, state.project, step.kind, step.location, step.name)? }
     if live != null and text(live.get("id") ?? null) != step.id {
       let _ = save(directory, without)?

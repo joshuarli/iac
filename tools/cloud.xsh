@@ -28,7 +28,7 @@ proc perform(action: Str, source: Path, directory: Path) -> Result[Unit, Error] 
   let saved = directory / "plan.json"
   match action {
     "plan" => {
-      let found = cloud.plan(world, schema, wanted, cloud.load(directory, wanted.project)?)?
+      let found = cloud.plan(schema, wanted, cloud.load(directory, wanted.project)?, cloud.observe(world, wanted)?)?
       directory.mkdir(parents: true)?
       saved.write_atomic(json.encode(found, pretty: true)? + "\n")?
       print (cloud.render(found))

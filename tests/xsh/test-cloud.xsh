@@ -77,7 +77,10 @@ proc declared(at: Trial, body: Str) -> Result[cloud.Declaration, Error] {
 }
 
 proc planned(at: Trial, body: Str) -> Result[cloud.Plan, Error] {
-  env ({IAC_FAKE_GOOGLE: at.google}) { cloud.plan(world(), at.schema, declared(at, body)?, cloud.load(at.state, PROJECT)?)? }
+  env ({IAC_FAKE_GOOGLE: at.google}) {
+    let wanted = declared(at, body)?
+    cloud.plan(at.schema, wanted, cloud.load(at.state, PROJECT)?, cloud.observe(world(), wanted)?)?
+  }
 }
 
 proc applied(at: Trial, body: Str, plan: cloud.Plan, stop_at: Str = "") -> Result[Unit, Error] {
@@ -251,6 +254,41 @@ test nothing_else_is_changed_even_if_the_state_says_so { |ctx|
     })
     assert writes(at)? == before
   }
+}
+
+# Make the interrupted change look as if it was sent in 1970.
+proc age(at: Trial) -> Result[Unit, Error] {
+  let state = cloud.load(at.state, PROJECT)?
+  let intent = state.intent
+  if intent == null { test.fail("nothing was interrupted") } else { (at.state / "state.json").write(json.encode({...state, intent: {...intent, at: 0}})?)? }
+  Ok()
+}
+
+test an_old_change_is_finished_only_if_google_knows_it { |ctx|
+  for case in [{step: "intended", known: false}, {step: "sent", known: true}] {
+    let at = trial(test.temp_dir(ctx)? / case.step)?
+    for wanted in [NETWORK, NETWORK.replace("REGIONAL", with: "GLOBAL"), ""] {
+      let plan = planned(at, wanted)?
+      let before = writes(at)?
+      assert applied(at, wanted, plan, stop_at: case.step) is Err(_)
+      age(at)?
+      match settled(at) {
+        Ok(done) => { assert case.known and done and planned(at, wanted)?.steps.is_empty() }
+        Err(failure) => {
+          assert !case.known and "too old to send again safely" in failure.message and planned(at, wanted)? == plan
+          make(at, wanted)?
+        }
+      }
+      assert writes(at)? == before + 1
+    }
+  }
+}
+
+test a_resource_cannot_move { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  machine(at)?
+  let _ = adopted(at, VM)?
+  assert "disk box is recorded in zones/z-1, not zones/z-2, and cannot move" in problem(planned(at, VM.replace("z-1", with: "z-2")))
 }
 
 test a_change_is_never_finished_in_another_project { |ctx|
