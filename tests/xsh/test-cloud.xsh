@@ -1555,6 +1555,11 @@ test nothing_that_costs_money_is_planned_unless_declared { |ctx|
     {body: both.replace("sizeGb = \"10\"", with: "sizeGb = \"10\"\nsourceImage = \"https://www.googleapis.com/compute/v1/projects/windows-cloud/global/images/windows-2022\""), says: "Google may charge for [\"10 GB pd-standard\",\"image of windows-cloud\"]"},
     {body: NETWORK + FIREWALL.replace("sourceRanges", with: "logConfig = {enable = true}\nsourceRanges"), says: "firewall iac-trial-ssh: Google may charge for [\"firewall logs\"]"},
     {body: NETWORK + SUBNET.replace("stackType", with: "enableFlowLogs = true\nstackType"), says: "subnetwork iac-trial-subnet: enableFlowLogs: whether this costs something is not known here"},
+    # What it is declared as does not matter: nobody knows what Google takes it for.
+    {body: NETWORK + SUBNET.replace("stackType", with: "enableFlowLogs = false\nstackType"), says: "subnetwork iac-trial-subnet: enableFlowLogs: whether this costs something is not known here"},
+    {body: both.replace("tags =", with: "guestAccelerators = []\ntags ="), says: "instance iac-trial-vm: guestAccelerators: whether this costs something is not known here"},
+    {body: both.replace("tags =", with: "minCpuPlatform = \"\"\ntags ="), says: "instance iac-trial-vm: minCpuPlatform: whether this costs something is not known here"},
+    {body: both.replace("boot = true", with: "boot = true, forceAttach = false"), says: "instance iac-trial-vm: disks.forceAttach: whether this costs something is not known here"},
   ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
   assert writes(at)? == 0 and "Google may charge for: e2-micro" in cloud.render(planned(at, both)?)
   # A change can add a cost as well.

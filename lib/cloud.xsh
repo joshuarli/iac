@@ -100,7 +100,6 @@ const ONLY = "this experiment changes only what is named iac-trial-..."
 const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 const LOCATION = rx"^(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)$"
-const INDEX = rx"\[[0-9]+\]"
 const DEVICE = rx"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 # Google ignores a request whose ID it has seen, but does not say for how long it remembers one.
@@ -206,6 +205,18 @@ pure typed(kind: Kind, full: Any) -> Result[Any, Error] {
   })
 }
 
+# The paths of the declared fields that a complete record does not have, whatever they are declared as.
+pure unnamed(record: Any, fields: Any, at: Str) -> List[Str] {
+  var found: List[Str] = []
+  let known = object(record)
+  for {key: name, value: inner} in object(fields) {
+    let path = if at == "" { name } else { f"{at}.{name}" }
+    found += if name in known { unnamed(known.get(name) ?? null, inner, path) } else { [path] }
+  }
+  for index, item in items_of(fields) { found += unnamed(items_of(record)[index], item, at) }
+  found
+}
+
 ## A number of bytes in GB, as Google counts them, rounded up.
 export pure gigabytes(count: Int) -> Int {
   (count + 1073741823) / 1073741824
@@ -216,7 +227,7 @@ export pure charges(schema: Map[Any], project: Str, item: Resource) -> Result[Ch
   let area = item.location.split("/")[-1].split("-")
   let region = if item.location.starts_with("zones/") { area[..area.len() - 1].join("-") } else { area.join("-") }
   let full = complete(schema, item.kind, item.fields)?
-  let problems = [f"{INDEX.replace(change.path, with: "")}: whether this costs something is not known here" for change in extras(typed(item.kind, full)?, item.fields, "")]
+  let problems = [f"{path}: whether this costs something is not known here" for path in unnamed(typed(item.kind, full)?, item.fields, "")]
   match item.kind {
     Network | Subnetwork | ServiceAccount => Ok(Charges(found: [], problems:))
     Firewall => {
