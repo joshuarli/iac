@@ -886,7 +886,15 @@ test a_late_deletion_cannot_meet_a_new_instance { |ctx|
   assert applied(gone, DISK, planned(gone, DISK)?, stop_at: "intended") is Err(_)
   let now = known(gone)?
   env ({IAC_FAKE_GOOGLE: gone.google}) { fake_google.know({...now, resources: now.resources.remove(MACHINE_AT)})? }?
-  assert "it is gone" in failed(settled(gone)) and cloud.load(gone.state, PROJECT)?.intent != null
+  # Google may not list a deletion it has just done, so settle waits that out before it tells to give the change up.
+  let soon = settled(gone)
+  let unfinished = match soon {
+    Ok(_) => false
+    Err(failure) => failure is cloud.CloudError.Unfinished
+  }
+  assert unfinished and "it is gone" in failed(soon) and cloud.load(gone.state, PROJECT)?.intent != null
+  later(gone, 11)?
+  assert "abandon the change" in failed(settled(gone)) and cloud.load(gone.state, PROJECT)?.intent != null
 }
 
 test an_instance_gives_up_its_disk_before_another_gets_it { |ctx|

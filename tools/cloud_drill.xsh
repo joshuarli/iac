@@ -61,6 +61,21 @@ proc machine(at: At, source: Path) -> Result[Machine?, Error] {
   Ok(null)
 }
 
+# Settle what was interrupted, again while the engine says that it cannot finish it yet.
+proc settle(at: At, project: Str) -> Result[Unit, Error] {
+  for _ in range(30) {
+    match cloud.settle(world(no_stop), at.schema, at.work / "state", project) {
+      Ok(_) => return Ok()
+      Err(failure) => {
+        if !(failure is cloud.CloudError.Unfinished) { return Err(failure) }
+        eprint f"drill: {failure.message}"
+        cloud_google.pause(10000)?
+      }
+    }
+  }
+  fail "the interrupted change was still unfinished after five minutes"
+}
+
 # How the next change ended before it was settled: killed, or left unfinished because its connection failed or Google took longer than the engine waits.
 enum Ending: Str { Killed = "killed", LeftUnfinished = "left unfinished" }
 
@@ -72,7 +87,7 @@ proc one_change(at: At, source: Path, step: Str) -> Result[Ending?, Error] {
   let project = declared(at.schema, source)?.project
   let pending = cloud.load(at.work / "state", project)?.intent != null
   if pending != (ending == LeftUnfinished or step != "recorded") { fail f"after ending at {step}, an unfinished change was {if pending { "" } else { "not " }}recorded" }
-  let _ = cloud.settle(world(no_stop), at.schema, at.work / "state", project)?
+  settle(at, project)?
   let after = planned(at, source)?
   if after.steps.len() != before.steps.len() - 1 { fail f"after dying at {step}, {before.steps.len()} changes became {after.steps.len()}" }
   if !after.drift.is_empty() { fail f"after dying at {step}: {cloud.render(after)}" }
