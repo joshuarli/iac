@@ -306,6 +306,13 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   let finished: Map[Any] = {...operation, status: "DONE"}
   let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(body.set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING").set("lastStartTimestamp", f"time {before.next}"), f"192.0.2.{before.next}") } else { body }
   var resources = before.resources
+  # Google takes a while to stop an instance, also one that it deletes, and says STOPPING meanwhile.
+  if "/instances/" in target and (method == "DELETE" or verb == "stop") {
+    let stopping: Map[Any] = {operation: operation.get("name") ?? null, target: target, left: SLOW, doomed: if method == "DELETE" { doomed } else { [] }, then: after}
+    know(Known(resources: resources.set(target, now.set("status", "STOPPING")), operations: before.operations + [operation], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1))?
+    (directory() / "stopping").write(json.encode(slow()? + [stopping])?)?
+    return Ok(answer(200, operation))
+  }
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
   } else { resources = resources.set(target, if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] { after } else { reported(changed(target, verb, now, body, query)) }) }
@@ -315,10 +322,43 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
 
 ## Answer one request.
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  if directory().exists()? { advance()? }
   let reply = respond(method, url, body)?
   # Where an operation belongs is kept with it, but only its address tells that.
   let items = [object(item).remove("place") for item in items_of(reply.body.get("items") ?? null)]
   Ok({...reply, body: if items.is_empty() { reply.body.remove("place") } else { reply.body.set("items", items) }, at: clock()?})
+}
+
+# How many requests to it pass before an instance has stopped.
+const SLOW = 2
+
+# The instances that are stopping, and what each becomes. They are kept apart from the operations, which Google can forget sooner.
+proc slow() [env, fs, error] -> Result[List[Map[Any]], Error] {
+  let source = directory() / "stopping"
+  if source.exists()? { json.decode(source.read_text()?)?.require(List[Map[Any]]) } else { Ok([]) }
+}
+
+# Time passes with each request: an instance that is stopping comes closer to being stopped or gone.
+proc advance() [env, fs, error] -> Result[Unit, Error] {
+  let pending = slow()?
+  if pending.is_empty() { return Ok() }
+  let before = known()?
+  var resources = before.resources
+  var operations = before.operations
+  var still: List[Map[Any]] = []
+  for item in pending {
+    let left = (item.get("left") ?? 0).require(Int) ?? 0
+    if left > 1 {
+      still += [item.set("left", left - 1)]
+      continue
+    }
+    let target = text(item.get("target") ?? null)
+    let doomed = [text(gone) for gone in items_of(item.get("doomed") ?? null)]
+    if doomed.is_empty() { resources = resources.set(target, object(item.get("then") ?? null)) } else { for gone in doomed { resources = resources.remove(gone) } }
+    operations = [if operation.get("name") == item.get("operation") { operation.set("status", "DONE") } else { operation } for operation in operations]
+  }
+  (directory() / "stopping").write(json.encode(still)?)?
+  know({...before, resources: resources, operations: operations})
 }
 
 # What IAM answers. The file `accounts` holds its service accounts, by their addresses. The file `access` holds the reason for which it

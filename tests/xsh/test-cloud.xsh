@@ -1,6 +1,7 @@
 use cloud
 use cloud_google
 use cloud_story
+use crash
 use fake_google
 
 const PROJECT = "trial-project"
@@ -885,7 +886,15 @@ test a_late_deletion_cannot_meet_a_new_instance { |ctx|
   assert applied(gone, DISK, planned(gone, DISK)?, stop_at: "intended") is Err(_)
   let now = known(gone)?
   env ({IAC_FAKE_GOOGLE: gone.google}) { fake_google.know({...now, resources: now.resources.remove(MACHINE_AT)})? }?
-  assert "it is gone" in failed(settled(gone)) and cloud.load(gone.state, PROJECT)?.intent != null
+  # Google may not list a deletion it has just done, so settle waits that out before it tells to give the change up.
+  let soon = settled(gone)
+  let unfinished = match soon {
+    Ok(_) => false
+    Err(failure) => failure is cloud.CloudError.Unfinished
+  }
+  assert unfinished and "it is gone" in failed(soon) and cloud.load(gone.state, PROJECT)?.intent != null
+  later(gone, 11)?
+  assert "abandon the change" in failed(settled(gone)) and cloud.load(gone.state, PROJECT)?.intent != null
 }
 
 test an_instance_gives_up_its_disk_before_another_gets_it { |ctx|
@@ -2037,4 +2046,43 @@ test an_image_needs_an_archive_a_place_and_its_costs { |ctx|
   assert writes(at)? == 0
   make(at, protected(IMAGE))?
   assert "rawDisk.source cannot change without replacing it, and it is protected" in problem(planned(at, protected(IMAGE).replace(ONE, with: TWO)))
+}
+
+
+proc crashed(at: Trial, body: Str, step: Str) -> Result[Bool, Error] {
+  let source = at.google.parent() / "here.toml"
+  source.write(f"project = \"{PROJECT}\"\n{body}")?
+  env ({IAC_FAKE_GOOGLE: at.google}) { crash.interrupted(fs.cwd()? / "tools/cloud_drill.xsh", at.state, source, step)? }
+}
+
+# The drill kills each change in another process. One that ended there on its own, because Google refused it or did not answer, was not killed.
+test a_change_that_ends_on_its_own_is_not_taken_for_one_that_died { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK)?
+  assert crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
+  assert !settled(at)? and cloud.size(planned(at, DISK.replace("use = \"web\"", with: "use = \"db\""))?) == 0
+  (at.google / "fault").write("operation")?
+  match crashed(at, DISK.replace("use = \"web\"", with: "use = \"mail\""), "recorded") {
+    Ok(_) => { assert false, "a change that failed was taken for one that died" }
+    Err(failure) => { assert "ended on its own" in failure.message and "QUOTA_EXCEEDED" in failure.message, failure.message }
+  }
+}
+
+# A change whose answer is lost, or that Google has not finished when the engine stops waiting, is left for settle. The drill settles it
+# instead of stopping, as it did when Google took more than five minutes to delete an instance.
+test a_change_left_for_settle_is_told_apart_from_a_failure { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK)?
+  (at.google / "fault").write("answer")?
+  assert !crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
+  assert settled(at)? and cloud.size(planned(at, DISK.replace("use = \"web\"", with: "use = \"db\""))?) == 0
+}
+
+# Google answers a deletion of an instance while it is still stopping it, and finishes later.
+test an_instance_that_google_is_still_deleting_is_settled { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  assert applied(at, DISK, planned(at, DISK)?, stop_at: "sent") is Err(_)
+  assert known(at)?.resources.get(MACHINE_AT)?.get("status")? == "STOPPING"
+  assert settled(at)? and MACHINE_AT not in known(at)?.resources and cloud.size(planned(at, DISK)?) == 0
 }

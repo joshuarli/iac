@@ -1590,7 +1590,8 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
     let changed = if live == null { [] } else { changed_since(step, live) }
     if !changed.is_empty() { return stopped(directory, without, before, step, CloudError.Stale(f"{label}: someone changed {changed.join(", ")} since this was planned; plan again")) }
     if live == null and step.action == Delete {
-      if before == null { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: it is gone")) }
+      # Google lists an operation a moment after it has done it, so one that was sent may not be listed yet.
+      if before == null { return Err(CloudError.Unfinished(f"{label}: it is gone, but Google does not list this change yet. Nothing was sent again; settle it again in a minute")) }
       return save(directory, {...without, resources: others})
     }
     let blocked = if live == null { [] } else { blocking(step, live) }
