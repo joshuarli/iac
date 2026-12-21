@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/stats-node"
 services = ["stats-node.main"]
 retain = 3
-artifact = { release = "5ca0b420ddce", sha256 = "1bf79c9daae0258f607dcf2d8ebe3ac4f89c38aea0fde533b4b0667bafa6d78d", descriptor = "3aeec385cc5cccb2002185dd382b9d718bb0fe5105b853a1d0081d2b5b7d39c2" }
+artifact = { release = "96c7a7e6fd73", sha256 = "e9fdb955ac580ff4fb4c3f4dabbc6c421a7bee79b8f81de6df27d1a9f0c960fe", descriptor = "34ef629ffc902128ebc548c457d8ed85836be67a32ba1abfd8abc8ee11c78f17" }
 
 [[environments.config]]
 path = "/etc/init.d/stats-node.main"
