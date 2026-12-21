@@ -4,7 +4,17 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-**winding down** (2026-12-21). Nothing new starts.
+**paused 2026-12-21.** Campaign: [cloud engine](#campaign-cloud-engine), boxes first. The owner declared the Lisa evacuation complete on 2026-12-20.
+- Last accepted: `master` at `13de4c7`. `make xsh-check` passes (660). The `gate` job fails only at accept-close (a stale review digest in docs/report.md), and the owner decides it.
+- Threadripper is boxes' only controller since 2026-12-21 (the state and its encrypted copies are there; the key stays with the owner). The owner still has to sign in there with `tools/cloud_login.xsh`.
+- Done: CE-1, CE-4, state copies, images for CE-3. On the real state, `plan` stops at "service-account boxes-compute ... adopt it first".
+- Next slices, in order:
+  1. CE-2's first complete instance drill (`cloud_drill.xsh -- .work/drill instance`, about 70 minutes and a few cents, needs the owner's approval).
+  2. Adopt the service account (needs a `cloud-platform` token).
+  3. Decide how to sign in as `iac-engine`.
+  4. CE-5 with boxes BOX-3.
+- Parked: none from this campaign. The `evacuation/cutover` worktree and the `xsh4-container-tests` branch belong to other lanes.
+- First command, on Threadripper: `cd ~/repos/iac && git pull && TMPDIR=$PWD/.work/tmp make xsh-check`.
 
 ## Evacuate Lisa
 
@@ -361,12 +371,12 @@ These go on beside the steps. Each ends in something that a step uses.
 | Generated types (done) | [XSH types](cloud-engine.md#types-made-from-googles-description) for the six kinds that the engine can change come from the pinned description, and a change of its revision shows as a diff of those types. A field or value in a declaration that the types do not have is refused when it is read or planned. What only prose says stays written by hand |
 | Terraform beside OpenTofu (done for plans) | For the same declarations, the plans of the engine, OpenTofu and Terraform are [compared by machine](cloud-engine.md#compared-with-opentofu-and-terraform), and every difference is explained. `make cloud-compare` does this against a pretended Google only. What applying does is not compared |
 | A model of recovery | The order of writing down, sending, asking, recording and giving up is a checked model with crashes, lost requests, lost answers and a forgotten ID. It finds no state in which a change is sent twice or forgotten without a trace. The drill covers each transition of the model. The model is checked; what is left is a drill that waits long enough to abandon a change, and one in which the machine sleeps |
-| A second copy of the state (done) | The state is kept encrypted on a second machine after every change, and the engine goes on from that copy after the first is deleted. `tools/cloud_backup.xsh` [saves and restores](cloud-engine.md#keeping-a-copy-of-the-state) such copies. Its tests restore a deleted state and go on from it, with a pretended Google and a pretended second machine. Since 2026-12-21, `apply`, `settle`, `abandon` and `adopt` save a copy of boxes' state on Threadripper after every change, encrypted to a key that only the Mac holds. A copy was restored into an empty directory and planned the same as the state it came from |
+| A second copy of the state (in use; second machine to choose) | The state is kept encrypted on a second machine after every change, and the engine goes on from that copy after the first is deleted. `tools/cloud_backup.xsh` [saves and restores](cloud-engine.md#keeping-a-copy-of-the-state) such copies. Its tests restore a deleted state and go on from it, with a pretended Google and a pretended second machine. Since 2026-12-21, `apply`, `settle`, `abandon` and `adopt` save an encrypted copy of boxes' state after every change, to a key that only the owner holds. A copy was restored into an empty directory and planned the same as the state it came from. Since the state moved to Threadripper, the copies are on the same machine (`~/iac-state/boxes`). A copy saved there was restored on the Mac and matched |
 | Cost policy (done) | Before any kind that costs money can be made: a plan names what it would add, and is refused unless the declaration allows that kind and size. Nothing that costs money is allowed by default |
 
 These rules hold meanwhile:
 
-- **One controller.** The Mac holds the only state directory for boxes. A second machine may not change cloud resources until there is a reason to let it.
+- **One controller.** Threadripper holds the only state directory for boxes, since 2026-12-21; the Mac's was retired. A second machine may not change cloud resources until there is a reason to let it.
 - **Google enforces the limits too, before CE-5.** Today the engine's token may do to Compute Engine whatever the owner may. Before the switch, it acts as an [account of its own](cloud-engine.md#an-account-of-its-own) that has only the permissions that its requests need, limited to the names of boxes' resources where Google's conditions allow that. A request outside the roles is shown to be refused. The roles, a probe that asks Google about them, and `tools/cloud_bootstrap.xsh`, which makes the account and its grants without `gcloud`, are written; the account and its grants were made in the boxes project on 2026-12-20. What is left is to decide how to sign in as that account, to run the probe as it, and to add the names of boxes' resources when the engine may change those. Until then `GOOGLE_OAUTH_ACCESS_TOKEN` stays, for the drill and the recorder only.
 - **Every merge has a check on a second machine.** GitHub starts no jobs while its billing is unsettled. Instead, `make xsh-check` runs on Threadripper in a fresh clone of the exact commit, and the pull request names the result.
 - **Access grows with the steps.** Signing in asks only for the account's address and Compute Engine. `cloud_login.xsh login ... storage` also asks for `devstorage.read_write`, for archives of images; without that word the sign-in stays as narrow as before. Reading the service account needs `cloud-platform`. It opens everything the owner can do, so `iac` never asks for it: for adopting, the owner gives a token in `GOOGLE_OAUTH_ACCESS_TOKEN`, which is not kept. A plan without it says that the account was not looked at.
@@ -394,6 +404,7 @@ Each of these waits for the consumer or finding named here.
 - Reading the service account needs a token for `cloud-platform`.
 - The engine's account and its roles were made with `cloud_bootstrap.xsh` on 2026-12-20. What is left is to decide how to sign in as that account, and to run the probe as it.
 - The key of the state's copies is kept only on the Mac until the owner stores it elsewhere too.
+- The state's copies need a second machine again: since the move they sit on Threadripper beside the state.
 - The Ubuntu host becomes Alpine with the same instance, internal address and ID by getting another boot disk, which the drill has shown on a throwaway instance. It goes back by attaching the old disk, which that plan does not delete. An external address stays only if it is reserved.
 - CE-5 ends a working setup.
 
