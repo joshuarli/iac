@@ -208,7 +208,7 @@ pure stats_mapping() -> Str {
     "placement=$(field placement)",
     "target=$(jaq -er --arg host \"$name\" \".hosts[\\$host].target\" \"$STATS_MANIFEST\")",
     "case \"$transport\" in",
-    "  ssh|ssh_config|guest_ssh) ;;",
+    "  ssh|ssh_config|guest_ssh|local) ;;",
     "  *) printf 'deploy: %s has unsupported transport %s\\n' \"$name\" \"$transport\" >&2; exit 1 ;;",
     "esac",
     "case \"$init\" in",
@@ -557,7 +557,7 @@ type HostFields = {
 pure expected_hosts() -> List[HostFields] {
   [
     HostFields(
-      host: "threadripper", transport: "ssh", login: "josh@threadripper", ssh_config: "", ssh_host: "", init: "openrc",
+      host: "threadripper", transport: "local", login: "", ssh_config: "", ssh_host: "", init: "openrc",
       elevate: "doas", elevate_raw: "doas", placement: "",
     ),
     HostFields(

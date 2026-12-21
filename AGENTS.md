@@ -87,6 +87,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `iac` owns the release lifecycle (install, atomic switch, restart, readiness, retention, rollback) through one engine, `lib/lifecycle.xsh`. A container application supplies an activator that `iac` invokes; applications own their build, schemas, runtime contract and data migrations.
 - XSH on the pinned runtime and its standard library only; no third-party runtime dependency. `make` targets are thin POSIX `sh`.
 - Cross-repository comparisons use the revisions in `tests/fixtures/delegation/integration.toml`; a checkout at another revision fails instead of passing silently.
+- Threadripper is the only controller and its host record uses `transport = "local"`: `iac` there runs its commands in a local shell under the record's elevation, never over ssh to itself. Keep one host list; do not add a second one or an environment switch for the controller.
 - Scratch and worktrees live under `.work/`, never `/tmp`.
 - Commits are Conventional Commits. Code comments never cite the roadmap.
 - No formatters. Run the narrowest check that proves the change.

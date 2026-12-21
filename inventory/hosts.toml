@@ -22,8 +22,7 @@ provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809
 [hosts.threadripper]
 kind = "host"
 managed = true
-transport = "ssh"
-ssh = "josh@threadripper"
+transport = "local"
 init = "openrc"
 elevate = "doas"
 tailnet = "100.98.145.91"

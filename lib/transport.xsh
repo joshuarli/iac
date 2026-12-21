@@ -62,14 +62,19 @@ pure base() -> List[Str] {
   ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"]
 }
 
-## Wrap a script in the host's elevation.
-export pure elevated(host: inventory.Host, script: Str) -> Result[Str, TransportError] {
+## The argv that runs a script under the host's elevation.
+export pure elevated_argv(host: inventory.Host, script: Str) -> Result[List[Str], TransportError] {
   match host.elevate {
-    "doas" => Ok(join(["doas", "-n", "sh", "-c", script]))
-    "sudo" => Ok(join(["sudo", "-n", "sh", "-c", script]))
-    "root" | "none" | "unknown" => Ok(join(["sh", "-c", script]))
+    "doas" => Ok(["doas", "-n", "sh", "-c", script])
+    "sudo" => Ok(["sudo", "-n", "sh", "-c", script])
+    "root" | "none" | "unknown" => Ok(["sh", "-c", script])
     else => Err(failed(host.id, f"unsupported elevation {check_quote(host.elevate)}"))
   }
+}
+
+## Wrap a script in the host's elevation, as one shell command line.
+export pure elevated(host: inventory.Host, script: Str) -> Result[Str, TransportError] {
+  Ok(join(elevated_argv(host, script)?))
 }
 
 pure check_quote(text: Str) -> Str {
@@ -97,7 +102,7 @@ pure ssh_prefix(host: inventory.Host, home: Str) -> Result[List[Str], TransportE
   }
 }
 
-## The ssh argv that runs a script on a guest through its runner.
+## The argv that runs a script on a guest through its runner: ssh to a direct ssh runner, or a local shell when the runner is the controller itself.
 export pure guest_command(hosts: Map[inventory.Host], host: inventory.Host, script: Str) -> Result[List[Str], TransportError] {
   if host.transport != "guest_ssh" {
     return Err(failed(host.id, "host does not use guest SSH"))
@@ -115,12 +120,12 @@ export pure guest_command(hosts: Map[inventory.Host], host: inventory.Host, scri
     return Err(failed(host.id, "missing known_hosts_reference"))
   }
   let runner_id = host.runner ?? ""
-  let runner_ssh = match hosts.get(runner_id) {
-    Ok(runner) => if runner.transport == "ssh" { runner.ssh } else { null }
+  let runner = match hosts.get(runner_id) {
+    Ok(found) => if (found.transport == "ssh" and found.ssh != null) or found.transport == "local" { found } else { null }
     Err(_) => null
   }
-  guard let reach = runner_ssh else {
-    return Err(failed(host.id, f"guest runner {check_quote(runner_id)} is not a direct ssh host"))
+  guard let via = runner else {
+    return Err(failed(host.id, f"guest runner {check_quote(runner_id)} is not a direct ssh or local host"))
   }
   var jump_args: List[Str] = []
   if host.jump == null {
@@ -136,7 +141,7 @@ export pure guest_command(hosts: Map[inventory.Host], host: inventory.Host, scri
     jump_args = ["-J", quote(jump)]
   }
   let port = host.port ?? 0
-  let inner = (["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}"] + jump_args + [
+  let command = (["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}"] + jump_args + [
     "-i", remote_path(host.key_reference ?? ""),
     "-o", "IdentitiesOnly=yes",
     "-o", "StrictHostKeyChecking=yes",
@@ -146,7 +151,10 @@ export pure guest_command(hosts: Map[inventory.Host], host: inventory.Host, scri
     quote("root@127.0.0.1"),
     quote(elevated(host, script)?),
   ]).join(" ")
-  Ok(base() + ["--", reach, inner])
+  if via.transport == "local" {
+    return Ok(["sh", "-c", command])
+  }
+  Ok(base() + ["--", via.ssh ?? "", command])
 }
 
 ## A planned command: its argv and what it reads on stdin.
@@ -157,7 +165,7 @@ export pure run_plan(hosts: Map[inventory.Host], host: inventory.Host, script: S
   let input = if stdin == null { null } else { bytes.from_text(stdin ?? "") }
   match host.transport {
     "guest_ssh" => Ok(Plan(argv: guest_command(hosts, host, script)?, stdin: input))
-    "local" => Ok(Plan(argv: ["sh", "-c", script], stdin: input))
+    "local" => Ok(Plan(argv: elevated_argv(host, script)?, stdin: input))
     "docker" => {
       guard let container = host.container else {
         return Err(failed(host.id, "missing container name"))
@@ -179,6 +187,7 @@ export pure upload_command(hosts: Map[inventory.Host], host: inventory.Host, des
   let script = "umask 077; cat > " + quote(destination)
   match host.transport {
     "guest_ssh" => guest_command(hosts, host, script)
+    "local" => elevated_argv(host, script)
     "ssh" | "ssh_config" => Ok(ssh_prefix(host, home)? + [elevated(host, script)?])
     else => Err(failed(host.id, f"transport {check_quote(host.transport)} cannot upload"))
   }
@@ -198,6 +207,7 @@ export pure download_command(hosts: Map[inventory.Host], host: inventory.Host, s
   let script = "cat -- " + quote(source)
   match host.transport {
     "guest_ssh" => guest_command(hosts, host, script)
+    "local" => elevated_argv(host, script)
     "ssh" | "ssh_config" => Ok(ssh_prefix(host, home)? + [elevated(host, script)?])
     else => Err(failed(host.id, f"transport {check_quote(host.transport)} cannot download"))
   }
@@ -281,16 +291,6 @@ export proc upload(hosts: Map[inventory.Host], host: inventory.Host, source: Pat
   if !destination.starts_with("/") {
     return Err(failed(host.id, "upload destination must be absolute"))
   }
-  if host.transport == "local" {
-    match fs.copy_file(source, Path(destination)) {
-      Ok(_) => {
-        return Ok()
-      }
-      Err(error) => {
-        return Err(failed(host.id, f"upload failed: {error.message}"))
-      }
-    }
-  }
   let argv = if host.transport == "docker" {
     guard let container = host.container else {
       return Err(failed(host.id, "missing container name"))
@@ -318,18 +318,6 @@ export proc upload(hosts: Map[inventory.Host], host: inventory.Host, source: Pat
 export proc download(hosts: Map[inventory.Host], host: inventory.Host, source: Str, destination: Path, timeout = COMMAND_TIMEOUT) [env, fs, process, time, error] -> Result[Unit, TransportError] {
   if !source.starts_with("/") {
     return Err(failed(host.id, "download source must be absolute"))
-  }
-  if host.transport == "local" {
-    match fs.copy_file(Path(source), destination) {
-      Ok(_) => {
-        let _ = fs.fsync(destination)
-        return Ok()
-      }
-      Err(error) => {
-        let _ = destination.remove()
-        return Err(failed(host.id, f"download failed: {error.message}"))
-      }
-    }
   }
   let argv = download_command(hosts, host, source, home())?
   guard let scratch = fs.tempdir() else { |error|

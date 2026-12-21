@@ -63,6 +63,24 @@ test docker_host_loads_a_container { |ctx|
   assert "hosts.work.container" in refusal(root)?
 }
 
+test local_host_runs_a_guest { |ctx|
+  let root = mutate(test.temp_dir(ctx)?, "hosts.toml", "transport = \"ssh\"\nssh = \"josh@alpha\"\n", "transport = \"local\"\n")?
+  let loaded = inventory.load(root)?
+  assert loaded.hosts.get("alpha")?.transport == "local" and loaded.hosts.get("alpha")?.ssh == null
+  assert inventory.transport_detail(loaded.hosts.get("alpha")?) == "local"
+  assert loaded.hosts.get("beta")?.runner == "alpha"
+}
+
+test local_host_refuses_an_ssh_target { |ctx|
+  let root = mutate(test.temp_dir(ctx)?, "hosts.toml", "transport = \"ssh\"\n", "transport = \"local\"\n")?
+  assert refusal(root)?.starts_with("inventory/hosts.toml: hosts.alpha.ssh: not valid for transport 'local'")
+}
+
+test runner_must_use_ssh_or_the_local_shell { |ctx|
+  let root = mutate(test.temp_dir(ctx)?, "hosts.toml", "transport = \"ssh\"\nssh = \"josh@alpha\"\n", "transport = \"ssh_config\"\nssh_config = \"~/.ssh/config\"\nssh_host = \"alpha\"\n")?
+  assert refusal(root)?.starts_with("inventory/hosts.toml: hosts.beta.runner: runner must use direct ssh or the local shell")
+}
+
 test container_key_is_refused_on_ssh { |ctx|
   let root = mutate(test.temp_dir(ctx)?, "hosts.toml", "ssh = \"josh@alpha\"\n", "ssh = \"josh@alpha\"\ncontainer = \"alpha-work\"\n")?
   assert "not valid for transport" in refusal(root)?

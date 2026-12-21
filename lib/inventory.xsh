@@ -263,8 +263,8 @@ export pure parse_hosts(data: Map[Any], file: Str) -> Result[Map[Host], check.Re
       if runner.id == host.id {
         return Err(check.invalid(file, f"hosts.{name}.runner", "a host cannot run itself"))
       }
-      if runner.transport != "ssh" {
-        return Err(check.invalid(file, f"hosts.{name}.runner", "runner must use direct ssh"))
+      if runner.transport != "ssh" and runner.transport != "local" {
+        return Err(check.invalid(file, f"hosts.{name}.runner", "runner must use direct ssh or the local shell"))
       }
     }
     if host.jump != null {
