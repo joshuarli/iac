@@ -22,10 +22,13 @@ stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blob
 		request_header -Stats-Tailnet-Identity
 		request_header -X-OO-Peer
 		request_header -X-OO-Ingress
+		request_header -X-Stuff-Peer
+		request_header -X-Stuff-Ingress
 		request_header -X-Forwarded-*
 		request_header -Forwarded
 		request_header -X-Real-Ip
 		request_header X-OO-Ingress tailnet
+		request_header X-Stuff-Ingress tailnet
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
@@ -291,10 +294,13 @@ http://stuff.17166969.xyz:18480, http://crates.17166969.xyz:18480, http://crates
 		request_header -Stats-Tailnet-Identity
 		request_header -X-OO-Peer
 		request_header -X-OO-Ingress
+		request_header -X-Stuff-Peer
+		request_header -X-Stuff-Ingress
 		request_header -X-Forwarded-*
 		request_header -Forwarded
 		request_header -X-Real-Ip
 		request_header X-OO-Ingress public
+		request_header X-Stuff-Ingress public
 		@deny0 path /_s3 /_s3/*
 		respond @deny0 404
 		@denyre0 path_regexp (?i)^/+(?:\.{1,2}/+)*_s3(?:[/;]|$)
