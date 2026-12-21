@@ -62,8 +62,11 @@ proc sent(method: Str, url: Str, body: Map[Any]?) -> Result[Reply, Error] {
   let token = env.get(TOKEN) ?? ""
   if token == "" { return Err(cloud.CloudError.Invalid(f"{TOKEN} is not set")) }
   let payload = bytes.from_text(if body == null { "" } else { json.encode(body)? })
-  let reply = net.request({method: method, url: url, headers: headers(method, token, body), body: payload, timeout: 30s, max_body_bytes: 4194304, redirects: 0})?
-  Ok(Reply(status: reply.status, headers: reply.headers, body: reply.body))
+  # A request whose connection fails may have reached Google or not, so the change it belongs to is left for settle.
+  match net.request({method: method, url: url, headers: headers(method, token, body), body: payload, timeout: 30s, max_body_bytes: 4194304, redirects: 0}) {
+    Ok(reply) => Ok(Reply(status: reply.status, headers: reply.headers, body: reply.body))
+    Err(failure) => Err(cloud.CloudError.Unfinished(f"{method} {url}: the connection failed: {failure.message}"))
+  }
 }
 
 pure decoded(body: Bytes) -> Map[Any] {

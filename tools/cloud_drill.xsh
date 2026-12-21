@@ -61,8 +61,8 @@ proc machine(at: At, source: Path) -> Result[Machine?, Error] {
   Ok(null)
 }
 
-# How the next change ended before it was settled: killed, or left unfinished by Google, which can take longer than the engine waits.
-enum Ending: Str { Killed = "killed", LeftUnfinished = "left unfinished by Google" }
+# How the next change ended before it was settled: killed, or left unfinished because its connection failed or Google took longer than the engine waits.
+enum Ending: Str { Killed = "killed", LeftUnfinished = "left unfinished" }
 
 # Kill the next change of a declaration at a step, and settle it. Returns how it ended, or null if there was none.
 proc one_change(at: At, source: Path, step: Str) -> Result[Ending?, Error] {
@@ -143,7 +143,7 @@ proc perform() -> Result[Unit, Error] {
     killed += tally.killed
     unfinished += tally.unfinished
   }
-  print f"{killed} changes killed and {unfinished} left unfinished by Google, all settled; nothing is left"
+  print f"{killed} changes killed and {unfinished} left unfinished, all settled; nothing is left"
   Ok()
 }
 
