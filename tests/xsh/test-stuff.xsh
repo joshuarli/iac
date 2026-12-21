@@ -8,9 +8,9 @@ use transport
 
 const LIVE = {
   "/etc/init.d/stuff-native": "205e8768a5e5d275f98d9ff116614152bf68172e046932e0225e3a55054b67df",
-  "/etc/conf.d/stuff-native.publisher": "015c50d4d86fa70f6912774cd5a28a35aa88e3bfc5708ccdb240532a864d7f25",
-  "/etc/conf.d/stuff-native.reader-a": "b1b1883e3771874f30af3e0651919589b7e41b05acb444c1de66e5e7754b453a",
-  "/etc/conf.d/stuff-native.reader-b": "f4aba15534d44b9f834a01e422d7717237ac66781f6548e4fc9c33341d3ddef5",
+  "/etc/conf.d/stuff-native.publisher": "9b3c7dde4fb776c52c37df92d6abbe12702bee5e73ca246ea485dd47b48244ea",
+  "/etc/conf.d/stuff-native.reader-a": "e89b31c4546bc1b47d29688c2d23f2a3eed180a52a760a8f8b9284e0d381f6a8",
+  "/etc/conf.d/stuff-native.reader-b": "b61b8ff67cb4f9aebbc5ae733729666443cca572a12ece7bd6687f50caff4455",
 }
 const UNIFIED = "stuff.17166969.xyz"
 const PUBLICATION = "stuff-publish.17166969.xyz"

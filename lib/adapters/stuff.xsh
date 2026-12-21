@@ -9,13 +9,13 @@ use tables
 ## The shared Cloudflare identities, relative to the checkout.
 export const SHARED = "inventory/shared/cloudflare.toml"
 ## The release the scope pins.
-export const RELEASE = "native-db5c4ad01313"
+export const RELEASE = "native-68e5ae93bcec"
 ## The source revision of the pinned release.
-export const SOURCE_REVISION = "bb011147f1a99281dedbddc2c0217ef6482f1c50"
+export const SOURCE_REVISION = "a75b7b6b6794599bec4aa248eb414e7d0f1e118e"
 ## The digest of the pinned release's artifact descriptor.
-export const ARTIFACT_SHA256 = "db5c4ad013138adb4bb666884f63c68a3f6eac518b66bb21a7a331b29552f8b6"
+export const ARTIFACT_SHA256 = "68e5ae93bcec71be0d56b0ab1da199c3ad6973c269b7bd3fc628afd017d9a3f8"
 ## Where the pinned release's artifact descriptor lies on stuff-primary.
-export const ARTIFACT_PATH = "/opt/stuff-native/releases/db5c4ad01313/native/artifact.json"
+export const ARTIFACT_PATH = "/opt/stuff-native/releases/68e5ae93bcec/native/artifact.json"
 ## The replica buckets the failover worker reads.
 export const BUCKETS = ["stuff-mycrates", "stuff-mynpm", "stuff-mypypi", "stuff-oci", "stuff-mirror", "stuff-oci-blobs"]
 ## The bucket holding blobs, which has no current pointer.
