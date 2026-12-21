@@ -5,14 +5,14 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 **paused 2026-12-21.** Campaign: [cloud engine](#campaign-cloud-engine), boxes first. The owner declared the Lisa evacuation complete on 2026-12-20.
-- Last accepted: `master` at `13de4c7`. `make xsh-check` passes (660). The `gate` job fails only at accept-close (a stale review digest in docs/report.md), and the owner decides it.
+- Last accepted: `master` at `13de4c7`. `make xsh-check` passes (660). The `gate` job fails only at accept-close (a stale review digest in docs/report.md). Decided 2026-12-21: take `make accept-close` out of the per-change CI gate and run it when a campaign closes.
 - Threadripper is boxes' only controller since 2026-12-21 (the state and its encrypted copies are there; the key stays with the owner). Its sign-in works: a read-only `plan` of the real state there shows nothing to change, though the service account is not looked at without a `cloud-platform` token.
 - Done: CE-1, CE-4, state copies, images for CE-3. With a `cloud-platform` token, `plan` on the real state stops at "service-account boxes-compute ... adopt it first".
 - Next slices, in order:
-  1. CE-2's first complete instance drill (`cloud_drill.xsh -- .work/drill instance`, about 70 minutes and a few cents, needs the owner's approval).
+  1. CE-2's first complete instance drill (`cloud_drill.xsh -- .work/drill instance`, about 70 minutes and a few cents; approved 2026-12-21).
   2. Adopt the service account (needs a `cloud-platform` token).
-  3. Decide how to sign in as `iac-engine`.
-  4. CE-5 with boxes BOX-3.
+  3. Sign in as `iac-engine` by impersonation (decided 2026-12-21): grant the owner `roles/iam.serviceAccountTokenCreator` on that account only, through `cloud_bootstrap.xsh`, mint its tokens with `generateAccessToken`, and run the probe as it.
+  4. CE-5 with boxes BOX-3 (approved 2026-12-21): give the instance a new Alpine boot disk, and delete the Ubuntu disk only after Alpine is qualified and a rollback has been shown.
 - Parked: none from this campaign. The `evacuation/cutover` worktree and the `xsh4-container-tests` branch belong to other lanes.
 - First command, on Threadripper: `cd ~/repos/iac && git pull && TMPDIR=$PWD/.work/tmp make xsh-check`.
 
@@ -400,13 +400,12 @@ Each of these waits for the consumer or finding named here.
 
 ### Needs the owner
 
-- CE-2 needs one complete run of the instance drill, about seventy minutes and a few cents.
 - Reading the service account needs a token for `cloud-platform`.
-- The engine's account and its roles were made with `cloud_bootstrap.xsh` on 2026-12-20. What is left is to decide how to sign in as that account, and to run the probe as it.
+- The engine's account and its roles were made with `cloud_bootstrap.xsh` on 2026-12-20. Signing in as it is decided: impersonation, with `roles/iam.serviceAccountTokenCreator` granted to the owner on that account only. Granting that needs the owner's access for one `cloud_bootstrap.xsh` run.
 - The key of the state's copies is kept only on the Mac until the owner stores it elsewhere too.
-- The state's copies need a second machine again: since the move they sit on Threadripper beside the state.
-- The Ubuntu host becomes Alpine with the same instance, internal address and ID by getting another boot disk, which the drill has shown on a throwaway instance. It goes back by attaching the old disk, which that plan does not delete. An external address stays only if it is reserved.
-- CE-5 ends a working setup.
+- The state's copies need a second machine again: since the move they sit on Threadripper beside the state. Recommendation: the Mac, which holds the key, pulls `~/iac-state/boxes` from Threadripper.
+- The Ubuntu host becomes Alpine with the same instance, internal address and ID by getting another boot disk, which the drill has shown on a throwaway instance. It goes back by attaching the old disk, which that plan does not delete. An external address stays only if it is reserved. Approved 2026-12-21; the Ubuntu disk is deleted only after Alpine is qualified and a rollback has been shown.
+- CE-5 ends a working setup; approved 2026-12-21 together with BOX-3.
 
 ## Campaign: Infrastructure adoption
 
