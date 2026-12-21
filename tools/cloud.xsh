@@ -108,7 +108,7 @@ const CHANGING = ["apply", "settle", "abandon", "adopt"]
 
 # Save a copy of the state where the state directory's setting says, if the command changed the state.
 proc backed_up(root: Path, directory: Path, before: Str) -> Result[Unit, Error] {
-  let after = cloud_backup.kept(cloud_backup.rage(root / "bootstrap/rage.lock")?, directory, before)?
+  let after = cloud_backup.kept(root / "bootstrap/rage.lock", directory, before)?
   if after.name != null { print f"saved a copy of the state: {after.name}" }
   if after.changed and after.name == null { eprint f"the state in {directory} is not backed up; see tools/cloud_backup.xsh enable" }
   Ok()
@@ -126,8 +126,9 @@ proc with_access() -> Result[Unit, Error] {
   }?
   if changing {
     if let Err(failure) = backed_up(root, Path(args[2]), before) {
-      if outcome is Ok(_) { fail f"the change was made, but the copy of the state was not saved: {failure.message}" }
-      eprint f"cloud: the state changed, but its copy was not saved: {failure.message}"
+      let again = f"Save one with: bootstrap/pinned xsh tools/cloud_backup.xsh -- save {args[2]}"
+      if outcome is Ok(_) { fail f"the change was made, but the copy of the state was not saved: {failure.message}. {again}" }
+      eprint f"cloud: the state changed, but its copy was not saved: {failure.message}. {again}"
     }
   }
   outcome

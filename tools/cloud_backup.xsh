@@ -10,8 +10,8 @@ const USAGE = """usage: cloud_backup.xsh key KEY_FILE
        cloud_backup.xsh restore DESTINATION NAME STATE_DIRECTORY KEY_FILE
 
   key      make a key pair: write the private key to the new file KEY_FILE, and print the public one
-  enable   write DESTINATION and PUBLIC_KEY into STATE_DIRECTORY, save a first copy, and print its name; from then on
-           tools/cloud.xsh saves a copy after every command that changes the state
+  enable   check that DESTINATION can be reached, write it and PUBLIC_KEY into STATE_DIRECTORY, and save a first copy if there is
+           a state; from then on tools/cloud.xsh saves a copy after every command that changes the state
   save     encrypt the state for PUBLIC_KEY on this machine, put that into DESTINATION as a new file, and print its name;
            without them, use those that enable wrote
   list     print the names of the copies, with the time when the state last changed; the oldest state first
@@ -29,8 +29,11 @@ proc perform(words: List[Str]) -> Result[Bool, Error] {
   match words[0] {
     "key" => { print (cloud_backup.new_key(cloud_backup.rage(lock)?, Path(words[1]))?) }
     "enable" => {
-      cloud_backup.enable(Path(words[1]), words[2], words[3])?
-      print (cloud_backup.save(cloud_backup.rage(lock)?, Path(words[1]), cloud_backup.destination(words[2])?, words[3])?)
+      let directory = Path(words[1])
+      cloud_backup.enable(directory, words[2], words[3])?
+      if cloud_backup.digest(directory)? == "" { print "there is no state yet; the first change saves a copy" } else {
+        print (cloud_backup.save(cloud_backup.rage(lock)?, directory, cloud_backup.destination(words[2])?, words[3])?)
+      }
     }
     "save" => {
       let directory = Path(words[1])

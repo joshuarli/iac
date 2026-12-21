@@ -214,10 +214,12 @@ export type Setting = {destination: Str, public_key: Str}
 
 const SETTING = "backup.json"
 
-## From now on, keep copies of the state in `directory` at `place`, for `public_key`, after every command that changes it.
+## From now on, keep copies of the state in `directory` at `place`, for `public_key`, after every command that changes it. Refuses a
+## destination that cannot be reached now.
 export proc enable(directory: Path, place: Str, public_key: Str) -> Result[Unit, Error] {
-  let _ = destination(place)?
+  let found = destination(place)?
   if !PUBLIC_KEY.matches(public_key) { return Err(BackupError.Invalid(f"not a public key of age: {public_key}")) }
+  let _ = there(found, f"mkdir -p {found.directory}", b"")?
   let _ = files.write_atomic(directory, SETTING, json.encode(Setting(destination: place, public_key:), pretty: true)? + "\n")?
   Ok()
 }
@@ -240,10 +242,11 @@ export proc digest(directory: Path) -> Result[Str, Error] {
 ## What became of the state after a command: whether it changed, and the name of the copy that was saved, null if none is set up.
 export type AfterCommand = {changed: Bool, name: Str?}
 
-## Save a copy where the setting says, if the state is no longer the one whose digest was `before`.
-export proc kept(rage: Path, directory: Path, before: Str) -> Result[AfterCommand, Error] {
+## Save a copy where the setting says, if the state is no longer the one whose digest was `before`. The `rage` that `lock` pins is
+## fetched only then.
+export proc kept(lock: Path, directory: Path, before: Str) -> Result[AfterCommand, Error] {
   if digest(directory)? == before { return Ok(AfterCommand(changed: false, name: null)) }
   let wanted = setting(directory)?
   if wanted == null { return Ok(AfterCommand(changed: true, name: null)) }
-  Ok(AfterCommand(changed: true, name: save(rage, directory, destination(wanted.destination)?, wanted.public_key)?))
+  Ok(AfterCommand(changed: true, name: save(rage(lock)?, directory, destination(wanted.destination)?, wanted.public_key)?))
 }
