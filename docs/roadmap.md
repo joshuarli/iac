@@ -4,9 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-**2026-12-19 · Evacuate Lisa first.** Hold FF-1. Keep Lisa online and
-recoverable until the [independence drill](#evacuate-lisa) passes. The IaC
-coordinator owns ingress, network, identity, resources and final integration.
+**winding down** (2026-12-21). Nothing new starts.
 
 ## Evacuate Lisa
 
