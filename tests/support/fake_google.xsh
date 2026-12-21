@@ -387,6 +387,11 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
   let requests = object(json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?.get("requests")?)
   if !described(requests, method, parts[0], query.keys()) { fail f"Google has no such request: {method} {url}" }
   let fault = directory() / "fault"
+  # A read is lost on its way, and nothing changes.
+  if method == "GET" and fault.exists()? and fault.read_text()? == "read" {
+    fault.remove()?
+    return Err(cloud.CloudError.Unfinished("request timed out"))
+  }
   if method != "GET" {
     let log = directory() / "writes"
     log.write((if log.exists()? { log.read_text()? } else { "" }) + f"{method} {parts[0]}\n")?

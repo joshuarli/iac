@@ -2068,6 +2068,17 @@ test a_change_that_ends_on_its_own_is_not_taken_for_one_that_died { |ctx|
   }
 }
 
+# A read that cannot reach Google sends nothing. The drill asks again instead of taking the change for one that ended on its own,
+# which stopped its first run on Threadripper when a GET timed out.
+test a_read_that_cannot_reach_google_is_asked_again { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK)?
+  (at.google / "fault").write("read")?
+  assert crashed(at, DISK.replace("use = \"web\"", with: "use = \"db\""), "recorded")?
+  assert !(at.google / "fault").exists()?
+  assert !settled(at)? and cloud.size(planned(at, DISK.replace("use = \"web\"", with: "use = \"db\""))?) == 0
+}
+
 # A change whose answer is lost, or that Google has not finished when the engine stops waiting, is left for settle. The drill settles it
 # instead of stopping, as it did when Google took more than five minutes to delete an instance.
 test a_change_left_for_settle_is_told_apart_from_a_failure { |ctx|

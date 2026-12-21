@@ -40,10 +40,26 @@ proc declared(schema: Map[Any], source: Path) -> Result[cloud.Declaration, Error
   cloud.declared(schema, source.read_text()?)
 }
 
+# A read that could not reach Google sent nothing, so it is asked again, as the engine itself does not.
+proc observed(wanted: cloud.Declaration, state: cloud.State) -> Result[cloud.Live, Error] {
+  var attempt = 0
+  loop {
+    match cloud.observe(world(no_stop), wanted, state) {
+      Ok(found) => return Ok(found)
+      Err(failure) => {
+        attempt += 1
+        if !(failure is cloud.CloudError.Unfinished) or attempt == 6 { return Err(failure) }
+        eprint f"drill: {failure.message}; asking again"
+        cloud_google.pause(if is_pretended() { 0 } else { 10000 })?
+      }
+    }
+  }
+}
+
 proc planned(at: At, source: Path) -> Result[cloud.Plan, Error] {
   let wanted = declared(at.schema, source)?
   let state = cloud.load(at.work / "state", wanted.project)?
-  Ok(cloud.plan(at.schema, wanted, state, cloud.observe(world(no_stop), wanted, state)?)?)
+  Ok(cloud.plan(at.schema, wanted, state, observed(wanted, state)?)?)
 }
 
 # The machine, if there is one: its ID and its address in the network, which it has to keep, and whether it runs.
@@ -51,7 +67,7 @@ type Machine = {id: Str, address: Str, status: Str}
 
 proc machine(at: At, source: Path) -> Result[Machine?, Error] {
   let wanted = declared(at.schema, source)?
-  let found = cloud.observe(world(no_stop), wanted, cloud.load(at.work / "state", wanted.project)?)?
+  let found = observed(wanted, cloud.load(at.work / "state", wanted.project)?)?
   for item in wanted.resources {
     if item.kind != cloud.Instance { continue }
     let live = found.resources.get(f"{item.kind}/{item.name}")?
@@ -129,7 +145,7 @@ proc perform() -> Result[Unit, Error] {
     let directory = Path(args[1])
     let wanted = declared(schema, Path(args[2]))?
     let state = cloud.load(directory, wanted.project)?
-    let outcome = cloud.apply(world(die), schema, wanted, directory, cloud.plan(schema, wanted, state, cloud.observe(world(no_stop), wanted, state)?)?)
+    let outcome = cloud.apply(world(die), schema, wanted, directory, cloud.plan(schema, wanted, state, observed(wanted, state)?)?)
     if let Err(failure) = outcome {
       if failure is cloud.CloudError.Unfinished {
         eprint f"drill: {failure.message}"
