@@ -5,7 +5,7 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 **paused 2026-12-21.** Campaign: [cloud engine](#campaign-cloud-engine), boxes first. The owner declared the Lisa evacuation complete on 2026-12-20.
-- Last accepted: `master` at `13de4c7`. `make xsh-check` passes (660). The `gate` job fails only at accept-close (a stale review digest in docs/report.md). Decided 2026-12-21: take `make accept-close` out of the per-change CI gate and run it when a campaign closes.
+- Last accepted: `master` at `13de4c7`. `make xsh-check` passes (660). `make accept-close` left the per-change CI gate on 2026-12-21 (owner decision) and runs when a campaign closes; it still reports the stale review digest in docs/report.md, which the next close records.
 - Threadripper is boxes' only controller since 2026-12-21 (the state and its encrypted copies are there; the key stays with the owner). Its sign-in works: a read-only `plan` of the real state there shows nothing to change, though the service account is not looked at without a `cloud-platform` token.
 - Done: CE-1, CE-4, state copies, images for CE-3. With a `cloud-platform` token, `plan` on the real state stops at "service-account boxes-compute ... adopt it first".
 - Next slices, in order:

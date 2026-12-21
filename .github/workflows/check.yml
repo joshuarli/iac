@@ -53,8 +53,5 @@ jobs:
       - name: make accept-engine
         run: make accept-engine
 
-      - name: make accept-close
-        run: make accept-close IAC_SIBLINGS=
-
       - name: make accept-delegation
         run: make accept-delegation

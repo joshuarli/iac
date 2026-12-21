@@ -93,8 +93,8 @@ bin/iac restore tansu BACKUP_DIGEST --yes
 
 `make check` runs `xsht check` and the XSH test suite and validates the committed inventory. It never contacts a host.
 
-`.github/workflows/check.yml` runs `make check`, `make accept-engine`, `make accept-close`
-and `make accept-delegation` on push and pull request with the pinned XSH runtime
+`.github/workflows/check.yml` runs `make check`, `make accept-engine` and
+`make accept-delegation` on push and pull request with the pinned XSH runtime
 and `jaq`; it checks out the four sibling repositories at the revisions in
 `tests/fixtures/delegation/integration.toml`.
 

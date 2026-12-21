@@ -53,7 +53,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
 - `make discover-drill`: run the effectful Discover replacement drill on Lisa; creates and removes one container and directory.
 - `make deploy-units TARGET=WORKLOAD:ENV`: package the record's payload from `trees/WORKLOAD/ENV` (or a marker) at the committed revision and deploy it; for environments whose bytes iac itself owns.
-- `make accept-close`: static close audit of writers, managed paths, ownership records, deploy entry points, sibling docs and the report; never contacts a host.
+- `make accept-close`: static close audit of writers, managed paths, ownership records, deploy entry points, sibling docs and the report; never contacts a host. Run it when a campaign closes; it is not part of the per-change CI gate.
 - `bin/iac -h`: complete help and examples.
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.
