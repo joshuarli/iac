@@ -376,3 +376,31 @@ test an_archive_that_is_not_the_pinned_one_is_not_unpacked { |ctx|
     assert (if cached.exists()? { cached.read_text()? } else { "" }) == (if case.says == "accepted" { "the real one" } else { "" })
   }
 }
+
+# Each command that changes the state saves a copy where the state directory's setting says, and says when none is set up.
+test a_changed_state_is_copied_where_its_setting_says { |ctx|
+  let all = prepared(ctx)?
+  var before = cloud_backup.digest(all.state)?
+  applied(all.google, all.state, TRIAL, go_on)?
+  assert cloud_backup.kept(rage()?, all.state, before)? == cloud_backup.AfterCommand(changed: true, name: null)
+  assert "not a public key" in message(cloud_backup.enable(all.state, f"{all.copies}", "AGE-SECRET-KEY-1"))
+  assert cloud_backup.enable(all.state, "host:$(id)", all.public) is Err(_)
+  cloud_backup.enable(all.state, f"{all.copies}", all.public)?
+  # The setting holds references only.
+  assert all.public in (all.state / "backup.json").read_text()? and "SECRET" not in (all.state / "backup.json").read_text()?
+  # A plan changes nothing, so nothing is copied.
+  before = cloud_backup.digest(all.state)?
+  let _ = planned(all.google, all.state, TRIAL + FIREWALL)?
+  assert cloud_backup.kept(rage()?, all.state, before)? == cloud_backup.AfterCommand(changed: false, name: null) and !all.copies.exists()?
+  applied(all.google, all.state, TRIAL + FIREWALL, go_on)?
+  let after = cloud_backup.kept(rage()?, all.state, before)?
+  let name = after.name ?? ""
+  assert after.changed and cloud_backup.list(here(all.copies))? == [name]
+  # The copy is the state as the command left it.
+  assert cloud_backup.restore(rage()?, here(all.copies), name, all.key.parent() / "back", all.key)?.state == cloud.load(all.state, "trial-project")?
+  # A destination that cannot take the copy is a failure, not silence.
+  cloud_backup.enable(all.state, "/nonexistent-iac-test/copies", all.public)?
+  before = cloud_backup.digest(all.state)?
+  applied(all.google, all.state, TRIAL, go_on)?
+  assert cloud_backup.kept(rage()?, all.state, before) is Err(_)
+}

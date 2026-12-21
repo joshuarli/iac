@@ -1,6 +1,7 @@
 ##! Compare Google Cloud resources with a declaration, and change disposable ones to match. An experiment; see docs/cloud-engine.md.
 
 use lib.cloud
+use lib.cloud_backup
 use lib.cloud_google
 use lib.cloud_prices
 use lib.cloud_upload
@@ -102,14 +103,34 @@ if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "ado
   eprint (USAGE)
   exit 2
 }
+# The commands that can change the state, after which a copy of it is saved.
+const CHANGING = ["apply", "settle", "abandon", "adopt"]
+
+# Save a copy of the state where the state directory's setting says, if the command changed the state.
+proc backed_up(root: Path, directory: Path, before: Str) -> Result[Unit, Error] {
+  let after = cloud_backup.kept(cloud_backup.rage(root / "bootstrap/rage.lock")?, directory, before)?
+  if after.name != null { print f"saved a copy of the state: {after.name}" }
+  if after.changed and after.name == null { eprint f"the state in {directory} is not backed up; see tools/cloud_backup.xsh enable" }
+  Ok()
+}
+
 proc with_access() -> Result[Unit, Error] {
   let root = process.script_path()?.resolve()?.parent().parent()
   let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let wanted = cloud.declared(schema, Path(args[1]).read_text()?)?
   if args[0] == "show" { return perform(args[0], schema, wanted, Path(args[2])) }
-  env ({GOOGLE_OAUTH_ACCESS_TOKEN: cloud_google.access_token(wanted.project)?}) {
-    if args[0] in ["upload", "remove"] { carry(args[0], wanted, Path(args[2]))? } else { perform(args[0], schema, wanted, Path(args[2]))? }
+  let changing = args[0] in CHANGING
+  let before = if changing { cloud_backup.digest(Path(args[2]))? } else { "" }
+  let outcome = env ({GOOGLE_OAUTH_ACCESS_TOKEN: cloud_google.access_token(wanted.project)?}) {
+    if args[0] in ["upload", "remove"] { carry(args[0], wanted, Path(args[2])) } else { perform(args[0], schema, wanted, Path(args[2])) }
+  }?
+  if changing {
+    if let Err(failure) = backed_up(root, Path(args[2]), before) {
+      if outcome is Ok(_) { fail f"the change was made, but the copy of the state was not saved: {failure.message}" }
+      eprint f"cloud: the state changed, but its copy was not saved: {failure.message}"
+    }
   }
+  outcome
 }
 
 if let Err(failure) = with_access() {

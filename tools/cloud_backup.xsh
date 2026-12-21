@@ -3,13 +3,17 @@
 use lib.cloud_backup
 
 const USAGE = """usage: cloud_backup.xsh key KEY_FILE
-       cloud_backup.xsh save STATE_DIRECTORY DESTINATION PUBLIC_KEY
+       cloud_backup.xsh enable STATE_DIRECTORY DESTINATION PUBLIC_KEY
+       cloud_backup.xsh save STATE_DIRECTORY [DESTINATION PUBLIC_KEY]
        cloud_backup.xsh list DESTINATION
        cloud_backup.xsh check DESTINATION
        cloud_backup.xsh restore DESTINATION NAME STATE_DIRECTORY KEY_FILE
 
   key      make a key pair: write the private key to the new file KEY_FILE, and print the public one
-  save     encrypt the state for PUBLIC_KEY on this machine, put that into DESTINATION as a new file, and print its name
+  enable   write DESTINATION and PUBLIC_KEY into STATE_DIRECTORY, save a first copy, and print its name; from then on
+           tools/cloud.xsh saves a copy after every command that changes the state
+  save     encrypt the state for PUBLIC_KEY on this machine, put that into DESTINATION as a new file, and print its name;
+           without them, use those that enable wrote
   list     print the names of the copies, with the time when the state last changed; the oldest state first
   check    read every copy and compare it with the digest in its name; needs no key
   restore  bring back the copy NAME; refuses if STATE_DIRECTORY has a newer state or one of other resources, and keeps what it replaces
@@ -24,7 +28,16 @@ proc perform(words: List[Str]) -> Result[Bool, Error] {
   let lock = process.script_path()?.resolve()?.parent().parent() / "bootstrap/rage.lock"
   match words[0] {
     "key" => { print (cloud_backup.new_key(cloud_backup.rage(lock)?, Path(words[1]))?) }
-    "save" => { print (cloud_backup.save(cloud_backup.rage(lock)?, Path(words[1]), cloud_backup.destination(words[2])?, words[3])?) }
+    "enable" => {
+      cloud_backup.enable(Path(words[1]), words[2], words[3])?
+      print (cloud_backup.save(cloud_backup.rage(lock)?, Path(words[1]), cloud_backup.destination(words[2])?, words[3])?)
+    }
+    "save" => {
+      let directory = Path(words[1])
+      let wanted = if words.len() == 4 { cloud_backup.Setting(destination: words[2], public_key: words[3]) } else { cloud_backup.setting(directory)? }
+      if wanted == null { return Err(cloud_backup.BackupError.Invalid(f"nothing says where copies of {directory} go; use enable, or give DESTINATION and PUBLIC_KEY")) }
+      print (cloud_backup.save(cloud_backup.rage(lock)?, directory, cloud_backup.destination(wanted.destination)?, wanted.public_key)?)
+    }
     "list" => { for name in cloud_backup.list(cloud_backup.destination(words[1])?)? { print $name } }
     "check" => {
       let place = cloud_backup.destination(words[1])?
@@ -43,8 +56,8 @@ proc perform(words: List[Str]) -> Result[Bool, Error] {
   Ok(true)
 }
 
-let counts: Map[Int] = {key: 2, save: 4, list: 2, check: 2, restore: 5}
-if args.is_empty() or args[0] not in counts or args.len() != counts.get(args[0])? {
+let counts: Map[List[Int]] = {key: [2], enable: [4], save: [2, 4], list: [2], check: [2], restore: [5]}
+if args.is_empty() or args[0] not in counts or args.len() not in counts.get(args[0])? {
   eprint (USAGE)
   exit 2
 }

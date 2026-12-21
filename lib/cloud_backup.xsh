@@ -208,3 +208,42 @@ pure related(before: cloud.State, copy: cloud.State) -> Bool {
   let ids = [item.id for item in copy.resources]
   before == cloud.State(project: copy.project, resources: [], intent: null, abandoned: []) or true in [item.id in ids for item in before.resources]
 }
+
+## Where the copies of one state directory go, kept in that directory. These are references only: never a key that opens a copy.
+export type Setting = {destination: Str, public_key: Str}
+
+const SETTING = "backup.json"
+
+## From now on, keep copies of the state in `directory` at `place`, for `public_key`, after every command that changes it.
+export proc enable(directory: Path, place: Str, public_key: Str) -> Result[Unit, Error] {
+  let _ = destination(place)?
+  if !PUBLIC_KEY.matches(public_key) { return Err(BackupError.Invalid(f"not a public key of age: {public_key}")) }
+  let _ = files.write_atomic(directory, SETTING, json.encode(Setting(destination: place, public_key:), pretty: true)? + "\n")?
+  Ok()
+}
+
+## Where the copies of the state in `directory` go, or null if that was never set.
+export proc setting(directory: Path) -> Result[Setting?, Error] {
+  let source = directory / SETTING
+  if !source.exists()? { return Ok(null) }
+  let found = json.decode(source.read_text()?)?.require(Map[Any])?
+  Ok(Setting(destination: found.get("destination")?.require(Str)?, public_key: found.get("public_key")?.require(Str)?))
+}
+
+## The digest of the state in `directory`, or "" if it has none, so that a command can tell afterwards whether it changed the state.
+export proc digest(directory: Path) -> Result[Str, Error] {
+  let source = directory / "state.json"
+  if !source.exists()? { return Ok("") }
+  Ok(hash.sha256(source)?.hex())
+}
+
+## What became of the state after a command: whether it changed, and the name of the copy that was saved, null if none is set up.
+export type AfterCommand = {changed: Bool, name: Str?}
+
+## Save a copy where the setting says, if the state is no longer the one whose digest was `before`.
+export proc kept(rage: Path, directory: Path, before: Str) -> Result[AfterCommand, Error] {
+  if digest(directory)? == before { return Ok(AfterCommand(changed: false, name: null)) }
+  let wanted = setting(directory)?
+  if wanted == null { return Ok(AfterCommand(changed: true, name: null)) }
+  Ok(AfterCommand(changed: true, name: save(rage, directory, destination(wanted.destination)?, wanted.public_key)?))
+}

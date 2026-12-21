@@ -121,13 +121,16 @@ The state directory is the only record of what the engine made. `tools/cloud_bac
 ```sh
 B="sh bootstrap/pinned xsh tools/cloud_backup.xsh --"
 $B key KEY_FILE                                        # once: writes the private key, and prints the public one
-$B save STATE_DIRECTORY HOST:DIRECTORY PUBLIC_KEY      # prints the name of the new copy
+$B enable STATE_DIRECTORY HOST:DIRECTORY PUBLIC_KEY    # once per state directory: saves a copy now and after every change
+$B save STATE_DIRECTORY [HOST:DIRECTORY PUBLIC_KEY]    # prints the name of the new copy
 $B list HOST:DIRECTORY
 $B check HOST:DIRECTORY                                # compares every copy with the digest in its name; needs no key
 $B restore HOST:DIRECTORY NAME STATE_DIRECTORY KEY_FILE
 ```
 
 Without `HOST:` the directory is on this machine. `ssh` must reach the host without asking anything. Use one directory there for each state directory.
+
+`enable` writes the destination and the public key into `backup.json` in the state directory. These are references only, never a key that opens a copy. From then on `cloud.xsh` saves a copy after every `apply`, `settle`, `abandon` or `adopt` that changed the state, also one that failed partway, because the state then holds the change to settle. When the change succeeded but the copy could not be saved, `cloud.xsh` says that the change was made and exits 1. A state directory without `backup.json` gets a note that it is not backed up.
 
 The copies are [age](https://age-encryption.org/v1) files, made by the `rage` that `bootstrap/rage.lock` pins. The first use on a machine downloads it once, as `bootstrap/pinned` does with XSH, and so does the first run of the tests. After that it is taken from `~/.cache/iac-tools` and compared with the lock each time. The state is encrypted before it leaves this machine, and only the private key opens it.
 
