@@ -427,6 +427,37 @@ test someone_elses_newer_change_is_not_overwritten { |ctx|
   assert [given_up.intent.step.name for given_up in cloud.load(at.state, PROJECT)?.abandoned] == ["iac-trial-ssh"]
 }
 
+test a_change_done_before_google_lists_it_is_settled_once_listed { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, DISK + MACHINE)?
+  let wanted = DISK + MACHINE.replace("labels", with: "deletionProtection = true\nlabels")
+  assert applied(at, wanted, planned(at, wanted)?, stop_at: "intended") is Err(_)
+  # The request was on its way when the engine died. Google does it, but lists it only a moment later.
+  let request = cloud.load(at.state, PROJECT)?.intent?.request ?? ""
+  let url = f"https://compute.googleapis.com/compute/v1/{MACHINE_AT}/setDeletionProtection?requestId={request}&deletionProtection=true"
+  assert env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.call("POST", url, null)? }?.status == 200
+  let listed = known(at)?
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...listed, operations: listed.operations[..listed.operations.len() - 1]})? }?
+  let before = writes(at)?
+  let soon = settled(at)
+  let unfinished = match soon {
+    Ok(_) => false
+    Err(failure) => failure is cloud.CloudError.Unfinished
+  }
+  assert unfinished and "does not list this change yet" in failed(soon), failed(soon)
+  assert writes(at)? == before and cloud.load(at.state, PROJECT)?.intent != null
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know(listed)? }?
+  assert settled(at)? and cloud.load(at.state, PROJECT)?.intent == null and planned(at, wanted)?.steps.is_empty()
+  # If Google never lists it, someone else did the same, and the change is given up as any other that nobody knows about.
+  let off = DISK + MACHINE.replace("labels", with: "deletionProtection = false\nlabels")
+  assert applied(at, off, planned(at, off)?, stop_at: "intended") is Err(_)
+  meddle(at, MACHINE_AT, {deletionProtection: false})?
+  later(at, 11)?
+  assert "abandon the change" in failed(settled(at)) and cloud.load(at.state, PROJECT)?.intent != null
+  give_up(at)?
+  assert planned(at, off)?.steps.is_empty()
+}
+
 test a_change_is_not_sent_when_its_age_is_unknown { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
   let plan = planned(at, NETWORK)?

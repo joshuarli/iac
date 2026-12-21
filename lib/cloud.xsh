@@ -1588,6 +1588,8 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
       return stopped(directory, left, before, step, CloudError.Refused(f"{label}: someone replaced it; plan again"))
     }
     let changed = if live == null { [] } else { changed_since(step, live) }
+    # Google lists an operation a moment after it has done it, so a change that was sent and done may not be listed yet.
+    if !changed.is_empty() and before == null and live != null and made(step, live) { return Err(CloudError.Unfinished(f"{label}: it is as this change makes it, but Google does not list this change yet. Nothing was sent again; settle it again in a minute")) }
     if !changed.is_empty() { return stopped(directory, without, before, step, CloudError.Stale(f"{label}: someone changed {changed.join(", ")} since this was planned; plan again")) }
     if live == null and step.action == Delete {
       # Google lists an operation a moment after it has done it, so one that was sent may not be listed yet.
@@ -1647,6 +1649,11 @@ pure others_than(state: State, step: Step) -> List[Recorded] {
 ## What a change would replace that is no longer as it was planned.
 export pure changed_since(step: Step, live: Map[Any]) -> List[Str] {
   [change.path for change in step.changes if canonical(value_at(facts(step.kind, live), change.path)) != canonical(change.from)]
+}
+
+## Whether everything a change would replace is already as it makes it.
+export pure made(step: Step, live: Map[Any]) -> Bool {
+  !step.changes.is_empty() and false not in [canonical(value_at(facts(step.kind, live), change.path)) == canonical(change.to) for change in step.changes]
 }
 
 ## What must be changed first, because Google would delete or refuse something.
