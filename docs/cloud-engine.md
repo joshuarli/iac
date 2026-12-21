@@ -295,7 +295,7 @@ sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >
 
 - Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that is overwritten if it is to the same field. If it is to another one, the next plan reports it.
 - Google keeps operations for a limited time. If a resource was made by a change that is looked into after that, the engine cannot tell: after `abandon`, `plan` says that the resource exists, and `adopt` records it.
-- Two machines with a state directory each could both change the same resource. Use one machine; for boxes it is the Mac.
+- Two machines with a state directory each could both change the same resource. Use one machine; for boxes it is Threadripper, since 2026-12-21.
 - How long Google remembers a request ID is a guess (see [how it works](#how-it-works)). If it is less than the engine waits, a change could be sent twice.
 - An interrupted change is finished even if the declaration has changed since, because its plan was reviewed.
 - Signing in, renewing access and reading with it have been done against Google itself. Withdrawing access and the refusals have been tested against a pretended Google only.
