@@ -10,7 +10,7 @@ use transport
 const LIVE = {
   "/etc/init.d/stats-edge": "b8428c228fc3761963db26ce7f9fbd7867aba2b9e6b0af334a7145db59f1e1ff",
   "/etc/init.d/stats-edge-identity": "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
-  "/etc/stuff-native/edge/Caddyfile": "00d050d6648485fcb55c6c305bbe060b8068c9f002580bb3a192da852074913f",
+  "/etc/stuff-native/edge/Caddyfile": "6065956e04839ddb7202e8d8e2eb623f54299764fcb09a50364f348dec0c2478",
 }
 
 type Rendered = {loaded: inventory.Inventory, files: List[adapters.RenderedFile]}
