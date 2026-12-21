@@ -376,3 +376,35 @@ test an_archive_that_is_not_the_pinned_one_is_not_unpacked { |ctx|
     assert (if cached.exists()? { cached.read_text()? } else { "" }) == (if case.says == "accepted" { "the real one" } else { "" })
   }
 }
+
+# Each command that changes the state saves a copy where the state directory's setting says, and says when none is set up.
+test a_changed_state_is_copied_where_its_setting_says { |ctx|
+  let all = prepared(ctx)?
+  var before = cloud_backup.digest(all.state)?
+  applied(all.google, all.state, TRIAL, go_on)?
+  # Without a setting, or without a change, rage is not needed, so a missing one fails nothing.
+  assert cloud_backup.kept(p"/nowhere/rage.lock", all.state, before)? == cloud_backup.AfterCommand(changed: true, name: null)
+  assert cloud_backup.kept(p"/nowhere/rage.lock", all.state, cloud_backup.digest(all.state)?)? == cloud_backup.AfterCommand(changed: false, name: null)
+  assert "not a public key" in message(cloud_backup.enable(all.state, f"{all.copies}", "AGE-SECRET-KEY-1"))
+  assert cloud_backup.enable(all.state, "host:$(id)", all.public) is Err(_)
+  cloud_backup.enable(all.state, f"{all.copies}", all.public)?
+  # The setting holds references only.
+  assert all.public in (all.state / "backup.json").read_text()? and "SECRET" not in (all.state / "backup.json").read_text()?
+  # A plan changes nothing, so nothing is copied.
+  before = cloud_backup.digest(all.state)?
+  let _ = planned(all.google, all.state, TRIAL + FIREWALL)?
+  assert cloud_backup.kept(fs.cwd()? / "bootstrap/rage.lock", all.state, before)? == cloud_backup.AfterCommand(changed: false, name: null) and cloud_backup.list(here(all.copies))? == []
+  applied(all.google, all.state, TRIAL + FIREWALL, go_on)?
+  let after = cloud_backup.kept(fs.cwd()? / "bootstrap/rage.lock", all.state, before)?
+  let name = after.name ?? ""
+  assert after.changed and cloud_backup.list(here(all.copies))? == [name]
+  # The copy is the state as the command left it.
+  assert cloud_backup.restore(rage()?, here(all.copies), name, all.key.parent() / "back", all.key)?.state == cloud.load(all.state, "trial-project")?
+  # A destination that cannot be reached is refused when it is set, and one that is lost later fails the copy, not silently.
+  assert cloud_backup.enable(all.state, "/nonexistent-iac-test/copies", all.public) is Err(_)
+  all.copies.rename(to: all.key.parent() / "moved")?
+  all.copies.write("not a directory")?
+  before = cloud_backup.digest(all.state)?
+  applied(all.google, all.state, TRIAL, go_on)?
+  assert cloud_backup.kept(fs.cwd()? / "bootstrap/rage.lock", all.state, before) is Err(_)
+}
