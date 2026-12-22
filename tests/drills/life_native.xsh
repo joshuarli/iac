@@ -75,6 +75,7 @@ pure host() -> inventory.Host {
     runner: null,
     jump: null,
     container: CONTAINER,
+    cloud: null,
   )
 }
 

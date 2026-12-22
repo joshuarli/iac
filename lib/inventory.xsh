@@ -18,7 +18,7 @@ const SCOPE_KINDS = ["deployment", "control", "inventory"]
 const RESOURCE_KINDS = ["service", "container"]
 const RESOURCE_STATES = ["active", "standby", "parked", "retired", "unverified"]
 const HOST_KEYS = [
-  "kind", "managed", "transport", "init", "elevate", "tailnet", "placement", "provisioner", "ssh", "ssh_config",
+  "kind", "managed", "transport", "init", "elevate", "tailnet", "placement", "cloud", "provisioner", "ssh", "ssh_config",
   "ssh_host", "port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump", "container",
 ]
 const PROVISIONER_KEYS = ["profile", "revision"]
@@ -50,6 +50,7 @@ export type Host = {
   runner: Str?,
   jump: Str?,
   container: Str?,
+  cloud: Str?,
 }
 
 ## A deployment, control or inventory scope and its hosts.
@@ -199,8 +200,20 @@ pure parse_host(name: Str, raw: Map[Any], file: Str) -> Result[Host, check.Recor
   if transport == "guest_ssh" and jump == null and runner != placement {
     return Err(check.invalid(file, f"{location}.jump", "required when the runner differs from placement"))
   }
-  if kind == "vm" and placement == null {
-    return Err(check.invalid(file, f"{location}.placement", "virtual machines need a placement host"))
+  let cloud = optional_string(raw, "cloud", location, file)?
+  if kind == "vm" and placement == null and cloud == null {
+    return Err(check.invalid(file, f"{location}.placement", "virtual machines need a placement host or a cloud declaration"))
+  }
+  if cloud != null {
+    if kind != "vm" {
+      return Err(check.invalid(file, f"{location}.cloud", "only virtual machines are declared in the cloud"))
+    }
+    if placement != null {
+      return Err(check.invalid(file, f"{location}.cloud", "a virtual machine has a placement host or a cloud declaration, not both"))
+    }
+    if !HOST_ID.matches(cloud) {
+      return Err(check.invalid(file, f"{location}.cloud", "expected the name of a file under inventory/cloud, without .toml"))
+    }
   }
   Ok(Host(
     id: name,
@@ -223,6 +236,7 @@ pure parse_host(name: Str, raw: Map[Any], file: Str) -> Result[Host, check.Recor
     runner:,
     jump:,
     container: optional_string(raw, "container", location, file)?,
+    cloud:,
   ))
 }
 
@@ -429,6 +443,11 @@ export proc load(root: Path) [fs, error] -> Result[Inventory, check.RecordError]
   let hosts_file = display(fp"{directory}/hosts.toml", root)
   let scopes_file = display(fp"{directory}/scopes.toml", root)
   let hosts = parse_hosts(check.read_toml(fp"{directory}/hosts.toml", hosts_file)?, hosts_file)?
+  for {key: name, value: host} in hosts {
+    if host.cloud != null and !(fp"{directory}/cloud/{host.cloud}.toml".is_file() ?? false) {
+      return Err(check.invalid(hosts_file, f"hosts.{name}.cloud", f"there is no inventory/cloud/{host.cloud}.toml"))
+    }
+  }
   let scopes = parse_scopes(check.read_toml(fp"{directory}/scopes.toml", scopes_file)?, scopes_file, hosts)?
   var resources: Map[Resource] = {}
   let services = fp"{directory}/services"
@@ -509,7 +528,7 @@ export pure host_json(host: Host) -> Map[Any] {
     runner: host.runner,
     jump: host.jump,
   }
-  optional_field(document, "container", host.container)
+  optional_field(optional_field(document, "container", host.container), "cloud", host.cloud)
 }
 
 ## A resource as the JSON object the inventory command and identity digests use.

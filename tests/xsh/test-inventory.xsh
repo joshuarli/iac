@@ -63,6 +63,28 @@ test docker_host_loads_a_container { |ctx|
   assert "hosts.work.container" in refusal(root)?
 }
 
+test cloud_machine_names_its_declaration_instead_of_a_host { |ctx|
+  let root = test.temp_dir(ctx)?
+  fp"{root}/inventory/cloud".mkdir(parents: true)?
+  let hosts = "schema = 1\n\n[hosts.small]\nkind = \"vm\"\nmanaged = true\ntransport = \"ssh\"\nssh = \"josh@small\"\ninit = \"openrc\"\nelevate = \"doas\"\ntailnet = \"100.64.0.9\"\ncloud = \"small\"\nprovisioner = { profile = \"control-plane\", revision = \"2137ac89ba0a3c4478c0b3c20f03c809185e8fd5\" }\n"
+  let file = fp"{root}/inventory/hosts.toml"
+  file.write(hosts)?
+  fp"{root}/inventory/scopes.toml".write("schema = 1\n\n[scopes.core]\nkind = \"inventory\"\ndescription = \"Fixture scope\"\nhosts = [\"small\"]\nproduction_apply = false\n")?
+  assert "hosts.small.cloud: there is no inventory/cloud/small.toml" in refusal(root)?
+  fp"{root}/inventory/cloud/small.toml".write("project = \"p\"\n")?
+  let host = inventory.load(root)?.hosts.get("small")?
+  assert host.cloud == "small" and host.placement == null
+  for item in [
+    {old: "cloud = \"small\"\n", new: "", message: "need a placement host or a cloud declaration"},
+    {old: "cloud = \"small\"\n", new: "cloud = \"../small\"\n", message: "without .toml"},
+    {old: "cloud = \"small\"\n", new: "cloud = \"small\"\nplacement = \"small\"\n", message: "not both"},
+    {old: "kind = \"vm\"", new: "kind = \"host\"", message: "only virtual machines"},
+  ] {
+    file.write(hosts.replace(item.old, with: item.new))?
+    assert item.message in refusal(root)?, refusal(root)?
+  }
+}
+
 test local_host_runs_a_guest { |ctx|
   let root = mutate(test.temp_dir(ctx)?, "hosts.toml", "transport = \"ssh\"\nssh = \"josh@alpha\"\n", "transport = \"local\"\n")?
   let loaded = inventory.load(root)?

@@ -17,7 +17,7 @@ pure make_host(name: Str) -> inventory.Host {
   inventory.Host(
     id: name, kind: "host", managed: true, transport: "local", init: "openrc", elevate: "none", tailnet: null, placement: null,
     provisioner_profile: "server", provisioner_revision: FORTY, ssh: null, ssh_config: null, ssh_host: null, port: null,
-    key_reference: null, known_hosts_reference: null, host_key_alias: null, runner: null, jump: null, container: null,
+    key_reference: null, known_hosts_reference: null, host_key_alias: null, runner: null, jump: null, container: null, cloud: null,
   )
 }
 
