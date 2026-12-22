@@ -27,7 +27,7 @@ proc refusal(root: Path) [fs, error] -> Result[Str] {
 
 test committed_inventory {
   let loaded = inventory.load(fs.cwd()?)?
-  assert loaded.hosts.keys() == ["lisa", "m1-max", "stats-recovery-vm", "stuff-primary", "threadripper", "work"]
+  assert loaded.hosts.keys() == ["lisa", "m1-max", "sentry", "stats-recovery-vm", "stuff-primary", "threadripper"]
   assert loaded.scopes.keys() == ["discover", "edge", "inventory", "stats", "stuff", "usr"]
   let vm = loaded.hosts.get("stats-recovery-vm")?
   assert vm.placement == "threadripper"
@@ -53,7 +53,7 @@ test guest_runner_on_placement_can_omit_jump { |ctx|
 test docker_host_loads_a_container { |ctx|
   let root = test.temp_dir(ctx)?
   fp"{root}/inventory".mkdir()?
-  fp"{root}/inventory/hosts.toml".write("schema = 1\n\n[hosts.work]\nkind = \"external\"\nmanaged = true\ntransport = \"docker\"\ncontainer = \"alpha-work\"\ninit = \"openrc\"\nelevate = \"none\"\nprovisioner = { profile = \"server\", revision = \"2137ac89ba0a3c4478c0b3c20f03c809185e8fd5\" }\n")?
+  fp"{root}/inventory/hosts.toml".write("schema = 1\n\n[hosts.work]\nlifecycle = \"static\"\nkind = \"external\"\nmanaged = true\ntransport = \"docker\"\ncontainer = \"alpha-work\"\ninit = \"openrc\"\nelevate = \"none\"\nprovisioner = { profile = \"server\", revision = \"2137ac89ba0a3c4478c0b3c20f03c809185e8fd5\" }\n")?
   fp"{root}/inventory/scopes.toml".write("schema = 1\n\n[scopes.core]\nkind = \"deployment\"\ndescription = \"Fixture scope\"\nhosts = [\"work\"]\nproduction_apply = true\n")?
   let host = inventory.load(root)?.hosts.get("work")?
   assert host.container == "alpha-work"
@@ -66,7 +66,7 @@ test docker_host_loads_a_container { |ctx|
 test cloud_machine_names_its_declaration_instead_of_a_host { |ctx|
   let root = test.temp_dir(ctx)?
   fp"{root}/inventory/cloud".mkdir(parents: true)?
-  let hosts = "schema = 1\n\n[hosts.small]\nkind = \"vm\"\nmanaged = true\ntransport = \"ssh\"\nssh = \"josh@small\"\ninit = \"openrc\"\nelevate = \"doas\"\ntailnet = \"100.64.0.9\"\ncloud = \"small\"\nprovisioner = { profile = \"control-plane\", revision = \"2137ac89ba0a3c4478c0b3c20f03c809185e8fd5\" }\n"
+  let hosts = "schema = 1\n\n[hosts.small]\nlifecycle = \"static\"\nkind = \"vm\"\nmanaged = true\ntransport = \"ssh\"\nssh = \"josh@small\"\ninit = \"openrc\"\nelevate = \"doas\"\ntailnet = \"100.64.0.9\"\ncloud = \"small\"\nprovisioner = { profile = \"control-plane\", revision = \"2137ac89ba0a3c4478c0b3c20f03c809185e8fd5\" }\n"
   let file = fp"{root}/inventory/hosts.toml"
   file.write(hosts)?
   fp"{root}/inventory/scopes.toml".write("schema = 1\n\n[scopes.core]\nkind = \"inventory\"\ndescription = \"Fixture scope\"\nhosts = [\"small\"]\nproduction_apply = false\n")?
@@ -119,6 +119,13 @@ test invalid_cases { |ctx|
     ["hosts.toml", "runner = \"alpha\"", "runner = \"ghost\"", "inventory/hosts.toml: hosts.beta.runner: unknown host 'ghost'"],
     ["hosts.toml", "runner = \"alpha\"\njump = \"alpha\"\n", "runner = \"beta\"\n", "inventory/hosts.toml: hosts.beta.jump: required when the runner differs from placement"],
     ["hosts.toml", "[hosts.alpha]\n", "[hosts.alpha]\ncolour = \"blue\"\n", "inventory/hosts.toml: hosts.alpha.colour: unknown key"],
+    ["hosts.toml", "lifecycle = \"static\"\n", "", "inventory/hosts.toml: hosts.alpha.lifecycle: missing required field"],
+    ["hosts.toml", "lifecycle = \"static\"", "lifecycle = \"pet\"", "inventory/hosts.toml: hosts.alpha.lifecycle: unsupported lifecycle 'pet'"],
+    ["hosts.toml", "lifecycle = \"static\"", "lifecycle = \"ephemeral\"", "inventory/hosts.toml: hosts.alpha.reconcile: only a static host is kept current"],
+    ["hosts.toml", "reconcile = [\"usr\"]", "reconcile = [\"usr\"]\nretiring = true", "inventory/hosts.toml: hosts.alpha.reconcile: a retiring host is not kept current"],
+    ["hosts.toml", "reconcile = [\"usr\"]", "reconcile = [\"usr\", \"usr\"]", "inventory/hosts.toml: hosts.alpha.reconcile: duplicate reconciler 'usr'"],
+    ["hosts.toml", "reconcile = [\"usr\"]", "reconcile = [\"repos\"]", "inventory/hosts.toml: hosts.alpha.reconcile: unsupported reconciler 'repos'"],
+    ["hosts.toml", "[hosts.beta]\nlifecycle = \"static\"\n", "[hosts.beta]\nlifecycle = \"static\"\nreconcile = [\"checkouts\"]\n", "inventory/hosts.toml: hosts.beta.reconcile: usr reaches a host over the tailnet"],
     ["hosts.toml", "schema = 1", "schema =", "inventory/hosts.toml: line 1, column 9: invalid TOML: "],
     ["scopes.toml", "hosts = [\"alpha\", \"beta\"]", "hosts = [\"alpha\", \"ghost\"]", "inventory/scopes.toml: scopes.core.hosts: unknown host 'ghost'"],
     ["scopes.toml", "hosts = [\"alpha\", \"beta\"]", "hosts = [\"alpha\", \"alpha\"]", "inventory/scopes.toml: scopes.core.hosts: duplicate host 'alpha'"],

@@ -1,15 +1,24 @@
 schema = 1
 
-[hosts.work]
+# lifecycle: a static host is a machine that is kept; an ephemeral one is replaced instead of updated.
+# reconcile: what usr keeps current there: "usr" is its own configuration, "checkouts" the repositories
+# in Stuff's catalog. A host without it is never touched by a fleet sync.
+# CI guests, swarm environments and sandboxes are ephemeral as a class and get no record.
+
+[hosts.sentry]
+lifecycle = "static"
+reconcile = ["usr", "checkouts"]
 kind = "workstation"
 managed = false
 transport = "unknown"
 init = "unknown"
 elevate = "unknown"
-tailnet = "100.107.2.101"
+tailnet = "100.122.76.14"
 provisioner = { profile = "macos", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
 
 [hosts.lisa]
+lifecycle = "static"
+retiring = true
 kind = "host"
 managed = false
 transport = "ssh"
@@ -20,6 +29,8 @@ tailnet = "100.68.104.43"
 provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
 
 [hosts.threadripper]
+lifecycle = "static"
+reconcile = ["usr", "checkouts"]
 kind = "host"
 managed = true
 transport = "local"
@@ -29,6 +40,8 @@ tailnet = "100.98.145.91"
 provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
 
 [hosts.m1-max]
+lifecycle = "static"
+reconcile = ["usr", "checkouts"]
 kind = "workstation"
 managed = false
 transport = "unknown"
@@ -38,6 +51,7 @@ tailnet = "100.67.125.73"
 provisioner = { profile = "macos", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
 
 [hosts.stuff-primary]
+lifecycle = "static"
 kind = "vm"
 managed = true
 transport = "ssh_config"
@@ -49,6 +63,7 @@ placement = "threadripper"
 provisioner = { profile = "vm", revision = "unknown" }
 
 [hosts.stats-recovery-vm]
+lifecycle = "static"
 kind = "vm"
 managed = true
 transport = "guest_ssh"

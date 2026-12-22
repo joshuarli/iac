@@ -112,6 +112,6 @@ checkout that bypasses `iac` or omits its inventory check is a finding. Set
 host and reads no credential.
 
 `bin/iac project --scope usr` emits the canonical usr projection: schema 1, the
-host map, the usr scope record, the rendered policy and setup file
+host map, the usr scope record, the rendered policy, setup and host registry file
 host/path/sha256/mode, and the usr ownership state. It is deterministic and
 refuses any other scope.

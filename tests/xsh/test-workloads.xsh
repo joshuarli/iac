@@ -189,7 +189,7 @@ test resolve_target_rules { |ctx|
   let inv = inventory.load(fs.cwd()?)?
   assert target_refusal(records.resolve_target("tansu", "production", "threadripper", true, inv)) == "target: disposable: a production target must not be disposable"
   assert target_refusal(records.resolve_target("nope", "disposable", "threadripper", true, inv)) == "target: workload: unknown workload 'nope'"
-  assert target_refusal(records.resolve_target("tansu", "disposable", "work", true, inv)) == "target: host: host 'work' is not managed"
+  assert target_refusal(records.resolve_target("tansu", "disposable", "sentry", true, inv)) == "target: host: host 'sentry' is not managed"
   assert target_refusal(records.resolve_target("tansu", "disposable", "stuff-primary", true, inv)) == "target: host: host 'stuff-primary' serves no 'tansu' resource"
   assert target_refusal(records.resolve_target("tansu", "Bad", "threadripper", true, inv)) == "target: environment: expected a lower-case environment id"
   let source = fp"{scratch}/target.toml"

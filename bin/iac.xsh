@@ -40,7 +40,10 @@ proc usage(message: Str) [io] -> Int {
 pure inventory_json(loaded: inventory.Inventory) -> Map[Any] {
   {
     schema: inventory.SCHEMA,
-    hosts: [inventory.host_json(host) for host in loaded.hosts.values()],
+    hosts: [
+      inventory.host_json(host).set("lifecycle", host.lifecycle).set("retiring", host.retiring).set("reconcile", host.reconcile)
+      for host in loaded.hosts.values()
+    ],
     scopes: [scope for scope in loaded.scopes.values()],
     resources: [inventory.resource_json(resource) for resource in loaded.resources.values()],
   }

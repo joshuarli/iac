@@ -870,6 +870,9 @@ export pure markers() -> lifecycle.Markers {
 export pure host() -> inventory.Host {
   inventory.Host(
     id: "proof",
+    lifecycle: "static",
+    retiring: false,
+    reconcile: [],
     kind: "external",
     managed: true,
     transport: "local",

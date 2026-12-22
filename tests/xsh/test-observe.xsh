@@ -232,7 +232,7 @@ test observe_refuses_hosts_and_flags { |ctx|
   assert unknown.code == 2
   assert unknown.err == ["iac: error: unknown host 'ghost'\nRun 'iac -h' for usage."]
   let real = inventory.load(fs.cwd()?)?
-  let unmanaged = observe.command(real, fs.cwd()?, args_of(["observe", "--check", "--host", "work"]))
+  let unmanaged = observe.command(real, fs.cwd()?, args_of(["observe", "--check", "--host", "sentry"]))
   assert unmanaged.code == 2
   assert "not managed" in unmanaged.err[0]
   assert observe.misuse(args_of(["observe", "--check", "--obs", ".work/obs"])) == "only --host, --out, --check and --json are valid with observe"

@@ -15,10 +15,12 @@ const TRANSPORTS = ["ssh", "ssh_config", "guest_ssh", "local", "docker", "unknow
 const INITS = ["openrc", "systemd", "launchd", "none", "unknown"]
 const ELEVATIONS = ["doas", "sudo", "root", "none", "unknown"]
 const SCOPE_KINDS = ["deployment", "control", "inventory"]
+const LIFECYCLES = ["static", "ephemeral"]
+const RECONCILERS = ["usr", "checkouts"]
 const RESOURCE_KINDS = ["service", "container"]
 const RESOURCE_STATES = ["active", "standby", "parked", "retired", "unverified"]
 const HOST_KEYS = [
-  "kind", "managed", "transport", "init", "elevate", "tailnet", "placement", "cloud", "provisioner", "ssh", "ssh_config",
+  "lifecycle", "retiring", "reconcile", "kind", "managed", "transport", "init", "elevate", "tailnet", "placement", "cloud", "provisioner", "ssh", "ssh_config",
   "ssh_host", "port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump", "container",
 ]
 const PROVISIONER_KEYS = ["profile", "revision"]
@@ -31,6 +33,9 @@ const TRANSPORT_FIELDS = ["ssh", "ssh_config", "ssh_host", "port", "key_referenc
 ## One host, VM or workstation and how iac reaches it.
 export type Host = {
   id: Str,
+  lifecycle: Str,
+  retiring: Bool,
+  reconcile: List[Str],
   kind: Str,
   managed: Bool,
   transport: Str,
@@ -134,12 +139,43 @@ pure one_of(value: Str, allowed: List[Str], location: Str, file: Str, noun: Str)
   Ok(value)
 }
 
+# What usr keeps current on a host: its own configuration and the catalogued checkouts.
+pure parse_reconcile(raw: Map[Any], lifecycle: Str, retiring: Bool, location: Str, file: Str) -> Result[List[Str], check.RecordError] {
+  if !check.has(raw, "reconcile") {
+    return Ok([])
+  }
+  let items = check.array(check.optional(raw, "reconcile"), file, f"{location}.reconcile", "expected an array of what usr keeps current")?
+  var found: List[Str] = []
+  for item in items {
+    let value = one_of(check.string(item, f"{location}.reconcile", file)?, RECONCILERS, f"{location}.reconcile", file, "reconciler")?
+    if value in found {
+      return Err(check.invalid(file, f"{location}.reconcile", f"duplicate reconciler {check.quote(value)}"))
+    }
+    found += [value]
+  }
+  if !found.is_empty() and lifecycle != "static" {
+    return Err(check.invalid(file, f"{location}.reconcile", "only a static host is kept current"))
+  }
+  if !found.is_empty() and retiring {
+    return Err(check.invalid(file, f"{location}.reconcile", "a retiring host is not kept current"))
+  }
+  if !found.is_empty() and !check.has(raw, "tailnet") {
+    return Err(check.invalid(file, f"{location}.reconcile", "usr reaches a host over the tailnet, so it needs a tailnet address"))
+  }
+  Ok(found)
+}
+
 pure parse_host(name: Str, raw: Map[Any], file: Str) -> Result[Host, check.RecordError] {
   let location = f"hosts.{name}"
-  for key in ["kind", "managed", "transport", "init", "elevate", "provisioner"] {
+  for key in ["lifecycle", "kind", "managed", "transport", "init", "elevate", "provisioner"] {
     let _ = check.required(raw, key, location, file)?
   }
   check.known(raw, HOST_KEYS, location, file)?
+  let lifecycle = one_of(
+    check.string(check.optional(raw, "lifecycle"), f"{location}.lifecycle", file)?, LIFECYCLES, f"{location}.lifecycle", file, "lifecycle",
+  )?
+  let retiring = if check.has(raw, "retiring") { check.boolean(check.optional(raw, "retiring"), f"{location}.retiring", file)? } else { false }
+  let reconcile = parse_reconcile(raw, lifecycle, retiring, location, file)?
   let kind = one_of(check.string(check.optional(raw, "kind"), f"{location}.kind", file)?, HOST_KINDS, f"{location}.kind", file, "kind")?
   let managed = check.boolean(check.optional(raw, "managed"), f"{location}.managed", file)?
   let transport = one_of(
@@ -217,6 +253,9 @@ pure parse_host(name: Str, raw: Map[Any], file: Str) -> Result[Host, check.Recor
   }
   Ok(Host(
     id: name,
+    lifecycle:,
+    retiring:,
+    reconcile:,
     kind:,
     managed:,
     transport:,
@@ -478,6 +517,14 @@ export pure host_map(inventory: Inventory) -> Map[Str] {
     }
   }
   hosts
+}
+
+## A host's place in the fleet: whether it lasts, whether it is on its way out, and what usr keeps current there.
+export type Standing = {name: Str, tailnet: Str?, lifecycle: Str, retiring: Bool, reconcile: List[Str]}
+
+## The standing of one host.
+export pure standing(host: Host) -> Standing {
+  Standing(name: host.id, tailnet: host.tailnet, lifecycle: host.lifecycle, retiring: host.retiring, reconcile: host.reconcile)
 }
 
 ## How iac reaches a host, in one line.
