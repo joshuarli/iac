@@ -2,7 +2,7 @@
 
 `lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks, images and instances, and adopts those that others made. Service accounts it only adopts and compares. It owns the resources of boxes since 2026-12-22.
 
-It changes only resources whose names start with `iac-trial-`, and five of boxes by their exact names: the instance `boxes`, the disks `boxes`, `boxes-alpine` and `boxes-data`, and the firewall rule `boxes-ssh`. `EXACT` in `lib/cloud.xsh` lists them with their project and location, so nothing of the same name elsewhere is meant. The network, the subnetwork and the service account of boxes are only compared. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
+It changes only resources whose names start with `iac-trial-`, and five of boxes by their exact names: the instance `boxes`, the disks `boxes`, `boxes-alpine` and `boxes-data`, and the firewall rule `boxes-ssh`. The disk `boxes` and the rule `boxes-ssh` no longer exist; the rule stays allowed, because declaring it again is the way back to a host that Tailscale no longer reaches. `EXACT` in `lib/cloud.xsh` lists all five with their project and location, so nothing of the same name elsewhere is meant. The network, the subnetwork and the service account of boxes are only compared. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
 
 ## Use
 
@@ -172,7 +172,7 @@ Then `restore` and `plan`. The plan compares the copy with what Google has, and 
 
 ### Declarations
 
-`inventory/cloud/boxes.toml` owns the resources of boxes since 2026-12-22, when it gave the instance its Alpine boot disk. `infra/main.tf` in boxes still describes the Ubuntu host and must not be applied. If a value changes outside, `plan` names it as drift. A virtual machine in `inventory/hosts.toml` names its declaration with `cloud = "boxes"`, in place of the `placement` host of a machine that runs on ours.
+`inventory/cloud/boxes.toml` owns the resources of boxes since 2026-12-22, when it gave the instance its Alpine boot disk. If a value changes outside, `plan` names it as drift. A virtual machine in `inventory/hosts.toml` names its declaration with `cloud = "boxes"`, in place of the `placement` host of a machine that runs on ours.
 
 A resource that the declaration no longer has is deleted, if it may be changed at all. `@network/NAME` in a field links to a declared resource, and these links decide the order. Links to anything else, such as a machine type or the default network, must be complete, because Google answers with complete ones. For the same reason an instance's account is given by its address, not as `default`.
 

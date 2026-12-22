@@ -316,7 +316,7 @@ test the_probe_asks_about_what_may_be_changed_of_boxes { |ctx|
   let body = (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?
   assert [item.text for item in probed(dir, cloud_role.roles(), body)? if !item.as_expected] == []
   let without = [role for role in cloud_role.roles() if role.role != cloud_role.ChangeNamed]
-  assert [item.text.split(": refused, but needed")[0] for item in probed(dir, without, body)? if !item.as_expected] == ["disk boxes", "disk boxes-alpine", "disk boxes-data", "firewall boxes-ssh", "instance boxes"]
+  assert [item.text.split(": refused, but needed")[0] for item in probed(dir, without, body)? if !item.as_expected] == ["disk boxes-alpine", "disk boxes-data", "instance boxes"]
 }
 
 # https://docs.cloud.google.com/iam/quotas: "Logic operators in a role binding's condition expression", read on 2026-12-22.
