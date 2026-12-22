@@ -1,4 +1,5 @@
 use cloud
+use explore
 use fake_google
 
 # The changes that give an instance another boot disk, as every order of events that can happen to them: each can be interrupted anywhere, and what
@@ -22,7 +23,6 @@ type Ticket = {step: cloud.Step, coming: List[Int], seen: Int, open: Bool}
 # if both are right, "any". deeds: how often others may still change the declaration or the disk. switches: how often they may still start or stop the instance. follow_all: whether requests are followed that can no longer do anything.
 # label: whether a label that Google has is declared, "declared", can come to be, "later", or neither, "never".
 type State = {at: Str, told: Int, intent: Int, again: Bool, kept: cloud.Recorded, machine: Map[Any], tickets: List[Ticket], goal: Str, label: Str, ought: Str, deeds: Int, switches: Int, follow_all: Bool, harm: Str}
-type Event = {name: Str, then: State}
 # What the engine would do now. recorded: what it would record of the instance before that. early: whether it would delete the other disk, if that were
 # no longer declared, before the instance has run with the one that is.
 type Next = {refused: Bool, steps: List[cloud.Step], recorded: cloud.Recorded, early: Bool}
@@ -193,17 +193,17 @@ pure with_status(now: State, status: Str) -> State {
 }
 
 # What happens to the instance without a request of the engine. A start that fails leaves it as it was before.
-pure switches(now: State) -> List[Event] {
+pure switches(now: State) -> List[explore.Event] {
   let status = cloud.text(now.machine.get("status") ?? null)
   match status {
-    "PROVISIONING" => [Event(name: "it gets a place", then: with_status(now, "STAGING"))]
-    "STAGING" => [Event(name: "it runs", then: switched(now, true)), Event(name: "it does not start", then: with_status(now, "TERMINATED"))]
-    "STOPPING" => [Event(name: "it has stopped", then: with_status(now, "TERMINATED"))]
+    "PROVISIONING" => [explore.Event(name: "it gets a place", then: with_status(now, "STAGING"))]
+    "STAGING" => [explore.Event(name: "it runs", then: switched(now, true)), explore.Event(name: "it does not start", then: with_status(now, "TERMINATED"))]
+    "STOPPING" => [explore.Event(name: "it has stopped", then: with_status(now, "TERMINATED"))]
     else => {
       if now.switches == 0 or source_of(now.machine) == "" { return [] }
       let fewer = now.switches - 1
-      if is_on(now.machine) { return [Event(name: "someone stops it", then: {...switched(now, false), switches: fewer})] }
-      [Event(name: "someone starts it", then: {...with_status(now, "PROVISIONING"), switches: fewer, ought: if is_arriving(now) { "any" } else { now.ought }})]
+      if is_on(now.machine) { return [explore.Event(name: "someone stops it", then: {...switched(now, false), switches: fewer})] }
+      [explore.Event(name: "someone starts it", then: {...with_status(now, "PROVISIONING"), switches: fewer, ought: if is_arriving(now) { "any" } else { now.ought }})]
     }
   }
 }
@@ -213,19 +213,19 @@ pure instance_in(state: cloud.State) -> cloud.Recorded {
 }
 
 # Everything that can happen next. `next` is what the engine plans.
-pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] {
-  var found = [Event(name: "minutes pass", then: {
+pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[explore.Event] {
+  var found = [explore.Event(name: "minutes pass", then: {
     ...now, told: if now.at in ["told", "ready"] { older(now.told) } else { 0 }, intent: older(now.intent),
     tickets: kept_tickets([{...ticket, seen: older(ticket.seen), coming: [age + 1 for age in ticket.coming if age < ON_ITS_WAY]} for ticket in now.tickets], now.follow_all),
   })]
   for index in range(now.tickets.len()) {
     let ticket = now.tickets[index]
     for copy in range(ticket.coming.len()) {
-      found += [Event(name: f"arrives: {ticket.step.verb}", then: arrived(now, index, copy, flaw))]
-      found += [Event(name: f"is lost: {ticket.step.verb}", then: with_ticket(now, index, {...ticket, coming: without(ticket.coming, copy)}))]
+      found += [explore.Event(name: f"arrives: {ticket.step.verb}", then: arrived(now, index, copy, flaw))]
+      found += [explore.Event(name: f"is lost: {ticket.step.verb}", then: with_ticket(now, index, {...ticket, coming: without(ticket.coming, copy)}))]
     }
   }
-  if now.at != "idle" { found += [Event(name: "the process is killed", then: if now.intent < 0 { closed(now) } else {
+  if now.at != "idle" { found += [explore.Event(name: "the process is killed", then: if now.intent < 0 { closed(now) } else {
     # Whether the stop was sent is then not known any more.
     let doubt = now.ought == "off" and unsettled_stop(now)
     {...now, at: "idle", told: 0, again: true, ought: if doubt { "any" } else { now.ought }}
@@ -233,16 +233,16 @@ pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] 
   found += switches(now)
   let quiet = true not in [!ticket.coming.is_empty() for ticket in now.tickets]
   if now.deeds > 0 and now.at == "idle" {
-    if now.intent < 0 { found += [Event(name: "the other disk is declared", then: {...now, deeds: now.deeds - 1, goal: if now.goal == "new" { "old" } else { "new" }})] }
+    if now.intent < 0 { found += [explore.Event(name: "the other disk is declared", then: {...now, deeds: now.deeds - 1, goal: if now.goal == "new" { "old" } else { "new" }})] }
     # While a request is on its way, nothing can keep it from meeting what someone else has just done.
     if quiet and !is_on(now.machine) and !is_between(now.machine) {
-      found += [Event(name: "someone attaches the new disk by hand", then: {...now, deeds: now.deeds - 1, machine: now.machine.set("disks", [{source: PLACE + "new", boot: true, deviceName: "persistent-disk-0"}])})]
+      found += [explore.Event(name: "someone attaches the new disk by hand", then: {...now, deeds: now.deeds - 1, machine: now.machine.set("disks", [{source: PLACE + "new", boot: true, deviceName: "persistent-disk-0"}])})]
     }
   }
-  if now.at == "idle" and now.intent < 0 and now.label == "later" { found += [Event(name: "a label is declared that Google has", then: {...now, label: "declared"})] }
-  if now.at == "idle" and now.intent < 0 and next.recorded != now.kept { found += [Event(name: "only the records change", then: {...now, kept: next.recorded})] }
+  if now.at == "idle" and now.intent < 0 and now.label == "later" { found += [explore.Event(name: "a label is declared that Google has", then: {...now, label: "declared"})] }
+  if now.at == "idle" and now.intent < 0 and next.recorded != now.kept { found += [explore.Event(name: "only the records change", then: {...now, kept: next.recorded})] }
   if now.at == "idle" and now.intent < 0 and !next.steps.is_empty() {
-    found += [Event(name: f"Google is asked for the time: {next.steps[0].verb}", then: {...now, at: "told", told: 0, tickets: now.tickets + [Ticket(step: next.steps[0], coming: [], seen: -1, open: true)]})]
+    found += [explore.Event(name: f"Google is asked for the time: {next.steps[0].verb}", then: {...now, at: "told", told: 0, tickets: now.tickets + [Ticket(step: next.steps[0], coming: [], seen: -1, open: true)]})]
   }
   let mine = [index for index in range(now.tickets.len()) if now.tickets[index].open]
   if mine.is_empty() { return found }
@@ -250,28 +250,28 @@ pure events(schema: Map[Any], now: State, next: Next, flaw: Str) -> List[Event] 
   let ticket = now.tickets[index]
   if now.at == "told" {
     let written = instance_in(cloud.written_down(state_of(now), cloud.Intent(request: "", at: 0, step: ticket.step)))
-    found += [Event(name: "it is written down", then: {...now, at: "ready", intent: now.told, kept: if flaw == "that it ran is written down later" { now.kept } else { written }})]
+    found += [explore.Event(name: "it is written down", then: {...now, at: "ready", intent: now.told, kept: if flaw == "that it ran is written down later" { now.kept } else { written }})]
   }
   if now.at == "ready" and ticket.coming.len() < 2 and !cloud.outdated(0, now.told * STEP_MS) {
     let changed = if flaw == "not compared before sending" { [] } else { cloud.changed_since(ticket.step, now.machine) }
     let blocked = if flaw in ["not compared before sending", "not untied first"] { [] } else { cloud.blocking(ticket.step, now.machine) }
     if (changed + blocked).is_empty() {
-      found += [Event(name: f"it is sent: {ticket.step.verb}", then: with_ticket({...now, at: "sent", told: 0}, index, {...ticket, coming: ticket.coming + [0]}))]
-    } else { found += [Event(name: "it is not sent", then: if now.again { {...now, at: "idle", told: 0} } else { closed(without_effect(now, flaw)) })] }
-    if !now.again { found += [Event(name: "Google refuses it", then: closed(without_effect(now, flaw)))] }
+      found += [explore.Event(name: f"it is sent: {ticket.step.verb}", then: with_ticket({...now, at: "sent", told: 0}, index, {...ticket, coming: ticket.coming + [0]}))]
+    } else { found += [explore.Event(name: "it is not sent", then: if now.again { {...now, at: "idle", told: 0} } else { closed(without_effect(now, flaw)) })] }
+    if !now.again { found += [explore.Event(name: "Google refuses it", then: closed(without_effect(now, flaw)))] }
   }
-  if now.at == "sent" and ticket.seen >= 0 { found += [Event(name: "Google answers", then: {...now, at: "done", told: 0})] }
+  if now.at == "sent" and ticket.seen >= 0 { found += [explore.Event(name: "Google answers", then: {...now, at: "done", told: 0})] }
   if now.at == "done" {
     let recorded = instance_in(cloud.done(schema, state_of(now), ticket.step, now.machine))
     let noted = if flaw == "that it ran is written down later" and ticket.step.verb == "stop" { owing(recorded, last_start(ticket.step.body)) } else { recorded }
-    found += [Event(name: "it is recorded", then: {...closed(now), kept: noted})]
+    found += [explore.Event(name: "it is recorded", then: {...closed(now), kept: noted})]
   }
   if now.at == "idle" and now.intent >= 0 {
-    if known(ticket) { return found + [Event(name: "settle finds it done", then: {...now, at: "done", told: 0})] }
+    if known(ticket) { return found + [explore.Event(name: "settle finds it done", then: {...now, at: "done", told: 0})] }
     let standing = f"{cloud.standing(0, now.intent * STEP_MS)}"
-    if standing == "repeatable" { found += [Event(name: "settle finds nothing", then: {...now, at: "ready", told: 0})] }
+    if standing == "repeatable" { found += [explore.Event(name: "settle finds nothing", then: {...now, at: "ready", told: 0})] }
     if standing == "over" or (standing == "waiting" and flaw == "abandoned early") or flaw == "planned over an open change" {
-      found += [Event(name: "it is given up", then: closed(if is_on(now.machine) { without_effect(now, flaw) } else { now }))]
+      found += [explore.Event(name: "it is given up", then: closed(if is_on(now.machine) { without_effect(now, flaw) } else { now }))]
     }
   }
   found
@@ -294,51 +294,29 @@ pure wrong(now: State, next: Next) -> Str {
   if secure != (now.goal == "old") { "Secure Boot was left as it was" } else { "" }
 }
 
-type Search = {states: Int, ended: Int, problem: Str, path: List[Str]}
+type Setting = {schema: Map[Any], flaw: Str}
 
-# Visit every state that can be reached, nearest first, until something is wrong.
-proc search(flaw: Str, ran: Bool, deeds: Int, switches: Int, label: Str) [fs, error] -> Result[Search, Error] {
+proc look(setting: Any, state: Any) [error] -> Result[explore.Look, Error] {
+  let {schema, flaw} = setting.require(Setting)?
+  let now = state.require(State)?
+  let resting = now.at == "idle" and now.intent < 0
+  let next = if resting { flawed(planned(schema, now, flaw), flaw) } else { Next(refused: false, steps: [], recorded: now.kept, early: false) }
+  let next_events = [explore.Event(name: event.name, then: renamed(event.then.require(State)?)) for event in events(schema, now, next, flaw)]
+  Ok(explore.Look(problem: wrong(now, next), over: resting and now.tickets.is_empty() and next.steps.is_empty(), next: next_events))
+}
+
+proc search(flaw: Str, ran: Bool, deeds: Int, switches: Int, label: Str) [fs, error] -> Result[explore.Search, Error] {
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let fields = fields_with("old", true)
   let kept = cloud.Recorded(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", id: "1", protected: false, restart: null, fields:, settled: fields)
   let machine: Map[Any] = {id: "1", status: if ran { "RUNNING" } else { "TERMINATED" }, disks: [{source: PLACE + "old", boot: true, autoDelete: true, deviceName: "persistent-disk-0"}], shieldedInstanceConfig: {enableSecureBoot: true}, labels: LABELS, lastStartTimestamp: "time 0"}
   let start = State(at: "idle", told: 0, intent: -1, again: false, kept:, machine:, tickets: [], goal: "new", label:, ought: if ran { "on" } else { "off" }, deeds:, switches:, follow_all: flaw == "a new ID each time", harm: "")
-  var paths: Map[List[Str]] = {}
-  # What is planned follows from the records, the instance and the declaration.
-  var plans: Map[Next] = {}
-  paths[json.encode(start)?] = []
-  var frontier = [start]
-  var ended = 0
-  while !frontier.is_empty() {
-    var reached: List[State] = []
-    for now in frontier {
-      let path = paths.get(json.encode(now)?)?
-      var next = Next(refused: false, steps: [], recorded: now.kept, early: false)
-      if now.at == "idle" and now.intent < 0 {
-        let about = f"{now.goal} {now.label} {json.encode(now.kept)?} {json.encode(now.machine)?}"
-        if about not in plans { plans[about] = flawed(planned(schema, now, flaw), flaw) }
-        next = plans.get(about)?
-      }
-      let problem = wrong(now, next)
-      if problem != "" { return Ok(Search(states: paths.len(), ended:, problem:, path:)) }
-      if now.at == "idle" and now.intent < 0 and now.tickets.is_empty() and next.steps.is_empty() { ended += 1 }
-      for event in events(schema, now, next, flaw) {
-        let then = renamed(event.then)
-        let key = json.encode(then)?
-        if key in paths { continue }
-        paths[key] = path + [event.name]
-        reached += [then]
-      }
-    }
-    frontier = reached
-  }
-  Ok(Search(states: paths.len(), ended:, problem: "", path: []))
+  explore.explore([start], look, Setting(schema:, flaw:))
 }
 
 proc holds_always(ran: Bool, deeds: Int = 0, switches: Int = 0, label: Str = "never") [fs, error] -> Result[Unit, Error] {
   let found = search("", ran, deeds, switches, label)?
-  assert found.problem == "", f"{found.problem}: {found.path.join(", ")}"
-  assert found.states > 1000 and found.ended > 0
+  assert found.complete and found.states > 1000 and found.over > 0, explore.told(found)
   Ok()
 }
 
@@ -363,7 +341,7 @@ type Case = {flaw: Str, problem: Str}
 proc finds(cases: List[Case], ran: Bool, deeds: Int = 1, switches: Int = 0, label: Str = "never") [fs, error] -> Result[Unit, Error] {
   for case in cases {
     let found = search(case.flaw, ran, deeds, switches, label)?
-    assert found.problem == case.problem, f"{case.flaw}: {found.problem}: {found.path.join(", ")}"
+    assert found.problem == case.problem, f"{case.flaw}: {explore.told(found)}"
   }
   Ok()
 }
