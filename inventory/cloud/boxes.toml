@@ -1,4 +1,4 @@
-# The Google Cloud resources of boxes; see docs/cloud-engine.md. Its infra/main.tf still describes the Ubuntu host: do not apply it.
+# The Google Cloud resources of boxes; see docs/cloud-engine.md. The host is reached over Tailscale only: no rule lets anything in from the internet.
 # Reading the service account needs access that the sign-in does not ask for; without it, a plan says so.
 project = "default-512823"
 
@@ -26,26 +26,6 @@ ipCidrRange = "10.42.0.0/24"
 stackType = "IPV4_IPV6"
 ipv6AccessType = "EXTERNAL"
 privateIpGoogleAccess = true
-
-[[resources]]
-kind = "firewall"
-location = "global"
-name = "boxes-ssh"
-[resources.fields]
-network = "@network/boxes-vpc"
-direction = "INGRESS"
-sourceRanges = ["::/0"]
-targetTags = ["boxes-ssh"]
-allowed = [{IPProtocol = "tcp", ports = ["22"]}]
-
-[[resources]]
-kind = "disk"
-location = "zones/us-west1-b"
-name = "boxes"
-protected = true
-[resources.fields]
-type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"
-sizeGb = "30"
 
 # Made of the image that boxes built at 6c3ac28; the image was deleted afterwards.
 [[resources]]
@@ -75,11 +55,10 @@ location = "zones/us-west1-b"
 name = "boxes"
 protected = true
 costs = ["e2-micro"]
-detach = "@disk/boxes"
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-micro"
-labels = {managed-by = "opentofu"}
-tags = {items = ["boxes-ssh"]}
+labels = {managed-by = "iac"}
+tags = {items = []}
 disks = [{source = "@disk/boxes-alpine", boot = true, autoDelete = false}, {source = "@disk/boxes-data", boot = false, autoDelete = false, deviceName = "boxes-data"}]
 networkInterfaces = [{subnetwork = "@subnetwork/boxes-subnet", stackType = "IPV4_IPV6", ipv6AccessConfigs = [{networkTier = "PREMIUM"}]}]
 serviceAccounts = [{email = "boxes-compute@default-512823.iam.gserviceaccount.com", scopes = ["https://www.googleapis.com/auth/cloud-platform"]}]
@@ -93,44 +72,3 @@ value = "TRUE"
 [[resources.fields.metadata.items]]
 key = "enable-oslogin"
 value = "FALSE"
-
-[[resources.fields.metadata.items]]
-key = "ssh-keys"
-value = "ubuntu:ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIs93EPFXBADTUj3FhvyB0+bKSiRZPZq6JXqPuO7Y7oy boxes"
-
-[[resources.fields.metadata.items]]
-key = "user-data"
-value = '''
-#cloud-config
-# GCE reads this from the VM's user-data metadata on first boot.
-package_update: true
-packages:
-  - ca-certificates
-  - curl
-
-ssh_pwauth: false
-disable_root: true
-
-write_files:
-  - path: /usr/local/sbin/boxes-install-tailscale
-    owner: root:root
-    permissions: "0755"
-    content: |
-      #!/usr/bin/env bash
-      set -euo pipefail
-      export DEBIAN_FRONTEND=noninteractive
-
-      install -d -m 0755 /usr/share/keyrings
-      curl -fsSL --retry 5 --retry-all-errors \
-        https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg \
-        -o /usr/share/keyrings/tailscale-archive-keyring.gpg
-      curl -fsSL --retry 5 --retry-all-errors \
-        https://pkgs.tailscale.com/stable/ubuntu/resolute.tailscale-keyring.list \
-        -o /etc/apt/sources.list.d/tailscale.list
-      apt-get update
-      apt-get install -y tailscale
-      systemctl enable --now tailscaled
-
-runcmd:
-  - ["/usr/local/sbin/boxes-install-tailscale"]
-'''
