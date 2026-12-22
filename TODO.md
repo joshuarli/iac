@@ -22,6 +22,15 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md).
 - **Fix with:** reference-parity
 - **Effort:** L
 
+### IAC-5 · P3 · A service that iac restarts from an admitted leaf stays marked as the first to kill
+
+- **Area:** Host services
+- **Where:** service restarts in lib/adapters.xsh and lib/adapters/ (seen on `stats-observer`, threadripper)
+- **Problem:** `agent-admit` runs its command at `oom_score_adj` 500, and children inherit it. The Stats observer and its supervisor were running at 500, most likely because they were restarted from such a leaf. On 2026-12-22 the host's low-memory guard therefore killed the observer repeatedly and then its supervisor, and the service stayed down as `unsupervised` until it was restarted by hand from a normal shell, which gave it 0.
+- **Recommendation:** Make a restart through iac start the service at `oom_score_adj` 0 whatever the caller has, or refuse when the caller's value is not 0. Add a check that reports a managed service with a raised value.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### IAC-4 · P4 · Provider configuration stays read-only
 
 - **Area:** Cloudflare
