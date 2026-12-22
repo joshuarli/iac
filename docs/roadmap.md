@@ -11,8 +11,8 @@ This is the single plan for this repository: all current and future work, and th
 - Done: CE-2. Its first complete instance drill passed on Threadripper on 2026-12-21 at `9802155` (04:06 to 05:21 UTC): 165 changes killed, none left unfinished, all settled, nothing left in Google. The run before it stopped at a change that Google had done but not yet listed; `settle` now waits for the listing instead of taking the engine's own change for someone else's.
 - Done: CE-1, CE-3, CE-4 and state copies. The service account was adopted on 2026-12-22 on Threadripper with a `cloud-platform` token from the owner's `gcloud` sign-in on `sentry`, which was not kept. A plan of the real state, account included, then showed nothing to change.
 - Next slices, in order:
-  1. Let the engine change boxes' own resources, by exact name. Today it refuses every name that does not start with `iac-trial-`, and so do the roles.
-  2. Sign in as `iac-engine` by impersonation (decided 2026-12-21): grant the owner `roles/iam.serviceAccountTokenCreator` on that account only, through `cloud_bootstrap.xsh`, mint its tokens with `generateAccessToken`, and run the probe as it.
+  1. Apply the new role condition and the grant that lets the owner act as `iac-engine`, through `cloud_bootstrap.xsh`; then run the free drill and the probe as that account. The code is on `master` since 2026-12-22: the engine may change five resources of boxes by exact name (`EXACT` in `lib/cloud.xsh`), and asks for the account's tokens itself.
+  2. Replace the kept sign-in with one that acts as `iac-engine` (`cloud_login.xsh login ... as`). It needs the owner's browser, and whether Google offers the scope `auth/iam` at sign-in is untested. Until then, `gcloud` can mint the account's token.
   3. CE-5 with boxes BOX-3 (approved 2026-12-21): give the instance a new Alpine boot disk, and delete the Ubuntu disk only after Alpine is qualified and a rollback has been shown.
   4. BOX-4: enroll boxes in `inventory/hosts.toml` and Tailscale, close public SSH, and complete one real XSH task there. Nothing below starts before that task is done.
 - After that, in this order (owner, 2026-12-22):
