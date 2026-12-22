@@ -58,7 +58,7 @@ proc compared(mode: discover.Mode, text: Str) [error] -> Result[List[Str]] {
 
 proc local_host(loaded: inventory.Inventory) [error] -> Result[inventory.Inventory] {
   var hosts = loaded.hosts
-  hosts["threadripper"] = {...loaded.hosts.get("threadripper")?, transport: "local"}
+  hosts["threadripper"] = {...loaded.hosts.get("threadripper")?, transport: "local", elevate: "none"}
   Ok({...loaded, hosts: hosts})
 }
 
