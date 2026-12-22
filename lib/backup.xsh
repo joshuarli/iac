@@ -111,7 +111,7 @@ proc with_services_stopped(link: lifecycle.Link, host: inventory.Host, workload:
   var waiting: List[Str] = []
   defer {
     for service in waiting {
-      let _ = lifecycle.run_on(link, host, f"set -eu\nrc-service {service} start\n")
+      let _ = lifecycle.run_on(link, host, lifecycle.starting(f"rc-service {service} start"))
     }
   }
   let acted = try {
@@ -136,7 +136,7 @@ proc with_services_stopped(link: lifecycle.Link, host: inventory.Host, workload:
   var failures: List[lifecycle.LifecycleError] = []
   for service in stopped {
     waiting = [name for name in waiting if name != service]
-    match lifecycle.run_on(link, host, f"set -eu\nrc-service {service} start\n") {
+    match lifecycle.run_on(link, host, lifecycle.starting(f"rc-service {service} start")) {
       Ok(_) => {}
       Err(error) => {
         failures += [error]

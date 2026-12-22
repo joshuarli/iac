@@ -731,7 +731,7 @@ pure handle(state: Map[Any], host: inventory.Host, script: Str) -> Handled {
     return answer(target, "restore ok\n")
   }
   let failing = names(target, "fail_restart")
-  if script.starts_with("set -eu\nsite-restart ") {
+  if script.starts_with("set -eu\necho 0 >/proc/self/oom_score_adj\nsite-restart ") {
     let service = shell_words(after_first(script, "site-restart "))[0]
     if service in failing {
       return failure(target, f"command exited 1: {service} failed to start")

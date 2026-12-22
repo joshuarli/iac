@@ -1428,6 +1428,12 @@ proc switch(link: Link, host: inventory.Host, root: Str, run_id: Str, release: S
   Ok()
 }
 
+## The script that starts services with command. A service inherits the caller's out-of-memory score, and one started from a
+## budgeted leaf would be the first the host kills, so the score is cleared first; the start is refused when that fails.
+export pure starting(command: Str) -> Str {
+  f"set -eu\necho 0 >/proc/self/oom_score_adj\n{command}\n"
+}
+
 ## Apply a service action to each service in order; a restart uses the record's restart command when it has one.
 export proc services(link: Link, host: inventory.Host, names: List[Str], action: Str, restart: records.Restart? = null) [env, fs, process, time, error] -> Result[List[Str], LifecycleError] {
   var done: List[Str] = []
@@ -1437,9 +1443,11 @@ export proc services(link: Link, host: inventory.Host, names: List[Str], action:
     } else if action == "restart" and restart != null {
       let custom = restart ?? records.Restart(command: "", timeout: 1)
       let command = custom.command.replace("{service}", with: transport.quote(service))
-      let _ = run_on(link, host, f"set -eu\n{command}\n", timeout: custom.timeout)?
+      let _ = run_on(link, host, starting(command), timeout: custom.timeout)?
+    } else if action == "stop" {
+      let _ = run_on(link, host, f"set -eu\nrc-service {service} stop\n")?
     } else {
-      let _ = run_on(link, host, f"set -eu\nrc-service {service} {action}\n")?
+      let _ = run_on(link, host, starting(f"rc-service {service} {action}"))?
     }
     done += [service]
   }

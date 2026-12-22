@@ -581,7 +581,7 @@ test render_shows_release_selection_rollback_and_markers {
 pure restarted(timings: List[Map[Any]]) -> List[Int] {
   var out: List[Int] = []
   for entry in timings {
-    if (lifecycle.field_text(entry, "script") ?? "").starts_with("set -eu\nsite-restart ") {
+    if (lifecycle.field_text(entry, "script") ?? "").starts_with("set -eu\necho 0 >/proc/self/oom_score_adj\nsite-restart ") {
       out += [lifecycle.int_of(lifecycle.field(entry, "timeout"))]
     }
   }

@@ -95,7 +95,7 @@ proc rc_restarts() [env, fs, error] -> Result[List[Map[Any]], Error] {
 }
 
 proc site_restarts() [env, fs, error] -> Result[List[Map[Any]], Error] {
-  timed("set -eu\nsite-restart ", false)
+  timed("set -eu\necho 0 >/proc/self/oom_score_adj\nsite-restart ", false)
 }
 
 pure timeouts_of(entries: List[Map[Any]]) -> List[Int] {
@@ -570,7 +570,7 @@ test without_a_restart_table_services_restart_through_rc_service { |ctx|
     let _ = deployed(work, RELEASE, "run-1")?
     let rc = rc_restarts()?
     assert rc.len() == 1
-    assert lifecycle.field_text(rc[0], "script") == "set -eu\nrc-service synth restart\n"
+    assert lifecycle.field_text(rc[0], "script") == "set -eu\necho 0 >/proc/self/oom_score_adj\nrc-service synth restart\n"
     assert timeouts_of(rc) == [120]
     assert site_restarts()?.is_empty()
   }?
@@ -583,7 +583,7 @@ test a_declared_restart_replaces_rc_service_restart_with_its_timeout { |ctx|
     assert rc_restarts()?.is_empty()
     let site = site_restarts()?
     assert site.len() == 1
-    assert lifecycle.field_text(site[0], "script") == "set -eu\nsite-restart synth\n"
+    assert lifecycle.field_text(site[0], "script") == "set -eu\necho 0 >/proc/self/oom_score_adj\nsite-restart synth\n"
     assert timeouts_of(site) == [900]
     let done = restarts()?
     assert [done[0], done[1]] == ["enable:synth", "site:synth"]
@@ -595,7 +595,7 @@ test the_service_name_is_shell_quoted_in_the_declared_restart { |ctx|
   env ({IAC_FAKE_TARGET: work.fake.display()}) {
     let done = lifecycle.services(fake_target.link(), fake_target.host(), ["odd name"], "restart", restart: fake_target.SITE_RESTART)?
     assert done == ["odd name"]
-    assert calls()? == ["set -eu\nsite-restart 'odd name'\n"]
+    assert calls()? == ["set -eu\necho 0 >/proc/self/oom_score_adj\nsite-restart 'odd name'\n"]
   }?
 }
 
@@ -605,7 +605,7 @@ test a_declared_restart_leaves_enable_stop_and_start_unchanged { |ctx|
     for action in ["enable", "stop", "start"] {
       let _ = lifecycle.services(fake_target.link(), fake_target.host(), ["synth"], action, restart: fake_target.SITE_RESTART)?
     }
-    assert calls()? == ["set -eu\nrc-update add synth default\n", "set -eu\nrc-service synth stop\n", "set -eu\nrc-service synth start\n"]
+    assert calls()? == ["set -eu\nrc-update add synth default\n", "set -eu\nrc-service synth stop\n", "set -eu\necho 0 >/proc/self/oom_score_adj\nrc-service synth start\n"]
     for entry in lifecycle.tables(lifecycle.field(state()?, "timeouts")) {
       assert lifecycle.int_of(lifecycle.field(entry, "timeout")) == 120
     }
@@ -630,7 +630,7 @@ test a_failing_declared_restart_rolls_back { |ctx|
   let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
   env ({IAC_FAKE_TARGET: work.fake.display()}) {
     let _ = deployed(work, RELEASE, "run-1", restart: fake_target.SITE_RESTART)?
-    fake_target.fail_on("set -eu\nsite-restart ", "command exited 1: synth failed to start", current: RELEASE2)?
+    fake_target.fail_on("set -eu\necho 0 >/proc/self/oom_score_adj\nsite-restart ", "command exited 1: synth failed to start", current: RELEASE2)?
     let _ = upgrade(work, RELEASE2, "run-2", restart: fake_target.SITE_RESTART)?
     assert lifecycle.field_text(last()?, "result") == "rolled-back"
     assert current()? == RELEASE
