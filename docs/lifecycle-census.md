@@ -49,7 +49,7 @@ usr delegated; inventory inventoried; one exercised disposable operation
 | discover production/preview/wine (lisa) | `discover:deploy/workerd/deploy.sh` via iac preflight; direct `sh deploy/workerd/deploy.sh lisa wine` still bypasses iac | `make cloud-deploy`, `cloud-preview`, `deploy` (all `require-iac` except the direct wine path) | app fence/backup/restore, proven disposable | LIFE-6 |
 | stats agents, receiver, observer, guest/recovery VM, edge, tunnels, watchdogs | `stats:deploy/native`, `deploy-host.sh` (315 lines), `add-host.sh` (438 lines), observer `install.sh`; receiver now via `iac stats-deploy` | `make stats-deploy`, `deploy-host-%`, `rollback-host-%`, `add-host`, `push-hosts` | receiver rollback proven Dec 3; enrollment via `add-host.sh` | LIFE-7 |
 | stuff store, readers, publisher, replica, tunnels, VMs, shared edge | `stuff:deploy/native` (edge, units, `guest-store.openrc`, `rollout-reader.sh`, `activate-worker.mjs`, `handoff.mjs`, `parity.mjs`) | reader rollout, handoff/parity scripts | replica sync, store backup as owner runbook | LIFE-8 |
-| hosts, guests, tailnet policy, setup Worker, provider resources | usr provisioner (`host/alpine/provision.py`), `tailscale/Makefile` + `apply`, `host/setup-deploy` (owner-run, credentialed) | `make -C tailscale apply`, `sh host/setup-deploy` | guest reconstruction, provider dry-run | LIFE-9 |
+| hosts, guests, tailnet policy, provider resources | usr provisioner (`host/alpine/provision.py`), `tailscale/Makefile` + `apply` (owner-run, credentialed) | `make -C tailscale apply` | guest reconstruction, provider dry-run | LIFE-9 |
 | openorange-rollout-watchdog (threadripper) | `openorange:deploy`, parked | none active | none | retiring, LIFE-9 |
 
 Implicit authorities: production hosts/secret material live in application
@@ -70,7 +70,7 @@ agentctl-workerd, stats-edge containers, edge DNS/identity/tunnel containers.
 Managed configuration/unit/ingress: edge Caddyfile/Corefile plus eight
 OpenRC units, tansu OpenRC units and `conf.d`, stats/observer units.
 Host/VM/provider: six hosts, stuff-primary and stats-recovery-vm guests,
-tailnet policy, setup Worker, Cloudflare routes/tunnels/buckets.
+tailnet policy, Cloudflare routes/tunnels/buckets.
 
 ## Baseline (2026-12-12)
 

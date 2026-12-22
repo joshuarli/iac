@@ -27,7 +27,7 @@ evidence, never a secret value.
 
 Parity for edge, stats, stuff and discover is the no-change cutover receipt at
 `20261201T000000...`. It proves continuity, not deployment ownership. usr
-parity is `render:usr`, the committed policy and setup configuration bytes.
+parity is `render:usr`, the committed policy bytes.
 The `operations.discover-iac-preview` record is a historical exercised
 operation of the removed schema-1 path; its receipts stay in
 `~/.local/state/iac/`. A no-change receipt never sets `operation_exercised`.

@@ -26,7 +26,7 @@ production_apply = true
 
 [scopes.usr]
 kind = "control"
-description = "Tailnet policy and setup Worker placement"
+description = "Tailnet policy and the host registry usr reads"
 hosts = []
 production_apply = false
 

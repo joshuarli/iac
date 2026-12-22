@@ -1,4 +1,4 @@
-##! The usr scope: the Tailscale policy and the worker configuration kept in the usr tree.
+##! The usr scope: the Tailscale policy and the host registry kept in the usr tree.
 
 use adapters
 use check
@@ -9,12 +9,12 @@ use tables
 
 const CONFIG = "inventory/shared/tailscale.toml"
 const KEYS = ["files", "schema", "usr_root"]
-const FILE_KEYS = ["policy", "usr_hosts", "usr_policy", "usr_worker_config", "worker_config"]
+const FILE_KEYS = ["policy", "usr_hosts", "usr_policy"]
 const HOSTS_SOURCE = "inventory/hosts.toml"
 const HOSTS_SCHEMA = 1
 
 ## The scope's shared configuration: where the usr tree lives and which files the scope owns.
-export type Config = {usr_root: Str, policy: Str, worker_config: Str, usr_policy: Str, usr_worker_config: Str, usr_hosts: Str}
+export type Config = {usr_root: Str, policy: Str, usr_policy: Str, usr_hosts: Str}
 
 pure sorted_names(names: List[Str]) -> List[Str] {
   names |> sort()
@@ -64,9 +64,7 @@ export proc config(root: Path) [fs, error] -> Result[Config, adapters.AdapterErr
   Ok(Config(
     usr_root: usr_root,
     policy: text_of(files, "policy"),
-    worker_config: text_of(files, "worker_config"),
     usr_policy: text_of(files, "usr_policy"),
-    usr_worker_config: text_of(files, "usr_worker_config"),
     usr_hosts: text_of(files, "usr_hosts"),
   ))
 }
@@ -101,15 +99,6 @@ export proc render(root: Path, loaded: inventory.Inventory) [fs, error] -> Resul
       owner: "josh",
       group: "staff",
       content: adapters.read(root, found.policy)?,
-    ),
-    adapters.RenderedFile(
-      host: "sentry",
-      path: "/usr/host/workers/setup/worker.config.json",
-      source: found.worker_config,
-      mode: 0o644,
-      owner: "josh",
-      group: "staff",
-      content: adapters.read(root, found.worker_config)?,
     ),
   ])
 }
@@ -152,8 +141,6 @@ export proc verify_in(loaded: inventory.Inventory, base: Path) [fs, error] -> Re
   let found = config(loaded.root)?
   let expected_policy = adapters.read(loaded.root, found.policy)?
   errors += compare(fp"{base}/{found.usr_policy}", expected_policy, found.policy)
-  let expected_worker = adapters.read(loaded.root, found.worker_config)?
-  errors += compare(fp"{base}/{found.usr_worker_config}", expected_worker, found.worker_config)
   errors += compare(fp"{base}/{found.usr_hosts}", hosts_document(loaded)?, HOSTS_SOURCE)
   let policy_bytes = adapters.read(loaded.root, found.policy)?
   let policy_text = policy_bytes.utf8() ?? ""

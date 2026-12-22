@@ -57,14 +57,13 @@ export type Claim = {host: Str, path: Str, source: Str, sha256: Str}
 ## Render one scope's files, or the adapter's refusal message.
 export type Renderer = proc(scope: Str, root: Path, inv: inventory.Inventory) [env, fs, process, time, error] -> Result[List[Claim], adapters.AdapterError]
 
-## How an entry point reaches iac: a script that packages and deploys a workload, a make target with the require-iac preflight, or a script that reads the inventory.
+## How an entry point reaches iac: a script that packages and deploys a workload, or a make target with the require-iac preflight.
 export enum EntryKind {
   Workload,
   Make,
-  Script,
 }
 
-## One sibling deploy command the audit reads: workload and script entries run iac, make entries the scope preflight.
+## One sibling deploy command the audit reads: workload entries run iac, make entries the scope preflight.
 export type EntryPoint = {scope: Str, command: Str, kind: EntryKind, path: Str, target: Str, via: Str}
 
 ## The sibling deploy commands the close audit reads.
@@ -78,7 +77,6 @@ export const ENTRY_POINTS = [
   EntryPoint(scope: "discover", command: "make cloud-preview", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-preview"),
   EntryPoint(scope: "discover", command: "make deploy", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "deploy"),
   EntryPoint(scope: "usr", command: "make -C tailscale apply", kind: Make, path: "tailscale/Makefile", target: "apply", via: ""),
-  EntryPoint(scope: "usr", command: "sh host/setup-deploy", kind: Script, path: "host/setup-deploy", target: "", via: ""),
   EntryPoint(scope: "stats", command: "make stats-deploy", kind: Workload, path: "deploy/native/deploy.sh", target: "stats", via: "stats-deploy"),
   EntryPoint(scope: "discover", command: "sh deploy/workerd/deploy.sh wine", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: ""),
 ]
@@ -416,11 +414,6 @@ pure make_reaches(targets: Map[MakeTarget], name: Str, needle: Str, by_script: B
   false
 }
 
-## Whether a script reads the iac inventory for its scope before deploying.
-export pure script_uses_iac(text: Str, scope: Str) -> Bool {
-  "inventory --json" in text and f"iac_scope={scope}" in text and ".schema == 1" in text
-}
-
 pure word_byte(text: Str) -> Bool {
   rx"^[A-Za-z0-9_-]$".matches(text)
 }
@@ -542,8 +535,6 @@ export proc audit_entry_points(roots: List[Path], overrides: Map[Str]) [env, fs,
             }
           }
         }
-      } else if entry.kind == Script {
-        ok = script_uses_iac(text, scope)
       } else {
         ok = make_uses_iac(text, entry.target)
       }

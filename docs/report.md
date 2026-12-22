@@ -91,7 +91,9 @@ Also outside the engine:
   hand, as `docs/operations.md` in agentctl describes.
 - The replica-sync scripts in `/opt/stuff-native/replica-sync` stay
   hand-installed until Stuff `main` matches live.
-- Cloudflare stays read-only by the owner's decision (IAC-4). Lisa's orphaned
+- Cloudflare stays read-only by the owner's decision (IAC-4). The one exception,
+  approved on 2026-12-22, replaced the `usr-setup` Worker with a zone redirect
+  rule for `/setup.sh` ([recovery](recovery.md)). Lisa's orphaned
   `stuff-store` and its container were retired on 2026-12-13.
 - The smolrunners pilot has a record (`smolrunners:pilot`), a stored artifact
   and a prepared Threadripper (runtime and Debian image). Its coordinator cannot

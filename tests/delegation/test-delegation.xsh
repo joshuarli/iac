@@ -20,7 +20,7 @@ const ZEROS = "0000000000000000000000000000000000000000"
 # The four delegating applications, in the order the contract names their scopes.
 enum App { Stats, Stuff, Discover, Usr }
 
-enum Kind { Workload, Data, Make, Sh }
+enum Kind { Workload, Data, Make }
 
 type SiblingFile = {location: Str, kind: Kind}
 
@@ -63,7 +63,6 @@ pure files_of(app: App) -> List[SiblingFile] {
     ]
     Usr => [
       SiblingFile(location: "tailscale/Makefile", kind: Make),
-      SiblingFile(location: "host/setup-deploy", kind: Sh),
     ]
   }
 }
@@ -813,27 +812,6 @@ proc sibling_files(found: Siblings, app: App) [env, fs, process, error] -> Resul
   Ok(files)
 }
 
-pure has_kind(app: App, kind: Kind) -> Bool {
-  [item for item in files_of(app) if item.kind == kind].len() > 0
-}
-
-test scripts_carry_the_accepted_block { |ctx|
-  let root = repo_root(ctx.file)?
-  let found = siblings(root)?
-  let block = fp"{root}/{FIXTURES}/require-iac.sh".read_text()?.trim()
-  let app = Usr
-  let files = sibling_files(found, app)?
-  for item in files_of(app) {
-    if item.kind == Sh {
-      assert block in files.get(item.location)?, f"usr:{item.location}"
-    }
-  }
-  if has_kind(app, Sh) {
-    let marker = f"iac_scope={scope_of(app)}"
-    assert [text for text in files.values() if marker in text].len() > 0, "usr"
-  }
-}
-
 type Wiring = {location: Str, target: Str}
 
 test workload_scripts_package_and_deploy_through_iac { |ctx|
@@ -921,7 +899,7 @@ pure app_checks() -> List[AppCheck] {
     AppCheck(app: Discover, commands: [["make", "-n", "check", "test", "cloud-build"]]),
     AppCheck(
       app: Usr,
-      commands: [["make", "-C", "tailscale", "check"], ["make", "-C", "tailscale", "-n", "apply"], ["sh", "-n", "host/setup-deploy"]],
+      commands: [["make", "-C", "tailscale", "check"], ["make", "-C", "tailscale", "-n", "apply"]],
     ),
   ]
 }
