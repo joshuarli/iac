@@ -13,8 +13,9 @@ export error BootstrapError = Invalid | Refused | Stale | Unfinished
 ## The outside world.
 export type World = {call: cloud.Call, pause: cloud.Pause}
 
-## The project, who gets the roles, as `user:ADDRESS` or `serviceAccount:ADDRESS`, and the address of the service account that instances run as.
-export type Wanted = {project: Str, member: Str, runs_as: Str}
+## The project, who gets the roles, as `user:ADDRESS` or `serviceAccount:ADDRESS`, the address of the service account that instances run as, and
+## who may sign in as the service account that gets the roles, as `user:ADDRESS`, or an empty text for nobody.
+export type Wanted = {project: Str, member: Str, runs_as: Str, signs_in: Str}
 
 ## What can be done to one thing.
 export enum Deed: Str {
@@ -36,6 +37,10 @@ const IAM = "https://iam.googleapis.com/v1/"
 const PROJECTS = "https://cloudresourcemanager.googleapis.com/v3/"
 # The APIs that this program and `probe` talk to.
 const APIS = ["cloudresourcemanager.googleapis.com", "iam.googleapis.com"]
+# The one that gives out tokens of a service account.
+const TOKENS_API = "iamcredentials.googleapis.com"
+# The role that Google has for asking for such tokens. It is granted on the engine's account only.
+const SIGNING_IN = "roles/iam.serviceAccountTokenCreator"
 # Only an account that says this is deleted again.
 const MARK = "Made by tools/cloud_bootstrap.xsh of iac"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
@@ -88,6 +93,8 @@ pure checked(wanted: Wanted) -> Result[Unit, BootstrapError] {
   }
   if !account_in(wanted.project, wanted.runs_as) { return Err(BootstrapError.Invalid(f"not the address of a service account of {wanted.project}: {wanted.runs_as}")) }
   if account_of(wanted) == wanted.runs_as { return Err(BootstrapError.Invalid("the account of the instances must not get the roles: every program on them could use it")) }
+  if wanted.signs_in != "" and !PERSON.matches(wanted.signs_in) { return Err(BootstrapError.Invalid(f"not user:ADDRESS in lower case: {wanted.signs_in}")) }
+  if wanted.signs_in != "" and account_of(wanted) == "" { return Err(BootstrapError.Invalid(f"{wanted.member} signs in without help; only a service account needs somebody who signs in as it")) }
   Ok()
 }
 
@@ -157,7 +164,12 @@ pure site_named(wanted: Wanted, name: Str) -> Site {
   }
   let address = name.byte_slice(ON_ACCOUNT.byte_len())
   let account = account_url(wanted.project, address)
-  Site(name:, read: f"{account}:getIamPolicy?options.requestedPolicyVersion=3", options: null, write: f"{account}:setIamPolicy", grants: if address == wanted.runs_as { grants(wanted, cloud_role.Account) } else { [] })
+  Site(name:, read: f"{account}:getIamPolicy?options.requestedPolicyVersion=3", options: null, write: f"{account}:setIamPolicy", grants: if address == wanted.runs_as { grants(wanted, cloud_role.Account) } else if address == account_of(wanted) { signing_in(wanted) } else { [] })
+}
+
+# What lets somebody sign in as the engine's account.
+pure signing_in(wanted: Wanted) -> List[Held] {
+  if wanted.signs_in == "" { [] } else { [Held(role: SIGNING_IN, member: wanted.signs_in, title: "", expression: "")] }
 }
 
 pure grants(wanted: Wanted, place: cloud_role.Place) -> List[Held] {
@@ -214,12 +226,26 @@ pure ours(wanted: Wanted) -> List[Str] {
 
 # After an account is deleted, Google shows its grants under another name for up to 60 days.
 pure own(wanted: Wanted, member: Str) -> Bool {
-  member == wanted.member or member.starts_with(f"deleted:{wanted.member}?uid=")
+  same(wanted.member, member)
 }
 
-# What differs from the grants that the member should have. Every grant of our roles to the member counts, so one with an older condition goes.
+pure same(name: Str, member: Str) -> Bool {
+  member == name or member.starts_with(f"deleted:{name}?uid=")
+}
+
+pure is_engine(wanted: Wanted, site: Site) -> Bool {
+  account_of(wanted) != "" and site.name == ON_ACCOUNT + account_of(wanted)
+}
+
+# Whether a grant is one that this program makes and takes back.
+pure managed(wanted: Wanted, site: Site, grant: Held) -> Bool {
+  (own(wanted, grant.member) and grant.role in ours(wanted))
+    or (is_engine(wanted, site) and grant.role == SIGNING_IN and wanted.signs_in != "" and same(wanted.signs_in, grant.member))
+}
+
+# What differs from the grants that there should be. Every grant of our roles to the member counts, so one with an older condition goes.
 pure regranting(wanted: Wanted, place: Place, grants: List[Held]) -> List[Step] {
-  let have = [shown(grant) for grant in place.held if own(wanted, grant.member) and grant.role in ours(wanted)]
+  let have = [shown(grant) for grant in place.held if managed(wanted, place.site, grant)]
   let want = [shown(grant) for grant in grants]
   let step = Step(deed: Grant, name: place.site.name, adds: less(want, have), drops: less(have, want))
   if step.adds.is_empty() and step.drops.is_empty() { [] } else { [step] }
@@ -242,6 +268,9 @@ pure for_others(wanted: Wanted, places: List[Place], steps: List[Step]) -> List[
   var out: List[Str] = []
   for place in places {
     for grant in place.held {
+      if managed(wanted, place.site, grant) { continue }
+      # Whatever others have on the engine's account may let them act as it.
+      if is_engine(wanted, place.site) and grant.role not in ours(wanted) { out += [f"left alone on {place.site.name}: {shown(grant)}"] }
       if own(wanted, grant.member) or grant.role not in ours(wanted) { continue }
       let changes = [step for step in steps if step.name == grant.role.split("/")[-1]]
       if changes.is_empty() { out += [f"left alone on {place.site.name}: {shown(grant)}"] }
@@ -279,7 +308,7 @@ export proc plan(world: World, wanted: Wanted, roles: List[cloud_role.Role] = cl
   checked(wanted)?
   let over = [permission for role in roles for permission in excess(role)]
   if !over.is_empty() { return Err(BootstrapError.Refused(f"the roles would let the engine change who may do what, or act as another account: {over.join(", ")}")) }
-  let off = turned_off(world, wanted.project)?
+  let off = turned_off(world, wanted.project, APIS + (if wanted.signs_in == "" { [] } else { [TOKENS_API] }))?
   if !off.is_empty() {
     return Ok(Planned(
       plan: Plan(wanted:, steps: [Step(deed: Enable, name: f"project {wanted.project}", adds: off, drops: [])]),
@@ -313,7 +342,9 @@ export proc plan(world: World, wanted: Wanted, roles: List[cloud_role.Role] = cl
     if have != need { steps += [Step(deed: ChangeRole, name:, adds: less(need, have), drops: less(have, need))] }
   }
   notes += for_others(wanted, survey.places, steps)
-  for place in survey.places { steps += regranting(wanted, place, place.site.grants) }
+  # An account that is made first has no grants yet.
+  let unmade = if address == "" or address in survey.accounts { [] } else { [Place(site: site_named(wanted, ON_ACCOUNT + address), held: [])] }
+  for place in survey.places + unmade { steps += regranting(wanted, place, place.site.grants) }
   Ok(Planned(plan: Plan(wanted:, steps:), notes:))
 }
 
@@ -326,7 +357,7 @@ export proc undoing(world: World, wanted: Wanted) -> Result[Planned, Error] {
   var still: List[Held] = []
   for place in survey.places {
     steps += regranting(wanted, place, [])
-    still += [grant for grant in place.held if !own(wanted, grant.member) or grant.role not in ours(wanted)]
+    still += [grant for grant in place.held if !managed(wanted, place.site, grant)]
   }
   for role in cloud_role.roles() {
     let role_there = found_at(world, f"{IAM}{role_path(wanted.project, role)}")?
@@ -356,13 +387,13 @@ pure deleted(role: Map[Any]) -> Bool {
   (role.get("deleted") ?? false) == true
 }
 
-proc turned_off(world: World, project: Str) -> Result[List[Str], Error] {
-  let names = [f"projects/{project}/services/{name}" for name in APIS]
+proc turned_off(world: World, project: Str, needed: List[Str]) -> Result[List[Str], Error] {
+  let names = [f"projects/{project}/services/{name}" for name in needed]
   let reply = world.call("GET", f"{USAGE_API}projects/{project}/services:batchGet?{[f"names={name}" for name in names].join("&")}", null)?
   if reply.status != 200 { return Err(failed("reading which APIs are on", reply)) }
   # Google may name the project by its number.
   let on = [cloud.text(service.get("name") ?? null).split("/")[-1] for item in cloud.items_of(reply.body.get("services") ?? null) for service in [cloud.object(item)] if service.get("state") == Ok("ENABLED")]
-  Ok(less(APIS, on))
+  Ok(less(needed, on))
 }
 
 ## Save a plan for review under the SHA-256 of its text, and return that.

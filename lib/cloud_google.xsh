@@ -48,7 +48,7 @@ const QUESTION = rx"^https://(cloudresourcemanager[.]googleapis[.]com/v3/project
 export proc access_token(project: Str) -> Result[Str, Error] {
   let given = env.get_or(TOKEN, "")?
   if given != "" { return Ok(given) }
-  google_login.access(google_login.private_place()?, project, google_login.post)
+  google_login.access(google_login.private_place()?, project, google_login.post, google_login.mint)
 }
 
 # The exact requests that the engine needs. Of service accounts and archives it only reads one.
