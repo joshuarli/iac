@@ -8,8 +8,8 @@ const USAGE = """usage: cloud_role.xsh show | probe DECLARATION...
 
   show   print the roles as JSON, as they are in inventory/cloud/roles.json
   probe  ask Google what the access in use may do in the declared project and to each declared disk, image, instance,
-         firewall rule and service account, and compare that with the roles. Changes nothing. At least one of them must be named
-         iac-trial-..., or nothing is known about the role for those
+         firewall rule and service account, and compare that with the roles. Changes nothing. At least one of them must be one that
+         the engine may change, or nothing is known about the role for those
 
 For probe, access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set, and else from the sign-in for the declared project. Asking
 about the project or a service account needs a token with the scope cloud-platform.

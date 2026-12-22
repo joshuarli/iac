@@ -6,8 +6,12 @@ use fake_iam
 const PROJECT = "projects/trial-project"
 const ENGINE = "iac-engine@trial-project.iam.gserviceaccount.com"
 const ROBOT = "robot-1@trial-project.iam.gserviceaccount.com"
-const WANTED = cloud_bootstrap.Wanted(project: "trial-project", member: "serviceAccount:iac-engine@trial-project.iam.gserviceaccount.com", runs_as: ROBOT)
-const ON: Map[Str] = {"iam.googleapis.com": "ENABLED", "cloudresourcemanager.googleapis.com": "ENABLED"}
+const WANTED = cloud_bootstrap.Wanted(project: "trial-project", member: "serviceAccount:iac-engine@trial-project.iam.gserviceaccount.com", runs_as: ROBOT, signs_in: "")
+# The same with somebody who signs in as the engine.
+const ME = "user:me@example.com"
+const SIGNED = cloud_bootstrap.Wanted(project: "trial-project", member: "serviceAccount:iac-engine@trial-project.iam.gserviceaccount.com", runs_as: ROBOT, signs_in: ME)
+const SIGNING_IN = "roles/iam.serviceAccountTokenCreator"
+const ON: Map[Str] = {"iam.googleapis.com": "ENABLED", "iamcredentials.googleapis.com": "ENABLED", "cloudresourcemanager.googleapis.com": "ENABLED"}
 type Context = {core_dir: Path, file: Path, name: Str, temp_root: Path, xsh_bin: Path}
 
 # What others granted before: an owner, a condition of their own, and a setting that is none of our business.
@@ -163,32 +167,69 @@ test a_person_can_get_the_roles_too { |ctx|
 }
 
 test an_interruption_anywhere_can_be_repeated { |ctx|
-  let smooth = project(ctx)?
-  let _ = applied(smooth)?
-  let made = outcome(smooth)?
-  let count = writes(smooth)?.len()
-  let _ = undone(smooth)?
-  let gone = outcome(smooth)?
-  let all = writes(smooth)?.len()
-  assert count == 7 and all == 14
-  for kind in ["request", "answer"] {
-    for at in range(1, all + 1) {
-      let dir = project(ctx)?
-      let reviewed = planned(dir)?.plan
-      (dir / "fault").write(f"{kind} {at}")?
-      env ({IAC_FAKE_IAM: dir}) {
-        let first = cloud_bootstrap.apply(changing(), reviewed)
-        assert first is Err(_) == (at <= count), f"{kind} {at}"
-        # The same reviewed plan is enough to go on.
-        if first is Err(_) { let _ = cloud_bootstrap.apply(changing(), reviewed)? }
-      }?
-      assert outcome(dir)? == made, f"{kind} {at}"
-      let back = undone(dir)
-      assert back is Err(_) == (at > count), f"{kind} {at}"
-      if back is Err(_) { let _ = undone(dir)? }
-      assert outcome(dir)? == gone, f"{kind} {at}"
+  for case in [{wanted: WANTED, made: 7, all: 14}, {wanted: SIGNED, made: 8, all: 16}] {
+    let smooth = project(ctx)?
+    let _ = applied(smooth, case.wanted)?
+    let made = outcome(smooth)?
+    let count = writes(smooth)?.len()
+    let _ = undone(smooth, case.wanted)?
+    let gone = outcome(smooth)?
+    let all = writes(smooth)?.len()
+    assert count == case.made and all == case.all
+    for kind in ["request", "answer"] {
+      for at in range(1, all + 1) {
+        let dir = project(ctx)?
+        let reviewed = planned(dir, case.wanted)?.plan
+        (dir / "fault").write(f"{kind} {at}")?
+        env ({IAC_FAKE_IAM: dir}) {
+          let first = cloud_bootstrap.apply(changing(), reviewed)
+          assert first is Err(_) == (at <= count), f"{kind} {at}"
+          # The same reviewed plan is enough to go on.
+          if first is Err(_) { let _ = cloud_bootstrap.apply(changing(), reviewed)? }
+        }?
+        assert outcome(dir)? == made, f"{kind} {at}"
+        let back = undone(dir, case.wanted)
+        assert back is Err(_) == (at > count), f"{kind} {at}"
+        if back is Err(_) { let _ = undone(dir, case.wanted)? }
+        assert outcome(dir)? == gone, f"{kind} {at}"
+      }
     }
   }
+}
+
+test only_the_one_who_signs_in_may_act_as_the_engine { |ctx|
+  let dir = project(ctx)?
+  let other = "other-1@trial-project.iam.gserviceaccount.com"
+  add_accounts(dir, [other])?
+  let before = applied(dir)?
+  assert before == 7 and granted_at(dir, account(ENGINE))?.is_empty()
+  # To an account that has its roles already, only this is added.
+  let plan = planned(dir, SIGNED)?
+  assert plan.plan.steps == [cloud_bootstrap.Step(deed: cloud_bootstrap.Grant, name: f"service account {ENGINE}", adds: [f"{SIGNING_IN} to {ME}"], drops: [])]
+  assert f"+ {SIGNING_IN} to {ME}" in cloud_bootstrap.render(plan) and writes(dir)?.len() == 7
+  let others = [granted_at(dir, place)? for place in [PROJECT, account(ROBOT)]]
+  let roles = known(dir)?.roles
+  assert applied(dir, SIGNED)? == 1
+  assert granted_at(dir, account(ENGINE))? == [grant(SIGNING_IN, ME, null)]
+  assert [granted_at(dir, place)? for place in [PROJECT, account(ROBOT)]] == others and known(dir)?.roles == roles
+  assert planned(dir, SIGNED)?.plan.steps.is_empty() and applied(dir, SIGNED)? == 0
+  assert granted_at(dir, account(other))?.is_empty()
+  # Somebody else who may do the same is named, and kept. So is one who is no longer asked for.
+  give(dir, account(ENGINE), SIGNING_IN, "user:friend@example.com")?
+  assert [note for note in planned(dir, SIGNED)?.notes if "left alone" in note] == [f"left alone on service account {ENGINE}: {SIGNING_IN} to user:friend@example.com"]
+  assert [note for note in planned(dir)?.notes if "left alone" in note].len() == 2 and planned(dir)?.plan.steps.is_empty()
+  # Not on any other service account, even for the same person.
+  give(dir, account(ROBOT), SIGNING_IN, ME)?
+  assert planned(dir, SIGNED)?.plan.steps.is_empty()
+}
+
+test signing_in_as_the_engine_is_taken_back_from_an_account_that_stays { |ctx|
+  let dir = project(ctx)?
+  add_accounts(dir, [ENGINE])?
+  let _ = applied(dir, SIGNED)?
+  assert granted_at(dir, account(ENGINE))? == [grant(SIGNING_IN, ME, null)]
+  let _ = undone(dir, SIGNED)?
+  assert ENGINE in known(dir)?.accounts and granted_at(dir, account(ENGINE))?.is_empty()
 }
 
 test only_a_conflict_of_etags_is_tried_again { |ctx|
@@ -518,6 +559,9 @@ test apis_are_turned_on_before_anything_else_is_read { |ctx|
   assert "billing is off" in message(carried(dir, plan))
   know(dir, {...known(dir)?, services: {"iam.googleapis.com": "ENABLED"}})?
   assert applied(dir)? == 1 and planned(dir)?.plan.steps.len() == 7
+  # Tokens of the engine's account come from an API of their own, which only signing in as it needs.
+  assert planned(dir, SIGNED)?.plan.steps[0].adds == ["iamcredentials.googleapis.com"]
+  assert applied(dir, SIGNED)? == 1 and planned(dir, SIGNED)?.plan.steps.len() == 8
 }
 
 test wrong_names_are_refused_before_anything_is_asked { |ctx|
@@ -526,6 +570,7 @@ test wrong_names_are_refused_before_anything_is_asked { |ctx|
     {...WANTED, project: "p/../q"}, {...WANTED, member: "allUsers"}, {...WANTED, member: "user:Me@example.com"}, {...WANTED, member: "user:me@example.com/x"},
     {...WANTED, member: "serviceAccount:engine@elsewhere.iam.gserviceaccount.com"}, {...WANTED, runs_as: "me@example.com"},
     {...WANTED, runs_as: "robot-1@elsewhere.iam.gserviceaccount.com"}, {...WANTED, member: f"serviceAccount:{ROBOT}"},
+    {...WANTED, signs_in: "allUsers"}, {...WANTED, signs_in: f"serviceAccount:{ROBOT}"}, {...WANTED, signs_in: "group:all@example.com"}, {...SIGNED, member: "user:engine@example.com"},
   ] {
     assert planned(dir, wrong) is Err(cloud_bootstrap.BootstrapError.Invalid {..}), json.encode(wrong)?
     assert undone(dir, wrong) is Err(cloud_bootstrap.BootstrapError.Invalid {..}), json.encode(wrong)?
@@ -760,7 +805,7 @@ test the_tool_takes_only_the_token_that_was_meant_for_it { |ctx|
   let tool = fs.cwd()? / "tools/cloud_bootstrap.xsh"
   let runner = fs.cwd()? / "bootstrap/pinned"
   let out = env ({GOOGLE_OAUTH_ACCESS_TOKEN: "engine-token", IAC_BOOTSTRAP_TOKEN: ""}) {
-    run.capture --text sh $runner xsh $tool -- plan trial-project ${WANTED.member} $ROBOT $plans
+    run.capture --text sh $runner xsh $tool -- plan trial-project ${WANTED.member} $ROBOT nobody $plans
   }?
   assert out.status.exit_code()? == 1 and "IAC_BOOTSTRAP_TOKEN is not set, and no CLIENT_FILE" in out.stderr, out.stderr
   assert "engine-token" not in out.stdout + out.stderr and "Google still has that on record" not in out.stderr
@@ -774,7 +819,7 @@ test the_tool_takes_only_a_client_of_the_project_and_says_what_a_sign_in_leaves 
   for case in [{project: "other-project", says: "the client was made in other-project, not in trial-project"}, {project: "trial-project", says: "not the address at which this sign-in ended"}] {
     client.write(json.encode({installed: {project_id: case.project, client_id: CLIENT.client_id, client_secret: CLIENT.client_secret}})?)?
     let out = env ({IAC_BOOTSTRAP_TOKEN: ""}) {
-      run.capture --text sh $runner xsh $tool -- plan trial-project ${WANTED.member} $ROBOT $dir $client < (b"\n")
+      run.capture --text sh $runner xsh $tool -- plan trial-project ${WANTED.member} $ROBOT nobody $dir $client < (b"\n")
     }?
     assert out.status.exit_code()? == 1 and case.says in out.stderr and "https://myaccount.google.com/permissions" in out.stderr, out.stderr
     assert "accounts.google.com" in out.stderr == (case.project == "trial-project")

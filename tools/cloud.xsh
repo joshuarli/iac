@@ -25,7 +25,8 @@ const USAGE = """usage: cloud.xsh plan DECLARATION STATE_DIRECTORY [DOLLARS HOUR
           what the image's declaration needs; Cloud Storage deletes the archive some time after a day
   remove  delete that archive from the bucket, and then the bucket; both commands can be repeated after an interruption
 
-Only resources named iac-trial-... can be changed. Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
+Only resources named iac-trial-... can be changed, and in the project of boxes its instance, disks and SSH rule, which
+lib/cloud.xsh lists by exact name. Buckets and images have to be named iac-trial-.... Access comes from GOOGLE_OAUTH_ACCESS_TOKEN if it is set,
 and else from the sign-in for the declared project; see tools/cloud_login.xsh.
 Exit status: 0 success, 1 failure, 2 usage error.
 Example: bootstrap/pinned xsh tools/cloud.xsh -- plan tests/fixtures/cloud/trial.toml .work/cloud"""

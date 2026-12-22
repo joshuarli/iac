@@ -347,7 +347,7 @@ test where_archives_go_is_checked_without_google { |_ctx|
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let body = "project = \"trial-project\"\n[upload]\nbucket = \"iac-trial-box\"\nlocation = \"US-WEST1\"\ncosts = [\"1 GB Cloud Storage in US-WEST1\"]\n"
   assert cloud.declared(schema, body)?.upload == PLACE
-  for wrong in [{from: "iac-trial-box", to: "boxes-images", says: "upload.bucket: this experiment changes only what is named iac-trial-..."}, {from: "\"US-WEST1\"", to: "\"us-west1\"", says: "upload.location: must be written as Google reports it, such as US-WEST1"}] {
+  for wrong in [{from: "iac-trial-box", to: "boxes-images", says: "upload.bucket: must be a name that starts with iac-trial-"}, {from: "\"US-WEST1\"", to: "\"us-west1\"", says: "upload.location: must be written as Google reports it, such as US-WEST1"}] {
     match cloud.declared(schema, body.replace(wrong.from, with: wrong.to)) {
       Ok(_) => test.fail(f"accepted {wrong.to}")
       Err(failure) => { assert failure.message == wrong.says }
