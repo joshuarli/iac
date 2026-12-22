@@ -1,6 +1,8 @@
 schema = 1
 
 [hosts.alpha]
+lifecycle = "static"
+reconcile = ["usr"]
 kind = "host"
 managed = true
 transport = "ssh"
@@ -11,6 +13,7 @@ tailnet = "100.64.0.1"
 provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809185e8fd5" }
 
 [hosts.beta]
+lifecycle = "static"
 kind = "vm"
 managed = true
 transport = "guest_ssh"

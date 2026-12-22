@@ -56,6 +56,9 @@ pure failed(message: Str) -> DrillError {
 pure host() -> inventory.Host {
   inventory.Host(
     id: "drill",
+    lifecycle: "ephemeral",
+    retiring: false,
+    reconcile: [],
     kind: "external",
     managed: true,
     transport: "docker",

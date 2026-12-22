@@ -55,7 +55,7 @@ test usr_projection {
     }
     else => assert false, "files is not a list"
   }
-  assert (paths |> sort()) == ["/usr/host/workers/setup/worker.config.json", "/usr/tailscale/policy.json"]
+  assert (paths |> sort()) == ["/usr/host/workers/setup/worker.config.json", "/usr/tailscale/policy.json", "/usr/tools/sync/hosts.json"]
 }
 
 test projection_is_deterministic {
@@ -100,7 +100,7 @@ test project_command { |ctx|
   assert written.code == 0
   assert at(json.decode(target.read_text()?)?, "schema") == 1
   let summary = projection.command(loaded, fs.cwd()?, args_of(["project", "--scope", "usr", "--out", target.display()]), owned)
-  assert summary.out == [f"usr: projection schema 1 with 2 files; wrote {target.display()}"], summary.out.join("|")
+  assert summary.out == [f"usr: projection schema 1 with 3 files; wrote {target.display()}"], summary.out.join("|")
 }
 
 test project_command_refuses_other_scope {

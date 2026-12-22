@@ -13,7 +13,7 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 ## Layout
 
-- `inventory/hosts.toml`: canonical hosts, VMs and workstations.
+- `inventory/hosts.toml`: canonical hosts, VMs and workstations, how long each lasts, and what usr keeps current there. After changing it, run `bin/iac render --scope usr` and commit the rendered `tools/sync/hosts.json` in usr.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
