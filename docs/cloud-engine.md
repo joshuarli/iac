@@ -2,7 +2,7 @@
 
 `lib/cloud.xsh` plans and applies changes to networks, subnetworks, firewall rules, disks, images and instances, and adopts those that others made. Service accounts it only adopts and compares. Nothing depends on it yet: OpenTofu still owns the resources of boxes.
 
-It changes only resources whose names start with `iac-trial-`. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
+It changes only resources whose names start with `iac-trial-`, and five of boxes by their exact names: the instance `boxes`, the disks `boxes`, `boxes-alpine` and `boxes-data`, and the firewall rule `boxes-ssh`. `EXACT` in `lib/cloud.xsh` lists them with their project and location, so nothing of the same name elsewhere is meant. The network, the subnetwork and the service account of boxes are only compared. That check sits where requests are sent, so a wrong declaration or state file cannot reach anything else. `plan` and `adopt` refuse to send anything but a read.
 
 ## Use
 
@@ -88,18 +88,20 @@ $R show >inventory/cloud/roles.json           # after the engine's requests or i
 | --- | --- | --- |
 | `iacCloudRead` | reading each kind of resource but the service account, and listing those that `probe` asks about | the whole project |
 | `iacCloudChange` | changing networks and subnetworks, looking up operations, listing buckets | the whole project |
-| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them, and stopping, starting and rewiring the disks of instances | only what is named `iac-trial-...` |
+| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them, and stopping, starting and rewiring the disks of instances | only what is named `iac-trial-...`, and what `EXACT` lists |
 | `iacCloudActAs` | reading the service account of the instances, and giving it to an instance | only that service account |
 
 Applying needs all four. Planning and adopting need the first, and the last if a service account is declared. The roles follow from one table in `lib/cloud_role.xsh`. A test sends every request to the pretended Google, and fails if one has no entry there or if an entry is never used. It cannot tell whether the permissions in an entry are right: those come from Google's reference, and only a trial proves them.
 
-**Names limit only some of it.** Google's conditions cannot look at the name of a network, a subnetwork, an operation or a service account. So the account can change every network and subnetwork of the project, and delete those that nothing uses. It can also attach firewall rules of its own, named `iac-trial-...`, to any network. It can read every resource of these kinds except service accounts, including the metadata of instances.
+**Names limit only some of it.** Google's conditions cannot look at the name of a network, a subnetwork, an operation or a service account. So the account can change every network and subnetwork of the project, and delete those that nothing uses. It can also attach firewall rules that it may change to any network. It can read every resource of these kinds except service accounts, including the metadata of instances.
+
+Google takes [12 logical operators](https://docs.cloud.google.com/iam/quotas) in a condition. Comparing the type of each resource would need more, so the condition compares the service, which has the same effect here: the role has no permission for other kinds of Compute Engine, and a name says what kind it is. The condition has 10 now, so two more exact names fit. A test counts them.
 
 Two narrower ways were not taken: conditions on tags, because attaching tags needs further requests and permissions, and IAM policies on single subnetworks, because they would have to be set on each one after it is made and so cannot cover those that the engine makes.
 
-`probe` asks about the project and about each declared disk, image, instance, firewall rule and service account. It fails if something needed is refused, if something is allowed that should not be, or if a question stays open. It also fails if nothing declared is named `iac-trial-...`, because then it has not asked about `iacCloudChangeNamed`. So give it a declaration with something of ours beside the one for boxes. Whatever is declared must exist. Questions about the project and about service accounts need a token with the scope `cloud-platform`, and the Cloud Resource Manager API turned on.
+`probe` asks about the project and about each declared disk, image, instance, firewall rule and service account. It fails if something needed is refused, if something is allowed that should not be, or if a question stays open. It also fails if the engine may change nothing that is declared, because then it has not asked about `iacCloudChangeNamed`. The declaration of boxes is enough for its disks, instance and firewall rule; one with an image named `iac-trial-...` adds the images. Whatever is declared must exist. Questions about the project and about service accounts need a token with the scope `cloud-platform`, and the Cloud Resource Manager API turned on.
 
-A probe that passes does not show that the account may do nothing else. What should be refused is only a sample; only reading the IAM policies of the project and of its service accounts shows everything that is granted. A condition that is too wide is noticed only if it covers a declared name that is not ours, such as those of boxes. With `i` in place of `iac-trial-` it covers none of them, and the probe passes.
+A probe that passes does not show that the account may do nothing else. What should be refused is only a sample; only reading the IAM policies of the project and of its service accounts shows everything that is granted. A condition that is too wide is noticed only if it covers a declared disk, image, instance or firewall rule that the engine may not change. The declaration of boxes has none, so the probe says nothing about that unless another declaration names one that exists.
 
 **Signing in as that account** is not decided for a service account, and nothing here does it. As a person it works today: make a Google account that is used for nothing else, give it the roles, and sign in as it with `cloud_login.xsh`. What is then kept on this machine opens only what the roles allow.
 

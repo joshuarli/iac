@@ -84,7 +84,7 @@ export const REQUESTS: Map[List[Str]] = {
 
 # The kinds of resource whose names Google can look at in a condition, besides buckets and objects:
 # https://docs.cloud.google.com/iam/docs/conditions-resource-attributes
-const NAMED: Map[Str] = {disks: "Disk", firewalls: "Firewall", images: "Image", instances: "Instance"}
+const NAMED = ["disks", "firewalls", "images", "instances"]
 
 ## The roles that the engine's account gets.
 export enum Grant: Str { Read = "iacCloudRead", Change = "iacCloudChange", ChangeNamed = "iacCloudChangeNamed", ActAs = "iacCloudActAs" }
@@ -103,13 +103,18 @@ pure grant_of(permission: Str) -> Grant {
   if words[1] in NAMED { ChangeNamed } else { Change }
 }
 
-# Only what the engine may change. The types are needed because the name of an object can look like anything.
+# Only what the engine may change. The service is needed because the name of an object can look like anything. Google advises to compare the type
+# instead, but allows only 12 logical operators in a condition (https://docs.cloud.google.com/iam/quotas), and one type for each name takes more.
+# Among the permissions of the role are none for other resources of Compute Engine, and the name of each says what kind it is.
 pure condition() -> Str {
-  let parts = [
-    f"(resource.type == \"compute.googleapis.com/{sort_of}\" && resource.name.extract(\"/{collection}/" + "{name}" + f"\").startsWith(\"{cloud.PREFIX}\"))"
-    for {key: collection, value: sort_of} in NAMED
-  ]
-  (parts + [f"resource.name.startsWith(\"projects/_/buckets/{cloud.PREFIX}\")"]).join(" || ")
+  let named = [f"resource.name.extract(\"/{collection}/" + "{name}" + f"\").startsWith(\"{cloud.PREFIX}\")" for collection in NAMED]
+    + [f"resource.name == \"{path_of(cloud.link(item.project, item.kind, item.location, item.name))}\"" for item in cloud.EXACT]
+  f"(resource.service == \"compute.googleapis.com\" && ({named.join(" || ")})) || resource.name.startsWith(\"projects/_/buckets/{cloud.PREFIX}\")"
+}
+
+# A link without the address of the API, which is how a condition sees the name.
+pure path_of(link: Str) -> Str {
+  link.split("/compute/v1/")[1]
 }
 
 ## The roles that follow from the requests.
@@ -170,7 +175,7 @@ export pure questions(project: Str, resources: List[cloud.Resource]) -> List[Que
         let start = f"compute.{target.split("/")[-2]}."
         let changes = about_existing(held(ChangeNamed), start)
         let never = about_existing(OUTSIDE, start)
-        let ours = cloud.allowed(item.kind, item.location, item.name)
+        let ours = cloud.allowed(project, item.kind, item.location, item.name)
         # Reading is always allowed, so an answer that says nothing at all is never taken for a refusal.
         out += [Question(about:, url: f"{target}/testIamPermissions", allowed: [f"{start}get"] + (if ours { changes } else { [] }), refused: if ours { never } else { changes + never })]
       }
@@ -205,7 +210,7 @@ export proc probe(ask: Ask, declarations: List[cloud.Declaration]) -> Result[Lis
   Ok(out + [
     Finding(
       as_expected: !none,
-      text: if none { f"{ChangeNamed}: not asked about, because nothing declared is ours to change; declare something named {cloud.PREFIX}... too" } else { f"not asked about: {open.join(", ")}" },
+      text: if none { f"{ChangeNamed}: not asked about, because the engine may change nothing that is declared; declare something that it may, such as one named {cloud.PREFIX}..., too" } else { f"not asked about: {open.join(", ")}" },
     ),
     Finding(as_expected: true, text: "what should be refused is only a sample; only reading the IAM policies of the project and of its service accounts shows everything that is granted"),
   ])

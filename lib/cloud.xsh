@@ -1,5 +1,5 @@
 ##! Plan and apply changes to Google Cloud resources, as an experiment. Others can be adopted and compared, but only
-##! those named `iac-trial-...` can be changed.
+##! those named `iac-trial-...` and the few in `EXACT` can be changed.
 ##!
 ##! What Google fills in by itself is recorded when a resource is made or adopted, so there is no table of its defaults here.
 ##! Each change is written down before it is sent, under an ID that Google also keeps. After a crash, `settle` asks
@@ -97,9 +97,9 @@ const STORAGE = "https://storage.googleapis.com/storage/v1/b/"
 # The address of an archive that `upload` has put into Cloud Storage.
 const UPLOADED = rx"^https://storage[.]googleapis[.]com/iac-trial-[a-z0-9-]+/[0-9a-f]{64}[.]tar[.]gz$"
 const MD5 = rx"^[A-Za-z0-9+/]{22}==$"
-## How the names start that may be changed. The condition on the engine's role says the same; see lib/cloud_role.xsh.
+## How the names start that may be changed anywhere. The condition on the engine's role is made from this and from `EXACT`; see lib/cloud_role.xsh.
 export const PREFIX = "iac-trial-"
-const ONLY = "this experiment changes only what is named iac-trial-..."
+const ONLY = "this experiment changes only what is named iac-trial-... or listed as EXACT in lib/cloud.xsh"
 const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 const LOCATION = rx"^(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)$"
@@ -116,6 +116,18 @@ const RUNNING = "RUNNING"
 const STOPPED = "TERMINATED"
 const POLL_MS = 1000
 const POLLS = 300
+
+## A resource that may be changed although its name does not start with `PREFIX`, in this project and at this location only.
+export type Exact = {project: Str, kind: Kind, location: Str, name: Str}
+
+## All of them, for moving boxes to another boot disk.
+export const EXACT: List[Exact] = [
+  Exact(project: "default-512823", kind: Instance, location: "zones/us-west1-b", name: "boxes"),
+  Exact(project: "default-512823", kind: Disk, location: "zones/us-west1-b", name: "boxes"),
+  Exact(project: "default-512823", kind: Disk, location: "zones/us-west1-b", name: "boxes-alpine"),
+  Exact(project: "default-512823", kind: Disk, location: "zones/us-west1-b", name: "boxes-data"),
+  Exact(project: "default-512823", kind: Firewall, location: "global", name: "boxes-ssh"),
+]
 
 # What a patch can change in place.
 const PATCHED: Map[List[Str]] = {
@@ -145,7 +157,8 @@ export const SWAP = ["stop", "detachDisk", "attachDisk", "start"]
 const LINKS = ["machineType", "network", "source", "sourceImage", "subnetwork"]
 
 ## Whether this experiment may change a resource. The name and location must also be safe as part of an address.
-export pure allowed(kind: Kind, location: Str, name: Str) -> Bool {
+export pure allowed(project: Str, kind: Kind, location: Str, name: Str) -> Bool {
+  if Exact(project:, kind:, location:, name:) in EXACT { return true }
   kind != ServiceAccount and LOCATION.matches(location) and location.starts_with(scope(kind)) and NAME.matches(name) and name.starts_with(PREFIX)
 }
 
@@ -603,7 +616,7 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
   }
   let upload = document.upload
   if upload != null {
-    if !NAME.matches(upload.bucket) or !upload.bucket.starts_with(PREFIX) { found += [f"upload.bucket: {ONLY}"] }
+    if !NAME.matches(upload.bucket) or !upload.bucket.starts_with(PREFIX) { found += [f"upload.bucket: must be a name that starts with {PREFIX}"] }
     if !rx"^[A-Z0-9-]+$".matches(upload.location) { found += ["upload.location: must be written as Google reports it, such as US-WEST1"] }
   }
   if !found.is_empty() { return Err(CloudError.Invalid(found.join("\n"))) }
@@ -1109,7 +1122,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     }
     if known != null and known.protected != item.protected { protection += [Protection(kind: item.kind, name: item.name, protected: item.protected)] }
     if live == null {
-      if !allowed(item.kind, item.location, item.name) {
+      if !allowed(wanted.project, item.kind, item.location, item.name) {
         problems += [f"{label} does not exist; {limit(item.kind)}"]
         continue
       }
@@ -1139,7 +1152,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     var own: List[Step] = []
     let interrupted = halfway(known, live, state.abandoned)
     if interrupted != "" { between += [interrupted] }
-    if !changes.is_empty() and !allowed(item.kind, item.location, item.name) {
+    if !changes.is_empty() and !allowed(wanted.project, item.kind, item.location, item.name) {
       problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {limit(item.kind)}" for change in changes]
     } else if !changes.is_empty() or known.restart != null {
       problems += unpaid(schema, wanted.project, item)
@@ -1194,7 +1207,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     if f"{item.kind}/{item.name}" in names { continue }
     surplus += [Resource(kind: item.kind, location: item.location, name: item.name, protected: item.protected, detach: "", archive: null, costs: [], fields: item.fields)]
     let label = f"{item.kind} {item.name} is no longer declared"
-    if !allowed(item.kind, item.location, item.name) { problems += [f"{label}; {limit(item.kind)}"] }
+    if !allowed(wanted.project, item.kind, item.location, item.name) { problems += [f"{label}; {limit(item.kind)}"] }
     if item.protected { problems += [f"{label}, but it is protected; declare it as not protected and apply that first"] }
     let live = seen(observed, item.kind, item.name)
     if live != null {
@@ -1566,7 +1579,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
   let label = named(step)
   let without = without_effect(state, step)
   let others = others_than(state, step)
-  if !allowed(step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {limit(step.kind)}")) }
+  if !allowed(state.project, step.kind, step.location, step.name) or (step.action == Create and text(step.body.get("name") ?? null) != step.name) { return Err(CloudError.Refused(f"{label}: {limit(step.kind)}")) }
   if step.action == Delete and true in [item.protected for item in state.resources if item.kind == step.kind and item.name == step.name] { return Err(CloudError.Refused(f"{label}: it is protected")) }
   let sending = request(state.project, step, intent.request)?
   let found = if before == null { look_up(world, state.project, step.location, intent.request)? } else { before }

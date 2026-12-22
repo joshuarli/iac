@@ -42,7 +42,7 @@
     "role": "iacCloudChange"
   },
   {
-    "condition": "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"iac-trial-\")) || (resource.type == \"compute.googleapis.com/Firewall\" && resource.name.extract(\"/firewalls/{name}\").startsWith(\"iac-trial-\")) || (resource.type == \"compute.googleapis.com/Image\" && resource.name.extract(\"/images/{name}\").startsWith(\"iac-trial-\")) || (resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"iac-trial-\")) || resource.name.startsWith(\"projects/_/buckets/iac-trial-\")",
+    "condition": "(resource.service == \"compute.googleapis.com\" && (resource.name.extract(\"/disks/{name}\").startsWith(\"iac-trial-\") || resource.name.extract(\"/firewalls/{name}\").startsWith(\"iac-trial-\") || resource.name.extract(\"/images/{name}\").startsWith(\"iac-trial-\") || resource.name.extract(\"/instances/{name}\").startsWith(\"iac-trial-\") || resource.name == \"projects/default-512823/zones/us-west1-b/instances/boxes\" || resource.name == \"projects/default-512823/zones/us-west1-b/disks/boxes\" || resource.name == \"projects/default-512823/zones/us-west1-b/disks/boxes-alpine\" || resource.name == \"projects/default-512823/zones/us-west1-b/disks/boxes-data\" || resource.name == \"projects/default-512823/global/firewalls/boxes-ssh\")) || resource.name.startsWith(\"projects/_/buckets/iac-trial-\")",
     "on": "project",
     "permissions": [
       "compute.disks.create",

@@ -230,20 +230,43 @@ test the_committed_roles_are_current { |_ctx|
   assert (fs.cwd()? / "inventory/cloud/roles.json").read_text()? == json.encode(cloud_role.roles(), pretty: true)? + "\n", "run: sh bootstrap/pinned xsh tools/cloud_role.xsh -- show >inventory/cloud/roles.json"
 }
 
-# What a condition makes of a resource, as https://docs.cloud.google.com/iam/docs/conditions-attribute-reference says.
-pure fulfilled(condition: Str, sort_of: Str, name: Str) -> Bool {
-  for clause in condition.split(" || ") {
-    let parts = clause.split("\"")
-    if parts.len() == 3 and parts[0] == "resource.name.startsWith(" and parts[2] == ")" and name.starts_with(parts[1]) { return true }
-    if parts.len() != 7 or [parts[0], parts[2], parts[4], parts[6]] != ["(resource.type == ", " && resource.name.extract(", ").startsWith(", "))"] { continue }
-    let before = parts[3].split("{name}")[0]
-    if parts[1] == sort_of and before in name and name.split(before)[1..].join(before).starts_with(parts[5]) { return true }
+# The parts of an expression between an operator that is in no parentheses.
+pure split_at(expression: Str, operator: Str) -> List[Str] {
+  var parts: List[Str] = []
+  var open: List[Str] = []
+  for piece in expression.split(operator) {
+    open += [piece]
+    let sofar = open.join(operator)
+    if sofar.split("(").len() == sofar.split(")").len() {
+      parts += [sofar]
+      open = []
+    }
   }
-  false
+  parts
+}
+
+# What a condition makes of a resource, as https://docs.cloud.google.com/iam/docs/conditions-attribute-reference says. Anything unknown in it is false.
+pure fulfilled(condition: Str, sort_of: Str, name: Str) -> Bool {
+  let either = split_at(condition, " || ")
+  if either.len() > 1 { return true in [fulfilled(part, sort_of, name) for part in either] }
+  let both = split_at(condition, " && ")
+  if both.len() > 1 { return false not in [fulfilled(part, sort_of, name) for part in both] }
+  if condition.starts_with("(") { return fulfilled(condition[1..condition.count_chars() - 1], sort_of, name) }
+  let parts = condition.split("\"")
+  if parts.len() == 3 and parts[2] == ")" and parts[0] == "resource.name.startsWith(" { return name.starts_with(parts[1]) }
+  if parts.len() == 3 and parts[2] == "" and parts[0] == "resource.name == " { return name == parts[1] }
+  if parts.len() == 3 and parts[2] == "" and parts[0] == "resource.service == " { return sort_of.split("/")[0] == parts[1] }
+  if parts.len() != 5 or [parts[0], parts[2], parts[4]] != ["resource.name.extract(", ").startsWith(", ")"] { return false }
+  let before = parts[1].split("{name}")[0]
+  before in name and name.split(before)[1..].join(before).starts_with(parts[3])
+}
+
+pure limiting() -> Str {
+  [role.condition for role in cloud_role.roles() if role.role == cloud_role.ChangeNamed][0]
 }
 
 test the_condition_tells_names_apart { |_ctx|
-  let condition = [role.condition for role in cloud_role.roles() if role.role == cloud_role.ChangeNamed][0]
+  let condition = limiting()
   for case in [
     {sort_of: "compute.googleapis.com/Disk", name: "projects/p/zones/z-1/disks/iac-trial-disk", ours: true},
     {sort_of: "compute.googleapis.com/Disk", name: "projects/p/zones/z-1/disks/boxes", ours: false},
@@ -257,6 +280,49 @@ test the_condition_tells_names_apart { |_ctx|
     {sort_of: "storage.googleapis.com/Bucket", name: "projects/_/buckets/theirs", ours: false},
     {sort_of: "storage.googleapis.com/Object", name: "projects/_/buckets/theirs/objects/x/disks/iac-trial-disk", ours: false},
   ] { assert fulfilled(condition, case.sort_of, case.name) == case.ours, case.name }
+}
+
+test google_and_the_engine_allow_the_same_names_of_boxes { |_ctx|
+  let zone = "zones/us-west1-b"
+  let mine = "default-512823"
+  let kinds: Map[Str] = {disk: "Disk", firewall: "Firewall", image: "Image", instance: "Instance", network: "Network", subnetwork: "Subnetwork"}
+  for case in [
+    {project: mine, kind: cloud.Instance, location: zone, name: "boxes", ours: true},
+    {project: mine, kind: cloud.Disk, location: zone, name: "boxes", ours: true},
+    {project: mine, kind: cloud.Disk, location: zone, name: "boxes-alpine", ours: true},
+    {project: mine, kind: cloud.Disk, location: zone, name: "boxes-data", ours: true},
+    {project: mine, kind: cloud.Firewall, location: "global", name: "boxes-ssh", ours: true},
+    {project: "default-512824", kind: cloud.Instance, location: zone, name: "boxes", ours: false},
+    {project: "default-512824", kind: cloud.Firewall, location: "global", name: "boxes-ssh", ours: false},
+    {project: mine, kind: cloud.Instance, location: "zones/us-west1-a", name: "boxes", ours: false},
+    {project: mine, kind: cloud.Instance, location: zone, name: "boxes-alpine", ours: false},
+    {project: mine, kind: cloud.Instance, location: zone, name: "boxes-2", ours: false},
+    {project: mine, kind: cloud.Disk, location: zone, name: "boxes-data-2", ours: false},
+    {project: mine, kind: cloud.Disk, location: zone, name: "my-boxes", ours: false},
+    {project: mine, kind: cloud.Firewall, location: "global", name: "boxes", ours: false},
+    {project: mine, kind: cloud.Image, location: "global", name: "boxes", ours: false},
+    {project: mine, kind: cloud.Network, location: "global", name: "boxes-vpc", ours: false},
+    {project: mine, kind: cloud.Subnetwork, location: "regions/us-west1", name: "boxes-subnet", ours: false},
+  ] {
+    let name = cloud.link(case.project, case.kind, case.location, case.name).split("/compute/v1/")[1]
+    assert cloud.allowed(case.project, case.kind, case.location, case.name) == case.ours, name
+    assert fulfilled(limiting(), f"compute.googleapis.com/{kinds.get(f"{case.kind}")?}", name) == case.ours, name
+  }
+  assert !cloud.allowed(mine, cloud.ServiceAccount, "global", "boxes-compute") and cloud.EXACT.len() == 5
+}
+
+test the_probe_asks_about_what_may_be_changed_of_boxes { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let body = (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?
+  assert [item.text for item in probed(dir, cloud_role.roles(), body)? if !item.as_expected] == []
+  let without = [role for role in cloud_role.roles() if role.role != cloud_role.ChangeNamed]
+  assert [item.text.split(": refused, but needed")[0] for item in probed(dir, without, body)? if !item.as_expected] == ["disk boxes", "firewall boxes-ssh", "instance boxes"]
+}
+
+# https://docs.cloud.google.com/iam/quotas: "Logic operators in a role binding's condition expression", read on 2026-12-22.
+test the_condition_has_no_more_operators_than_google_takes { |_ctx|
+  let condition = limiting()
+  assert condition.split(" || ").len() - 1 + (condition.split(" && ").len() - 1) + (condition.split("!").len() - 1) <= 12
 }
 
 # What is answered instead, whatever is asked.
