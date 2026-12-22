@@ -78,7 +78,7 @@ declare a backup.
 | stats | `iac rollback stats:agent-HOST` reactivates the previous agent release; restore the previous `stats_release` in `/etc/conf.d/stats-node.main` and restart the guest receiver. | Restore `stats.sqlite` and its observation directories from a backup. The release selection is not changed. | Token rotation, receiver-before-producer ordering and guest rebuilds stay in the Stats runbooks. |
 | stuff | Set `stuff_release` and `stuff_source_commit` to the previous artifact, then use `rollout-reader.sh`: check the other reader, withdraw, drain, restart, restore. `iac rollback stuff:ENV` restores the previous host units of the tunnels, replica sync, guest store, VM and watchdog. | Restore the store data, versions and IAM directories from a snapshot. | A real store or R2 restore needs production credentials and is an owner runbook. A writer handoff after a native mutation is a fenced reverse handoff, not a reader rollback. |
 | discover | Restore the previous workerd container against the same state after a failed activation. | Restore the Durable Object state directory from a snapshot, or revert `SPACE_NAME` to select a retained space. | Restoring into a `replacement-` space, rotating credentials and `OPERATOR_BOOTSTRAP_SHA256` stay in the Discover runbook. |
-| usr | Restore the previous `tailscale/policy.json` and `host/workers/setup/worker.config.json` bytes. | None. The live policy and setup Worker are applied by their owners. | `make -C tailscale apply` and `sh host/setup-deploy` need the owner's Tailscale and Cloudflare credentials. |
+| usr | Restore the previous `tailscale/policy.json` bytes. | None. The live policy is applied by its owner. | `make -C tailscale apply` needs the owner's Tailscale credentials. |
 
 ## Operator state
 
@@ -93,5 +93,8 @@ inventory and scope renderers.
 - A real R2 or Stuff store backup and restore, including the path and credential
   to the retained generation.
 - A recovery-VM boot rehearsal or a production reboot.
-- Tailscale policy apply and the setup Worker deploy.
+- Tailscale policy apply.
+- The `setup.sh` redirect: a rule in the `17166969.xyz` zone's
+  `http_request_dynamic_redirect` ruleset sends `/setup.sh` with a 302 to
+  `https://raw.githubusercontent.com/joshuarli/usr/main/host/setup.sh`.
 - Credential rotation and any change to the single-writer or authority record.

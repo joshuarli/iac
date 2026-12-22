@@ -7,7 +7,6 @@ use pyjson
 
 const POLICY = "render/tailscale/policy.json"
 const HOSTS = "tools/sync/hosts.json"
-const WORKER = "render/tailscale/worker.config.json"
 
 # The host registry as iac renders it for usr.
 proc rendered_hosts() [fs, error] -> Result[Bytes] {
@@ -17,23 +16,21 @@ proc rendered_hosts() [fs, error] -> Result[Bytes] {
   Ok(found[0])
 }
 
-# A copy of the committed policy and worker configuration where the usr tree keeps them.
+# A copy of the committed policy and rendered host registry where the usr tree keeps them.
 proc usr_root(ctx: TestContext) [fs, error] -> Result[Path] {
   let root = test.temp_dir(ctx)?
   fp"{root}/tailscale".mkdir(parents: true)?
-  fp"{root}/host/workers/setup".mkdir(parents: true)?
   fp"{root}/tools/sync".mkdir(parents: true)?
   fp"{root}/{HOSTS}".write(rendered_hosts()?)?
   fp"{root}/tailscale/policy.json".write(fp"{POLICY}".read_bytes()?)?
-  fp"{root}/host/workers/setup/worker.config.json".write(fp"{WORKER}".read_bytes()?)?
   Ok(root)
 }
 
 test render {
   let loaded = inventory.load(fs.cwd()?)?
   let files = dispatch.render("usr", fs.cwd()?, loaded)?
-  assert ([item.source for item in files] |> sort()) == ["inventory/hosts.toml", POLICY, WORKER]
-  assert ([item.host for item in files] |> sort()) == ["sentry", "sentry", "sentry"]
+  assert ([item.source for item in files] |> sort()) == ["inventory/hosts.toml", POLICY]
+  assert ([item.host for item in files] |> sort()) == ["sentry", "sentry"]
   for item in files {
     continue when item.source == "inventory/hosts.toml"
     assert adapters.sha256(item) == hash.sha256(fp"{item.source}".read_bytes()?).hex()
@@ -79,7 +76,7 @@ test verify_missing_files { |ctx|
   let loaded = inventory.load(fs.cwd()?)?
   let root = test.temp_dir(ctx)?
   let errors = usr.verify_in(loaded, root)?
-  assert errors == [f"{root}/tailscale/policy.json: missing", f"{root}/host/workers/setup/worker.config.json: missing", f"{root}/{HOSTS}: missing"]
+  assert errors == [f"{root}/tailscale/policy.json: missing", f"{root}/{HOSTS}: missing"]
 }
 
 test hosts_say_what_usr_keeps_current {
@@ -101,10 +98,10 @@ test configuration_is_checked { |ctx|
     ["schema = 1\n", "inventory/shared/tailscale.toml: expected files, schema, usr_root"],
     ["schema = 2\nusr_root = \"x\"\nfiles = {}\n", "inventory/shared/tailscale.toml: unsupported schema 2"],
     ["schema = 1\nusr_root = \"\"\nfiles = {}\n", "inventory/shared/tailscale.toml: usr_root must be a non-empty string"],
-    ["schema = 1\nusr_root = \"x\"\nfiles = {}\n", "inventory/shared/tailscale.toml: files must name policy, usr_hosts, usr_policy, usr_worker_config, worker_config"],
-    ["schema = 1\nusr_root = \"x\"\n[files]\npolicy = \"\"\nworker_config = \"b\"\nusr_policy = \"c\"\nusr_worker_config = \"d\"\nusr_hosts = \"e\"\n", "inventory/shared/tailscale.toml: files.policy must be a non-empty string"],
-    ["schema = 1\nusr_root = \"x\"\n[files]\npolicy = \"/abs\"\nworker_config = \"b\"\nusr_policy = \"c\"\nusr_worker_config = \"d\"\nusr_hosts = \"e\"\n", "inventory/shared/tailscale.toml: files.policy must stay inside its root"],
-    ["schema = 1\nusr_root = \"x\"\n[files]\npolicy = \"a\"\nworker_config = \"../b\"\nusr_policy = \"c\"\nusr_worker_config = \"d\"\nusr_hosts = \"e\"\n", "inventory/shared/tailscale.toml: files.worker_config must stay inside its root"],
+    ["schema = 1\nusr_root = \"x\"\nfiles = {}\n", "inventory/shared/tailscale.toml: files must name policy, usr_hosts, usr_policy"],
+    ["schema = 1\nusr_root = \"x\"\n[files]\npolicy = \"\"\nusr_policy = \"c\"\nusr_hosts = \"e\"\n", "inventory/shared/tailscale.toml: files.policy must be a non-empty string"],
+    ["schema = 1\nusr_root = \"x\"\n[files]\npolicy = \"/abs\"\nusr_policy = \"c\"\nusr_hosts = \"e\"\n", "inventory/shared/tailscale.toml: files.policy must stay inside its root"],
+    ["schema = 1\nusr_root = \"x\"\n[files]\npolicy = \"a\"\nusr_policy = \"../c\"\nusr_hosts = \"e\"\n", "inventory/shared/tailscale.toml: files.usr_policy must stay inside its root"],
   ]
   for pair in cases {
     config.write(pair[0])?

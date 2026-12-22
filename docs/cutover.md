@@ -31,7 +31,7 @@ The checked inventory is the only host authority. `stats/deploy/hosts.json` keep
 | stats | `make recovery-deploy` | `iac package stats:recovery`, `iac deploy stats:recovery` | VM and watchdog units, install, switch, watchdog restart, probe, rollback | watchdog script |
 | stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build, tests, bundle, release staging, native activation |
 | discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | `iac package discover:MODE`, `iac deploy discover:MODE` | host, staging, verification, activator invocation, probe, rollback | workerd build, release generation, the container activator, identity contract |
-| usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes, setup payload staging, `cf deploy`, installers |
+| usr | `make -C tailscale apply` | scope `usr` | scope presence | policy bytes, installers |
 | stats | `make stats-deploy` | `iac package stats:production`, `iac deploy stats:production` | guest, unit and conf.d, install, switch, restart, probe, rollback | receiver build and release tree |
 | discover | `sh deploy/workerd/deploy.sh wine` | `iac package discover:wine`, `iac deploy discover:wine` | as for the other Discover modes | Wine build and release generation |
 
@@ -112,6 +112,6 @@ checkout that bypasses `iac` or omits its inventory check is a finding. Set
 host and reads no credential.
 
 `bin/iac project --scope usr` emits the canonical usr projection: schema 1, the
-host map, the usr scope record, the rendered policy, setup and host registry file
+host map, the usr scope record, the rendered policy and host registry file
 host/path/sha256/mode, and the usr ownership state. It is deterministic and
 refuses any other scope.

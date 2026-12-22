@@ -304,7 +304,7 @@ Measured 2026-12-17 at `5351b69` on threadripper (Linux x86_64, 32 cores, load a
 | Committed state | 43 ledger resources in 10 service files (509 lines) and 25 workload environments in 9 records (2,139 lines); 26 of the 43 ledger resources name the same host and service or container as a workload environment; 7 carry a `legacy_writer`; `ownership.toml` 105 lines, 6 scopes, 4 booleans each | `rg -c . inventory`; join of `resources` and `environments` by host and name |
 | Python artifacts | `pyjson.xsh` 66 lines, `pyrepr.xsh` 16; a second escaper `lifecycle.ascii` with `compact` and `pretty`, a third in `operate.python_json`; 53 `check.python_str` call sites; no non-ASCII byte in any committed `inventory`, `render`, `units`, `trees`, fixture, `lib`, `tools` or `bin` file; the observe script depends on host `python3` | `rg -lP '[^\x00-\x7f]' inventory render units trees tests/fixtures lib tools bin`; `rg -n 'pyjson\|pyrepr\|python_str\|ascii\(' lib` |
 
-**Consumers of the Python-exact output.** Sibling repositories (`stats`, `discover`, `agentctl`, `nanoshop`, `tansu`, `laputa-systems/stuff`, `/home/josh/usr`) call only `iac package`, `deploy`, `rollback`, `status WORKLOAD`, `stats-guest` and `inventory --json`; none runs `observe`, `plan`, `apply`, `accept`, `render` or `project`. `inventory --json` (read with `jaq` by `usr/host/setup-deploy`, `usr/tailscale/Makefile` and `stuff/Makefile`) is written by `json.encode`, not `pyjson`. The Stats marker body written by `operate.python_json` is decoded as JSON by `stats/cloudflare/src/deployments/service-decode.ts`. Inside iac the byte-exact text is hashed only by `identity.digest_of`, for plan identity, and recomputed by the same code when a plan is applied; the tests assert digest length or equality with a recomputation, never a stored digest. `pyrepr.show` only formats the value in three `unsupported schema` messages, and tests assert the integer case only.
+**Consumers of the Python-exact output.** Sibling repositories (`stats`, `discover`, `agentctl`, `nanoshop`, `tansu`, `laputa-systems/stuff`, `/home/josh/usr`) call only `iac package`, `deploy`, `rollback`, `status WORKLOAD`, `stats-guest` and `inventory --json`; none runs `observe`, `plan`, `apply`, `accept`, `render` or `project`. `inventory --json` (read with `jaq` by `usr/tailscale/Makefile` and `stuff/Makefile`) is written by `json.encode`, not `pyjson`. The Stats marker body written by `operate.python_json` is decoded as JSON by `stats/cloudflare/src/deployments/service-decode.ts`. Inside iac the byte-exact text is hashed only by `identity.digest_of`, for plan identity, and recomputed by the same code when a plan is applied; the tests assert digest length or equality with a recomputation, never a stored digest. `pyrepr.show` only formats the value in three `unsupported schema` messages, and tests assert the integer case only.
 
 #### Ranked candidates
 
@@ -513,7 +513,6 @@ Parity is checked in this order, per scope:
 ### Needs environment
 
 - **Tailscale policy apply.** The owner runs `make -C tailscale apply` from `~/usr` with `TS_API_KEY` from vault after the rendered policy branch is merged.
-- **Setup Worker deploy.** The owner runs `sh host/setup-deploy` from `~/usr` with the `cf` login after the iac-rendered config is merged.
 - **Live stateful restore.** A real R2/store restore uses production credentials and stays an owner runbook; the campaign proves the local scratch path only.
 - **Recovery-VM boot rehearsal.** The owner reboots or provisions a disposable VM with the recovery disk; the campaign must not reboot production.
 - **Sibling merges.** The four delegation branches are merged and pushed under the owner's authorization; their heads are in **Status**. One deployment through iac per scope remains.
@@ -618,7 +617,7 @@ Review of `dffa3a3` and the current deployment paths, reproduced in local fixtur
 - **Disposable Discover preview.** A local container or VM under `.work/` that can run the real artifact and its activator; no production artifact change until OWN-6 proves the path.
 - **Python and jaq.** The declared minimum interpreter and a pinned `jaq` on the clean-checkout runner and the hosted workflow.
 - **Hosted workflow.** `.github/workflows/check.yml` exists and its steps ran locally. The first hosted jobs were refused before start by Actions billing; later runs reached the pinned sibling checkout and failed there because `joshuarli/discover` is private and the workflow has no credential for it. Give the workflow a credential that can read that repository, or make it public, then rerun. The local gate passes.
-- **Owner credentials.** The usr policy apply and setup Worker deploy remain owner-run; the campaign prepares their canonical inputs.
+- **Owner credentials.** The usr policy apply remains owner-run; the campaign prepares their canonical inputs.
 - **Sibling push authority.** The four delegation branches are merged. Further sibling changes require explicit owner consent for that post.
 
 ### Execution boundary and non-goals

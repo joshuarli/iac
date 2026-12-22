@@ -140,7 +140,7 @@ const CUTOVER_ROWS = [
   "| stats | `make recovery-deploy` | `iac package stats:recovery`, `iac deploy stats:recovery` | lifecycle | watchdog script |",
   "| stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build and activation |",
   "| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build and activation |",
-  "| usr | `make -C tailscale apply`, `sh host/setup-deploy` | scope `usr` | scope presence | policy bytes and setup payload |",
+  "| usr | `make -C tailscale apply` | scope `usr` | scope presence | policy bytes |",
   "| stats | `make stats-deploy` | `iac package stats`, `iac deploy stats` | lifecycle | receiver build |",
   "| discover | `sh deploy/workerd/deploy.sh wine` | `iac package discover:wine`, `iac deploy discover:wine` | lifecycle | wine build |",
 ]
