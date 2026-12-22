@@ -32,6 +32,6 @@ production_apply = false
 
 [scopes.inventory]
 kind = "inventory"
-description = "Inventory-only workloads: nanoshop, tansu, agent-mail-hub"
-hosts = ["threadripper"]
+description = "Inventory-only workloads: nanoshop, tansu, agent-mail-hub; and the boxes control host"
+hosts = ["threadripper", "boxes"]
 production_apply = false

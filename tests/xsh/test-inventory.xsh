@@ -27,7 +27,7 @@ proc refusal(root: Path) [fs, error] -> Result[Str] {
 
 test committed_inventory {
   let loaded = inventory.load(fs.cwd()?)?
-  assert loaded.hosts.keys() == ["lisa", "m1-max", "stats-recovery-vm", "stuff-primary", "threadripper", "work"]
+  assert loaded.hosts.keys() == ["boxes", "lisa", "m1-max", "stats-recovery-vm", "stuff-primary", "threadripper", "work"]
   assert loaded.scopes.keys() == ["discover", "edge", "inventory", "stats", "stuff", "usr"]
   let vm = loaded.hosts.get("stats-recovery-vm")?
   assert vm.placement == "threadripper"

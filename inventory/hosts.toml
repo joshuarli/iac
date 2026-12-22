@@ -61,3 +61,14 @@ runner = "threadripper"
 init = "openrc"
 elevate = "root"
 provisioner = { profile = "vm", revision = "unknown" }
+
+[hosts.boxes]
+kind = "vm"
+managed = true
+transport = "ssh"
+ssh = "josh@boxes"
+init = "openrc"
+elevate = "doas"
+# No tailnet address: every host with one is in the host map of usr's tailnet policy, which usr syncs its checkout to.
+cloud = "boxes"
+provisioner = { profile = "control-plane", revision = "1643f7c5d4fdfea12955bdf1bf1fb44ecffef9fb" }
