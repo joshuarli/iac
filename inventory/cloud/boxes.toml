@@ -1,4 +1,4 @@
-# The Google Cloud resources of boxes, as its infra/main.tf declares them. OpenTofu still owns them; see docs/cloud-engine.md.
+# The Google Cloud resources of boxes; see docs/cloud-engine.md. Its infra/main.tf still describes the Ubuntu host: do not apply it.
 # Reading the service account needs access that the sign-in does not ask for; without it, a plan says so.
 project = "default-512823"
 
@@ -47,19 +47,43 @@ protected = true
 type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"
 sizeGb = "30"
 
+# Made of the image that boxes built at 6c3ac28; the image was deleted afterwards.
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "boxes-alpine"
+protected = true
+costs = ["10 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"
+sizeGb = "10"
+sourceImage = "https://www.googleapis.com/compute/v1/projects/default-512823/global/images/iac-trial-boxes-20261222"
+
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "boxes-data"
+protected = true
+costs = ["20 GB pd-standard"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-standard"
+sizeGb = "20"
+
 [[resources]]
 kind = "instance"
 location = "zones/us-west1-b"
 name = "boxes"
 protected = true
+costs = ["e2-micro"]
+detach = "@disk/boxes"
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-micro"
 labels = {managed-by = "opentofu"}
 tags = {items = ["boxes-ssh"]}
-disks = [{source = "@disk/boxes", boot = true, autoDelete = true}]
+disks = [{source = "@disk/boxes-alpine", boot = true, autoDelete = false}, {source = "@disk/boxes-data", boot = false, autoDelete = false, deviceName = "boxes-data"}]
 networkInterfaces = [{subnetwork = "@subnetwork/boxes-subnet", stackType = "IPV4_IPV6", ipv6AccessConfigs = [{networkTier = "PREMIUM"}]}]
 serviceAccounts = [{email = "boxes-compute@default-512823.iam.gserviceaccount.com", scopes = ["https://www.googleapis.com/auth/cloud-platform"]}]
-shieldedInstanceConfig = {enableSecureBoot = true, enableVtpm = true, enableIntegrityMonitoring = true}
+shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}
 scheduling = {preemptible = false, automaticRestart = true, onHostMaintenance = "MIGRATE"}
 
 [[resources.fields.metadata.items]]

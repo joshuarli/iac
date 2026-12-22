@@ -616,7 +616,7 @@ test leaving_a_detail_out_of_a_list_is_a_change { |ctx|
 
 test a_declaration_is_checked_without_google { |ctx|
   let at = trial(test.temp_dir(ctx)?)?
-  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 6
+  assert cloud.declared(at.schema, (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()?)?.resources.len() == 8
   for wrong in [
     {body: NETWORK.replace("iac-trial-net", with: "a/b"), says: "network/a/b: not a name that Google accepts"},
     {body: NETWORK.replace("kind = \"network\"", with: "kind = \"instance\""), says: "instance/iac-trial-net.location: must start with zones/\ninstance/iac-trial-net.autoCreateSubnetworks: Google has no such field\ninstance/iac-trial-net.routingConfig: Google has no such field"},

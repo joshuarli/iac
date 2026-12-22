@@ -2,7 +2,7 @@ use cloud
 use cloud_prices
 use fake_google
 
-# The resources of boxes as they are declared, against a pretended Google that has them as Google reported them.
+# The resources of boxes as they were declared while it ran Ubuntu, against a pretended Google that has them as Google reported them.
 
 const PROJECT = "default-512823"
 const PLACE = "projects/default-512823/zones/us-west1-b"
@@ -52,7 +52,7 @@ pure world() -> cloud.World {
 }
 
 proc committed() -> Result[Str, Error] {
-  (fs.cwd()? / "inventory/cloud/boxes.toml").read_text()
+  (fs.cwd()? / "tests/fixtures/cloud/boxes-before-alpine.toml").read_text()
 }
 
 # A declaration with one text in place of another, which it must have once.

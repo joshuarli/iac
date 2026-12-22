@@ -81,7 +81,7 @@ test everything_declared_is_counted { |_ctx|
 
 test what_is_committed_has_a_price { |_ctx|
   let boxes = estimated(committed("inventory/cloud/boxes.toml")?)?
-  assert boxes.unknown == [] and cloud_prices.total(boxes, 1) == 8376428 + 30 * 54795
+  assert boxes.unknown == [] and cloud_prices.total(boxes, 1) == 8376428 + (30 + 10 + 20) * 54795
   let trial = committed("tests/fixtures/cloud/trial-instance.toml")?
   for body in [committed("tests/fixtures/cloud/trial.toml")?, trial, trial.replace("e2-micro", with: "e2-small")] { assert estimated(body)?.unknown == [] }
 }
