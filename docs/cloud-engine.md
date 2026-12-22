@@ -172,7 +172,7 @@ Then `restore` and `plan`. The plan compares the copy with what Google has, and 
 
 ### Declarations
 
-`inventory/cloud/boxes.toml` owns the resources of boxes since 2026-12-22, when it gave the instance its Alpine boot disk. `infra/main.tf` in boxes still describes the Ubuntu host and must not be applied. If a value changes outside, `plan` names it as drift.
+`inventory/cloud/boxes.toml` owns the resources of boxes since 2026-12-22, when it gave the instance its Alpine boot disk. `infra/main.tf` in boxes still describes the Ubuntu host and must not be applied. If a value changes outside, `plan` names it as drift. A virtual machine in `inventory/hosts.toml` names its declaration with `cloud = "boxes"`, in place of the `placement` host of a machine that runs on ours.
 
 A resource that the declaration no longer has is deleted, if it may be changed at all. `@network/NAME` in a field links to a declared resource, and these links decide the order. Links to anything else, such as a machine type or the default network, must be complete, because Google answers with complete ones. For the same reason an instance's account is given by its address, not as `default`.
 
