@@ -27,7 +27,7 @@ revision fails. `make check` does not run the comparison.
 
 ## Layout
 
-- `inventory/hosts.toml`: canonical hosts, VMs and workstations. `lifecycle` says whether a host is kept (`static`) or replaced (`ephemeral`), `retiring` that it is on its way out, and `reconcile` what usr keeps current on it. Classes of short-lived machines (CI guests, swarm environments, sandboxes) get no record.
+- `inventory/hosts.toml`: canonical hosts, VMs and workstations. `lifecycle` says whether a host is kept (`static`) or replaced (`ephemeral`), `retiring` that it is on its way out, and `reconcile` what usr keeps current on it. `memory_reserved` and `cpu_lanes`, declared together, limit the agent work usr's `agent-admit` starts on it, and `disk_free_min` is the free space below which it starts none. Classes of short-lived machines (CI guests, swarm environments, sandboxes) get no record.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.

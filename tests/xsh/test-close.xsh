@@ -19,6 +19,9 @@ pure make_host(name: Str) -> inventory.Host {
     lifecycle: "static",
     retiring: false,
     reconcile: [],
+    memory_reserved: null,
+    cpu_lanes: null,
+    disk_free_min: null,
     provisioner_profile: "server", provisioner_revision: FORTY, ssh: null, ssh_config: null, ssh_host: null, port: null,
     key_reference: null, known_hosts_reference: null, host_key_alias: null, runner: null, jump: null, container: null, cloud: null,
   )

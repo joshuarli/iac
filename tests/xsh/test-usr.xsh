@@ -87,6 +87,17 @@ test hosts_say_what_usr_keeps_current {
   assert current == ["m1-max", "sentry", "threadripper"], current.join(" ")
   let lisa = [host for host in hosts if host.name == "lisa"][0]
   assert lisa.retiring and lisa.reconcile.is_empty()
+  let boxes = [host for host in hosts if host.name == "boxes"][0]
+  assert boxes.tailnet == "100.109.32.84" and boxes.reconcile.is_empty()
+}
+
+test hosts_carry_their_admission_limits {
+  let document = json.decode(rendered_hosts()?.utf8()?)?.require(Map[Any])?
+  let hosts = check.optional(document, "hosts").require(List[inventory.Standing])?
+  let limited = [f"{host.name} {host.memory_reserved ?? ""} {host.cpu_lanes ?? 0}" for host in hosts if host.memory_reserved != null or host.cpu_lanes != null]
+  assert limited == ["boxes 448M 1"], limited.join(", ")
+  let floors = [f"{host.name} {host.disk_free_min ?? ""}" for host in hosts if host.disk_free_min != null]
+  assert floors == ["threadripper 100G"], floors.join(", ")
 }
 
 test configuration_is_checked { |ctx|
