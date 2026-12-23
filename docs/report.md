@@ -20,7 +20,7 @@ call `iac package` to turn a built tree into an artifact.
 ## Repositories and resources migrated
 
 The inventory holds
-6 hosts, 6 scopes, 42 resources and 9 workloads with 25 environments:
+7 hosts, 6 scopes, 37 resources and 9 workloads with 22 environments:
 
 | Workload | Environments | Kind | Deployed by |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ The inventory holds
 | agentctl | workerd (hub), production (Threadripper node) | container, native | `iac package` and `iac deploy` |
 | tansu | production | native | Tansu `make release`, then `iac deploy` |
 | agent-mail-hub | production | native | `iac deploy` |
-| stuff | tunnels, replica-sync, store, vm, vm-watchdog | native, config only | `make deploy-units` |
+| stuff | tunnels, store, vm, vm-watchdog | native, config only | `make deploy-units` |
 | edge | dns, tunnel | native, config only | `make deploy-units` |
 | smolrunners | pilot | native | `iac deploy`, once the owner provisions the GitHub App |
 
@@ -67,7 +67,7 @@ All production unless noted. Each run's receipt is under
 | tansu | `589dbf20d3cb` to `448545ccf0df`; backup and restore (`c014ee95ba91`) settled |
 | agent-mail-hub | backup and restore (`93687ccf7eae`) settled |
 | agentctl | backup and restore (`3a84fd422772`) settled; hub and Threadripper node moved together to uplink v3 as `85411881b8ed` |
-| stuff, edge | seven config-only environments adopted at `11d416e253f5` without restarting a service, except the VM watchdog, whose script moved into its release |
+| stuff, edge | the config-only environments adopted at `11d416e253f5` without restarting a service, except the VM watchdog, whose script moved into its release; the replica-sync environment was removed on 2026-12-23 |
 
 `make accept-life` runs the engine against a disposable Alpine/OpenRC
 container. It covers the atomic switch, stale-process rollback, cross-controller
@@ -89,8 +89,10 @@ item.
 Also outside the engine:
 - The m1-max agentctl node runs under launchd outside the inventory. It moves by
   hand, as `docs/operations.md` in agentctl describes.
-- The replica-sync scripts in `/opt/stuff-native/replica-sync` stay
-  hand-installed until Stuff `main` matches live.
+- The `stuff-failover` Worker and its routes, and the `stuff-replica-sync`
+  service with its unit and env file, were removed on 2026-12-23; their
+  inventory declarations and checks are gone. DNS records, the Cloudflare zone
+  and the remaining Stuff services stay declared and checked.
 - Cloudflare stays read-only by the owner's decision (IAC-4). The one exception,
   approved on 2026-12-22, replaced the `usr-setup` Worker with a zone redirect
   rule for `/setup.sh` ([recovery](recovery.md)). Lisa's orphaned
@@ -183,7 +185,7 @@ not start until the owner resolves GitHub's billing refusal (IAC-1).
 
 | Command | Result |
 | --- | --- |
-| `make check` | 428 native XSH tests pass; 6 hosts, 6 scopes, 42 resources, 4 artifacts, 6 ownership records |
+| `make check` | 697 native XSH tests pass; 7 hosts, 6 scopes, 37 resources, 4 artifacts, 6 ownership records |
 | `make accept-life` | every disposable-target check passes |
 | `make accept-scope SCOPE=stuff`, `SCOPE=edge`, `SCOPE=stats` | 0 changes |
 | `make accept-delegation` | the sibling contract holds at the pinned revisions |

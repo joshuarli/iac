@@ -23,7 +23,7 @@ const PYPI = "pypi.17166969.xyz"
 const OCI = "oci.17166969.xyz"
 const OCI_BLOBS = "oci-blobs.17166969.xyz"
 const MIRROR = "mirror.17166969.xyz"
-const ROUTES = [CARGO, CARGO_BLOBS, NPM, PYPI, UNIFIED, OCI, OCI_BLOBS, MIRROR]
+const REGISTRY_HOSTS = [CARGO, CARGO_BLOBS, NPM, PYPI, UNIFIED, OCI, OCI_BLOBS, MIRROR]
 const WHEEL = "annotated_doc-0.0.6-py3-none-any.whl"
 
 pure sha256(text: Str) -> Str {
@@ -167,7 +167,7 @@ proc http_pypi_catalog_gone(url: Str, accept: Str?) [net, error] -> Result[stuff
 
 pure dns_documents(overrides: Str) -> Str {
   var out = ""
-  for name in ROUTES + [PUBLICATION] {
+  for name in REGISTRY_HOSTS + [PUBLICATION] {
     var kind = "CNAME"
     var content = TUNNEL + ".cfargotunnel.com"
     var proxied = true
@@ -176,7 +176,7 @@ pure dns_documents(overrides: Str) -> Str {
       content = "100.98.145.91"
       proxied = false
     }
-    if overrides == "route" and name == ROUTES[0] {
+    if overrides == "host" and name == REGISTRY_HOSTS[0] {
       content = "elsewhere.example"
     }
     if overrides == "proxied" and name == PUBLICATION {
@@ -187,20 +187,9 @@ pure dns_documents(overrides: Str) -> Str {
   out
 }
 
-pure bucket_lines(buckets: List[Str]) -> Str {
-  var out = ""
-  for bucket in buckets {
-    out += f"{bucket} 200 {if bucket == stuff.BLOB_BUCKET { "404" } else { "200" }}\n"
-  }
-  out
-}
-
 proc ssh_good(hosts: Map[inventory.Host], host: Str, script: Str) [env, fs, process, time, error] -> Result[Str, adapters.AdapterError] {
   if "dns_records" in script {
     return Ok(dns_documents(""))
-  }
-  if "aws-sigv4" in script and host == "threadripper" {
-    return Ok(bucket_lines(stuff.BUCKETS))
   }
   if "TUNNEL_TOKEN" in script {
     return Ok(f"{ACCOUNT}\n{TUNNEL}\n4\n")
@@ -264,26 +253,13 @@ test identities {
   assert found.zone == "17166969.xyz"
   assert found.tunnel == TUNNEL
   assert found.account == ACCOUNT
-  assert found.worker == "stuff-failover"
   assert found.publication_host == PUBLICATION
-  assert found.routes.len() == 8
-  assert found.routes == ROUTES
-  assert found.buckets == stuff.BUCKETS
   assert found.hosts.get("cargo")? == CARGO and found.hosts.get("cargo_blobs")? == CARGO_BLOBS and found.hosts.get("npm")? == NPM
   assert found.hosts.get("pypi")? == PYPI and found.hosts.get("oci")? == OCI and found.hosts.get("oci_blobs")? == OCI_BLOBS
   assert found.hosts.get("mirror")? == MIRROR and found.hosts.get("unified")? == UNIFIED
-  assert stuff.declared(found) == []
 }
 
-test declared_rejects_route_drift {
-  let found = cloudflare()?
-  let drifted = {...found, routes: [route for route in found.routes if route != MIRROR]}
-  assert stuff.declared(drifted).len() == 1
-  let rebucketed = {...found, buckets: ["stuff-other"]}
-  assert stuff.declared(rebucketed) == ["inventory/shared/cloudflare.toml: worker.buckets do not match the replica buckets"]
-}
-
-const SECTIONS = "[zone]\nname = \"a\"\nid = \"b\"\n[tunnel]\naccount = \"c\"\nid = \"d\"\n[worker]\nname = \"w\"\npublication_host = \"p\"\nroutes = [ROUTES]\nbuckets = [\"b\"]\n[hosts]\nunified = \"u\"\ncargo = \"c\"\ncargo_blobs = \"cb\"\nnpm = \"n\"\npypi = \"py\"\noci = \"o\"\noci_blobs = \"ob\"\nmirror = \"m\"\n"
+const SECTIONS = "[zone]\nname = \"a\"\nid = \"b\"\n[tunnel]\naccount = \"c\"\nid = \"d\"\n[publication]\nhost = \"p\"\n[hosts]\nunified = \"u\"\ncargo = \"c\"\ncargo_blobs = \"cb\"\nnpm = \"n\"\npypi = \"py\"\noci = \"o\"\noci_blobs = \"ob\"\nmirror = \"m\"\n"
 
 proc shared_root(ctx: TestContext, body: Str) [fs, error] -> Result[Path] {
   let root = test.temp_dir(ctx)?
@@ -292,11 +268,11 @@ proc shared_root(ctx: TestContext, body: Str) [fs, error] -> Result[Path] {
   Ok(root)
 }
 
-test rejects_publication_route_and_unknown_key { |ctx|
-  let routed = shared_root(ctx, "schema = 1\n" + SECTIONS.replace("ROUTES", with: "\"p\""))?
-  let message = refused_message(stuff.load_cloudflare(routed))
-  assert "must not be a routed host" in message, message
-  let extra = shared_root(ctx, "schema = 1\nextra = 1\n" + SECTIONS.replace("ROUTES", with: "\"u\""))?
+test rejects_publication_host_and_unknown_key { |ctx|
+  let collided = shared_root(ctx, "schema = 1\n" + SECTIONS.replace("host = \"p\"", with: "host = \"c\""))?
+  let message = refused_message(stuff.load_cloudflare(collided))
+  assert "must not be a registry host" in message, message
+  let extra = shared_root(ctx, "schema = 1\nextra = 1\n" + SECTIONS)?
   let unknown = refused_message(stuff.load_cloudflare(extra))
   assert "unknown top-level key" in unknown, unknown
 }
@@ -304,12 +280,12 @@ test rejects_publication_route_and_unknown_key { |ctx|
 test rejects_other_shapes { |ctx|
   let cases = [
     ["schema = 1\n[zone]\nname = \"a\"\n", "inventory/shared/cloudflare.toml: tunnel: expected a table"],
-    ["schema = 1\n" + SECTIONS.replace("ROUTES", with: "\"u\"").replace("id = \"b\"\n", with: ""), "inventory/shared/cloudflare.toml: zone.id: missing required field"],
-    ["schema = 1\n" + SECTIONS.replace("ROUTES", with: "\"u\"").replace("[tunnel]", with: "[tunnel]\nextra = 1"), "inventory/shared/cloudflare.toml: tunnel.extra: unknown key"],
-    ["schema = 1\n" + SECTIONS.replace("ROUTES", with: "\"u\", \"u\""), "inventory/shared/cloudflare.toml: worker.routes: duplicate entry"],
-    ["schema = 1\n" + SECTIONS.replace("ROUTES", with: ""), "inventory/shared/cloudflare.toml: worker.routes: expected a non-empty array"],
-    ["schema = 1\n" + SECTIONS.replace("ROUTES", with: "\"u\"").replace("cargo = \"c\"", with: "cargo = \"u\""), "inventory/shared/cloudflare.toml: hosts: duplicate hostname"],
-    ["schema = 1\n" + SECTIONS.replace("ROUTES", with: "\"\""), "inventory/shared/cloudflare.toml: worker.routes[0]: expected a non-empty string"],
+    ["schema = 1\n" + SECTIONS.replace("id = \"b\"\n", with: ""), "inventory/shared/cloudflare.toml: zone.id: missing required field"],
+    ["schema = 1\n" + SECTIONS.replace("[tunnel]", with: "[tunnel]\nextra = 1"), "inventory/shared/cloudflare.toml: tunnel.extra: unknown key"],
+    ["schema = 1\n" + SECTIONS.replace("[publication]\nhost = \"p\"\n", with: ""), "inventory/shared/cloudflare.toml: publication: expected a table"],
+    ["schema = 1\n" + SECTIONS.replace("host = \"p\"\n", with: ""), "inventory/shared/cloudflare.toml: publication.host: missing required field"],
+    ["schema = 1\n" + SECTIONS.replace("host = \"p\"", with: "host = \"\""), "inventory/shared/cloudflare.toml: publication.host: expected a non-empty string"],
+    ["schema = 1\n" + SECTIONS.replace("cargo = \"c\"", with: "cargo = \"u\""), "inventory/shared/cloudflare.toml: hosts: duplicate hostname"],
   ]
   for pair in cases {
     let root = shared_root(ctx, pair[0])?
@@ -346,7 +322,6 @@ test workload_record_owns_its_paths {
   assert "threadripper /etc/init.d/stuff-primary-vm" in owned
   assert "threadripper /etc/init.d/stuff-reader-tunnel" in owned
   assert "threadripper /etc/init.d/stuff-store-tunnel" in owned
-  assert "threadripper /etc/init.d/stuff-replica-sync" in owned
   assert "stuff-primary /etc/init.d/stuff-store" in owned
   for item in found.files {
     assert item.host + " " + item.path not in owned, item.path
@@ -441,11 +416,11 @@ test tunnel_without_connections {
   }
 }
 
-test dns_route_drift {
+test dns_record_drift {
   let found = cloudflare()?
-  let errors = stuff.judge_dns(found, "100.98.145.91", dns_documents("route"))?
+  let errors = stuff.judge_dns(found, "100.98.145.91", dns_documents("host"))?
   assert errors.len() == 1, errors.join(" | ")
-  assert ROUTES[0] in errors[0]
+  assert REGISTRY_HOSTS[0] in errors[0]
   assert "tunnel CNAME" in errors[0]
   assert stuff.judge_dns(found, "100.98.145.91", dns_documents(""))? == []
 }
@@ -462,32 +437,11 @@ test dns_documents_are_split_and_checked {
   let found = cloudflare()?
   let errors = stuff.judge_dns(found, "100.98.145.91", "")?
   assert errors.len() == 9
-  assert errors[0] == f"{ROUTES[0]}: DNS record is missing"
+  assert f"{CARGO}: DNS record is missing" in errors
   match stuff.judge_dns(found, "100.98.145.91", "{\"success\": false, \"result\": []}") {
     Ok(_) => assert false, "a rejected read was accepted"
     Err(error) => assert error.message == "threadripper: Cloudflare DNS: Cloudflare rejected the DNS read"
   }
-}
-
-test replica_bucket_missing {
-  let found = cloudflare()?
-  let errors = stuff.judge_buckets(found, bucket_lines([bucket for bucket in stuff.BUCKETS if bucket != "stuff-oci-blobs"]))
-  assert errors.len() == 1, errors.join(" | ")
-  assert "stuff-oci-blobs" in errors[0]
-  assert "no result" in errors[0]
-}
-
-test replica_current_missing {
-  let found = cloudflare()?
-  var out = ""
-  for bucket in stuff.BUCKETS {
-    let current = if bucket == "stuff-mycrates" { "500" } else if bucket == stuff.BLOB_BUCKET { "404" } else { "200" }
-    out += f"{bucket} 200 {current}\n"
-  }
-  let errors = stuff.judge_buckets(found, out)
-  assert errors.len() == 1, errors.join(" | ")
-  assert "stuff-mycrates" in errors[0]
-  assert "current pointer returned 500" in errors[0]
 }
 
 test registry_digest_mismatch {

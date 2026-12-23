@@ -18,7 +18,7 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 
 - **Area:** Stuff / edge workloads
 - **Where:** inventory/workloads/stuff.toml; inventory/workloads/edge.toml; inventory/services/{stuff,edge}.toml; lib/adapters/{stuff,edge}.xsh
-- **Problem:** The publisher and both readers on stuff-primary retain their legacy release writer. The shared edge now uses Threadripper's Caddy and identity services. Replica sync runs from its selected release.
+- **Problem:** The publisher and both readers on stuff-primary retain their legacy release writer. The shared edge now uses Threadripper's Caddy and identity services.
 - **Recommendation:** After STUF-147, add the native workload with reader drain and the existing restart budget. Verify the live release before dropping the three legacy records.
 - **Fix with:** reference-parity
 - **Effort:** L
@@ -36,7 +36,7 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 
 - **Area:** Cloudflare
 - **Where:** inventory/shared/cloudflare.toml; lib/adapters/stuff.xsh
-- **Problem:** On 2026-12-13 the owner decided that iac keeps verifying the Cloudflare zone, Worker routes, tunnel and buckets read-only and does not own them. This ticket records the boundary so a later campaign does not treat it as unfinished.
+- **Problem:** On 2026-12-13 the owner decided that iac keeps verifying the Cloudflare zone, tunnel, DNS records and publication host read-only and does not own them. This ticket records the boundary so a later campaign does not treat it as unfinished.
 - **Recommendation:** Revisit only with an explicit owner grant and a token supplied as a file reference.
 - **Fix with:** none
 - **Effort:** S

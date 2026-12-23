@@ -47,7 +47,6 @@ evidence = [
   "inventory:workloads/stuff.toml",
   "sibling:stuff/docs/delegation.md",
   "deployment:stuff/vm-watchdog@20261213T050850124697Z-f53be7e9",
-  "deployment:stuff/replica-sync@20261213T050901777453Z-fa56e486",
   "deployment:stuff/tunnels@20261213T050913103978Z-6bd6c138",
   "deployment:stuff/store@20261213T050951592960Z-2623eb1a",
   "deployment:stuff/vm@20261213T051011025668Z-3110e20c",

@@ -16,10 +16,6 @@ export const SOURCE_REVISION = "a75b7b6b6794599bec4aa248eb414e7d0f1e118e"
 export const ARTIFACT_SHA256 = "68e5ae93bcec71be0d56b0ab1da199c3ad6973c269b7bd3fc628afd017d9a3f8"
 ## Where the pinned release's artifact descriptor lies on stuff-primary.
 export const ARTIFACT_PATH = "/opt/stuff-native/releases/68e5ae93bcec/native/artifact.json"
-## The replica buckets the failover worker reads.
-export const BUCKETS = ["stuff-mycrates", "stuff-mynpm", "stuff-mypypi", "stuff-oci", "stuff-mirror", "stuff-oci-blobs"]
-## The bucket holding blobs, which has no current pointer.
-export const BLOB_BUCKET = "stuff-oci-blobs"
 const HEALTH_TIMEOUT = 10
 const BODY_TIMEOUT = 180
 const BODY_LIMIT = 4294967296
@@ -44,16 +40,13 @@ pure slots() -> List[Slot] {
   ]
 }
 
-## The identities the worker, the tunnel and the registry hosts are declared with.
+## The Cloudflare identities the scope verifies.
 export type Cloudflare = {
   zone: Str,
   zone_id: Str,
   account: Str,
   tunnel: Str,
-  worker: Str,
   publication_host: Str,
-  routes: List[Str],
-  buckets: List[Str],
   hosts: Map[Str],
 }
 
@@ -69,7 +62,7 @@ export type Shell = proc(hosts: Map[inventory.Host], host: Str, script: Str) [en
 ## How the verifier reaches the public surface and the hosts.
 export type Live = {hosts: Map[inventory.Host], http: Fetch, ssh: Shell}
 
-## Fetch one URL over HTTPS as the worker's clients do.
+## Fetch one URL over HTTPS as registry clients do.
 export proc fetch(url: Str, accept: Str?) [net, error] -> Result[Response, adapters.AdapterError] {
   var headers: List[Any] = []
   if accept != null {
@@ -150,43 +143,6 @@ pure required_string(table: Map[Any], key: Str, location: Str) -> Result[Str, ad
   }
 }
 
-pure required_strings(table: Map[Any], key: Str, location: Str) -> Result[List[Str], adapters.AdapterError] {
-  match check.optional(table, key) {
-    items is List[Any] => {
-      if items.is_empty() {
-        return Err(shared_error(f"{location}.{key}: expected a non-empty array"))
-      }
-      var found: List[Str] = []
-      var index = 0
-      for item in items {
-        match item {
-          text is Str => {
-            if text == "" {
-              return Err(shared_error(f"{location}.{key}[{index}]: expected a non-empty string"))
-            }
-            found += [text]
-          }
-          else => return Err(shared_error(f"{location}.{key}[{index}]: expected a non-empty string"))
-        }
-        index += 1
-      }
-      for text in found {
-        var count = 0
-        for other in found {
-          if other == text {
-            count += 1
-          }
-        }
-        if count > 1 {
-          return Err(shared_error(f"{location}.{key}: duplicate entry"))
-        }
-      }
-      Ok(found)
-    }
-    else => Err(shared_error(f"{location}.{key}: expected a non-empty array"))
-  }
-}
-
 pure sorted_names(names: List[Str]) -> List[Str] {
   names |> sort()
 }
@@ -210,7 +166,7 @@ pure shape(name: Str, table: Map[Any], keys: List[Str]) -> Result[Unit, adapters
 export proc load_cloudflare(root: Path) [fs, error] -> Result[Cloudflare, adapters.AdapterError] {
   let data = adapters.read_toml(root, SHARED)?
   for key in sorted_names(data.keys()) {
-    if key not in ["schema", "zone", "tunnel", "worker", "hosts"] {
+    if key not in ["schema", "zone", "tunnel", "publication", "hosts"] {
       return Err(shared_error(f"{key}: unknown top-level key"))
     }
   }
@@ -218,7 +174,7 @@ export proc load_cloudflare(root: Path) [fs, error] -> Result[Cloudflare, adapte
     return Err(shared_error("schema: expected 1"))
   }
   var sections: Map[Map[Any]] = {}
-  for name in ["zone", "tunnel", "worker", "hosts"] {
+  for name in ["zone", "tunnel", "publication", "hosts"] {
     guard let found = table_of(check.optional(data, name)) else {
       return Err(shared_error(f"{name}: expected a table"))
     }
@@ -226,18 +182,13 @@ export proc load_cloudflare(root: Path) [fs, error] -> Result[Cloudflare, adapte
   }
   let zone = sections.get("zone") ?? empty_table()
   let tunnel = sections.get("tunnel") ?? empty_table()
-  let worker = sections.get("worker") ?? empty_table()
+  let publication = sections.get("publication") ?? empty_table()
   let hosts = sections.get("hosts") ?? empty_table()
   shape("zone", zone, ["name", "id"])?
   shape("tunnel", tunnel, ["account", "id"])?
-  shape("worker", worker, ["name", "publication_host", "routes", "buckets"])?
+  shape("publication", publication, ["host"])?
   shape("hosts", hosts, HOST_KEYS)?
-  let publication_host = required_string(worker, "publication_host", "worker")?
-  let routes = required_strings(worker, "routes", "worker")?
-  let buckets = required_strings(worker, "buckets", "worker")?
-  if publication_host in routes {
-    return Err(shared_error("worker.publication_host: must not be a routed host"))
-  }
+  let publication_host = required_string(publication, "host", "publication")?
   var mapped: Map[Str] = {}
   var seen: List[Str] = []
   for key in HOST_KEYS {
@@ -248,15 +199,15 @@ export proc load_cloudflare(root: Path) [fs, error] -> Result[Cloudflare, adapte
     seen += [value]
     mapped[key] = value
   }
+  if publication_host in mapped.values() {
+    return Err(shared_error("publication.host: must not be a registry host"))
+  }
   Ok(Cloudflare(
     zone: required_string(zone, "name", "zone")?,
     zone_id: required_string(zone, "id", "zone")?,
     account: required_string(tunnel, "account", "tunnel")?,
     tunnel: required_string(tunnel, "id", "tunnel")?,
-    worker: required_string(worker, "name", "worker")?,
     publication_host: publication_host,
-    routes: routes,
-    buckets: buckets,
     hosts: mapped,
   ))
 }
@@ -779,31 +730,8 @@ proc probe_mirror(live: Live, cloudflare: Cloudflare) [net, error] -> Result[Lis
   Ok([])
 }
 
-pure same_set(left: List[Str], right: List[Str]) -> Bool {
-  for item in left {
-    if item not in right {
-      return false
-    }
-  }
-  for item in right {
-    if item not in left {
-      return false
-    }
-  }
-  true
-}
-
-## The declared routes and buckets against the hosts and replica buckets the scope knows.
-export pure declared(cloudflare: Cloudflare) -> List[Str] {
-  var errors: List[Str] = []
-  let routed = [cloudflare.hosts.get(key) ?? "" for key in ["cargo", "cargo_blobs", "npm", "pypi", "unified", "oci", "oci_blobs", "mirror"]]
-  if !same_set(cloudflare.routes, routed) {
-    errors += [f"{SHARED}: worker.routes do not match the registry hosts"]
-  }
-  if !same_set(cloudflare.buckets, BUCKETS) {
-    errors += [f"{SHARED}: worker.buckets do not match the replica buckets"]
-  }
-  errors
+pure registry_hosts(cloudflare: Cloudflare) -> List[Str] {
+  [cloudflare.hosts.get(key) ?? "" for key in HOST_KEYS]
 }
 
 # The first mismatch of each expected key of a health document.
@@ -874,16 +802,6 @@ const DNS_SCRIPT = r"""
 . /etc/stuff-native/cloudflare-dns.env
 for name in @NAMES@; do
   printf 'header = "Authorization: Bearer %s"\n' "$CF_API_TOKEN" | curl -fsS --config - --max-time 10 "https://api.cloudflare.com/client/v4/zones/@ZONE@/dns_records?name=$name" || printf '{"success":false,"result":[]}\n'
-done
-"""
-
-const BUCKET_SCRIPT = r"""
-set -a; . /etc/stuff-native/replica-sync.env; set +a
-for bucket in @BUCKETS@; do
-  credentials=$(printf 'user = "%s:%s"\n' "$STUFF_COPY_DEST_S3_ACCESS_KEY_ID" "$STUFF_COPY_DEST_S3_SECRET_ACCESS_KEY")
-  list=$(printf '%s\n' "$credentials" | curl -sS --config - --max-time 10 -o /dev/null -w '%{http_code}' --aws-sigv4 'aws:amz:auto:s3' "${STUFF_COPY_DEST_S3_ENDPOINT%/}/$bucket?list-type=2&max-keys=1")
-  current=$(printf '%s\n' "$credentials" | curl -sS --config - --max-time 10 -o /dev/null -w '%{http_code}' --aws-sigv4 'aws:amz:auto:s3' "${STUFF_COPY_DEST_S3_ENDPOINT%/}/$bucket/current")
-  printf "%s %s %s\n" "$bucket" "$list" "$current"
 done
 """
 
@@ -1075,7 +993,7 @@ pure proxied_text(proxied: Bool) -> Str {
 }
 
 proc records_dns(live: Live, cloudflare: Cloudflare, loaded: inventory.Inventory) [env, fs, process, time, error] -> Result[List[Str], adapters.AdapterError] {
-  let names = cloudflare.routes + [cloudflare.publication_host]
+  let names = registry_hosts(cloudflare) + [cloudflare.publication_host]
   let quoted = [f"'{name}'" for name in names].join(" ")
   let script = DNS_SCRIPT.replace("@NAMES@", with: quoted).replace("@ZONE@", with: cloudflare.zone_id)
   var tailnet: Str? = null
@@ -1091,7 +1009,7 @@ export pure judge_dns(cloudflare: Cloudflare, tailnet: Str?, output: Str) -> Res
   let records = dns_records(output, "threadripper: Cloudflare DNS")?
   let expected_tunnel = f"{cloudflare.tunnel}.cfargotunnel.com"
   var errors: List[Str] = []
-  for name in cloudflare.routes {
+  for name in registry_hosts(cloudflare) {
     guard let record = records.get(name) else {
       errors += [f"{name}: DNS record is missing"]
       continue
@@ -1111,46 +1029,16 @@ export pure judge_dns(cloudflare: Cloudflare, tailnet: Str?, output: Str) -> Res
   Ok(errors)
 }
 
-proc buckets(live: Live, cloudflare: Cloudflare) [env, fs, process, time, error] -> Result[List[Str], adapters.AdapterError] {
-  let script = BUCKET_SCRIPT.replace("@BUCKETS@", with: cloudflare.buckets.join(" "))
-  Ok(judge_buckets(cloudflare, live.ssh(live.hosts, "threadripper", script)?))
-}
-
-## What is wrong with the replica buckets the sync host probed.
-export pure judge_buckets(cloudflare: Cloudflare, output: Str) -> List[Str] {
-  var errors: List[Str] = []
-  var seen: List[Str] = []
-  for line in output.lines() {
-    let fields = line.fields()
-    if fields.len() != 3 {
-      continue
-    }
-    seen += [fields[0]]
-    if fields[1] != "200" {
-      errors += [f"{fields[0]}: replica bucket read returned {fields[1]}"]
-    } else if fields[0] != BLOB_BUCKET and fields[2] != "200" {
-      errors += [f"{fields[0]}: replica current pointer returned {fields[2]}"]
-    }
-  }
-  for bucket in cloudflare.buckets {
-    if bucket not in seen {
-      errors += [f"{bucket}: replica bucket probe returned no result"]
-    }
-  }
-  errors
-}
-
 ## Check the public surface of the registry and its hosts against the pinned release, collecting every difference.
 export proc verify(loaded: inventory.Inventory, live: Live) [env, fs, process, time, net, error] -> Result[List[Str], adapters.AdapterError] {
   let cloudflare = load_cloudflare(loaded.root)?
-  var errors = declared(cloudflare)
+  var errors: List[Str] = []
   var steps: List[Result[List[Str], adapters.AdapterError]] = []
   steps += [reader_health(live, cloudflare)]
   steps += [publisher_health(live, cloudflare)]
   steps += [instances(live)]
   steps += [tunnel(live, cloudflare)]
   steps += [records_dns(live, cloudflare, loaded)]
-  steps += [buckets(live, cloudflare)]
   steps += [probe_cargo(live, cloudflare)]
   steps += [probe_npm(live, cloudflare)]
   steps += [probe_pypi(live, cloudflare)]

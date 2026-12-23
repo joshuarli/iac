@@ -58,8 +58,8 @@ The next contract is: `iac` resolves the selected immutable artifact, environmen
 Stats and Discover have moved past this limit: their deploy commands run
 `iac package` and `iac deploy`, so the selected artifact, target and
 lifecycle come from `iac`. Stuff's worker and usr remain at the preflight
-contract. The hand-installed Stuff and edge host units (tunnels, replica sync,
-the guest store, the Stuff VM and its watchdog, edge DNS and tunnel) have no
+contract. The hand-installed Stuff and edge host units (tunnels, the guest store,
+the Stuff VM and its watchdog, edge DNS and tunnel) have no
 application writer: `iac` owns their bytes in `inventory/workloads/` and
 deploys them with `make deploy-units TARGET=WORKLOAD:ENV`.
 
