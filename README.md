@@ -188,3 +188,7 @@ transport, so the deploy token is not sent in clear over an untrusted network.
 - Adoption is zero-diff. A plan that would change a production resource is a discrepancy to record, not to apply.
 - Secrets are references only: names, paths and modes. Values never enter the repository, a snapshot, a receipt, a log or a fixture.
 - `iac` owns the release lifecycle: install, atomic switch, service restart, readiness, retention and rollback. A container application supplies an activator that `iac` invokes; the application owns its build, schemas, runtime contract and data migrations.
+
+## License
+
+[Apache-2.0](LICENSE), with the limits in [LICENSING.md](LICENSING.md).
