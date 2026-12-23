@@ -85,7 +85,8 @@ Apart from the external IPv4 address, which costs about $3.72 a month from credi
 
 The paths below are relative to `boxes/`.
 
-- **Buildlib and its XSH runtime:** copy `bootstrap/buildlib-tasks` from the Buildlib commit and take the lock rows from that commit's release notes. Update the `xsh` and `xsht` entries in `sources.lock.json` to the same XSH revision; a test compares them.
+- **XSH:** change `bootstrap/xsh.lock` and `bootstrap/xsht.lock` at the root of the repository, which `iac` and boxes share. Copy the rows of `xsh.lock` to the start of `bootstrap/buildlib-tasks.lock`; a test compares them.
+- **Buildlib:** copy `bootstrap/buildlib-tasks` from the Buildlib commit and take the `archive` and `module` rows of the lock from that commit's release notes.
 - **Other upstream tools:** change the version, URL, size and SHA-256 in `sources.lock.json`. Take the digest from the publisher where one is published.
 
 Then run `make -C boxes setup check`.
