@@ -42,6 +42,10 @@ revision fails. `make check` does not run the comparison.
 - `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill, and `deploy-units.sh`.
 - `tests/`: XSH tests (`tests/xsh/`), delegation tests, the life drill and fixtures.
 
+## Boxes
+
+`bin/boxes` is a separate command with its own code in `boxes/` and its own state: personal remote development environments. Start with [its README](boxes/README.md). `make -C boxes setup` installs its tools and `make -C boxes check` tests it; `make check` does neither.
+
 ## Where iac runs
 
 Threadripper is the controller: `iac` runs on it, and its record in `inventory/hosts.toml` has `transport = "local"`. A local host runs commands on the machine `iac` runs on, under the record's `elevate` (`doas -n sh -c SCRIPT`), and uploads and downloads stream through the same elevated shell. Threadripper runs no sshd, so nothing reaches it over ssh. A guest whose `runner` is a local host (`stats-recovery-vm`) is reached by running `ssh` in a local shell with the key, known-hosts file and port from its record; that `ssh` runs as the invoking user, as it does through an ssh runner, so the key must be readable by that user. Only the threadripper record uses `local`; running `iac` against it from another machine would act on that machine. Other hosts (`lisa`, `stuff-primary`) stay on `ssh` and `ssh_config`, and a guest may still name an `ssh` runner.

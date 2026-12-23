@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run boxes on the pinned XSH runtime of the checkout this script, or a symlink to it, lives in.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case "$link" in
+        /*) self=$link ;;
+        *) self=$(dirname -- "$self")/$link ;;
+    esac
+done
+root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
+xsh=$root/boxes/.tools/bin/xsh
+if [ ! -x "$xsh" ]; then
+    printf 'boxes: the pinned toolchain is not installed; run: make -C %s setup\n' "$root/boxes" >&2
+    exit 1
+fi
+exec "$xsh" "$root/boxes/boxes.xsh" -- "$@"
