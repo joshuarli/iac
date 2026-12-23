@@ -145,9 +145,10 @@ to Threadripper restored service to those clients. The temporary LAN grant and k
    polls to 100.68.104.43:47832 before running
    `ssh -S ~/.s/evac-mail -O exit threadripper` on Lisa. Never restart the
    former hub. Establish independent management again before isolating.
-2. Resolve the Tansu ingest 401. The preserved token matches Lisa's file.
-   Keep the working deploy token. Verify application events separately from
-   markers. Check the five Workerd and Nanoshop health responses against
+2. Tansu's ingest 401 is resolved: its ingest token was rotated and its events
+   arrive. Its deployment marker of 2026-12-23 is pending until the next
+   deploy, because Threadripper had no copy of the deploy credential then.
+   Check the five Workerd and Nanoshop health responses against
    Stats' required service, status and checks fields. Their 200 responses
    currently fail decoding. Investigate the Niceforge HTTP and SSH probes
    separately from the drained smolrunners controller. Coordinate with the
