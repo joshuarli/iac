@@ -83,7 +83,7 @@ test what_is_committed_has_a_price { |_ctx|
   let boxes = estimated(committed("inventory/cloud/boxes.toml")?)?
   assert boxes.unknown == [] and cloud_prices.total(boxes, 1) == 8376428 + (10 + 20) * 54795
   let trial = committed("tests/fixtures/cloud/trial-instance.toml")?
-  for body in [committed("tests/fixtures/cloud/trial.toml")?, trial, trial.replace("e2-micro", with: "e2-small")] { assert estimated(body)?.unknown == [] }
+  for body in [committed("tests/fixtures/cloud/trial.toml")?, trial, trial.replace("e2-micro", with: "e2-small"), committed("tests/fixtures/cloud/trial-worker.toml")?] { assert estimated(body)?.unknown == [] }
 }
 
 # An archive is uploaded before its image can be declared.
