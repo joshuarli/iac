@@ -137,7 +137,6 @@ The paths below are relative to `boxes/`.
 - **XSH:** change `bootstrap/xsh.lock` and `bootstrap/xsht.lock` at the root of the repository, which `iac` and boxes share. Copy the rows of `xsh.lock` to the start of `bootstrap/buildlib-tasks.lock`; a test compares them.
 - **Buildlib:** copy `bootstrap/buildlib-tasks` from the Buildlib commit and take the `archive` and `module` rows of the lock from that commit's release notes.
 - **Other upstream tools:** change the version, URL, size and SHA-256 in `sources.lock.json`. Take the digest from the publisher where one is published.
-
 - **Stats producer:** copy `packages/xsh-producer/stats_producer.xsh` from a commit on Stats' `master` to `lib/`, and write that commit and the file's SHA-256 to `lib/stats_producer.lock`; a test compares them.
 
 Then run `make -C boxes setup check`.
