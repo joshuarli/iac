@@ -42,6 +42,7 @@ pure inventory_json(loaded: inventory.Inventory) -> Map[Any] {
     schema: inventory.SCHEMA,
     hosts: [
       inventory.host_json(host).set("lifecycle", host.lifecycle).set("retiring", host.retiring).set("reconcile", host.reconcile)
+        .set("memory_reserved", host.memory_reserved).set("cpu_lanes", host.cpu_lanes).set("disk_free_min", host.disk_free_min)
       for host in loaded.hosts.values()
     ],
     scopes: [scope for scope in loaded.scopes.values()],

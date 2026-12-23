@@ -3,6 +3,9 @@ schema = 1
 # lifecycle: a static host is a machine that is kept; an ephemeral one is replaced instead of updated.
 # reconcile: what usr keeps current there: "usr" is its own configuration, "checkouts" the repositories
 # in Stuff's catalog. A host without it is never touched by a fleet sync.
+# memory_reserved, cpu_lanes: what agent work leaves to the host, and how many of its lanes the CPU sustains. usr's
+# agent-admit refuses to start work on a host that declares them and does not enforce them.
+# disk_free_min: agent-admit starts no work while the filesystem it would run on has less free space than this.
 # CI guests, swarm environments and sandboxes are ephemeral as a class and get no record.
 
 [hosts.sentry]
@@ -31,6 +34,8 @@ provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809
 [hosts.threadripper]
 lifecycle = "static"
 reconcile = ["usr", "checkouts"]
+# A starting value, not a measured threshold: of 1.8 TB, a Niceforge load gate failed with 1-3% free and passed with 14%.
+disk_free_min = "100G"
 kind = "host"
 managed = true
 transport = "local"
@@ -85,6 +90,10 @@ transport = "ssh"
 ssh = "josh@boxes"
 init = "openrc"
 elevate = "doas"
-# No tailnet address: every host with one is in the host map of usr's tailnet policy, which usr syncs its checkout to.
+tailnet = "100.109.32.84"
+# Of 963M, the idle system needs about 300M; the rest of the reserve keeps ssh and the tailnet reachable. An e2-micro
+# sustains about 0.14 of a core after a burst and does not report its throttling, so the lanes are declared.
+memory_reserved = "448M"
+cpu_lanes = 1
 cloud = "boxes"
 provisioner = { profile = "control-plane", revision = "1643f7c5d4fdfea12955bdf1bf1fb44ecffef9fb" }

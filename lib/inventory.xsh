@@ -17,10 +17,11 @@ const ELEVATIONS = ["doas", "sudo", "root", "none", "unknown"]
 const SCOPE_KINDS = ["deployment", "control", "inventory"]
 const LIFECYCLES = ["static", "ephemeral"]
 const RECONCILERS = ["usr", "checkouts"]
+const SIZE = rx"^[1-9][0-9]*[KMGT]$"
 const RESOURCE_KINDS = ["service", "container"]
 const RESOURCE_STATES = ["active", "standby", "parked", "retired", "unverified"]
 const HOST_KEYS = [
-  "lifecycle", "retiring", "reconcile", "kind", "managed", "transport", "init", "elevate", "tailnet", "placement", "cloud", "provisioner", "ssh", "ssh_config",
+  "lifecycle", "retiring", "reconcile", "memory_reserved", "cpu_lanes", "disk_free_min", "kind", "managed", "transport", "init", "elevate", "tailnet", "placement", "cloud", "provisioner", "ssh", "ssh_config",
   "ssh_host", "port", "key_reference", "known_hosts_reference", "host_key_alias", "runner", "jump", "container",
 ]
 const PROVISIONER_KEYS = ["profile", "revision"]
@@ -36,6 +37,9 @@ export type Host = {
   lifecycle: Str,
   retiring: Bool,
   reconcile: List[Str],
+  memory_reserved: Str?,
+  cpu_lanes: Int?,
+  disk_free_min: Str?,
   kind: Str,
   managed: Bool,
   transport: Str,
@@ -165,6 +169,37 @@ pure parse_reconcile(raw: Map[Any], lifecycle: Str, retiring: Bool, location: St
   Ok(found)
 }
 
+pure optional_size(raw: Map[Any], key: Str, location: Str, file: Str) -> Result[Str?, check.RecordError] {
+  let size = optional_string(raw, key, location, file)?
+  if size != null and !SIZE.matches(size) {
+    return Err(check.invalid(file, f"{location}.{key}", "expected a size in K, M, G or T, such as 448M"))
+  }
+  Ok(size)
+}
+
+# The memory agent work leaves to the host; declared together with the CPU lanes or not at all.
+pure parse_memory_reserved(raw: Map[Any], location: Str, file: Str) -> Result[Str?, check.RecordError] {
+  let reserved = optional_size(raw, "memory_reserved", location, file)?
+  if reserved == null and check.has(raw, "cpu_lanes") {
+    return Err(check.invalid(file, f"{location}.memory_reserved", "required with cpu_lanes"))
+  }
+  Ok(reserved)
+}
+
+pure parse_cpu_lanes(raw: Map[Any], location: Str, file: Str) -> Result[Int?, check.RecordError] {
+  if !check.has(raw, "cpu_lanes") {
+    if check.has(raw, "memory_reserved") {
+      return Err(check.invalid(file, f"{location}.cpu_lanes", "required with memory_reserved"))
+    }
+    return Ok(null)
+  }
+  let lanes = check.integer(check.optional(raw, "cpu_lanes"), f"{location}.cpu_lanes", file)?
+  if lanes < 1 {
+    return Err(check.invalid(file, f"{location}.cpu_lanes", "expected at least one lane"))
+  }
+  Ok(lanes)
+}
+
 pure parse_host(name: Str, raw: Map[Any], file: Str) -> Result[Host, check.RecordError] {
   let location = f"hosts.{name}"
   for key in ["lifecycle", "kind", "managed", "transport", "init", "elevate", "provisioner"] {
@@ -256,6 +291,9 @@ pure parse_host(name: Str, raw: Map[Any], file: Str) -> Result[Host, check.Recor
     lifecycle:,
     retiring:,
     reconcile:,
+    memory_reserved: parse_memory_reserved(raw, location, file)?,
+    cpu_lanes: parse_cpu_lanes(raw, location, file)?,
+    disk_free_min: optional_size(raw, "disk_free_min", location, file)?,
     kind:,
     managed:,
     transport:,
@@ -519,12 +557,18 @@ export pure host_map(inventory: Inventory) -> Map[Str] {
   hosts
 }
 
-## A host's place in the fleet: whether it lasts, whether it is on its way out, and what usr keeps current there.
-export type Standing = {name: Str, tailnet: Str?, lifecycle: Str, retiring: Bool, reconcile: List[Str]}
+## A host's place in the fleet: whether it lasts, whether it is on its way out, what usr keeps current there, and the limits on agent work.
+export type Standing = {
+  name: Str, tailnet: Str?, lifecycle: Str, retiring: Bool, reconcile: List[Str], memory_reserved: Str?, cpu_lanes: Int?,
+  disk_free_min: Str?,
+}
 
 ## The standing of one host.
 export pure standing(host: Host) -> Standing {
-  Standing(name: host.id, tailnet: host.tailnet, lifecycle: host.lifecycle, retiring: host.retiring, reconcile: host.reconcile)
+  Standing(
+    name: host.id, tailnet: host.tailnet, lifecycle: host.lifecycle, retiring: host.retiring, reconcile: host.reconcile,
+    memory_reserved: host.memory_reserved, cpu_lanes: host.cpu_lanes, disk_free_min: host.disk_free_min,
+  )
 }
 
 ## How iac reaches a host, in one line.
