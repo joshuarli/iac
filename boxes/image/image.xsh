@@ -1,9 +1,10 @@
 ##! Build the control host's disk image and qualify it. Run with `make image-lock`, `make image` and `make image-qualify`.
+##! `make bundle` packs only boxes, for a host that already runs.
 
 use bundle
 use disk_archive
 
-const USAGE = "usage: image.xsh lock | build | qualify"
+const USAGE = "usage: image.xsh lock | build | qualify | bundle"
 const USR = "https://github.com/joshuarli/usr"
 const USR_REVISION = "1643f7c5d4fdfea12955bdf1bf1fb44ecffef9fb"
 
@@ -114,9 +115,22 @@ proc qualify(here: Places, work: Path) -> Result[Unit, Error] {
   Ok()
 }
 
+proc pack_bundle(here: Places) -> Result[Unit, Error] {
+  let bundles = here.images.parent() / "bundles"
+  bundles.mkdir(parents: true)?
+  let work = fp"{(run.text mktemp -d (bundles / ".work.XXXXXX")).trim()}"
+  defer work.remove()
+  let commit = bundle.pack(here.root, work)?
+  let kept = bundles / f"boxes-{commit}.tar"
+  (work / bundle.BUNDLE).rename(to: kept)?
+  print f"{hash.digest_file(kept, "sha256")?.hex()}  {kept}"
+  Ok()
+}
+
 proc main() -> Result[Unit, Error] {
-  if args.len() != 1 or args[0] not in ["lock", "build", "qualify"] { return Err(failed(USAGE)) }
+  if args.len() != 1 or args[0] not in ["lock", "build", "qualify", "bundle"] { return Err(failed(USAGE)) }
   let here = places()?
+  if args[0] == "bundle" { return pack_bundle(here) }
   checkout_usr(here)?
   let work = fp"{(run.text mktemp -d (here.images / ".work.XXXXXX")).trim()}"
   errdefer { eprint f"image: the files and logs are left in {work}" }

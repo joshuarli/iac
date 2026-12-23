@@ -453,6 +453,39 @@ test a_configuration_that_does_not_work_fails_no_other_command {
   }
 }
 
+# The names of the columns of jobs, and of every other table and index.
+proc shape(data: Path) -> Result[List[Str], Error] {
+  var found: List[Str] = []
+  with db = sqlite.open(data / "state.sqlite", mode: .ReadWrite)? {
+    for row in db.query("SELECT name FROM pragma_table_info('jobs') UNION ALL SELECT name FROM sqlite_master ORDER BY name")?.rows { found += [row[0].require(Str)?] }
+  }?
+  Ok(found)
+}
+
+test the_way_back_to_the_older_record_loses_only_receipts {
+  tempdir dir {
+    let data = reporting(dir)?
+    let full = support.copy_flags(dir)?
+    let _ = finished_job(data, ["sh", "-c", "exit 4"])?
+    let _ = support.succeed(data, ["stop", "box"])?
+    let _ = support.succeed(data, ["snapshot", "save", "box", "--name", "saved"] + full)?
+    support.killed_after("restore", data, "recorded")?
+    let before = [support.succeed(data, argv)? for argv in [["ls"], ["jobs", "ls", "box"], ["snapshot", "ls"]]]
+    let xsh = fs.cwd()? / ".tools/bin/xsh"
+    let refused = run.capture --text $xsh image/downgrade.xsh -- $data
+    assert !refused.status.ok and "stats.json first" in refused.stderr
+    (data / "stats.json").remove()?
+    run $xsh image/downgrade.xsh -- $data
+    let old = shape(data)?
+    assert "killed" in old
+    for name in ["receipts", "receipt_totals", "state", "status", "ended_ms"] { assert name not in old, name }
+    # What an older boxes can read, this one can upgrade again.
+    assert [support.succeed(data, argv)? for argv in [["ls"], ["jobs", "ls", "box"], ["snapshot", "ls"]]] == before
+    let _ = support.succeed(data, ["start", "box"])?
+    assert shape(data)? != old
+  }
+}
+
 test an_older_boxes_refuses_a_newer_record {
   tempdir dir {
     let data = support.data_directory(dir)?

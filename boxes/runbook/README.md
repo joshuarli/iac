@@ -26,6 +26,55 @@ If Tailscale no longer reaches the VM, open SSH to the internet for as long as t
 ssh -i ~/.ssh/boxes josh@2600:1900:4040:16d::
 ```
 
+## Update boxes on the running host
+
+The host runs the boxes of its image, from `/opt/boxes`, and refuses a client of another version. A new version does not need a new image: its own tree goes beside the old one, and `/usr/local/bin/boxes`, the script that starts boxes, is replaced by one rename. A command that runs meanwhile, and every running job, keeps the tree it started with. A new image later brings its own `/opt/boxes`.
+
+On Threadripper, in a clean checkout of the commit to install, run `make -C boxes setup bundle`. It prints the SHA-256 and the path of the bundle, whose name has the commit. Copy it and the script for the way back:
+
+```sh
+scp ~/alpine/bundles/boxes-COMMIT.tar boxes/image/downgrade.xsh josh@boxes:
+```
+
+On the host, with the SHA-256 that was printed:
+
+```sh
+set -eu
+commit=COMMIT sha256=SHA256
+printf '%s  boxes-%s.tar\n' "$sha256" "$commit" | sha256sum -c
+doas mkdir "/opt/boxes-$commit"
+doas tar -x -f "boxes-$commit.tar" -C "/opt/boxes-$commit" --strip-components 2 opt/boxes
+"/opt/boxes-$commit/bin/boxes" --version
+sed "s|^exec .*/bin/boxes |exec /opt/boxes-$commit/bin/boxes |" /usr/local/bin/boxes | doas tee /usr/local/bin/boxes.next >/dev/null
+doas chmod 755 /usr/local/bin/boxes.next
+doas cp -p /usr/local/bin/boxes /usr/local/bin/boxes.previous
+doas mv /usr/local/bin/boxes.next /usr/local/bin/boxes
+boxes --version && boxes ls
+```
+
+Update the clients to the same commit at the same time.
+
+**The way back.** `doas mv /usr/local/bin/boxes.previous /usr/local/bin/boxes` is enough as long as the new version has changed nothing. Its first change upgrades the record in `state.sqlite`, which the old version then refuses. From 0.5.0 to 0.4.0, take the record back first, while no boxes command runs. Only the receipts for Stats are lost:
+
+```sh
+rm -f /var/lib/boxes/stats.json
+/opt/boxes-COMMIT/boxes/.tools/bin/xsh downgrade.xsh -- /var/lib/boxes
+doas mv /usr/local/bin/boxes.previous /usr/local/bin/boxes
+boxes --version && boxes ls
+```
+
+Without `stats.json`, a job that the new version started does not run it again when it ends.
+
+## Report to Stats
+
+Boxes reports finished changes and jobs once the data directory holds a `stats.json`, closed to other users. `host` is the ID under which Stats has registered this machine, and the service must list it. The token can also be in the file itself, as `token`:
+
+```json
+{"endpoint": "https://stats.17166969.xyz", "service": "boxes", "host": "h_...", "token_file": "/home/josh/.config/boxes/stats-token"}
+```
+
+`boxes receipts ls` says if the file does not work, and what became of the receipts. To stop reporting, delete the file.
+
 ## First steps after a new data disk
 
 The empty mount point `/var/lib/boxes` on the boot disk is immutable, so nothing can be written there by mistake. The data disk is found by its label, `boxes-data`.
@@ -88,5 +137,7 @@ The paths below are relative to `boxes/`.
 - **XSH:** change `bootstrap/xsh.lock` and `bootstrap/xsht.lock` at the root of the repository, which `iac` and boxes share. Copy the rows of `xsh.lock` to the start of `bootstrap/buildlib-tasks.lock`; a test compares them.
 - **Buildlib:** copy `bootstrap/buildlib-tasks` from the Buildlib commit and take the `archive` and `module` rows of the lock from that commit's release notes.
 - **Other upstream tools:** change the version, URL, size and SHA-256 in `sources.lock.json`. Take the digest from the publisher where one is published.
+
+- **Stats producer:** copy `packages/xsh-producer/stats_producer.xsh` from a commit on Stats' `master` to `lib/`, and write that commit and the file's SHA-256 to `lib/stats_producer.lock`; a test compares them.
 
 Then run `make -C boxes setup check`.

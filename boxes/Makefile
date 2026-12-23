@@ -5,7 +5,7 @@ TEST_TMPDIR := $(HOME)/.s/boxes
 BUILDLIB := sh bootstrap/buildlib-tasks
 export TMPDIR
 
-.PHONY: help setup check lint test test-ci clean image image-lock image-qualify
+.PHONY: help setup check lint test test-ci clean image image-lock image-qualify bundle
 
 help:
 	@printf '%s\n' \
@@ -16,6 +16,7 @@ help:
 	  'make test-ci       run make test without a network but loopback, on a Linux CI runner' \
 	  'make clean         remove the toolchain links; make setup restores them' \
 	  'make image         build the control host image from its package lock, on Linux with KVM' \
+	  'make bundle        pack only boxes, for a host that already runs' \
 	  'make image-qualify boot the newest image in QEMU and check it over IPv6-only internet' \
 	  'make image-lock    resolve the packages of the image again and rewrite the lock'
 
@@ -26,7 +27,7 @@ setup: | $(TMPDIR)
 	@$(BUILDLIB) tools/setup.xsh
 
 check lint test: TMPDIR := $(TEST_TMPDIR)
-check lint test image image-lock image-qualify: | $(TMPDIR) $(TEST_TMPDIR)
+check lint test image image-lock image-qualify bundle: | $(TMPDIR) $(TEST_TMPDIR)
 	@$(BUILDLIB) tools/tasks.xsh run $@
 
 # Hosted runners let only root create a network namespace. Their sudo-rs cannot keep the whole
