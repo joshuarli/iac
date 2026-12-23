@@ -182,11 +182,11 @@ Beside `kind`, a resource can have:
 
 - `protected = true`: no plan deletes or replaces it. A disk or an image is protected unless it is declared with `protected = false`. A protected instance gives up a disk only with `detach`, below. The state remembers this, so taking the resource out of the declaration does not lift it. To lift it, declare `protected = false` (for anything but a disk or an image, leaving it out is the same) and apply that plan first; only a later plan can then delete or replace the resource. Adopting never lifts it.
 - `detach = "@disk/OLD"`: for a protected instance, allows one thing: that its disk OLD, and no other, is taken off. If that is its boot disk, the instance is stopped for it. See [another boot disk](#another-boot-disk).
-- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. That keeps out the fields with which Google deletes an instance by itself after some time. This list has no prices; see [what it costs](#what-it-costs). It says nothing about traffic, or about a licence that an image of the same project may have inherited.
+- `costs = ["e2-micro"]`: everything about it that Google may charge for. The engine works out this list itself and refuses to make or change a resource whose declaration does not say the same. It knows machine types, disks, the storage of images, for which `storageLocations` must name one place, external IPv4 addresses, images of other projects and firewall logs, and refuses fields of disks, instances and subnetworks whose cost it does not know, also inside an instance's disks, network interfaces and scheduling. A reserved external address (`natIP`) is one of them. This list has no prices; see [what it costs](#what-it-costs). It says nothing about traffic, or about a licence that an image of the same project may have inherited.
 
 ### What it costs
 
-The amount is an estimate, and nothing enforces it. It is worked out from list prices over the hours given, before anything is asked of Google. It is not a cap on the bill, Google is told nothing about it, and nothing stops or deletes a resource when the hours are over. Use a budget in Google's billing console to be warned about what is actually charged.
+The amount is an estimate, and nothing enforces it. It is worked out from list prices over the hours given, before anything is asked of Google. It is not a cap on the bill, Google is told nothing about it, and nothing stops or deletes a resource when the hours are over, except [an instance with an end](#an-instance-that-google-ends). Use a budget in Google's billing console to be warned about what is actually charged.
 
 `plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more. Disks that are no longer declared but [not deleted yet](#another-boot-disk) count too, as they are recorded; `plan` knows them only after it has asked Google, and then refuses. The limit is saved with the plan, and `apply` holds all of this against it once more before it asks Google anything.
 
@@ -233,6 +233,75 @@ networkInterfaces = [{ subnetwork = "@subnetwork/boxes-subnet", accessConfigs = 
 - **Google chooses the address,** and another one after each stop. A reserved one cannot be declared.
 - **The engine never takes it away.** Someone has to do that at Google. Then declare `accessConfigs = []` and leave the cost out, which only changes the records. Without that, the next plan adds an address again.
 - **It opens nothing by itself.** What may come in is decided by the firewall rules of the network. Without one that allows it, Google [denies all incoming traffic](https://docs.cloud.google.com/firewall/docs/firewalls), also to an instance with an external address.
+### An instance that Google ends
+
+An instance bigger than `e2-small` is made only if Google deletes it by itself, so that it ends even if this machine does not run any more:
+
+```toml
+disks = [{source = "@disk/NAME", boot = true, autoDelete = true}]
+scheduling = {maxRunDuration = {seconds = "28800"}, instanceTerminationAction = "DELETE", automaticRestart = false}
+```
+
+`plan` refuses to make it without all three of these scheduling fields, for more than 86400 seconds, with deletion protection, or with a disk that is protected or not tied to it with `autoDelete`. Smaller instances may have an end too, by the same rules.
+
+- **It works for ordinary instances, not only for Spot.** [Google's guide](https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime) requires the action for them, allows 30 seconds to 120 days, and says that the deletion can begin up to 30 seconds late. It logs that deletion as `compute.instances.deferredDelete`. The [API reference](https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances) says that a disk with `autoDelete` goes when its instance is deleted; it says nothing special about this kind of deletion. All read on 2026-12-23, and not yet tried.
+- **The time counts from when the instance runs.** Rebooting changes nothing. Stopping it clears the time, also from inside with `poweroff` or by a host error. Then the machine costs nothing, but its disk does, and nothing deletes either. Starting it again begins the whole time anew, which is why `automaticRestart` has to be off.
+- **Only the instance and its disks end.** A disk whose instance was never made, because the plan was interrupted before that, stays. So do images and firewall rules.
+- **To end it earlier,** first apply the declaration with `autoDelete = false`, then one without the instance and its disks.
+- **Afterwards the state still has what Google deleted.** Apply a declaration without it: that sends no deletion for what is gone, and takes it out of the records. Planning the old declaration again would make a new instance.
+
+#### The trial worker
+
+`tests/fixtures/cloud/trial-worker.toml` declares one `e2-standard-2` (2 vCPUs, 8 GB) with a 20 GB disk for eight hours. It has no external address, so it causes no internet traffic, whose cost no limit here covers. It is reached through boxes, which is in the same network, and everything a job needs is pushed that way from Threadripper. Starting it costs money, so ask the owner first. On Threadripper, in this repository:
+
+```sh
+X="sh bootstrap/pinned xsh tools/cloud.xsh --"
+D=tests/fixtures/cloud/trial-worker.toml
+S=~/.local/state/iac/cloud/worker
+A=~/alpine/images/20261222T163137Z/disk.tar.gz
+W=.work/worker; mkdir -p $W
+
+# Start
+$X upload $D $A
+$X plan $D $S 3 24                      # prints DIGEST
+$X apply $D $S DIGEST                   # if interrupted: $X settle $D $S, then plan and apply again
+$X remove $D $A                         # the archive is not needed once the image is made
+
+# Check: what Google reported when it was made has the end
+$X show $D $S | jaq '.resources[] | select(.kind == "instance").settled | {scheduling, disks}'
+$X plan $D $S 3 24                      # says "nothing to change" while it runs
+
+# Reach it
+cat >$W/ssh_config <<EOF
+Host worker
+  HostName 10.42.0.77
+  User josh
+  IdentityFile ~/.ssh/boxes
+  IdentitiesOnly yes
+  ProxyCommand ssh josh@boxes nc %h %p
+  UserKnownHostsFile $PWD/$W/known_hosts
+  StrictHostKeyChecking accept-new
+EOF
+ssh -F $W/ssh_config worker nproc
+
+# End it early
+sed 's/autoDelete = true/autoDelete = false/' $D >$W/untied.toml
+$X plan $W/untied.toml $S               # one change: setDiskAutoDelete
+$X apply $W/untied.toml $S DIGEST
+
+# After that, or after Google has ended it: delete what is left
+echo 'project = "default-512823"' >$W/none.toml
+$X plan $W/none.toml $S
+$X apply $W/none.toml $S DIGEST
+$X remove $D $A                         # again, in case the first one was missed
+
+# Proof: each of the four is to be made anew, so Google has none of them. Do not apply this one.
+$X plan $D $W/proof 3 24
+```
+
+Never run `poweroff` in it; that stops the clock.
+
+**What it is to show.** The work is what waits for memory on Threadripper: this repository's `xsht test`, at 4 GB, three times; and the test suite of xsh, built from vendored sources. For each task: the time from the push to the result, the largest memory use, whether the result is the same as on Threadripper, and how long the same task waited and ran there. The cost of a finished task is the hourly price of everything declared, times the hours from start to deletion, divided by the tasks that finished; the idle and set-up time is in it. After the end, the last plan above shows that nothing is left.
 
 ### Making an image
 
@@ -264,7 +333,7 @@ Just before an image with `archive` is made, or deleted to be made anew, also wh
 - **Signing in follows Google's procedure for desktop programs,** with a one-time listener on this machine. It is refused if another account signed in, if the answer was not made by Google for this client or has expired, or if Compute Engine was not allowed. Access that is not kept is withdrawn, and the message says so if that fails. The refresh token is in one file for each project that only its owner can read, an access token stays in the process that asked for it, and no message contains either.
 - **What can change in place is written by hand,** because the description says it only in prose. For an instance these are labels, tags, metadata, its deletion protection, `shieldedInstanceConfig`, whether a disk is deleted with it, [which disks it has](#another-boot-disk), and [an external IPv4 address](#an-external-ipv4-address) where it has none. Disks are compared by what they are, because Google does not say in which order it lists them. For an image they are labels, description and family. Each is a request of its own, and is recorded on its own.
 - **An instance is replaced when something else about it changes.** The plan says so, and shows a deletion and a creation. These are two changes: after a crash between them, the next plan makes the instance. Images are replaced too, as said below. Other kinds are never replaced; declare a new one with another name, and link to that.
-- **A disk is never deleted as a side effect.** An instance that would take a disk with it, or whose deletion protection at Google is on, is neither deleted nor replaced. This is looked at again just before the request. An instance cannot bring its own disks either: each is a declared resource. Instances that are no longer declared, or are replaced, are deleted before anything else happens, and disks are detached before any is attached, so that another instance can have them. A disk that is no longer declared is deleted only by a plan that neither makes, stops nor starts an instance, and only while every declared instance runs. So it is never deleted by one in which an instance gives it up, or before that instance has started from another one.
+- **The engine never deletes a disk as a side effect.** Google does, with [an instance that it ends](#an-instance-that-google-ends). An instance that would take a disk with it, or whose deletion protection at Google is on, is neither deleted nor replaced. This is looked at again just before the request. An instance cannot bring its own disks either: each is a declared resource. Instances that are no longer declared, or are replaced, are deleted before anything else happens, and disks are detached before any is attached, so that another instance can have them. A disk that is no longer declared is deleted only by a plan that neither makes, stops nor starts an instance, and only while every declared instance runs. So it is never deleted by one in which an instance gives it up, or before that instance has started from another one.
 - **A disk is taken off by its device name, because Google knows no other way.** So just before the request the engine looks whether that name still belongs to the disk that was planned, and sends nothing if it does not.
 - **What would keep an instance off is looked for before it is stopped:** whether each new disk is declared in its zone, is declared for no other instance and is used by none that keeps it, whether each device name can be put into a request and belongs to no other disk of the instance, and whether the new boot disk has the same architecture as the present one and starts in the same way (UEFI or not), as far as Google or the declaration says that for both. Only a data disk that each instance just reads can belong to several. Before an instance is made or replaced, the same is looked for as far as it applies, and that exactly one boot disk is declared. The plan is refused otherwise.
 - **Google's fingerprints are used where it has them:** for labels, tags, metadata and subnetworks. The plan holds the one that was read, and Google refuses the change if the resource has another one by then.

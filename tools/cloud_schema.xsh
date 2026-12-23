@@ -57,13 +57,14 @@ pure requests(resources: Map[Any], names: List[Str]) -> Result[Map[Any], Error] 
 const KINDS = ["Disk", "Firewall", "Image", "Instance", "Network", "Subnetwork"]
 
 # The fields that a declaration may have: those that cost nothing, or whose cost the engine names. Whether others cost something is
-# unknown to it. Some that are missing here also let Google delete an instance by itself, or are never reported, so that they would look
-# changed for good. Records that are not listed have every field that a client can set.
+# unknown to it. Some that are missing here are never reported, so that they would look changed for good. Records that are not listed have
+# every field that a client can set.
 const FIELDS: Map[List[Str]] = {
   # An address of one's own choice would be a reserved one, which can cost more.
   AccessConfig: ["name", "networkTier", "type"],
   AttachedDisk: ["autoDelete", "boot", "deviceName", "mode", "source"],
   Disk: ["description", "guestOsFeatures", "labels", "sizeGb", "sourceImage", "type"],
+  Duration: ["seconds"],
   Image: ["architecture", "description", "family", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
   Instance: [
     "canIpForward", "deletionProtection", "description", "disks", "hostname", "labels", "machineType", "metadata",
@@ -72,7 +73,7 @@ const FIELDS: Map[List[Str]] = {
   # Google sets the fingerprints of these anew with each change.
   Metadata: ["items"],
   NetworkInterface: ["accessConfigs", "ipv6AccessConfigs", "network", "networkIP", "stackType", "subnetwork"],
-  Scheduling: ["automaticRestart", "onHostMaintenance", "preemptible", "provisioningModel"],
+  Scheduling: ["automaticRestart", "instanceTerminationAction", "maxRunDuration", "onHostMaintenance", "preemptible", "provisioningModel"],
   Subnetwork: ["description", "ipCidrRange", "ipv6AccessType", "network", "privateIpGoogleAccess", "secondaryIpRanges", "stackType"],
   Tags: ["items"],
 }
@@ -126,11 +127,16 @@ pure reduced(schemas: Map[Any]) -> Result[Map[Any], Error] {
   Ok(out)
 }
 
+# What a schema of Google's is called here. XSH has a type of its own with that name.
+pure called(name: Str) -> Str {
+  if name == "Duration" { "RunDuration" } else { name }
+}
+
 # The type of a field. `named` is the name for an enumeration or a record that Google gives no name.
 pure type_of(part: Map[Any], named: Str) -> Result[Str, Error] {
   if "enum" in part or "properties" in part { return Ok(named) }
   let other = text(part.get("$ref") ?? null)
-  if other != "" { return Ok(other) }
+  if other != "" { return Ok(called(other)) }
   match text(part.get("type") ?? null) {
     "string" => Ok("Str")
     "boolean" => Ok("Bool")
@@ -170,7 +176,7 @@ pure typed_module(document: Map[Any]) -> Result[Str, Error] {
     f"##! Made by tools/cloud_schema.xsh from revision {document.get("revision")?.require(Str)?} of Google's description. Do not edit it.",
   ]
   let schemas = reduced(object(document.get("schemas")?))?
-  for {key: name, value: schema} in schemas { lines += record(object(object(schema).get("properties")?), name)? }
+  for {key: name, value: schema} in schemas { lines += record(object(object(schema).get("properties")?), called(name))? }
   Ok(lines.join("\n"))
 }
 

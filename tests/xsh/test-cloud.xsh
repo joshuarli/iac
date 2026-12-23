@@ -27,6 +27,68 @@ allowed = [{IPProtocol = "tcp", ports = ["22"]}]
 
 """
 # Google adds details to both of these, also inside the list of disks.
+const WORKER = "scheduling = {maxRunDuration = {seconds = \"28800\"}, instanceTerminationAction = \"DELETE\", automaticRestart = false}"
+
+# A bigger instance than the drill's, that Google deletes with its disk after eight hours.
+pure ending() -> Str {
+  DISK + MACHINE.replace("e2-micro", with: "e2-standard-2").replace("autoDelete = false", with: "autoDelete = true").replace("tags =", with: f"{WORKER}\ntags =")
+}
+
+test a_bigger_instance_is_made_only_if_google_ends_it { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  let after = ", at most 86400"
+  for wrong in [
+    {body: ending().replace(WORKER, with: ""), says: after},
+    {body: ending().replace("maxRunDuration = {seconds = \"28800\"}, ", with: ""), says: after},
+    {body: ending().replace("28800", with: "86401"), says: after}, {body: ending().replace("28800", with: "0"), says: after}, {body: ending().replace("28800", with: "8h"), says: after},
+    {body: ending().replace("\"DELETE\"", with: "\"STOP\""), says: "declare scheduling.instanceTerminationAction = \"DELETE\""},
+    {body: ending().replace("instanceTerminationAction = \"DELETE\", ", with: ""), says: "declare scheduling.instanceTerminationAction = \"DELETE\""},
+    {body: ending().replace("automaticRestart = false", with: "automaticRestart = true"), says: "a restart would begin its time anew"},
+    {body: ending().replace(", automaticRestart = false", with: ""), says: "a restart would begin its time anew"},
+    {body: ending().replace("autoDelete = true", with: "autoDelete = false"), says: "its disk iac-trial-disk with it; declare autoDelete = true"},
+    {body: ending().replace("protected = false", with: "protected = true"), says: "its disk iac-trial-disk with it; declare that with protected = false"},
+    {body: ending().replace("tags =", with: "deletionProtection = true\ntags ="), says: "so it cannot be protected"},
+    # Half of an end is none, however small the machine is.
+    {body: ending().replace("e2-standard-2", with: "e2-micro").replace("\"DELETE\"", with: "\"STOP\""), says: "declare scheduling.instanceTerminationAction = \"DELETE\""},
+  ] { assert wrong.says in problem(planned(at, wrong.body)), problem(planned(at, wrong.body)) }
+  # One that is there cannot be replaced by one without an end either.
+  make(at, DISK + MACHINE)?
+  assert after in problem(planned(at, DISK + MACHINE.replace("e2-micro", with: "e2-standard-2")))
+}
+
+test an_instance_with_an_end_can_be_ended_earlier { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, ending())?
+  assert summary(planned(at, ending())?).is_empty() and "set autoDelete to false first" in problem(planned(at, ""))
+  let untied = ending().replace("autoDelete = true", with: "autoDelete = false")
+  assert [step.verb for step in planned(at, untied)?.steps] == ["setDiskAutoDelete"]
+  make(at, untied)?
+  assert summary(planned(at, "")?) == ["delete instance", "delete disk"]
+  make(at, "")?
+  assert known(at)?.resources.is_empty() and cloud.load(at.state, PROJECT)?.resources.is_empty()
+}
+
+test what_google_ended_by_itself_is_only_forgotten { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, ending())?
+  let now = known(at)?
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...now, resources: {}})? }?
+  let before = writes(at)?
+  make(at, "")?
+  assert writes(at)? == before and cloud.load(at.state, PROJECT)?.resources.is_empty()
+}
+
+test the_trial_worker_ends_by_itself_and_reaches_no_network_outside { |_ctx|
+  let wanted = cloud.declared(schema()?, (fs.cwd()? / "tests/fixtures/cloud/trial-worker.toml").read_text()?)?
+  let none: List[cloud.Recorded] = []
+  let state = cloud.State(project: wanted.project, resources: none, intent: null, abandoned: [])
+  let plan = cloud.plan(schema()?, wanted, state, cloud.Live(resources: {}, unseen: []))?
+  assert doings(plan) == ["create iac-trial-worker", "create iac-trial-worker-ssh", "create iac-trial-worker", "create iac-trial-worker"], doings(plan).join(", ")
+  let machine = [item.fields for item in wanted.resources if item.kind == cloud.Instance][0]
+  for wire in machine.get("networkInterfaces")?.require(List[Map[Any]])? { assert "accessConfigs" not in wire and "ipv6AccessConfigs" not in wire }
+  assert "serviceAccounts" not in machine
+}
+
 const VM = """
 [[resources]]
 kind = "disk"
@@ -1880,7 +1942,7 @@ test nothing_that_costs_money_is_planned_unless_declared { |ctx|
     {body: both.replace("labels = {use = \"web\"}\ntags", with: "guestAccelerators = [{acceleratorCount = 1}]\ntags"), says: "instance iac-trial-vm: guestAccelerators: whether this costs something is not known here"},
     {body: both.replace(boot, with: "disks = [{boot = true, initializeParams = {diskSizeGb = \"999\"}}]"), says: "instance iac-trial-vm: disks[0]: declare the disk as a resource and link to it"},
     {body: both.replace("boot = true", with: "boot = true, forceAttach = true"), says: "instance iac-trial-vm: disks.forceAttach: whether this costs something is not known here"},
-    {body: both.replace("tags =", with: "scheduling = {maxRunDuration = {seconds = \"60\"}}\ntags ="), says: "instance iac-trial-vm: scheduling.maxRunDuration: whether this costs something is not known here"},
+    {body: both.replace("tags =", with: "scheduling = {terminationTime = \"2027-01-01T00:00:00Z\"}\ntags ="), says: "instance iac-trial-vm: scheduling.terminationTime: whether this costs something is not known here"},
     {body: both.replace("sizeGb = \"10\"", with: ""), says: "disk iac-trial-disk: type and sizeGb must be declared, because they decide the cost"},
     {body: both.replace("sizeGb = \"10\"", with: "sizeGb = \"10\"\nsourceImage = \"https://www.googleapis.com/compute/v1/projects/windows-cloud/global/images/windows-2022\""), says: "Google may charge for [\"10 GB pd-standard\",\"image of windows-cloud\"]"},
     {body: NETWORK + FIREWALL.replace("sourceRanges", with: "logConfig = {enable = true}\nsourceRanges"), says: "firewall iac-trial-ssh: Google may charge for [\"firewall logs\"]"},

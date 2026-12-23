@@ -42,6 +42,10 @@ export type Disk = {
   type: Str?,
 }
 
+type RunDuration = {
+  seconds: Str?,
+}
+
 type FirewallAllowed = {
   IPProtocol: Str?,
   ports: List[Str]?,
@@ -228,6 +232,12 @@ type NetworkRoutingConfig = {
   routingMode: NetworkRoutingConfigRoutingMode?,
 }
 
+enum SchedulingInstanceTerminationAction: Str {
+  SchedulingInstanceTerminationAction_DELETE = "DELETE",
+  SchedulingInstanceTerminationAction_INSTANCE_TERMINATION_ACTION_UNSPECIFIED = "INSTANCE_TERMINATION_ACTION_UNSPECIFIED",
+  SchedulingInstanceTerminationAction_STOP = "STOP",
+}
+
 enum SchedulingOnHostMaintenance: Str {
   SchedulingOnHostMaintenance_MIGRATE = "MIGRATE",
   SchedulingOnHostMaintenance_TERMINATE = "TERMINATE",
@@ -242,6 +252,8 @@ enum SchedulingProvisioningModel: Str {
 
 type Scheduling = {
   automaticRestart: Bool?,
+  instanceTerminationAction: SchedulingInstanceTerminationAction?,
+  maxRunDuration: RunDuration?,
   onHostMaintenance: SchedulingOnHostMaintenance?,
   preemptible: Bool?,
   provisioningModel: SchedulingProvisioningModel?,
