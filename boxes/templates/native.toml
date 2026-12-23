@@ -1,0 +1,2 @@
+# Commands run as you, directly on the host, with nothing separating them from it.
+isolation = "native"

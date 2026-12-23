@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "tools": {
+    "git": {
+      "assets": {
+        "aarch64-apple-darwin": {
+          "name": "git-2.56.0-aarch64-apple-darwin.tar.xz",
+          "sha256": "6680820aa552fef036da99682bfcde9f71729b539b28477265119ea3d210ce26",
+          "size": 3104780
+        },
+        "aarch64-unknown-linux-musl": {
+          "name": "git-2.56.0-aarch64-unknown-linux-musl.tar.xz",
+          "sha256": "eee3a2cd638cab80d6a9a8ae4c33ec2faf7af78a498f3b88c8b98d54b140900b",
+          "size": 3767444
+        },
+        "x86_64-unknown-linux-musl": {
+          "name": "git-2.56.0-x86_64-unknown-linux-musl.tar.xz",
+          "sha256": "7482a9349ba0c41481113cb7e75fd98999ab20f968ed669a5dc8e4d2caad5ab0",
+          "size": 4289732
+        }
+      },
+      "product": "git",
+      "repository": "laputa-systems/git-build",
+      "tag": "release-3211f58f3c8a4128570080a811b9e1167eeffcfd",
+      "version": "2.56.0"
+    },
+    "ssh": {
+      "assets": {
+        "aarch64-apple-darwin": {
+          "name": "ssh-10.6p1-aarch64-apple-darwin.tar.xz",
+          "sha256": "fc56c02e62cda1a4dee2c8caad1b803c3cd9af8be484d5dc3dae8986fe7e7394",
+          "size": 514144
+        },
+        "aarch64-unknown-linux-musl": {
+          "name": "ssh-10.6p1-aarch64-unknown-linux-musl.tar.xz",
+          "sha256": "c5b2c0276081b6090369d8d439ae4b014520fa9354970aeb1963a9393bc878e5",
+          "size": 689412
+        },
+        "x86_64-unknown-linux-musl": {
+          "name": "ssh-10.6p1-x86_64-unknown-linux-musl.tar.xz",
+          "sha256": "ad09afefb9962a70d133fb16c38eb386fc217b3c981160769ac57f8d82de0b10",
+          "size": 747908
+        }
+      },
+      "product": "ssh",
+      "repository": "laputa-systems/ssh-build",
+      "tag": "release-9aef85023dfbd71a1d8e496f79fa66dbbf893e6a",
+      "version": "10.6p1"
+    }
+  }
+}
