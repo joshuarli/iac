@@ -244,7 +244,7 @@ scheduling = {maxRunDuration = {seconds = "28800"}, instanceTerminationAction = 
 
 `plan` refuses to make it without all three of these scheduling fields, for more than 86400 seconds, with deletion protection, or with a disk that is protected or not tied to it with `autoDelete`. Smaller instances may have an end too, by the same rules.
 
-- **It works for ordinary instances, not only for Spot.** [Google's guide](https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime) requires the action for them, allows 30 seconds to 120 days, and says that the deletion can begin up to 30 seconds late. It logs that deletion as `compute.instances.deferredDelete`. The [API reference](https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances) says that a disk with `autoDelete` goes when its instance is deleted; it says nothing special about this kind of deletion. All read on 2026-12-23, and not yet tried.
+- **It works for ordinary instances, not only for Spot.** [Google's guide](https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime) requires the action for them, allows 30 seconds to 120 days, and says that the deletion can begin up to 30 seconds late. It logs that deletion as `compute.instances.deferredDelete`. The [API reference](https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances) says that a disk with `autoDelete` goes when its instance is deleted; it says nothing special about this kind of deletion. All read on 2026-12-23, and seen the same day in [the trial](#what-the-trial-showed): the deletion began within six seconds of the announced time and took the disk with it.
 - **The time counts from when the instance runs.** Rebooting changes nothing. Stopping it clears the time, also from inside with `poweroff` or by a host error. Then the machine costs nothing, but its disk does, and nothing deletes either. Starting it again begins the whole time anew, which is why `automaticRestart` has to be off.
 - **Only the instance and its disks end.** A disk whose instance was never made, because the plan was interrupted before that, stays. So do images and firewall rules.
 - **To end it earlier,** first apply the declaration with `autoDelete = false`, then one without the instance and its disks.
@@ -301,7 +301,26 @@ $X plan $D $W/proof 3 24
 
 Never run `poweroff` in it; that stops the clock.
 
-**What it is to show.** The work is what waits for memory on Threadripper: this repository's `xsht test`, at 4 GB, three times; and the test suite of xsh, built from vendored sources. For each task: the time from the push to the result, the largest memory use, whether the result is the same as on Threadripper, and how long the same task waited and ran there. The cost of a finished task is the hourly price of everything declared, times the hours from start to deletion, divided by the tasks that finished; the idle and set-up time is in it. After the end, the last plan above shows that nothing is left.
+#### What the trial showed
+
+One worker ran on 2026-12-23 from 17:51 to 20:52 UTC, from `8259ac9`, with `maxRunDuration` set to three hours in a copy of the declaration, so that Google's own deletion could be seen. All else was as declared above.
+
+**Workers on demand are not worth having now.** The long job took three times as long as on Threadripper, with the wait for memory there counted. The short one won only while it asked Threadripper for too much: `xsht test` of this repository waited 9.5 minutes for 4 GB, but uses at most 1.3 GB, and the one time it asked for 2 GB it started at once and was done in 92 seconds. So asking for no more than a job needs gains more than a worker does. Consider workers again if jobs that need 7 GB regularly wait longer than about 90 minutes.
+
+| Job | Threadripper: wait, run | Worker: run | Largest memory use | Result on the worker |
+| --- | --- | --- | --- | --- |
+| `xsht test` here, 695 tests | 571 s, then 387 s on two cores; 0 s, then 92 s on all | 747, 641, 616 and 617 s | 1.3 GB there, 0.95 GB here | the last two passed, as on Threadripper; the first two failed 4 and 3 tests, for want of what is named below |
+| xsh at `4c92155eb`: build of its programs from crates fetched beforehand, and its native suite, 18373 tests | 272 s, then 2370 s on two cores | 7722 s | 5.8 GB there while building, not counting file cache; the 7 GB limit held here | 24 tests failed that pass on Threadripper. There one other test failed, only while the host was busy |
+
+- **Cost.** Everything declared is $0.07 an hour at list prices, so the three hours cost about $0.21. That is $0.04 for each of the five jobs that ran to the end, or $0.11 for each of the two that passed. By run time alone, one `xsht test` costs $0.01 and the xsh job $0.15. These are list prices and not the bill, which was not looked at.
+- **Its two vCPUs are one core.** `xsht` runs one test for each physical core, so the first run and the xsh job used about half of the machine. With `-j 2`, `xsht test` took about 620 s instead of 747.
+- **Setting up.** 46 s to upload the image's archive, under two minutes to make everything, and half a minute until SSH answered. The 1.5 GB for the xsh job took 105 s through boxes, and unpacking it 129 s.
+- **The whole of xsh's tests does not fit.** Compiling the unit tests of its library was killed at 7 GB on Threadripper, even as the only job. The native suite is the largest part that fits. It ran in the root filesystem of xsh's pinned test image, without network.
+- **The 24 failures come from the machine and the set-up,** going by their messages. 21 tests expect a filesystem that cannot share blocks between copies, and the image's XFS can. Two expect CPU features that the worker does not report. One found another `USER` than the account that ran it.
+- **`xsht test` here needs `python3`,** for the snapshot schedule of discover, which the image does not have. One of its tests also takes longer than the default limit of two minutes on the worker, so the later runs had `--timeout 600s`.
+- **Threadripper was busy with other work,** so its times are what a job gets there, not what the machine can do. Each was measured once. The two-core time of the xsh job is from a run whose set-up failed 80 tests; the result is from a later run in xsh's test container, with the programs already built.
+
+**The end.** Right after the start Google reported the action `DELETE`, the end at 20:51:48, a disk with `autoDelete`, and no external address. The instance was stopping at 20:51:54. The disk was gone at 20:52:10 and the instance at 20:52:15. Then the image and the firewall rule were deleted as above. Google answered 404 for all four, and the bucket was gone too.
 
 ### Making an image
 
