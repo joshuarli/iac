@@ -22,3 +22,14 @@ writer = "iac"
 state = "active"
 apply = false
 evidence = "obs:threadripper:service:tansu-http-redirect"
+
+[[resources]]
+id = "inventory/threadripper-tansu-dev"
+kind = "service"
+host = "threadripper"
+name = "tansu-dev"
+owner = "tansu-dev"
+writer = "iac"
+state = "active"
+apply = false
+evidence = "obs:threadripper:service:tansu-dev"
