@@ -46,6 +46,8 @@ export const REQUESTS: Map[List[Str]] = {
   # For an instance that has a service account: https://docs.cloud.google.com/compute/docs/metadata/setting-custom-metadata
   "POST projects/*/zones/*/instances/*/setMetadata": ["compute.instances.get", "compute.instances.setMetadata", "iam.serviceAccounts.actAs"],
   "POST projects/*/zones/*/instances/*/setTags": ["compute.instances.setTags"],
+  # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/addAccessConfig
+  "POST projects/*/zones/*/instances/*/addAccessConfig": ["compute.instances.addAccessConfig", "compute.networks.useExternalIp", "compute.subnetworks.useExternalIp"],
   "POST projects/*/zones/*/instances/*/stop": ["compute.instances.stop"],
   "POST projects/*/zones/*/instances/*/detachDisk": ["compute.instances.detachDisk"],
   "PATCH projects/*/zones/*/instances/*/updateShieldedInstanceConfig": ["compute.instances.updateShieldedInstanceConfig"],
@@ -132,7 +134,7 @@ export pure roles() -> List[Role] {
 
 ## Things that the engine never does, some of which would let it give itself more. Only a sample: Google has thousands.
 export const OUTSIDE = [
-  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.addAccessConfig", "compute.instances.osAdminLogin",
+  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.deleteAccessConfig", "compute.instances.osAdminLogin",
   "compute.instances.setIamPolicy", "compute.instances.setMachineType", "compute.projects.setCommonInstanceMetadata", "compute.routes.create", "iam.roles.create",
   "iam.roles.update", "iam.serviceAccountKeys.create", "iam.serviceAccounts.create", "iam.serviceAccounts.getAccessToken",
   "iam.serviceAccounts.implicitDelegation", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",

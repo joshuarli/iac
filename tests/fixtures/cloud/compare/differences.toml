@@ -10,12 +10,11 @@ differences = [
 ]
 
 [[reviewed]]
-reason = "The engine changes only labels, tags, metadata, deletion protection, shieldedInstanceConfig and the disks of an instance, and makes a new one for the rest. The provider has a request for each of these changes. For some of them it has to stop the instance, and refuses that while applying unless allow_stopping_for_update is set."
+reason = "The engine changes only labels, tags, metadata, deletion protection, shieldedInstanceConfig and the disks of an instance, and adds an external IPv4 address, and makes a new one for the rest. The provider has a request for each of these changes. For some of them it has to stop the instance, and refuses that while applying unless allow_stopping_for_update is set."
 differences = [
   {case = "machine type", resource = "instance/iac-trial-vm", plans = ["replace: machineType", "update: machineType", "update: machineType"]},
   {case = "account scopes", resource = "instance/iac-trial-vm", plans = ["replace: serviceAccounts", "update: serviceAccounts", "update: serviceAccounts"]},
   {case = "host maintenance", resource = "instance/iac-trial-vm", plans = ["replace: scheduling", "update: scheduling", "update: scheduling"]},
-  {case = "external address", resource = "instance/iac-trial-vm", plans = ["replace: networkInterfaces", "update: networkInterfaces", "update: networkInterfaces"]},
   {case = "ip forwarding", resource = "instance/iac-trial-vm", plans = ["replace: canIpForward", "update: canIpForward", "update: canIpForward"]},
   {case = "someone changed the machine type", resource = "instance/iac-trial-vm", plans = ["replace: machineType", "update: machineType", "update: machineType"]},
 ]

@@ -58,6 +58,7 @@
       "compute.images.setLabels",
       "compute.images.update",
       "compute.images.useReadOnly",
+      "compute.instances.addAccessConfig",
       "compute.instances.attachDisk",
       "compute.instances.create",
       "compute.instances.delete",

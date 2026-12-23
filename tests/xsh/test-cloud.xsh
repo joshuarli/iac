@@ -1040,6 +1040,142 @@ test an_external_address_that_is_lost_is_named_and_does_not_block_the_way { |ctx
   }
 }
 
+# The protected machine, before it is declared with an external IPv4 address and after.
+pure closed() -> Str {
+  kept(wired().replace(", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]", with: "").replace(", \"external IPv4 address\"", with: ""))
+}
+
+pure opened() -> Str {
+  kept(wired())
+}
+
+const OPENING = ["addAccessConfig iac-trial-vm"]
+
+# The external IPv4 address that the machine has at Google, or an empty text.
+proc outside(at: Trial) -> Result[Str, Error] {
+  let entries = cloud.items_of(cloud.object(cloud.items_of(machine_now(at)?.get("networkInterfaces")?)[0]).get("accessConfigs") ?? null)
+  assert entries.len() <= 1
+  Ok(if entries.is_empty() { "" } else { cloud.text(cloud.object(entries[0]).get("natIP") ?? null) })
+}
+
+proc without_ipv4_entry(at: Trial) -> Result[Unit, Error] {
+  let wire = cloud.object(cloud.items_of(machine_now(at)?.get("networkInterfaces")?)[0])
+  meddle(at, MACHINE_AT, {networkInterfaces: [wire.remove("accessConfigs")]})
+}
+
+test a_protected_instance_that_runs_gets_an_external_address { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, closed())?
+  let before = machine_now(at)?
+  let sent = writes(at)?
+  assert "Google may charge for [\"e2-micro\",\"external IPv4 address\"], and its declaration allows [\"e2-micro\"] as costs" in problem(planned(at, opened().replace(", \"external IPv4 address\"", with: "")))
+  let plan = planned(at, opened())?
+  assert cloud.render(plan) == "add an external IPv4 address to instance iac-trial-vm\n  Google may charge for: e2-micro, external IPv4 address\n  external IPv4 address of nic0: nothing -> \"ONE_TO_ONE_NAT\"", cloud.render(plan)
+  applied(at, opened(), plan)?
+  # Nothing but the address is different, so it was neither stopped nor replaced.
+  let after = machine_now(at)?
+  let wire = cloud.object(cloud.items_of(after.get("networkInterfaces")?)[0])
+  assert outside(at)?.starts_with("192.0.2.") and writes(at)? == sent + 1 and after.get("status")? == "RUNNING"
+  assert json.encode(after.set("networkInterfaces", [wire.remove("accessConfigs")]))? == json.encode(before)?
+  assert cloud.render(planned(at, opened())?) == "nothing to change"
+  # It is not taken away or changed again, and nothing else about the interface can change with it.
+  assert "networkInterfaces[0].accessConfigs is no longer declared; declare the value it should have" in problem(planned(at, closed()))
+  let fixed = "networkInterfaces cannot change without replacing it, and it is protected"
+  for entry in ["accessConfigs = []", "accessConfigs = [{type = \"ONE_TO_ONE_NAT\", networkTier = \"STANDARD\"}]", "accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}, {type = \"ONE_TO_ONE_NAT\"}]"] {
+    let costs = if entry.ends_with("= []") { "" } else if entry.split("{").len() == 3 { ", \"external IPv4 address\", \"external IPv4 address\"" } else { ", \"external IPv4 address\"" }
+    let body = opened().replace("accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]", with: entry).replace(", \"external IPv4 address\"", with: costs)
+    assert fixed in problem(planned(at, body)), f"{entry}: {problem(planned(at, body))}"
+  }
+  let other = trial(test.temp_dir(ctx)? / "other")?
+  make(other, closed())?
+  assert fixed in problem(planned(other, opened().replace("IPV4_ONLY", with: "IPV4_IPV6")))
+  assert "natIP: whether this costs something is not known here" in problem(planned(other, opened().replace("\"ONE_TO_ONE_NAT\"", with: "\"ONE_TO_ONE_NAT\", natIP = \"192.0.2.1\"")))
+  assert writes(at)? == sent + 1 and outside(other)? == ""
+}
+
+test an_external_address_is_added_once_wherever_that_is_interrupted { |ctx|
+  for step in cloud.STEPS + ["request", "answer"] {
+    let at = trial(test.temp_dir(ctx)? / step)?
+    make(at, closed())?
+    let sent = writes(at)?
+    let plan = planned(at, opened())?
+    if step not in cloud.STEPS { (at.google / "fault").write(step)? }
+    assert applied(at, opened(), plan, stop_at: step) is Err(_)
+    assert settled(at)? == (step != "recorded") and !settled(at)?
+    # Only a request that was lost on its way is sent twice.
+    assert writes(at)? == sent + (if step == "request" { 2 } else { 1 }) and outside(at)? != "", step
+    assert cloud.render(planned(at, opened())?) == "nothing to change"
+  }
+  # Google does it, and does not list it yet when it is settled.
+  let at = trial(test.temp_dir(ctx)? / "unlisted")?
+  make(at, closed())?
+  let sent = writes(at)?
+  assert applied(at, opened(), planned(at, opened())?, stop_at: "sent") is Err(_)
+  let listed = known(at)?
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know({...listed, operations: []})? }?
+  assert "does not list this change yet" in failed(settled(at)) and writes(at)? == sent + 1
+  env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.know(listed)? }?
+  assert settled(at)? and cloud.render(planned(at, opened())?) == "nothing to change"
+}
+
+test an_external_address_that_google_refuses_is_not_recorded { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, closed())?
+  let plan = planned(at, opened())?
+  let before = cloud.load(at.state, PROJECT)?
+  for case in [{fault: "refusal", says: "Required permission is missing"}, {fault: "operation", says: "QUOTA_EXCEEDED"}] {
+    (at.google / "fault").write(case.fault)?
+    assert case.says in message(applied(at, opened(), plan)) and outside(at)? == ""
+    assert cloud.load(at.state, PROJECT)? == before and planned(at, opened())? == plan
+  }
+  # Someone else is faster. Nothing is sent, and what they did only has to be recorded.
+  let sent = writes(at)?
+  let wire = cloud.object(cloud.items_of(machine_now(at)?.get("networkInterfaces")?)[0])
+  meddle(at, MACHINE_AT, {networkInterfaces: [wire.set("accessConfigs", [{type: "ONE_TO_ONE_NAT", natIP: "192.0.2.200"}])]})?
+  assert "plan again" in message(applied(at, opened(), plan))
+  make(at, opened())?
+  assert writes(at)? == sent and outside(at)? == "192.0.2.200" and cloud.render(planned(at, opened())?) == "nothing to change"
+}
+
+test an_external_address_is_added_after_everything_that_stops_an_instance { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, closed())?
+  let moved = naming(from_next(opened()), "iac-trial-disk")
+  assert doings(planned(at, moved)?) == SWAP_STEPS + OPENING
+  make(at, moved)?
+  assert outside(at)? != "" and cloud.render(planned(at, moved)?) == "nothing to change"
+  # The same for a change that stops an instance without a new disk.
+  let loose = trial(test.temp_dir(ctx)? / "loose")?
+  make(loose, secured(closed().replace("protected = true\ncosts = [\"e2-micro\"", with: "costs = [\"e2-micro\""), true))?
+  let relaxed = secured(wired(), false)
+  assert doings(planned(loose, relaxed)?) == ["stop iac-trial-vm", "updateShieldedInstanceConfig iac-trial-vm", "start iac-trial-vm"] + OPENING
+  make(loose, relaxed)?
+  assert outside(loose)? != "" and cloud.render(planned(loose, relaxed)?) == "nothing to change"
+}
+
+test an_external_address_that_someone_took_away_is_added_again_or_given_up { |ctx|
+  let at = trial(test.temp_dir(ctx)?)?
+  make(at, opened())?
+  without_ipv4_entry(at)?
+  assert doings(planned(at, opened())?) == OPENING
+  # While the instance is off, Google may list no address, and that is no reason to do anything.
+  meddle(at, MACHINE_AT, {status: "TERMINATED"})?
+  assert cloud.size(planned(at, opened())?) == 0
+  meddle(at, MACHINE_AT, {status: "RUNNING"})?
+  make(at, opened())?
+  assert outside(at)? != "" and cloud.render(planned(at, opened())?) == "nothing to change"
+  # Declaring that there is none is only recorded, once someone has taken it away.
+  without_ipv4_entry(at)?
+  let sent = writes(at)?
+  let none = opened().replace("accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]", with: "accessConfigs = []").replace(", \"external IPv4 address\"", with: "")
+  assert planned(at, none)?.steps.is_empty() and planned(at, none)?.redeclared.len() == 1
+  make(at, none)?
+  assert writes(at)? == sent and cloud.render(planned(at, none)?) == "nothing to change"
+  # One that never had an address gets none while it is off.
+  meddle(at, MACHINE_AT, {status: "TERMINATED"})?
+  assert "instance iac-trial-vm: it is TERMINATED, and gets an external IPv4 address only while it runs; plan again when it is RUNNING" in problem(planned(at, opened()))
+}
+
 test a_swap_interrupted_anywhere_is_finished_and_the_instance_runs { |ctx|
   for step in cloud.STEPS + ["request", "answer"] {
     let at = trial(test.temp_dir(ctx)? / step)?

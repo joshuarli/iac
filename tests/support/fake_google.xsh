@@ -118,6 +118,20 @@ export pure described(requests: Map[Any], method: Str, path: Str, names: List[St
   false
 }
 
+# Why an interface gets no external address: https://docs.cloud.google.com/compute/docs/ip-addresses/configure-static-external-ip-address says that
+# one that is there has to be removed first. The words are made up.
+pure unopened(instance: Map[Any], name: Str) -> Str {
+  let found = [object(item) for item in items_of(instance.get("networkInterfaces") ?? null) if object(item).get("name") == Ok(name)]
+  if found.is_empty() { return f"The instance has no network interface '{name}'" }
+  if items_of(found[0].get("accessConfigs") ?? null).is_empty() { "" } else { "At most one access config currently supported" }
+}
+
+# An instance whose network interfaces have the names that Google gives them.
+pure wired(fields: Map[Any]) -> Map[Any] {
+  let wires = items_of(fields.get("networkInterfaces") ?? null)
+  if wires.is_empty() { fields } else { fields.set("networkInterfaces", [object(wires[index]).set("name", f"nic{index}") for index in range(wires.len())]) }
+}
+
 # What a method makes of a resource.
 pure changed(target: Str, verb: Str, before: Map[Any], body: Map[Any], query: Map[Str]) -> Map[Any] {
   match verb {
@@ -129,6 +143,14 @@ pure changed(target: Str, verb: Str, before: Map[Any], body: Map[Any], query: Ma
       if object(item).get("deviceName") == query.get("deviceName") { reported(object(item).set("autoDelete", query.get("autoDelete") == Ok("true"))) } else { object(item) }
       for item in items_of(before.get("disks") ?? null)
     ])
+    "addAccessConfig" => {
+      let given: Map[Any] = {name: "External NAT", networkTier: "PREMIUM", type: "ONE_TO_ONE_NAT"}
+      let entry = patched(given, body).set("natIP", query.get("address") ?? "")
+      before.set("networkInterfaces", [
+        if object(item).get("name") == query.get("networkInterface") { object(item).set("accessConfigs", [entry]) } else { object(item) }
+        for item in items_of(before.get("networkInterfaces") ?? null)
+      ])
+    }
     else => patched(before, body)
   }
 }
@@ -291,6 +313,10 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     } }
   }
   var after = now
+  if verb == "addAccessConfig" {
+    let problem = unopened(now, query.get("networkInterface") ?? "")
+    if problem != "" { return Ok(refusal(400, problem)) }
+  }
   if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] {
     let busy = [
       text(object(disk).get("source") ?? null) for {key: other, value: fields} in before.resources if other != target
@@ -304,7 +330,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   let id = if making { f"{9000 + before.next}" } else { text(now.get("id") ?? null) }
   let operation: Map[Any] = {name: f"operation-{before.next}", status: "RUNNING", clientOperationId: request, targetId: id, place: words[2..if words[2] == "global" { 3 } else { 4 }].join("/")}
   let finished: Map[Any] = {...operation, status: "DONE"}
-  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(body.set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING").set("lastStartTimestamp", f"time {before.next}"), f"192.0.2.{before.next}") } else { body }
+  let full = if "/images" in path { body.set("rawDisk", {containerType: "TAR", source: ""}).set("archiveSizeBytes", "1000").set("diskSizeGb", "1") } else if "disks" in body { addressed(wired(body).set("disks", attached(items_of(body.get("disks") ?? null))).set("status", "RUNNING").set("lastStartTimestamp", f"time {before.next}"), f"192.0.2.{before.next}") } else { body }
   var resources = before.resources
   # Google takes a while to stop an instance, also one that it deletes, and says STOPPING meanwhile.
   if "/instances/" in target and (method == "DELETE" or verb == "stop") {
@@ -315,7 +341,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
   }
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
     resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
-  } else { resources = resources.set(target, if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] { after } else { reported(changed(target, verb, now, body, query)) }) }
+  } else { resources = resources.set(target, if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] { after } else { reported(changed(target, verb, now, body, query.set("address", f"192.0.2.{before.next}"))) }) }
   know(Known(resources:, operations: before.operations + [finished], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1))?
   Ok(answer(200, operation))
 }
