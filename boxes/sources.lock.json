@@ -2,60 +2,6 @@
   "schema_version": 1,
   "inputs": [
     {
-      "name": "xsh-aarch64-apple-darwin",
-      "version": "a9b1734fa817c90c79a9cfc93c350408751c9e1e",
-      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9b1734fa817c90c79a9cfc93c350408751c9e1e/xsh-release-a9b1734fa817c90c79a9cfc93c350408751c9e1e-aarch64-apple-darwin",
-      "size": 22869792,
-      "sha256": "e0808e88ca9383eb6ea8c630cac423e16dda62294929f72209fd9260b1f535a7",
-      "target": "aarch64-apple-darwin",
-      "program": "xsh"
-    },
-    {
-      "name": "xsh-aarch64-unknown-linux-musl",
-      "version": "a9b1734fa817c90c79a9cfc93c350408751c9e1e",
-      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9b1734fa817c90c79a9cfc93c350408751c9e1e/xsh-release-a9b1734fa817c90c79a9cfc93c350408751c9e1e-aarch64-linux-musl",
-      "size": 26198192,
-      "sha256": "9c78c658af7f64b10cbbb6e0c0f975bc47d44d7db6017fffb81a105eabf1e130",
-      "target": "aarch64-unknown-linux-musl",
-      "program": "xsh"
-    },
-    {
-      "name": "xsh-x86_64-unknown-linux-musl",
-      "version": "a9b1734fa817c90c79a9cfc93c350408751c9e1e",
-      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9b1734fa817c90c79a9cfc93c350408751c9e1e/xsh-release-a9b1734fa817c90c79a9cfc93c350408751c9e1e-x86_64-linux-musl",
-      "size": 31692504,
-      "sha256": "81363e00226064c606fdf2102ee7f04b588f59b70668a6192ea6594cb75cabd0",
-      "target": "x86_64-unknown-linux-musl",
-      "program": "xsh"
-    },
-    {
-      "name": "xsht-aarch64-apple-darwin",
-      "version": "a9b1734fa817c90c79a9cfc93c350408751c9e1e",
-      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9b1734fa817c90c79a9cfc93c350408751c9e1e/xsht-release-a9b1734fa817c90c79a9cfc93c350408751c9e1e-aarch64-apple-darwin",
-      "size": 34682992,
-      "sha256": "46978879da6537f0e5b93ba175b03e8b73b07a2666ec9a8c034a55574bceb05a",
-      "target": "aarch64-apple-darwin",
-      "program": "xsht"
-    },
-    {
-      "name": "xsht-aarch64-unknown-linux-musl",
-      "version": "a9b1734fa817c90c79a9cfc93c350408751c9e1e",
-      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9b1734fa817c90c79a9cfc93c350408751c9e1e/xsht-release-a9b1734fa817c90c79a9cfc93c350408751c9e1e-aarch64-linux-musl",
-      "size": 38664880,
-      "sha256": "6a9f42d9a3656fff41a62d63819ec165197d54b1d6b4708bdc60aca5d55c8ee0",
-      "target": "aarch64-unknown-linux-musl",
-      "program": "xsht"
-    },
-    {
-      "name": "xsht-x86_64-unknown-linux-musl",
-      "version": "a9b1734fa817c90c79a9cfc93c350408751c9e1e",
-      "url": "https://github.com/laputa-systems/xsh/releases/download/release-a9b1734fa817c90c79a9cfc93c350408751c9e1e/xsht-release-a9b1734fa817c90c79a9cfc93c350408751c9e1e-x86_64-linux-musl",
-      "size": 46246360,
-      "sha256": "db61725c2a7927f09a430a8d6e2016210fea621cf1db7377203cb3ab353ad74f",
-      "target": "x86_64-unknown-linux-musl",
-      "program": "xsht"
-    },
-    {
       "name": "tmux-aarch64-apple-darwin",
       "version": "3.8a",
       "url": "https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-macos-arm64.tar.gz",

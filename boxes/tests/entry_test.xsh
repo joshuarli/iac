@@ -1,7 +1,5 @@
 type Outcome = {code: Int, stdout: Str, stderr: Str}
 type Summary = {schema: Int, ok: Bool}
-type Input = {name: Str, version: Str, program: Str}
-type Lock = {inputs: List[Input]}
 
 proc boxes(argv: List[Str]) -> Result[Outcome, Error] {
   let entry = fs.cwd()?.parent() / "bin/boxes"
@@ -29,11 +27,10 @@ test doctor_json_is_one_document {
   assert report.schema == 1 and report.ok
 }
 
-test both_runtime_locks_name_one_xsh_revision {
+test iac_buildlib_and_the_tests_use_one_xsh {
   let root = fs.cwd()?
-  let lock = json.read(root / "sources.lock.json")?.require(Lock)?
-  let bootstrap = (root / "bootstrap/buildlib-tasks.lock").read_text()?
-  for item in lock.inputs {
-    if item.program in ["xsh", "xsht"] { assert f" {item.version}\n" in bootstrap }
-  }
+  let pinned = (root.parent() / "bootstrap/xsh.lock").read_text()?
+  assert (root / "bootstrap/buildlib-tasks.lock").read_text()?.starts_with(pinned)
+  let revisions = [line.split(" ")[-1] for line in pinned.lines() + (root.parent() / "bootstrap/xsht.lock").read_text()?.lines()]
+  assert revisions.len() == 6 and set.from(revisions).len() == 1
 }

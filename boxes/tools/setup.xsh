@@ -1,7 +1,7 @@
 ##! Install the pinned toolchain into .tools/bin. Run with `sh bootstrap/buildlib-tasks tools/setup.xsh`.
 ##!
-##! Owned tools come from tools.lock.json and upstream ones from sources.lock.json. Both are verified by
-##! Buildlib and cached by digest, so a repeat run needs no network.
+##! XSH comes from the locks that iac uses, other owned tools from tools.lock.json and upstream ones from
+##! sources.lock.json. All are verified by Buildlib and cached by digest, so a repeat run needs no network.
 
 use locks
 use safe_extract
@@ -12,6 +12,7 @@ use tool_install
 error SetupError = Failed
 
 const OWNED = ["git", "ssh"]
+const RUNTIME = ["xsh", "xsht"]
 
 # XSH #136 rejects the imported downloader when passed directly as a callback.
 proc fetch_release(url: Str, size: Int, dest: Path) -> Result[Unit, Error] {
@@ -23,6 +24,21 @@ proc text_field(item: locks.Input, key: Str) -> Result[Str, Error] {
     text is Str if text != "" => Ok(text)
     else => Err(SetupError.Failed(f"sources.lock.json: {item.name}: {key} must be a nonempty string"))
   }
+}
+
+# The pin of an XSH program in a lock of iac's bootstrap, whose rows are: target, URL, size, SHA-256 and revision.
+proc runtime_input(lock: Path, program: Str, triple: Str) -> Result[locks.Input, Error] {
+  for line in lock.read_text()?.lines() {
+    let row = line.split(" ")
+    if row.len() == 5 and row[0] == triple {
+      let extra: Map[Any] = {program: program}
+      return Ok(locks.Input(
+        name: f"{program}-{triple}", version: row[4], sha256: row[3], urls: [row[1]], size: row[2].parse_int()?, role: null, target: triple,
+        license: null, purpose: null, extra:,
+      ))
+    }
+  }
+  Err(SetupError.Failed(f"{lock} pins no {program} for {triple}"))
 }
 
 # Replace the link in one rename, so a concurrent launcher never finds it missing.
@@ -72,6 +88,7 @@ proc setup(root: Path) -> Result[Unit, Error] {
   let bin = root / ".tools/bin"
   cache.mkdir(parents: true)?
   bin.mkdir(parents: true)?
+  for program in RUNTIME { install_source(runtime_input(root.parent() / f"bootstrap/{program}.lock", program, triple)?, cache, bin)? }
   for item in sources.inputs {
     if item.target == triple {
       install_source(item, cache, bin)?

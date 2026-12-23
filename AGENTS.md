@@ -95,8 +95,8 @@ Paths are relative to `boxes/`, except `bin/boxes`.
 - `lib/remote.xsh`: running boxes on another machine over SSH.
 - `templates/`: one file for each way to make an environment. `image/`: the control host's image.
 - `tools/setup.xsh`, `tools/tasks.xsh`: toolchain setup and tasks, run by Buildlib.
-- `bootstrap/`: Buildlib's task entry, copied verbatim, and its lock. Never edit either by hand.
-- `sources.lock.json`, `tools.lock.json`: upstream and owned tool pins.
+- `bootstrap/`: Buildlib's task entry, copied verbatim, and its lock, whose XSH rows repeat the root's `bootstrap/xsh.lock`.
+- `sources.lock.json`, `tools.lock.json`: upstream and owned tool pins. XSH is pinned once, in the root's `bootstrap/`.
 - `tests/`: `*_test.xsh`, all offline.
 - Its documents: [architecture](docs/boxes/architecture.md), [development](docs/boxes/development.md), [image design](docs/boxes/rfc/BOX-1-alpine-image.md), [lifecycle design](docs/boxes/rfc/BOX-5-lifecycle.md) and [runbook](boxes/runbook/README.md).
 

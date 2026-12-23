@@ -6,6 +6,7 @@ on:
     paths: &boxes
       - boxes/**
       - bin/boxes
+      - bootstrap/xsh*.lock
       - .github/workflows/boxes-*.yml
       - .github/workflows/actions.lock
   pull_request:
