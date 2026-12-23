@@ -91,7 +91,7 @@ $R show >inventory/cloud/roles.json           # after the engine's requests or i
 | --- | --- | --- |
 | `iacCloudRead` | reading each kind of resource but the service account, and listing those that `probe` asks about | the whole project |
 | `iacCloudChange` | changing networks and subnetworks, looking up operations, listing buckets | the whole project |
-| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them, and stopping, starting and rewiring the disks of instances | only what is named `iac-trial-...`, and what `EXACT` lists |
+| `iacCloudChangeNamed` | changing disks, images, instances, firewall rules, buckets and the objects in them, and stopping, starting and rewiring the disks of instances and giving them an external IPv4 address | only what is named `iac-trial-...`, and what `EXACT` lists |
 | `iacCloudActAs` | reading the service account of the instances, and giving it to an instance | only that service account |
 
 Applying needs all four. Planning and adopting need the first, and the last if a service account is declared. The roles follow from one table in `lib/cloud_role.xsh`. A test sends every request to the pretended Google, and fails if one has no entry there or if an entry is never used. It cannot tell whether the permissions in an entry are right: those come from Google's reference, and only a trial proves them.
@@ -219,6 +219,20 @@ The plan makes the new disk, stops the instance, detaches the old disk, attaches
 - **The plan says how the instance is** while it is stopped for this or has no boot disk, also if the plan is refused. `settle`, and an `apply` that fails, say it too, with what leads on or back. `settle` can itself stop the instance, if that was the interrupted change, and prints which change it has finished.
 - **`detach` names a disk, because that is the smallest permission that ends by itself.** A switch such as "may be stopped" would stay on for every later change. Once the named disk is off, it allows nothing more, and can stay in the declaration. Lifting `protected` instead would also allow deleting and replacing the instance, which is what this is meant to avoid.
 
+### An external IPv4 address
+
+To let an instance reach what has only IPv4, give its network interface an entry and declare the cost:
+
+```toml
+costs = ["e2-micro", "external IPv4 address"]
+networkInterfaces = [{ subnetwork = "@subnetwork/boxes-subnet", accessConfigs = [{ type = "ONE_TO_ONE_NAT" }] }]
+```
+
+- **It is added while the instance runs,** by [`addAccessConfig`](https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/addAccessConfig), also if that is protected, because it takes nothing away. The plan is refused while the instance is off. If the same plan stops the instance, the address comes after the start.
+- **Only that is done in place.** Anything else about the interfaces, such as another network tier or an address in place of one that is there, still needs a replacement, which protection refuses.
+- **Google chooses the address,** and another one after each stop. A reserved one cannot be declared.
+- **The engine never takes it away.** Someone has to do that at Google. Then declare `accessConfigs = []` and leave the cost out, which only changes the records. Without that, the next plan adds an address again.
+- **It opens nothing by itself.** What may come in is decided by the firewall rules of the network. Without one that allows it, Google [denies all incoming traffic](https://docs.cloud.google.com/firewall/docs/firewalls), also to an instance with an external address.
 ### An instance that Google ends
 
 An instance bigger than `e2-small` is made only if Google deletes it by itself, so that it ends even if this machine does not run any more:
@@ -317,7 +331,7 @@ Just before an image with `archive` is made, or deleted to be made anew, also wh
 - **A declaration can change without anything to do at Google,** because it already is as now declared. The plan then says that only the records change, and that has to be applied too. Otherwise the next plan would compare with a declaration that nobody has any more.
 - **Google's description decides what is valid.** `lib/cloud_compute.json` holds the fields of each kind, their types, and which ones only Google sets. `tools/cloud_schema.xsh` extracts it from Google's published API description and records that document's revision and digest. The published address serves only the newest revision.
 - **Signing in follows Google's procedure for desktop programs,** with a one-time listener on this machine. It is refused if another account signed in, if the answer was not made by Google for this client or has expired, or if Compute Engine was not allowed. Access that is not kept is withdrawn, and the message says so if that fails. The refresh token is in one file for each project that only its owner can read, an access token stays in the process that asked for it, and no message contains either.
-- **What can change in place is written by hand,** because the description says it only in prose. For an instance these are labels, tags, metadata, its deletion protection, `shieldedInstanceConfig`, whether a disk is deleted with it, and [which disks it has](#another-boot-disk). Disks are compared by what they are, because Google does not say in which order it lists them. For an image they are labels, description and family. Each is a request of its own, and is recorded on its own.
+- **What can change in place is written by hand,** because the description says it only in prose. For an instance these are labels, tags, metadata, its deletion protection, `shieldedInstanceConfig`, whether a disk is deleted with it, [which disks it has](#another-boot-disk), and [an external IPv4 address](#an-external-ipv4-address) where it has none. Disks are compared by what they are, because Google does not say in which order it lists them. For an image they are labels, description and family. Each is a request of its own, and is recorded on its own.
 - **An instance is replaced when something else about it changes.** The plan says so, and shows a deletion and a creation. These are two changes: after a crash between them, the next plan makes the instance. Images are replaced too, as said below. Other kinds are never replaced; declare a new one with another name, and link to that.
 - **The engine never deletes a disk as a side effect.** Google does, with [an instance that it ends](#an-instance-that-google-ends). An instance that would take a disk with it, or whose deletion protection at Google is on, is neither deleted nor replaced. This is looked at again just before the request. An instance cannot bring its own disks either: each is a declared resource. Instances that are no longer declared, or are replaced, are deleted before anything else happens, and disks are detached before any is attached, so that another instance can have them. A disk that is no longer declared is deleted only by a plan that neither makes, stops nor starts an instance, and only while every declared instance runs. So it is never deleted by one in which an instance gives it up, or before that instance has started from another one.
 - **A disk is taken off by its device name, because Google knows no other way.** So just before the request the engine looks whether that name still belongs to the disk that was planned, and sends nothing if it does not.
@@ -359,7 +373,7 @@ This asks the engine, OpenTofu and Terraform what they would do about the same c
 
 If the message of a refusal in `lib/cloud.xsh` changes, the table has to follow, because it has those messages in full.
 
-The answers for the network and the firewall rule are real ones, from `recorded.json`. Those for the other kinds were written by hand, after what the provider recorded for boxes. OpenTofu and Terraform only plan here; what applying does at the real Google is not compared. For a resource that is replaced, the table names only the fields that force it. The comparison has run on macOS only.
+The answers for the network and the firewall rule are real ones, from `recorded.json`. Those for the other kinds were written by hand, after what the provider recorded for boxes. OpenTofu and Terraform only plan here; what applying does at the real Google is not compared. For a resource that is replaced, the table names only the fields that force it. The comparison has run on macOS, and on Linux x86_64 since 2026-12-23.
 
 ## Types made from Google's description
 
@@ -392,7 +406,8 @@ sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >
 - Changing a boot disk has been done against Google itself, by the instance drill. Google documents that a boot disk can be changed only while the instance is stopped, and that both disks must be of the same architecture and start in the same way (UEFI or not). The engine compares the last two only if they are known for both disks, and does not check whether a system starts with the declared `shieldedInstanceConfig`. If Google refuses the attaching, the instance is already off; the plan afterwards says so, and declaring the old disk again leads back.
 - The engine takes it that Google changes the time of an instance's last start only when the instance runs. Google's documentation does not say so. If a start by someone else that fails changes it too, the engine no longer starts an instance that it had stopped, and a plan then need not say that it is off.
 - Google refuses to make an instance whose `ipv6AccessConfigs` entry has no `type`: "Only DIRECT_IPV6 currently supported" (seen on 2026-12-20). The engine sends what is declared and adds no default, so a declaration that makes an instance with IPv6 has to say `type = "DIRECT_IPV6"`. The boxes declaration does not yet, because its instance already exists.
-- What Google lists for an external address while an instance is off is not known. If it leaves out the whole entry (`accessConfigs` or `ipv6AccessConfigs`), the engine goes on or back as if it were there. An entry that is still missing when the instance runs is reported by each plan as drift, also if it is declared. The engine neither adds it again nor replaces the instance for it, also if someone has removed it.
+- What Google lists for an external address while an instance is off is not known. If it leaves out the whole entry (`accessConfigs` or `ipv6AccessConfigs`), the engine goes on or back as if it were there. If an entry is still missing when the instance runs, also because someone has removed it, a declared IPv4 address is [added again](#an-external-ipv4-address). A missing IPv6 entry is reported by each plan as drift, also if it is declared; the engine neither adds it again nor replaces the instance for it.
+- Adding an external IPv4 address has been tested against a pretended Google only. Google's reference does not say whether the instance has to run or be stopped for it, and names no fingerprint. If someone else adds an address just before the engine does, Google refuses the second.
 - While an instance is being replaced there is none. If Google then refuses to make the new one, only its disks are left.
 - A new instance is made from the declaration only. What someone else added to the old one, and nobody declared, is lost.
 - A label can be changed but not removed, and what only others declared as labels stays.

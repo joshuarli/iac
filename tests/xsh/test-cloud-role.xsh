@@ -90,6 +90,7 @@ metadata = {items = [{key = "a", value = "web"}]}
 
 pure altered() -> Str {
   ALL.replace("REGIONAL", with: "GLOBAL").replace("IPV4_ONLY", with: "IPV4_IPV6").replace("\"22\"", with: "\"2222\"").replace("\"one\"", with: "\"two\"")
+    .replace("iac-trial-subnet\"}]", with: "iac-trial-subnet\", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]}]").replace("[\"e2-micro\"]", with: "[\"e2-micro\", \"external IPv4 address\"]")
     .replace("\"web\"", with: "\"db\"").replace("= true}", with: "= false}").replace("deletionProtection = true", with: "deletionProtection = false")
 }
 

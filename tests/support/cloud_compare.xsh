@@ -23,6 +23,7 @@ const PARTS: Map[Str] = {
 
 # How the engine names a disk that it attaches, detaches or keeps from being deleted with its instance.
 const DISK = rx"^(autoDelete of )?(boot disk|disk .+)$"
+const OUTSIDE = rx"^external IPv4 address of "
 
 ## A program or provider to download, as it is pinned.
 export type Archive = {name: Str, platform: Str, url: Str, size: Int, sha256: Str}
@@ -341,7 +342,7 @@ export pure steps(plan: cloud.Plan) -> Map[Outcome] {
   var out: Map[Outcome] = {}
   for step in plan.steps {
     let name = f"{step.kind}/{step.name}"
-    let fields = [if DISK.matches(change.path) { "disks" } else { top(change.path) } for change in step.changes]
+    let fields = [if DISK.matches(change.path) { "disks" } else if OUTSIDE.matches(change.path) { "networkInterfaces" } else { top(change.path) } for change in step.changes]
     let before = out.get(name) ?? Nothing
     out[name] = match step.action {
       # The deletion before it has said what makes this a replacement.

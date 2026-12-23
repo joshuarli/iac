@@ -104,6 +104,9 @@ const INTERRUPTED = "an earlier change was interrupted; settle it first"
 const NAME = rx"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
 const LOCATION = rx"^(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)$"
 const DEVICE = rx"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+const INTERFACE = rx"^nic[0-9]+$"
+# The only kind of external IPv4 address: https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/addAccessConfig
+const NAT = "ONE_TO_ONE_NAT"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 # Google ignores a request whose ID it has seen, but does not say for how long it remembers one.
 const REPEATABLE_MS = 600000
@@ -145,7 +148,7 @@ export const VERBS: Map[Map[Str]] = {
   disk: {labels: "setLabels"},
   image: {description: "", family: "", labels: "setLabels"},
   instance: {
-    deletionProtection: "setDeletionProtection", disks: "setDiskAutoDelete", labels: "setLabels", metadata: "setMetadata",
+    deletionProtection: "setDeletionProtection", disks: "setDiskAutoDelete", labels: "setLabels", metadata: "setMetadata", networkInterfaces: "addAccessConfig",
     shieldedInstanceConfig: "updateShieldedInstanceConfig", tags: "setTags",
   },
 }
@@ -754,11 +757,18 @@ pure place_of(disk: Any) -> Str {
   if is_boot(disk) { "boot disk" } else { f"disk {short(source_of(disk))}" }
 }
 
-# An instance with what the steps that change its disks are judged by: each disk under its own name, and one word for being stopped.
+# How the steps of an instance name the external IPv4 address of a network interface.
+pure outside_of(name: Str) -> Str {
+  f"external IPv4 address of {name}"
+}
+
+# An instance with what its steps are judged by: each disk under its own name, whether an interface has an external IPv4 address, and one word for
+# being stopped.
 pure facts(kind: Kind, live: Map[Any]) -> Map[Any] {
   if kind != Instance { return live }
   var out = live.set("status", if live.get("status") == Ok("STOPPED") { STOPPED } else { live.get("status") ?? null })
   for disk in items_of(live.get("disks") ?? null) { out = out.set(place_of(disk), source_of(disk)).set(f"autoDelete of {place_of(disk)}", object(disk).get("autoDelete") ?? null) }
+  for wire in items_of(live.get("networkInterfaces") ?? null) { if !items_of(object(wire).get("accessConfigs") ?? null).is_empty() { out = out.set(outside_of(text(object(wire).get("name") ?? null)), NAT) } }
   out
 }
 
@@ -1049,15 +1059,37 @@ pure unaddressed(value: Any) -> Any {
   }
 }
 
-# An instance with the recorded entries for external addresses where Google lists none. Google may leave an entry out together with the address that
-# it has taken back, and that is no reason to replace the instance.
-pure readdressed(before: Map[Any], live: Map[Any]) -> Map[Any] {
+# What to send for each network interface that is to get an external IPv4 address, or null if anything else about the interfaces is to change. It is
+# empty if an address that is declared as gone is gone already. Nothing is taken away by this, so it is done to a protected instance too.
+pure opened(before: Map[Any], wanted: Map[Any], live: Map[Any]) -> List[Map[Any]]? {
+  let field = "networkInterfaces"
+  let list = "accessConfigs"
+  let had = items_of(before.get(field) ?? null)
+  let want = items_of(wanted.get(field) ?? null)
+  let have = items_of(live.get(field) ?? null)
+  if want.len() != have.len() or (field in before and had.len() != want.len()) { return null }
+  var bodies: List[Map[Any]] = []
+  for index, item in want {
+    let wire = object(item)
+    if field in before and !covers(if list in wire { object(had[index]).remove(list) } else { had[index] }, wire) { return null }
+    if covers(wire, have[index]) { continue }
+    let entries = items_of(wire.get(list) ?? null)
+    if entries.len() != 1 or !items_of(object(have[index]).get(list) ?? null).is_empty() or !covers(wire.remove(list), have[index]) { return null }
+    if (object(entries[0]).get("type") ?? NAT) != NAT { return null }
+    bodies += [merged({networkInterface: object(have[index]).get("name") ?? null, type: NAT}, object(entries[0]))]
+  }
+  bodies
+}
+
+# An instance with the recorded entries of these lists of external addresses where Google lists none. Google may leave an entry out together with the
+# address that it has taken back, and that is no reason to replace the instance.
+pure readdressed(before: Map[Any], live: Map[Any], lists: List[Str]) -> Map[Any] {
   if "networkInterfaces" not in live { return live }
   let had = items_of(before.get("networkInterfaces") ?? null)
   var wires: List[Any] = []
   for index, item in items_of(live.get("networkInterfaces") ?? null) {
     var wire = object(item)
-    for list in ADDRESSES.keys() {
+    for list in lists {
       let entries = if index < had.len() { items_of(object(had[index]).get(list) ?? null) } else { [] }
       if items_of(wire.get(list) ?? null).is_empty() and !entries.is_empty() { wire = wire.set(list, unaddressed(entries)) }
     }
@@ -1083,7 +1115,9 @@ pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Chan
   let rewires = true in [top(change.path) in ["disks", "shieldedInstanceConfig"] for change in changes]
   let resumes = item.kind == Instance and known.restart != null and status_of(live) == STOPPED and !rewires
   var steps: List[Step] = if resumes { [started({...update, fields: known.fields}, live)] } else { [] }
-  var left = [field for field in fields_in_place if true in [top(change.path) == field for change in changes]]
+  # An address comes last, because one that an instance has before it is stopped is lost again.
+  let sequence = [field for field in fields_in_place if field != "networkInterfaces"] + [field for field in fields_in_place if field == "networkInterfaces"]
+  var left = [field for field in sequence if true in [top(change.path) == field for change in changes]]
   while !left.is_empty() {
     let field = left[0]
     # Both are changed while the instance is stopped once.
@@ -1107,6 +1141,11 @@ pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Chan
         let own = rewired(part, known, live, changes, near)
         if own == null { return null }
         steps += own
+      }
+      "networkInterfaces" => {
+        let bodies = opened(known.fields, item.fields, live)
+        if bodies == null { return null }
+        steps += [{...part, body: body, changes: [Change(path: outside_of(text(body.get("networkInterface") ?? null)), from: null, to: NAT)]} for body in bodies]
       }
       else => { steps += [{...part, body: {...object(wanted), fingerprint: object(have).get("fingerprint") ?? null}}] }
     }
@@ -1133,7 +1172,8 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
     let reported = seen(observed, declared_item.kind, declared_item.name)
     let recorded = recorded_as(state.resources, declared_item.kind, declared_item.name)
     let sorted = if reported == null { null } else { in_order(declared_item.kind, reported) }
-    let live = if sorted == null or recorded == null { sorted } else { readdressed(recorded.settled, sorted) }
+    # An instance that runs and has no external IPv4 address can get one again.
+    let live = if sorted == null or recorded == null { sorted } else { readdressed(recorded.settled, sorted, if status_of(sorted) == RUNNING { ["ipv6AccessConfigs"] } else { ADDRESSES.keys() }) }
     let known = if recorded == null { null } else {
       let kept = {...recorded, fields: in_order(recorded.kind, recorded.fields), settled: in_order(recorded.kind, recorded.settled)}
       if live == null { kept } else { owing(kept, live) }
@@ -1185,13 +1225,15 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
         own = parts
         if item.kind != Instance { steps += parts } else {
           if known.restart != null or true in [part.verb in SWAP + ["updateShieldedInstanceConfig"] for part in parts] { problems += [f"{label}: {hindrance}" for hindrance in hindrances(wanted, item, known, live, observed, parts)] }
+          let verbs = [part.verb for part in parts]
+          if "addAccessConfig" in verbs and "start" not in verbs and status_of(live) != RUNNING { problems += [f"{label}: it is {status_of(live)}, and gets an external IPv4 address only while it runs; plan again when it is {RUNNING}"] }
           let detaching = [index + 1 for index in range(parts.len()) if parts[index].verb == "detachDisk"]
           let free = if detaching.is_empty() { 0 } else { detaching[-1] }
           taken += parts[..free]
           machines += parts[free..]
         }
       } else {
-        let fixed = [change.path for change in changes if top(change.path) not in changeable(item.kind) or top(change.path).starts_with("disks") or change.path == "ipv6AccessType"]
+        let fixed = [change.path for change in changes if top(change.path) not in changeable(item.kind) or top(change.path).starts_with("disks") or change.path == "ipv6AccessType" or (change.path == "networkInterfaces" and opened(known.fields, item.fields, live) == null)]
         let why = f"{label}: {fixed.join(", ")} cannot change without replacing it"
         if item.kind not in [Instance, Image] { problems += [f"{why}, which is done only for instances and images; declare one with another name"] }
         if known.protected or item.protected { problems += [f"{why}, and it is protected{if item.protected { "" } else { "; first apply a plan that only lifts that" }}"] }
@@ -1573,6 +1615,12 @@ pure request(project: Str, step: Step, id: Str) -> Result[Request, CloudError] {
           if !DEVICE.matches(device) { return Err(CloudError.Refused(f"not a device name: {shown(device)}")) }
           Ok(Request(method: "POST", url: f"{url}&autoDelete={flag(step.body, "autoDelete")}&deviceName={device}", body: null))
         }
+        # Google takes no fingerprint for this, and refuses a second address: https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/addAccessConfig
+        "addAccessConfig" => {
+          let wire = text(step.body.get("networkInterface") ?? null)
+          if !INTERFACE.matches(wire) { return Err(CloudError.Refused(f"not the name of a network interface: {shown(wire)}")) }
+          Ok(Request(method: "POST", url: f"{url}&networkInterface={wire}", body: step.body.remove("networkInterface")))
+        }
         "updateShieldedInstanceConfig" => Ok(Request(method: "PATCH", url:, body: step.body))
         "detachDisk" => {
           if !DEVICE.matches(device) { return Err(CloudError.Refused(f"not a device name: {shown(device)}")) }
@@ -1675,7 +1723,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
 ## A step in words.
 export pure named(step: Step) -> Str {
   let disk = if step.verb in ["attachDisk", "detachDisk"] { step.changes[0].path } else { "" }
-  let words: Map[Str] = {attachDisk: f"attach {if disk == "boot disk" { "a" } else { "the" }} {disk} to", detachDisk: f"detach the {disk} of", start: "start", stop: "stop"}
+  let words: Map[Str] = {addAccessConfig: "add an external IPv4 address to", attachDisk: f"attach {if disk == "boot disk" { "a" } else { "the" }} {disk} to", detachDisk: f"detach the {disk} of", start: "start", stop: "stop"}
   f"{words.get(step.verb) ?? f"{step.action}"} {step.kind} {step.name}"
 }
 
@@ -1706,11 +1754,20 @@ export pure blocking(step: Step, live: Map[Any]) -> List[Str] {
   if step.verb == "detachDisk" { tied(meant) } else { [] }
 }
 
+# What is recorded of an instance, without the former external IPv4 address of the interface that has got one: it says nothing about the new one.
+pure renewed(settled: Map[Any], live: Map[Any], name: Any) -> Map[Any] {
+  let wires = items_of(live.get("networkInterfaces") ?? null)
+  let had = items_of(settled.get("networkInterfaces") ?? null)
+  if had.is_empty() { return settled }
+  settled.set("networkInterfaces", [if index < wires.len() and object(wires[index]).get("name") == Ok(name) { object(had[index]).remove("accessConfigs") } else { object(had[index]) } for index in range(had.len())])
+}
+
 ## The state after a resource was made or updated, when Google has it as `live`.
 export pure done(schema: Map[Any], state: State, step: Step, live: Map[Any]) -> State {
-  let known = recorded_as(state.resources, step.kind, step.name)
+  let recorded = recorded_as(state.resources, step.kind, step.name)
+  let known = if recorded == null or step.verb != "addAccessConfig" { recorded } else { {...recorded, settled: renewed(recorded.settled, live, step.body.get("networkInterface") ?? null)} }
   let found = in_order(step.kind, object(chosen(schema.get(f"{step.kind}") ?? null, live)))
-  let now = if known == null { found } else { readdressed(known.settled, found) }
+  let now = if known == null { found } else { readdressed(known.settled, found, ADDRESSES.keys()) }
   var settled = if step.action == Update and known != null { object(accepted(in_order(step.kind, step.fields), in_order(step.kind, known.settled), now)) } else { now }
   let wires = [fields.get("networkInterfaces") ?? null for fields in [settled, now]]
   # Google chooses new external addresses for an instance that starts again. Anything else that is different there is someone's change.
