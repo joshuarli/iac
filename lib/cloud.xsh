@@ -153,6 +153,11 @@ export const VERBS: Map[Map[Str]] = {
 ## The methods that change which disks an instance has, in their order. Between stopping and starting it, `updateShieldedInstanceConfig` can come too.
 export const SWAP = ["stop", "detachDisk", "attachDisk", "start"]
 
+# The machine types that may run without an end: that of the boxes host, and the one that the drill replaces it with.
+const ENDLESS = ["e2-micro", "e2-small"]
+# The most seconds that an instance with an end may run.
+const LONGEST = 86400
+
 # Fields that link to another resource, at any depth.
 const LINKS = ["machineType", "network", "source", "sourceImage", "subnetwork"]
 
@@ -875,7 +880,26 @@ pure doubled(disks: List[Any]) -> List[Str] {
   [f"its disk {short(source_of(disks[index]))} cannot have the device name {shown(names[index])}, which another of its disks has" for index in range(disks.len()) if names[index] != "" and names[index] in names[..index]]
 }
 
-# Why an instance cannot be made with the disks that are declared for it.
+# Why Google would not delete an instance and its disks by itself after some time, also if this program never runs again. A restart would begin that
+# time anew: https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime
+# This is asked only of an instance that is to be made, so a later plan can untie its disks and then delete it earlier.
+pure endless(wanted: Declaration, item: Resource) -> List[Str] {
+  let rules = object(item.fields.get("scheduling") ?? null)
+  let model = short(text(item.fields.get("machineType") ?? null))
+  if model in ENDLESS and "maxRunDuration" not in rules and "instanceTerminationAction" not in rules { return [] }
+  let seconds = text(object(rules.get("maxRunDuration") ?? null).get("seconds") ?? null)
+  let limited = rx"^[1-9][0-9]{0,5}$".matches(seconds) and (seconds.parse_int() ?? 0) <= LONGEST
+  let kept = [other.name for other in wanted.resources if other.kind == Disk and other.protected and link(wanted.project, Disk, other.location, other.name) in sources(item.fields)]
+  let why = "Google has to delete it by itself"
+  (if limited { [] } else { [f"{why}; declare scheduling.maxRunDuration.seconds, at most {LONGEST}"] })
+    + (if rules.get("instanceTerminationAction") == Ok("DELETE") { [] } else { [f"{why}; declare scheduling.instanceTerminationAction = \"DELETE\""] })
+    + (if rules.get("automaticRestart") == Ok(false) { [] } else { [f"{why}, and a restart would begin its time anew; declare scheduling.automaticRestart = false"] })
+    + (if item.protected or (item.fields.get("deletionProtection") ?? false) == true { [f"{why}, so it cannot be protected"] } else { [] })
+    + [f"{why}, and its disk {short(source_of(disk))} with it; declare autoDelete = true" for disk in items_of(item.fields.get("disks") ?? null) if object(disk).get("autoDelete") != Ok(true)]
+    + [f"{why}, and its disk {name} with it; declare that with protected = false" for name in kept]
+}
+
+# Why an instance cannot be made as it is declared.
 pure unmakeable(wanted: Declaration, item: Resource, observed: Live) -> List[Str] {
   if item.kind != Instance { return [] }
   let disks = items_of(item.fields.get("disks") ?? null)
@@ -883,7 +907,7 @@ pure unmakeable(wanted: Declaration, item: Resource, observed: Live) -> List[Str
   let near = nearby(wanted, item)
   (if boots == 1 { [] } else { [f"it must be declared with one boot disk, not {boots}"] })
     + [f"its disk {short(source_of(disk))} must be a declared disk in {item.location}" for disk in disks if source_of(disk) != "" and source_of(disk) not in near]
-    + contested(wanted, item, observed, disks) + doubled(disks)
+    + contested(wanted, item, observed, disks) + doubled(disks) + endless(wanted, item)
 }
 
 # What a disk says of the system on it: what Google reports, or what it is to be made with.

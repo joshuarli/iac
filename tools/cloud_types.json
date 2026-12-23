@@ -75,6 +75,13 @@
         }
       }
     },
+    "Duration": {
+      "properties": {
+        "seconds": {
+          "type": "string"
+        }
+      }
+    },
     "Firewall": {
       "properties": {
         "allowed": {
@@ -464,6 +471,17 @@
       "properties": {
         "automaticRestart": {
           "type": "boolean"
+        },
+        "instanceTerminationAction": {
+          "enum": [
+            "DELETE",
+            "INSTANCE_TERMINATION_ACTION_UNSPECIFIED",
+            "STOP"
+          ],
+          "type": "string"
+        },
+        "maxRunDuration": {
+          "$ref": "Duration"
         },
         "onHostMaintenance": {
           "enum": [

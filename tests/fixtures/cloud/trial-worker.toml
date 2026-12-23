@@ -1,0 +1,60 @@
+# A worker for one day at most: docs/cloud-engine.md, "A worker that ends by itself". Google deletes the instance and its disk 8 hours after it starts.
+#
+# It has no external address, so it can neither cause internet traffic, which no limit here covers, nor be reached from outside. The one way in is
+# SSH through boxes, which is in the same network. Whatever a job needs is pushed that way from Threadripper. It has no service account.
+project = "default-512823"
+
+[upload]
+bucket = "iac-trial-default-512823"
+location = "US-WEST1"
+costs = ["1 GB Cloud Storage in US-WEST1"]
+
+# The Alpine image that boxes built at 6c3ac28 and that its host runs: threadripper:~/alpine/images/20261222T163137Z/disk.tar.gz
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-worker"
+protected = false
+archive = {bytes = 536116877, md5 = "Wl5EsMwH4pwAXUj0tccJWg=="}
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-default-512823/145413b1ec0a90129958468840bd54e591dd0d6b6bf6e3917c53d9f3e698eca4.tar.gz"}
+storageLocations = ["us-west1"]
+architecture = "X86_64"
+guestOsFeatures = [{type = "UEFI_COMPATIBLE"}]
+
+[[resources]]
+kind = "firewall"
+location = "global"
+name = "iac-trial-worker-ssh"
+[resources.fields]
+network = "https://www.googleapis.com/compute/v1/projects/default-512823/global/networks/boxes-vpc"
+direction = "INGRESS"
+allowed = [{IPProtocol = "tcp", ports = ["22"]}]
+sourceRanges = ["10.42.0.0/24"]
+targetTags = ["iac-trial-worker"]
+
+# The image grows its root filesystem to the size of the disk.
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-worker"
+protected = false
+costs = ["20 GB pd-balanced"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/pd-balanced"
+sizeGb = "20"
+sourceImage = "@image/iac-trial-worker"
+
+[[resources]]
+kind = "instance"
+location = "zones/us-west1-b"
+name = "iac-trial-worker"
+costs = ["e2-standard-2"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-standard-2"
+tags = {items = ["iac-trial-worker"]}
+disks = [{source = "@disk/iac-trial-worker", boot = true, autoDelete = true}]
+networkInterfaces = [{subnetwork = "https://www.googleapis.com/compute/v1/projects/default-512823/regions/us-west1/subnetworks/boxes-subnet", stackType = "IPV4_ONLY", networkIP = "10.42.0.77"}]
+shieldedInstanceConfig = {enableSecureBoot = false, enableVtpm = true, enableIntegrityMonitoring = true}
+scheduling = {maxRunDuration = {seconds = "28800"}, instanceTerminationAction = "DELETE", automaticRestart = false, onHostMaintenance = "MIGRATE", provisioningModel = "STANDARD"}

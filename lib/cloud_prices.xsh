@@ -11,6 +11,7 @@ export const PRICES: List[Price] = [
   {what: "e2-micro", region: "us-west1", nanos: 8376428, read: "2026-12-20", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
   # The drill makes one for some minutes.
   {what: "e2-small", region: "us-west1", nanos: 16752855, read: "2026-12-20", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
+  {what: "e2-standard-2", region: "us-west1", nanos: 67011420, read: "2026-12-23", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
   {what: "pd-standard", region: "us-west1", nanos: 54795, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
   {what: "pd-balanced", region: "us-west1", nanos: 136986, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
   {what: "image storage", region: "us-west1", nanos: 68493, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
