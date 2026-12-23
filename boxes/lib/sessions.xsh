@@ -24,6 +24,8 @@ echo "$status" >"$directory/status.new" && /bin/mv "$directory/status.new" "$dir
 [ -n "$boxes_command" ] && [ -e "$boxes_stats" ] && cd / || exit 0
 unset BOXES_HOST
 export BOXES_DATA="$boxes_data"
+# This shell is about to exit, and the hangup that follows could reach the process before it has left this session.
+trap '' HUP
 if command -v setsid >/dev/null; then set -- setsid "$boxes_command"; else set -m; set -- "$boxes_command"; fi
 "$@" receipts send </dev/null >/dev/null 2>&1 &
 """

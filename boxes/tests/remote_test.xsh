@@ -11,7 +11,7 @@ proc connected(dir: Path) -> Result[Remote, Error] {
 # Run boxes against the pretended host. Its own data directory does not exist, so using it would fail.
 proc there(far: Remote, argv: List[Str]) -> Result[support.Outcome, Error] {
   let entry = far.client / "bin/boxes"
-  let out = env ({BOXES_HOST: "far", BOXES_DATA: far.dir / "absent"}) { run.capture --text $entry @argv }?
+  let out = env ({BOXES_HOST: "far", BOXES_DATA: far.dir / "absent"}) { run.capture --text env -u XSH_MODULE_PATH $entry @argv }?
   Ok(support.Outcome(code: out.status.exit_code()?, stdout: out.stdout, stderr: out.stderr))
 }
 
