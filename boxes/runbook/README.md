@@ -49,6 +49,7 @@ sed "s|^exec .*/bin/boxes |exec /opt/boxes-$commit/bin/boxes |" /usr/local/bin/b
 doas chmod 755 /usr/local/bin/boxes.next
 doas cp -p /usr/local/bin/boxes /usr/local/bin/boxes.previous
 doas mv /usr/local/bin/boxes.next /usr/local/bin/boxes
+doas tar -x -f "boxes-$commit.tar" -C / etc/periodic/hourly/boxes-receipts
 boxes --version && boxes ls
 ```
 
@@ -73,7 +74,7 @@ Boxes reports finished changes and jobs once the data directory holds a `stats.j
 {"endpoint": "https://stats.17166969.xyz", "service": "boxes", "host": "h_...", "token_file": "/home/josh/.config/boxes/stats-token"}
 ```
 
-`boxes receipts ls` says if the file does not work, and what became of the receipts. To stop reporting, delete the file.
+`boxes receipts ls` says if the file does not work, and what became of the receipts. Every hour the host's crond runs `/etc/periodic/hourly/boxes-receipts`, which sends what is left as `josh` and does nothing without a `stats.json`. To stop reporting, delete `stats.json`.
 
 ## First steps after a new data disk
 
