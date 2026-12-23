@@ -8,27 +8,8 @@ id = "5b0f14ed108348cf6a92151578431199"
 account = "51ef07ec650985c10550b761d43944f5"
 id = "5656ecc8-b9bd-4d70-8adb-14ff8cc91631"
 
-[worker]
-name = "stuff-failover"
-publication_host = "stuff-publish.17166969.xyz"
-routes = [
-  "crates.17166969.xyz",
-  "crates-blobs.17166969.xyz",
-  "npm.17166969.xyz",
-  "pypi.17166969.xyz",
-  "stuff.17166969.xyz",
-  "oci.17166969.xyz",
-  "oci-blobs.17166969.xyz",
-  "mirror.17166969.xyz",
-]
-buckets = [
-  "stuff-mycrates",
-  "stuff-mynpm",
-  "stuff-mypypi",
-  "stuff-oci",
-  "stuff-mirror",
-  "stuff-oci-blobs",
-]
+[publication]
+host = "stuff-publish.17166969.xyz"
 
 [hosts]
 unified = "stuff.17166969.xyz"
