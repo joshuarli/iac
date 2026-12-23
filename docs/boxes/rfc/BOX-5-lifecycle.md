@@ -179,7 +179,7 @@ A command that refuses, such as `new` with a name in use, has changed nothing an
 
 **Unknown durations** are sent as 0 with `duration_unknown` 1: a lost job, a killed one that recorded no status, a change settled for a dead process, and times that a clock set back has made impossible. Stats takes at most 24 hours, so a longer job is sent the same way, with the measured time in `elapsed_ms`.
 
-**Sending** is `boxes receipts send`. A job's shell starts it when the job has ended and its status is recorded, in a session of its own, so `jobs wait`, `jobs kill` and `rm` never wait for it. Other changes start nothing: their receipts leave with the next job or the next such command. It holds no transaction while it waits for Stats, stops after about 30 seconds, and only one runs at a time for a data directory. A later one that finds the first at work ends at once, and the first looks for new receipts after it has let go.
+**Sending** is `boxes receipts send`. A job's shell starts it when the job has ended and its status is recorded, in a session of its own, so `jobs wait`, `jobs kill` and `rm` never wait for it. Other changes start nothing: their receipts leave with the next job or the next such command. It holds no transaction while it waits for Stats, stops after about 30 seconds, and only one runs at a time for a data directory. A later one that finds the first at work ends at once with status 0, and the first looks for new receipts after it has let go.
 
 | Stats answers | The receipt |
 | --- | --- |

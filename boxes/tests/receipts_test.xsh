@@ -52,7 +52,7 @@ proc reporting(dir: Path) -> Result[Path, Error] {
 # Start the pretended receiver. The caller must write `dir/stop` in the end.
 proc receive(dir: Path, data: Path) -> Result[Unit, Error] {
   let xsh = fs.cwd()? / ".tools/bin/xsh"
-  run sh -c r""""$0" tests/fake_stats.xsh -- "$1" </dev/null >"$1/errors" 2>&1 &""" $xsh $dir
+  run sh -c r""""$0" tools/fake_stats.xsh -- "$1" </dev/null >"$1/errors" 2>&1 &""" $xsh $dir
   support.appears(dir / "port")?
   configure(data, (dir / "port").read_text()?)
 }
@@ -72,6 +72,12 @@ proc eventually(data: Path, expected: Str) -> Result[Unit, Error] {
   }
   test.fail(f"expected {expected}, found {counted(data)?}")
   Ok()
+}
+
+# Wait until the sender that the first job started has found no receiver and let go of the lock.
+proc job_gave_up_sending(data: Path) -> Result[Unit, Error] {
+  eventually(data, "pending  2  connect")?
+  fs.unlock(fs.lock(data / "stats.lock")?)
 }
 
 # Run a job to its end and return its environment's ID.
@@ -298,6 +304,8 @@ test a_receiver_that_is_down_changes_nothing_but_what_is_pending {
     let data = reporting(dir)?
     let _ = finished_job(data, ["sh", "-c", "echo out; exit 7"])?
     assert support.boxes(data, ["jobs", "wait", "box", "1"])?.code == 7 and support.succeed(data, ["jobs", "logs", "box", "1"])? == "out\n"
+    # The job sends too, and a command that finds another one sending leaves it to that one.
+    job_gave_up_sending(data)?
     let failed = support.boxes(data, ["receipts", "send"])?
     assert failed.code == 1 and failed.stdout == "" and failed.stderr == "boxes: some receipts were not sent: connect\n"
     assert counted(data)? == "pending  2  connect"
@@ -395,6 +403,7 @@ test receipts_older_than_a_week_expire_unsent {
   tempdir dir {
     let data = reporting(dir)?
     let id = finished_job(data, ["true"])?
+    job_gave_up_sending(data)?
     change(data, "DELETE FROM receipts")?
     # Found only now, as after a long time without a configuration.
     change(data, "UPDATE jobs SET state = NULL, started_ms = started_ms - 864000000")?

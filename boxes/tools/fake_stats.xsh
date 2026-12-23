@@ -1,4 +1,4 @@
-##! A pretended Stats receiver on this machine, for receipts_test.xsh. Usage: fake_stats.xsh DIR
+##! A pretended Stats receiver on this machine, for tests/receipts_test.xsh. Usage: fake_stats.xsh DIR
 ##!
 ##! It writes its port to DIR/port and each request's body as a line of DIR/requests, and ends when DIR/stop exists. It keeps
 ##! the events it accepts in DIR/stored, one file each. Each line of DIR/plan spoils one request: a number answers with that
