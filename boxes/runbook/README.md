@@ -2,7 +2,7 @@
 
 ## Change the Google Cloud resources
 
-IaC owns the resources of boxes in `inventory/cloud/boxes.toml` since 2026-12-22. Change them from the IaC checkout with its cloud engine. Its [cloud-engine.md](https://github.com/joshuarli/iac/blob/master/docs/cloud-engine.md) describes the commands, the state and its backups. The engine acts as `iac-engine`; [Signing in](https://github.com/joshuarli/iac/blob/master/docs/cloud-engine.md#signing-in) says how to sign in again if that is needed.
+IaC owns the resources of boxes in `inventory/cloud/boxes.toml` since 2026-12-22. Change them with its cloud engine, from the root of this repository. [cloud-engine.md](../../docs/cloud-engine.md) describes the commands, the state and its backups. The engine acts as `iac-engine`; [Signing in](../../docs/cloud-engine.md#signing-in) says how to sign in again if that is needed.
 
 For example, this plan changes nothing:
 
@@ -20,7 +20,7 @@ ssh josh@boxes
 
 The VM is reached over Tailscale only; nothing is open to the internet. A new or renamed node must also be signed for Tailnet Lock: `tailscale lock` on the VM prints the command, which runs on Threadripper. The node's Tailscale key expires on 2027-06-20 unless expiry is turned off for it in the Tailscale admin console.
 
-If Tailscale no longer reaches the VM, open SSH to the internet for as long as the repair takes. In IaC's `inventory/cloud/boxes.toml`, put back the `boxes-ssh` firewall rule and the instance's `boxes-ssh` tag as they were at IaC commit `45cc24b`, then plan and apply. The VM still accepts the private half of `image/boxes.pub` (`~/.ssh/boxes` on Threadripper) at its public address:
+If Tailscale no longer reaches the VM, open SSH to the internet for as long as the repair takes. In `inventory/cloud/boxes.toml`, put back the `boxes-ssh` firewall rule and the instance's `boxes-ssh` tag as they were at commit `45cc24b`, then plan and apply. The VM still accepts the private half of `boxes/image/boxes.pub` (`~/.ssh/boxes` on Threadripper) at its public address:
 
 ```sh
 ssh -i ~/.ssh/boxes josh@2600:1900:4040:16d::
@@ -52,7 +52,7 @@ touch /var/lib/boxes/.boxes-data
 
 ## The Ubuntu disk's backup
 
-The Ubuntu boot disk was deleted on 2026-12-22. Its contents were backed up on 2026-12-21, following the [image design](../docs/rfc/BOX-1-alpine-image.md).
+The Ubuntu boot disk was deleted on 2026-12-22. Its contents were backed up on 2026-12-21, following the [image design](../../docs/boxes/rfc/BOX-1-alpine-image.md).
 
 The disk held almost nothing of its own:
 
@@ -75,15 +75,17 @@ rage -d -i ~/.config/iac/state-backup.key ubuntu-disk-2026-12-21.tar.age | tar -
 shasum -a 256 -c manifest.sha256
 ```
 
-There is one copy, so the disk itself stays until the owner approves deleting it.
+There is one copy.
 
 ## Costs
 
-The resources fit Google's Always Free allowance: one `e2-micro` in an eligible US region, 30 GB of standard disk and 1 GB of outbound traffic a month. That is not a billing guarantee. The disks use all 30 GB of it. A public IPv4 address, snapshots, extra disks, stored images and further traffic can all cost money. Set a budget alert; it warns but does not cap spending.
+Apart from the external IPv4 address, which costs about $3.72 a month from credits, the resources fit Google's Always Free allowance: one `e2-micro` in an eligible US region, 30 GB of standard disk and 1 GB of outbound traffic a month. That is not a billing guarantee. The disks use all 30 GB of it. Snapshots, extra disks, stored images and further traffic can all cost money. Set a budget alert; it warns but does not cap spending.
 
 ## Update a pinned tool
+
+The paths below are relative to `boxes/`.
 
 - **Buildlib and its XSH runtime:** copy `bootstrap/buildlib-tasks` from the Buildlib commit and take the lock rows from that commit's release notes. Update the `xsh` and `xsht` entries in `sources.lock.json` to the same XSH revision; a test compares them.
 - **Other upstream tools:** change the version, URL, size and SHA-256 in `sources.lock.json`. Take the digest from the publisher where one is published.
 
-Then run `make setup check`.
+Then run `make -C boxes setup check`.

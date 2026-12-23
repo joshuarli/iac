@@ -4,17 +4,17 @@
 
 The control host is a Google Cloud `e2-micro`: 1 GiB of memory, a fraction of a CPU and no nested virtualization. It coordinates, and runs small, bounded XSH work that leaves enough memory to manage the host. It does not compile or run large builds.
 
-- **Client to host:** OpenSSH over Tailscale. Boxes uses its pinned `ssh` and ignores the personal `ssh_config`, so behavior does not depend on the machine it runs from. `boxes --host HOST` runs the host's own boxes: the one on its `PATH`, or else `~/repos/boxes/bin/boxes`. Both ends must have the same version: the client sends its own, and a host with another refuses and does nothing.
+- **Client to host:** OpenSSH over Tailscale. Boxes uses its pinned `ssh` and ignores the personal `ssh_config`, so behavior does not depend on the machine it runs from. `boxes --host HOST` runs the host's own boxes: the one on its `PATH`, or else `~/repos/iac/bin/boxes`, or else `~/repos/boxes/bin/boxes` from before boxes moved here. Both ends must have the same version: the client sends its own, and a host with another refuses and does nothing.
 - **Sessions and jobs:** tmux on the host, pinned like every other tool, so both outlive the connection. Each has a server of its own that ends with it.
 - **Containers:** the [ctrs](https://github.com/joshuarli/ctrs) engine that the host already runs. Whoever can use its socket is in effect root on that host.
 - **Heavy work:** goes straight from the client to a worker such as Threadripper. The control host never relays bulk data, because free outbound traffic is 1 GB a month.
 - **State:** one SQLite file on each machine that holds environments, through XSH's `sqlite` module. The client keeps none. The [lifecycle design](rfc/BOX-5-lifecycle.md) has the details.
 
-## The host reaches the internet over IPv6 only
+## The host's internet access
 
-A public IPv4 address costs money, so the host has none. GitHub, its release downloads and `ghcr.io` publish no IPv6 addresses, so **nothing on the host can download from them**. Alpine packages, Tailscale and the fleet's own registry and mirror do work.
+Since 2026-12-23 the host has an external IPv4 address beside its IPv6 one. It is for outbound use: GitHub, its release downloads and `ghcr.io` publish no IPv6 addresses. It costs about $3.72 a month, paid from credits. Nothing is let in from the internet. The host has no GitHub login, so it can only download what is public.
 
-That is why the host runs an [image built elsewhere](rfc/BOX-1-alpine-image.md) with its tools already installed, rather than provisioning itself after boot. Later tools must arrive in a new image, from the mirror, or over the tailnet.
+The host still runs an [image built elsewhere](rfc/BOX-1-alpine-image.md) with its tools already installed, rather than provisioning itself after boot. That design dates from when it had only IPv6, and `make image-qualify` still tests the image without IPv4.
 
 ## Owners
 
@@ -30,7 +30,7 @@ That is why the host runs an [image built elsewhere](rfc/BOX-1-alpine-image.md) 
 
 ## Infrastructure state
 
-IaC's cloud engine owns the Google Cloud resources of boxes. Its state, changes and backups are described in [cloud-engine.md](https://github.com/joshuarli/iac/blob/master/docs/cloud-engine.md).
+IaC's cloud engine owns the Google Cloud resources of boxes. Its state, changes and backups are described in [cloud-engine.md](../cloud-engine.md).
 
 ## What the control host can do
 
@@ -47,13 +47,13 @@ Measured on 2026-12-22 on the `e2-micro` (2 shared vCPUs, 963 MB of memory), wit
 
 CPU is the limit, not memory or disk. Short bursts run at full speed, then Google throttles the instance. So the host takes one lightweight lane: editing, affected tests, commits, and jobs that mostly wait. Full suites and builds run on Threadripper. A second lane that needs CPU is not justified; one that mostly waits would fit in memory.
 
-The host has only IPv6, and GitHub does not serve IPv6. Repositories and pinned tools are pushed to it from Threadripper and fetched back from there. `/dev/shm` is mounted `noexec`, so tests need `TMPDIR` on disk.
+When this was measured, the host could not reach GitHub, so repositories and pinned tools were pushed to it from Threadripper and fetched back from there. It can download from GitHub since 2026-12-23, but has no login there, so commits still leave it that way. `/dev/shm` is mounted `noexec`, so tests need `TMPDIR` on disk.
 
 ## Budgets
 
 | Budget | Target | Measured |
 | --- | --- | --- |
-| Fixed hosting cost | $0 a month | $0: within Google's free allowance |
+| Fixed hosting cost | $0 a month | About $3.72 for the external IPv4 address, from credits; the rest is within Google's free allowance |
 | Idle memory used by boxes on the host | 20 MiB or less | |
 | Idle CPU used by boxes on the host | 0.1% or less | |
 | Idle outbound traffic | 100 MB a month or less | |

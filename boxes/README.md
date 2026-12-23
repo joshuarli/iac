@@ -2,24 +2,24 @@
 
 Personal remote development environments: one small always-on control host, reached over SSH and Tailscale, with larger builds sent to machines that can do them.
 
-Today `boxes` makes, uses and removes environments on the machine you are using, runs jobs in them that outlive your terminal, and copies them. With `--host` it does the same on another machine over SSH. The control host cannot run it [yet](docs/roadmap.md).
+Today `boxes` makes, uses and removes environments on the machine you are using, runs jobs in them that outlive your terminal, and copies them. With `--host` it does the same on another machine over SSH. The control host runs it from its own image.
 
 ## Set up
 
-You need macOS on Apple silicon or Linux, with `sh`, `make`, `curl` and `sha256sum`.
+Run these commands from the root of the repository. You need macOS on Apple silicon or Linux, with `sh`, `make`, `curl` and `sha256sum`.
 
 ```sh
-make setup
+make -C boxes setup
 bin/boxes doctor
 ```
 
-`make setup` downloads every other tool through [Buildlib](https://github.com/laputa-systems/buildlib), checks each against the committed locks, caches it by digest and links it into `.tools/bin`. It installs nothing system-wide and a repeat run uses no network.
+`make -C boxes setup` downloads every other tool through [Buildlib](https://github.com/laputa-systems/buildlib), checks each against the committed locks, caches it by digest and links it into `boxes/.tools/bin`. It installs nothing system-wide and a repeat run uses no network.
 
 ## Use
 
 ```sh
 bin/boxes new demo --template native
-bin/boxes exec demo -- git clone https://github.com/joshuarli/boxes .
+bin/boxes exec demo -- git clone https://github.com/joshuarli/iac .
 bin/boxes ls
 bin/boxes rm demo
 ```
@@ -55,7 +55,7 @@ bin/boxes new again --snapshot before-rewrite     # works even after demo is rem
 
 A copy shares unchanged data with its source, so it takes little space. That needs a filesystem that can clone files, such as APFS on a Mac. Elsewhere the command says so, and `--full-copy` copies every byte. Copying refuses while a job or the session runs, or if a file changes meanwhile.
 
-To use environments on another machine, clone this repository to `~/repos/boxes` there and run `make setup` in it. Then name the machine before any command, or set `BOXES_HOST`:
+To use environments on another machine, clone this repository to `~/repos/iac` there and run `make -C boxes setup` in it. Then name the machine before any command, or set `BOXES_HOST`:
 
 ```sh
 bin/boxes --host threadripper doctor
@@ -72,8 +72,8 @@ Environments live in `~/.local/share/boxes` on the machine that runs them. Set `
 
 ## Read more
 
-- [Charter](docs/charter.md): what boxes owns and refuses
-- [Architecture](docs/architecture.md): parts, owners and budgets
-- [Roadmap](docs/roadmap.md): parallel lanes, milestones and status
+- [Charter](../docs/boxes/charter.md): what boxes owns and refuses
+- [Architecture](../docs/boxes/architecture.md): parts, owners and budgets
+- [Roadmap](../docs/roadmap.md#boxes): lanes and milestones
 - [Runbook](runbook/README.md): signing in, changing resources, reaching the VM, costs and recovery
-- [Development](docs/development.md): checks and commands for changing this repository
+- [Development](../docs/boxes/development.md): checks and commands for changing boxes

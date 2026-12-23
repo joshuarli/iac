@@ -4,6 +4,8 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 
 `iac` owns deployed infrastructure: hosts and VMs, service placement, environment values, shared ingress, selected artifacts, deployment and recovery orchestration. Application repositories own their software, build, schemas, runtime contract and, for containers, the activator `iac` invokes.
 
+This repository also holds [`boxes`](boxes/README.md), a separate command with its own state: personal remote development environments. Read its [charter](docs/boxes/charter.md) before design decisions. See [Boxes](#boxes) below.
+
 ## Prerequisites
 
 - The XSH runtime and `xsht`, pinned in `bootstrap/xsh.lock` and `bootstrap/xsht.lock`; `bootstrap/pinned xsh|xsht` fetches, verifies and runs them (curl and sha256sum needed once).
@@ -78,6 +80,33 @@ Read [docs/roadmap.md](docs/roadmap.md) first. It is the only plan for this repo
 - `bin/iac backup WORKLOAD[:ENV] [--yes]`: run the record's backup export and keep a digest-verified copy under `~/.local/state/iac/lifecycle/backups/`.
 - `bin/iac restore WORKLOAD[:ENV] BACKUP [--yes]`: upload a stored backup by digest, verify it on the target and run the record's restore.
 - `bin/iac stats-guest --guest-command COMMAND`: pass stdin and a shell command to the inventory-selected Stats guest.
+
+## Boxes
+
+Paths are relative to `boxes/`, except `bin/boxes`.
+
+- `bin/boxes`: the entry point; `boxes.xsh` dispatches to `lib/`. IaC and Boxes share no modules, and both have an `options.xsh`, so each has its own `xsht-config.ini`.
+- `lib/options.xsh`: the one declaration of every command; parsing and help both come from it.
+- `lib/engine.xsh`: environments, and the operations that change them and recover from interruption.
+- `lib/sessions.xsh`: the tmux servers that jobs and interactive sessions run in.
+- `lib/containers.xsh`: the containers that environments can run in, on the ctrs engine.
+- `lib/limits.xsh`: the time and output limits of a command in a native environment.
+- `lib/copies.xsh`: copying a workspace, and noticing that it changed meanwhile.
+- `lib/remote.xsh`: running boxes on another machine over SSH.
+- `templates/`: one file for each way to make an environment. `image/`: the control host's image.
+- `tools/setup.xsh`, `tools/tasks.xsh`: toolchain setup and tasks, run by Buildlib.
+- `bootstrap/`: Buildlib's task entry, copied verbatim, and its lock. Never edit either by hand.
+- `sources.lock.json`, `tools.lock.json`: upstream and owned tool pins.
+- `tests/`: `*_test.xsh`, all offline.
+- Its documents: [architecture](docs/boxes/architecture.md), [development](docs/boxes/development.md), [image design](docs/boxes/rfc/BOX-1-alpine-image.md), [lifecycle design](docs/boxes/rfc/BOX-5-lifecycle.md) and [runbook](boxes/runbook/README.md).
+
+Its rules, beside those below:
+
+- `make -C boxes setup` once, then `make -C boxes check` before reporting a change to it done. It never contacts a host. `make check` at the root does not run it.
+- Every tool comes from a lock through `make -C boxes setup`. No Homebrew, no reliance on a tool found on `PATH`.
+- Change its Google Cloud resources only through the [cloud engine](docs/cloud-engine.md). They are declared in `inventory/cloud/boxes.toml`. Never use `gcloud`: its default configuration holds a work login.
+- Do not copy code, configuration or credentials from Box2. See [provenance](docs/boxes/charter.md#provenance).
+- Help lists only commands that work.
 
 ## Rules
 

@@ -19,8 +19,43 @@ This is the single plan for this repository: all current and future work, and th
   1. One host registry, which is `inventory/hosts.toml`; boxes and usr do not keep their own. Done early, at the owner's request of 2026-12-22, because usr reads them now: `lifecycle`, `retiring` and `reconcile`, which usr takes as the rendered `tools/sync/hosts.json` and uses for `sh sync hosts repos`. `boxes` is `static` and has its `tailnet` address, but is not resynced, because its `reconcile` is empty; its swarm environments stay unregistered. Its admission limits, `memory_reserved` and `cpu_lanes`, are declared, and usr's `agent-admit` refuses to start work there until a budget tree enforces them; that tree waits for a published launcher (USR-246). `threadripper` declares a free-disk floor, `disk_free_min`. Still to come: add a field only when usr reads it to place work: architecture, OS, CPU, memory, disk, isolation, supported work, cost class. What is observed (free capacity, active leases) is runtime state and stays out of Git. usr places and admits work from it (USR-246). Threadripper and boxes qualify through the same interface. No daemon, scheduler or cluster software.
   2. One short-lived E2 worker of 4 to 8 GiB, paid from credits: measure the cost per finished task and prove that it and its disks are deleted. It needs a spending ceiling, a maximum lifetime, and refusal to start when the cost is unknown; a Google budget alert is not a cap. Approved by the owner on 2026-12-23 with a hard limit of $3 and 24 hours; it starts only on the coordinator's word. The declaration, the commands and Google's own time limit are ready: [the trial worker](cloud-engine.md#the-trial-worker). Google lists $10 a month of Cloud credit for Google AI Pro ([plans](https://developers.google.com/program/plans-and-pricing)). Whether this billing account receives it, and when it expires, is not checked.
   3. Starting workers on demand, Spot and other providers: only if that trial justifies it.
+- Boxes moved into this repository on 2026-12-23. Its plan is [below](#boxes); its commands and state stay separate.
 - Parked: none from this campaign. The `evacuation/cutover` worktree and the `xsh4-container-tests` branch belong to other lanes.
 - First command, on Threadripper: `cd ~/repos/iac && git pull && TMPDIR=$PWD/.work/tmp make xsh-check`.
+
+## Boxes
+
+The `boxes` command, its host image and their documents live here since 2026-12-23, with their history from `joshuarli/boxes`. Read the [charter](boxes/charter.md) before design decisions. Tickets keep their `BOX-` numbers in [TODO.md](../TODO.md).
+
+- Threadripper runs the full suites and builds. What the control host is good for is in [What the control host can do](boxes/architecture.md#what-the-control-host-can-do).
+- The state that OpenTofu last had is kept in `~/backups/boxes-opentofu/` on Threadripper.
+- First command: `cd ~/repos/iac && git pull && make -C boxes setup check`.
+
+The lanes run in parallel. Lanes B, C and D do not wait for the control host or touch live infrastructure.
+
+| Lane | Goal | Now | Then |
+| --- | --- | --- | --- |
+| A Infrastructure | The control host does real light work, through `boxes --host josh@boxes` | Light work on the host | BOX-10, once Secure Boot matters |
+| B Core product | Environments, jobs and copies work on a local machine, then over SSH | BOX-28 | |
+| C Fleet compliance | Fleet policy and CI check every change | BOX-11 | |
+| D Compute research | Evidence for choosing a VM backend. Storage is [measured](boxes/rfc/BOX-5-lifecycle.md#snapshots-and-forks) | Waits for the fleet's microVM comparison | VM backend |
+
+| Open milestone | Done when |
+| --- | --- |
+| Own host | A second image has been rolled without losing the data disk |
+| Remote core | The same commands work on the control host, and a dropped connection loses nothing |
+| Agents | `usr` runs agents in environments, including a swarm over forks: [written and tested on a Mac](https://github.com/joshuarli/usr/blob/main/docs/swarm.md), not yet on Linux with a real model |
+| Workers | Heavy environments run on Threadripper or Niceforge |
+| Qualification | A month of daily use, plus recovery drills, within the [budgets](boxes/architecture.md#budgets) |
+
+Later, or not at all:
+
+- **Depends on a backend:** suspending idle environments and waking them.
+- **After the Laputa Developer environment is in daily use:** moving an environment to another host. Start with its files (`workspace/` and `home/`), not a machine's memory. An environment may start elsewhere only from a complete, verified copy, and only after the first host has given it up. `fork` stays separate and makes a new identity.
+- **Evaluate through fleet infrastructure:** giving environments credentials through a proxy instead of copying them.
+- **Deferred:** public HTTPS access, shared network volumes.
+- **Not needed yet:** MCP, an HTTP API, SDKs.
+- **Refused:** desktop streaming. Agent skills belong to `usr`.
 
 ## Evacuate Lisa
 
