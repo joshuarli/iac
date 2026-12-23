@@ -37,7 +37,7 @@ let operation = if invocation.operation == "" { engine.new_id()? } else { invoca
 let transport = options.transport(invocation.request)
 
 proc tools_root() [fs, process, error] -> Result[Path, Error] {
-  Ok(process.script_path()?.resolve()?.parent().parent())
+  Ok(process.script_path()?.resolve()?.parent())
 }
 
 proc data_directory() [env, error] -> Result[engine.DataDirectory, Error] {
@@ -358,7 +358,7 @@ on SIGTERM [io] {
 }
 
 if invocation.client not in ["", VERSION] {
-  eprint f"boxes: this machine has boxes {VERSION}, and the command came from {invocation.client}. In the older checkout, run: git pull && make setup"
+  eprint f"boxes: this machine has boxes {VERSION}, and the command came from {invocation.client}. In the older checkout, run: git pull && make -C boxes setup"
   exit EXEC_FAILED
 }
 

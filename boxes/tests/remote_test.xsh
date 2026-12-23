@@ -54,16 +54,31 @@ test a_host_with_another_version_does_nothing {
   tempdir dir {
     let far = connected(dir)?
     let _ = succeed(far, ["new", "box", "--template", "native"])?
-    let entry = far.client / "bin/boxes.xsh"
+    let entry = far.client / "boxes/boxes.xsh"
     entry.write(entry.read_text()?.replace("\"0.4.0\"", with: "\"0.5.0\""))?
     for argv in [["rm", "box"], ["ls"], ["exec", "box", "--", "touch", "made"], ["forward", "box", "8080:80"]] {
       let refused = there(far, argv)?
       assert refused.code == 125 and refused.stdout == ""
-      assert refused.stderr == "boxes: this machine has boxes 0.4.0, and the command came from 0.5.0. In the older checkout, run: git pull && make setup\n"
+      assert refused.stderr == "boxes: this machine has boxes 0.4.0, and the command came from 0.5.0. In the older checkout, run: git pull && make -C boxes setup\n"
     }
     assert support.succeed(far.data, ["exec", "box", "--", "ls"])? == ""
     let report = there(far, ["doctor"])?
     assert report.code == 1 and "far has boxes 0.4.0, and this machine has boxes 0.5.0" in report.stdout
+  }
+}
+
+# A host may still have only the checkout of the time when boxes had a repository of its own.
+test a_host_uses_the_iac_checkout_and_else_the_old_one {
+  tempdir dir {
+    let far = connected(dir)?
+    (dir / "home/.local/bin/boxes").remove()?
+    for checkout in ["boxes", "iac"] {
+      let entry = dir / f"home/repos/{checkout}/bin/boxes"
+      entry.parent().mkdir(parents: true)?
+      entry.write(f"#!/bin/sh\necho from {checkout}\n")?
+      entry.chmod(0o755)?
+      assert succeed(far, ["ls"])? == f"from {checkout}\n"
+    }
   }
 }
 

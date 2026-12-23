@@ -74,7 +74,7 @@ test the_bundle_holds_a_boxes_that_runs_elsewhere {
     let home = elsewhere / "opt/boxes"
     let made = support.boxes_of(home, data, ["new", "box", "--template", "native"])?
     assert made.code == 0
-    assert "git version" in support.boxes_of(home, data, ["exec", "box", "--", (home / ".tools/bin/git").display(), "--version"])?.stdout
+    assert "git version" in support.boxes_of(home, data, ["exec", "box", "--", (home / "boxes/.tools/bin/git").display(), "--version"])?.stdout
     assert support.boxes_of(home, data, ["rm", "box"])?.code == 0
     assert "/var/lib/boxes" in (elsewhere / "usr/local/bin/boxes").read_text()?
   }

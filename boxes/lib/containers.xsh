@@ -178,7 +178,7 @@ proc owner(directory: Path) -> Result[Str, Error] {
 
 ## Fail unless this machine can run containers.
 export proc available(client: Path) -> Result[Unit, Error] {
-  if !client.exists()? { return Err(ContainerError.Unavailable(f"there is no {client}, which needs Linux and make setup")) }
+  if !client.exists()? { return Err(ContainerError.Unavailable(f"there is no {client}, which needs Linux and make -C boxes setup")) }
   let _ = answer(client, ["version"])?
   Ok()
 }

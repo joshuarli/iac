@@ -2,8 +2,14 @@ name: ci
 
 on:
   pull_request:
+    paths-ignore: &boxes
+      - boxes/**
+      - docs/boxes/**
+      - bin/boxes
+      - .github/workflows/boxes-*.yml
   push:
     branches: [main, master]
+    paths-ignore: *boxes
   workflow_dispatch:
 
 permissions: {}

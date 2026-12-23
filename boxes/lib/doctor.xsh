@@ -22,7 +22,7 @@ pure failed(name: Str, detail: Str, hint: Str) -> Check {
 proc ssh_check(ssh: Path) [process] -> Check {
   match try run.capture --text --timeout=PROBE_LIMIT $ssh -V {
     Ok(out) if out.status.ok => passed("ssh", (out.stdout + out.stderr).trim())
-    else => failed("ssh", f"{ssh} does not run", "make setup")
+    else => failed("ssh", f"{ssh} does not run", "make -C boxes setup")
   }
 }
 
@@ -31,9 +31,9 @@ proc host_checks(ssh: Path, host: Str, version: Str) -> List[Check] {
     Ok(answer) if answer.status == 0 and answer.stdout.trim() == version => [passed("host", f"{host} answers"), passed("host-boxes", version)]
     Ok(answer) if answer.status == 0 => [
       passed("host", f"{host} answers"),
-      failed("host-boxes", f"{host} has {answer.stdout.trim()}, and this machine has {version}", "in the older checkout: git pull && make setup"),
+      failed("host-boxes", f"{host} has {answer.stdout.trim()}, and this machine has {version}", "in the older checkout: git pull && make -C boxes setup"),
     ]
-    Ok(answer) => [passed("host", f"{host} answers"), failed("host-boxes", answer.stderr.trim(), f"on {host}: make -C ~/repos/boxes setup")]
+    Ok(answer) => [passed("host", f"{host} answers"), failed("host-boxes", answer.stderr.trim(), f"on {host}: make -C ~/repos/iac/boxes setup")]
     Err(failure) => [failed("host", failure.message, "check tailscale status and the host's name")]
   }
 }

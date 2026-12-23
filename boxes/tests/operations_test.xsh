@@ -73,7 +73,7 @@ test a_repetition_that_overtakes_the_first_attempt_gets_its_result {
     let data = support.data_directory(dir)?
     let copied = support.client(dir)?
     # Slow, so that both attempts are past looking for an earlier one before either records itself.
-    let git = copied / ".tools/bin/git"
+    let git = copied / "boxes/.tools/bin/git"
     git.remove()?
     git.write("#!/bin/sh\nsleep 0.3\n")?
     git.chmod(0o755)?
@@ -93,7 +93,7 @@ test a_repetition_that_overtakes_the_first_attempt_gets_its_result {
 # Repeat the operation while the first one is between two steps, as a client does that lost the connection.
 proc repeat_meanwhile(step: Str) -> Result[Unit, Error] {
   if step == "files" {
-    let entry = fs.cwd()? / "bin/boxes"
+    let entry = fs.cwd()?.parent() / "bin/boxes"
     let out = Path(env.get("BOXES_DATA")?).parent() / "repeated"
     run sh -c r"""(: >"$2.part"; "$0" --operation "$1" fork box --count 2 >>"$2.part"; mv "$2.part" "$2") >/dev/null 2>&1 & """ $entry $ID $out
     support.appears(Path(f"{out}.part"))?
@@ -132,7 +132,7 @@ test rm_leaves_an_environment_that_got_the_name_while_it_checked {
     let _ = support.succeed(data, ["exec", "box", "--", "mkdir", ".git"])?
     let programs = engine.programs_in(fs.cwd()? / ".tools/bin")
     let git = dir / "git"
-    git.write(f"#!/bin/sh\nboxes='{fs.cwd()?}/bin/boxes'\n" + r"""[ -e "$0.ran" ] || { : >"$0.ran"; "$boxes" rm box --discard && "$boxes" new box --template native; } >/dev/null
+    git.write(f"#!/bin/sh\nboxes='{fs.cwd()?.parent()}/bin/boxes'\n" + r"""[ -e "$0.ran" ] || { : >"$0.ran"; "$boxes" rm box --discard && "$boxes" new box --template native; } >/dev/null
 exit 1
 """)?
     git.chmod(0o755)?

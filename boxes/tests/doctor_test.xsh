@@ -50,6 +50,6 @@ test a_missing_ssh_stops_before_the_host_checks {
   tempdir dir {
     let report = doctor.examine(dir / "absent", "far", "boxes 0.3.0")
     assert !report.ok and outcomes(report) == ["ssh failed"]
-    assert "make setup" in doctor.render(report)
+    assert "make -C boxes setup" in doctor.render(report)
   }
 }

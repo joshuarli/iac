@@ -10,9 +10,9 @@ while [ -L "$self" ]; do
     esac
 done
 root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd)
-xsh=$root/.tools/bin/xsh
+xsh=$root/boxes/.tools/bin/xsh
 if [ ! -x "$xsh" ]; then
-    printf 'boxes: the pinned toolchain is not installed; run: make -C %s setup\n' "$root" >&2
+    printf 'boxes: the pinned toolchain is not installed; run: make -C %s setup\n' "$root/boxes" >&2
     exit 1
 fi
-exec "$xsh" "$root/bin/boxes.xsh" -- "$@"
+exec "$xsh" "$root/boxes/boxes.xsh" -- "$@"

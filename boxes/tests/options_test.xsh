@@ -31,7 +31,7 @@ test the_reference_documents_every_command_and_flag {
     for flag in command.flags { assert flag.help in text }
     for variable in command.environment { assert variable.help in text }
   }
-  assert "Maintained by Joshua Li: https://github.com/joshuarli/boxes" in text
+  assert "Maintained by Joshua Li: https://github.com/joshuarli/iac" in text
 }
 
 test help_wins_over_other_arguments {

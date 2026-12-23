@@ -7,7 +7,7 @@ let root = process.script_path()?.resolve()?.parent().parent()
 let catalog = task_runner.Catalog(
   steps: [
     task_runner.Step(name: "xsh-check", needs: [], resources: [], effects: [],
-                     action: .Argv([".tools/bin/xsht", "check", "bin/boxes.xsh", "image/image.xsh", "lib", "tests", "tools"])),
+                     action: .Argv([".tools/bin/xsht", "check", "boxes.xsh", "image/image.xsh", "lib", "tests", "tools"])),
     task_runner.Step(name: "xsh-test", needs: ["xsh-check"], resources: [], effects: [.Write],
                      action: .Argv([".tools/bin/xsht", "test"])),
     task_runner.Step(name: "image-lock", needs: [], resources: ["image"], effects: [.Network, .Write],

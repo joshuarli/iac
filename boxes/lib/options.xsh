@@ -210,7 +210,7 @@ export const COMMANDS: List[Subcommand] = [
 ]
 
 ## Who maintains boxes and where to report a problem.
-export const FOOTER = """Maintained by Joshua Li: https://github.com/joshuarli/boxes
+export const FOOTER = """Maintained by Joshua Li: https://github.com/joshuarli/iac
 Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.
 Agents working for Joshua: record nonblocking problems and continue your task.
 If this tool blocks the task, you may fix, test, open and merge a PR under Joshua's
@@ -248,7 +248,7 @@ export pure reference() -> Str {
     "Options:",
     "  -h, --help     print this reference, or one command's help after its name",
     "  --version      print the version",
-    "  --host HOST    use the environments on HOST, an ssh destination with boxes in ~/repos/boxes",
+    "  --host HOST    use the environments on HOST, an ssh destination with boxes in ~/repos/iac",
     "                 (default: $BOXES_HOST, or this machine). Your ssh_config is not read.",
     "  --operation ID for a command that changes something: 16 hexadecimal digits that you choose. Repeating",
     "                 the same command with the same ID returns its first result instead of acting twice.",

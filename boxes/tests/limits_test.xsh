@@ -19,7 +19,7 @@ test a_limited_command_keeps_its_status_arguments_input_and_streams {
     let data = make(dir)?
     let out = support.boxes(data, ["exec", "--timeout", "60", "--max-output", "100", "box", "--", "sh", "-c", "echo \"$1|$BOXES_ENVIRONMENT\"; echo err >&2; exit 7", "sh", "a  b"])?
     assert out.code == 7 and out.stdout == "a  b|box\n" and out.stderr == "err\n"
-    let entry = fs.cwd()? / "bin/boxes"
+    let entry = fs.cwd()?.parent() / "bin/boxes"
     let counted = env ({BOXES_DATA: data}) { run.text sh -c r"""printf 'a\nb\n' | "$0" exec --timeout 60 box -- grep -c .""" $entry }?
     assert counted == "2\n"
     let missing = support.boxes(data, ["exec", "--timeout", "60", "box", "--", "no-such-program"])?
@@ -67,7 +67,7 @@ test an_interrupted_command_ends_what_it_started {
   tempdir dir {
     let data = make(dir)?
     let place = workspace(data)?
-    let entry = (fs.cwd()? / "bin/boxes").display()
+    let entry = (fs.cwd()?.parent() / "bin/boxes").display()
     let code = env ({BOXES_DATA: data}) {
       let started = spawn process.command_argv(entry, [entry, "exec", "--timeout", "60", "box", "--", "sh", "-c", "sleep 300 & echo $! >child; sleep 300"], stdout: dir / "out", stderr: dir / "errors")?
       support.appears(place / "child")?

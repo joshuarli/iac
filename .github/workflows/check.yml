@@ -3,7 +3,13 @@ name: check
 on:
   push:
     branches: [master]
+    paths-ignore: &boxes
+      - boxes/**
+      - docs/boxes/**
+      - bin/boxes
+      - .github/workflows/boxes-*.yml
   pull_request:
+    paths-ignore: *boxes
   workflow_dispatch:
 
 permissions:

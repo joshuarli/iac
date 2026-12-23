@@ -116,7 +116,7 @@ test a_command_waits_for_a_write_that_takes_longer_than_sqlite_does {
     db.begin(mode: .Immediate)
     let out = dir / "out"
     env ({BOXES_DATA: data}) {
-      run sh -c r"""("$0" new box --template native >"$1.part" 2>&1; echo $? >>"$1.part"; mv "$1.part" "$1") >/dev/null 2>&1 &""" (fs.cwd()? / "bin/boxes") $out
+      run sh -c r"""("$0" new box --template native >"$1.part" 2>&1; echo $? >>"$1.part"; mv "$1.part" "$1") >/dev/null 2>&1 &""" (fs.cwd()?.parent() / "bin/boxes") $out
     }?
     time.sleep(7s)?
     assert !out.exists()?
@@ -142,7 +142,7 @@ test commands_finish_when_another_holds_the_record_for_longer_than_sqlite_waits 
       let name = words[0]
       let argv = words[1..]
       env ({BOXES_DATA: data}) {
-        run sh -c r"""(out=$1; shift; "$0" "$@" >"$out.part" 2>&1; echo $? >>"$out.part"; mv "$out.part" "$out") >/dev/null 2>&1 &""" (fs.cwd()? / "bin/boxes") (dir / name) @argv
+        run sh -c r"""(out=$1; shift; "$0" "$@" >"$out.part" 2>&1; echo $? >>"$out.part"; mv "$out.part" "$out") >/dev/null 2>&1 &""" (fs.cwd()?.parent() / "bin/boxes") (dir / name) @argv
       }?
     }
     time.sleep(7500ms)?
@@ -168,7 +168,7 @@ test a_command_commits_while_another_reads_for_longer_than_sqlite_waits {
     let _ = db.query("SELECT count(*) FROM environments")?
     let out = dir / "out"
     env ({BOXES_DATA: data}) {
-      run sh -c r"""("$0" new fresh --template native >"$1.part" 2>&1; echo $? >>"$1.part"; mv "$1.part" "$1") >/dev/null 2>&1 &""" (fs.cwd()? / "bin/boxes") $out
+      run sh -c r"""("$0" new fresh --template native >"$1.part" 2>&1; echo $? >>"$1.part"; mv "$1.part" "$1") >/dev/null 2>&1 &""" (fs.cwd()?.parent() / "bin/boxes") $out
     }?
     time.sleep(7500ms)?
     db.rollback()

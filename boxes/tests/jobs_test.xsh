@@ -61,7 +61,7 @@ test following_a_log_ends_when_nobody_reads_it {
   tempdir dir {
     let data = make(dir)?
     let number = detach(data, ["sh", "-c", "echo ready; sleep 300"])?
-    let entry = fs.cwd()? / "bin/boxes"
+    let entry = fs.cwd()?.parent() / "bin/boxes"
     let began = time.now()
     let first = env ({BOXES_DATA: data}) { run.text sh -c r""""$0" jobs logs box "$1" -f | head -n 1""" $entry $number }?
     assert first == "ready\n" and time.now() - began < 10000
@@ -74,7 +74,7 @@ test a_terminated_command_reports_the_signal {
     let data = make(dir)?
     let number = detach(data, ["sh", "-c", "echo ready; sleep 300"])?
     let script = r""""$0" jobs logs box "$1" -f >"$2" & p=$!; while [ ! -s "$2" ]; do sleep 0.05; done; kill -TERM $p; wait $p"""
-    let entry = fs.cwd()? / "bin/boxes"
+    let entry = fs.cwd()?.parent() / "bin/boxes"
     let out = env ({BOXES_DATA: data}) { run.capture --text sh -c $script $entry $number (dir / "log") }?
     assert out.status.exit_code()? == 143 and out.stderr == "boxes: terminated\n"
     assert support.succeed(data, ["jobs", "ls", "box"])?.starts_with("1  running")
@@ -105,7 +105,7 @@ test kill_waits_for_a_job_that_is_still_starting {
     let number = detach_and_wait(data, ["sleep", "300"])?
     let id = support.names(data / "environments")?[0]
     let starting = fs.lock(data / "environments" / id / "jobs" / number / "lock")?
-    let entry = fs.cwd()? / "bin/boxes"
+    let entry = fs.cwd()?.parent() / "bin/boxes"
     env ({BOXES_DATA: data}) { run sh -c r""""$0" jobs kill box 1 >"$1" 2>&1 & """ $entry (dir / "kill") }?
     time.sleep(400ms)?
     assert support.succeed(data, ["jobs", "ls", "box"])? == "1  running  sleep 300\n"
@@ -213,7 +213,7 @@ test a_session_survives_a_lost_connection {
     let root = fs.cwd()?
     let tmux = root / ".tools/bin/tmux"
     let terminal = dir / "t"
-    let entry = root / "bin/boxes"
+    let entry = root.parent() / "bin/boxes"
     # Another tmux provides the terminal, which also proves that connect works from inside one.
     env ({BOXES_DATA: data, HOME: dir, XDG_CONFIG_HOME: dir}) { run $tmux -S $terminal -f /dev/null new-session -d -- $entry connect box }?
     var open = false

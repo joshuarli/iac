@@ -40,7 +40,7 @@ test a_host_without_an_engine_refuses_the_template {
     (at.engine / "down").write("")?
     let down = boxes(at, ["new", "box", "--template", "container"])?
     assert down.code == 1 and "requires container isolation, which this host cannot provide: ctrs version: cannot connect" in down.stderr
-    (at.root / ".tools/bin/ctrs").remove()?
+    (at.root / "boxes/.tools/bin/ctrs").remove()?
     let missing = boxes(at, ["new", "box", "--template", "container"])?
     assert missing.code == 1 and "requires container isolation, which this host cannot provide: there is no " in missing.stderr
     assert succeed(at, ["ls"])? == ""
@@ -230,7 +230,7 @@ test every_window_of_a_session_is_in_the_container {
   tempdir dir {
     let at = make(dir)?
     (dir / ".tmux.conf").write(f"set -g default-command 'touch {dir}/outside; sleep 5'\n")?
-    let tmux = at.root / ".tools/bin/tmux"
+    let tmux = at.root / "boxes/.tools/bin/tmux"
     let terminal = dir / "t"
     let entry = at.root / "bin/boxes"
     env ({BOXES_DATA: at.data, HOME: dir, XDG_CONFIG_HOME: dir}) { run $tmux -S $terminal -f /dev/null new-session -d -- $entry connect box }?

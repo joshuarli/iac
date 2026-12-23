@@ -4,7 +4,7 @@ type Input = {name: Str, version: Str, program: Str}
 type Lock = {inputs: List[Input]}
 
 proc boxes(argv: List[Str]) -> Result[Outcome, Error] {
-  let entry = fs.cwd()? / "bin/boxes"
+  let entry = fs.cwd()?.parent() / "bin/boxes"
   let out = run.capture --text $entry @argv
   Ok(Outcome(code: out.status.exit_code()?, stdout: out.stdout, stderr: out.stderr))
 }

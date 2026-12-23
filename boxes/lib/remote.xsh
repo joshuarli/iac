@@ -17,8 +17,9 @@ const STEADY_MS = 60000
 # Without BOXES_HOST, so that a host never passes the command on.
 const FIND = r"""unset BOXES_HOST
 PATH=$HOME/.local/bin:/usr/local/bin:$PATH
-boxes=$(command -v boxes) || boxes=$HOME/repos/boxes/bin/boxes
-[ -x "$boxes" ] || { echo "boxes: not installed here: clone it to ~/repos/boxes and run make setup" >&2; exit 125; }
+boxes=$(command -v boxes) || boxes=$HOME/repos/iac/bin/boxes
+[ -x "$boxes" ] || boxes=$HOME/repos/boxes/bin/boxes
+[ -x "$boxes" ] || { echo "boxes: not installed here: clone iac to ~/repos/iac and run make -C ~/repos/iac/boxes setup" >&2; exit 125; }
 """
 # ssh prints this on this machine once it is logged in and before it sends the command. Without it, the host cannot
 # have done anything.

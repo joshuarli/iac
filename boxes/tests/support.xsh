@@ -15,7 +15,7 @@ export proc data_directory(dir: Path) -> Result[Path, Error] {
 
 ## Run boxes and report how it ended.
 export proc boxes(data: Path, argv: List[Str]) -> Result[Outcome, Error] {
-  boxes_of(fs.cwd()?, data, argv)
+  boxes_of(fs.cwd()?.parent(), data, argv)
 }
 
 ## Run the boxes of another checkout and report how it ended.
@@ -33,14 +33,16 @@ export proc succeed(data: Path, argv: List[Str]) -> Result[Str, Error] {
   Ok(out.stdout)
 }
 
-# A copy of boxes with its own `.tools/bin`, in which a test can replace a program.
+# A copy of boxes with its own `boxes/.tools/bin`, in which a test can replace a program.
 proc copy_of_boxes(dir: Path) -> Result[Path, Error] {
   let root = fs.cwd()?
   let copied = dir / "client"
-  for name in ["bin", "lib", "templates"] { let _ = fs.copy_tree(root / name, copied / name, parents: true)? }
-  (root / "xsht-config.ini").copy(to: copied / "xsht-config.ini")?
-  (copied / ".tools/bin").mkdir(parents: true)?
-  for name in ["xsh", "git", "tmux"] { fs.symlink((root / ".tools/bin" / name).resolve()?, copied / ".tools/bin" / name)? }
+  (copied / "bin").mkdir(parents: true)?
+  (root.parent() / "bin/boxes").copy(to: copied / "bin/boxes")?
+  for name in ["lib", "templates"] { let _ = fs.copy_tree(root / name, copied / "boxes" / name, parents: true)? }
+  for name in ["boxes.xsh", "xsht-config.ini"] { (root / name).copy(to: copied / "boxes" / name)? }
+  (copied / "boxes/.tools/bin").mkdir(parents: true)?
+  for name in ["xsh", "git", "tmux"] { fs.symlink((root / ".tools/bin" / name).resolve()?, copied / "boxes/.tools/bin" / name)? }
   Ok(copied)
 }
 
@@ -67,7 +69,7 @@ echo $! >>"$BOXES_FAKE_UP/pids"
 wait $! 2>/dev/null
 """)?
   setpriv.chmod(0o755)?
-  let ctrs = copied / ".tools/bin/ctrs"
+  let ctrs = copied / "boxes/.tools/bin/ctrs"
   ctrs.write(f"#!/bin/sh\nstate='{dir}/engine'\n" + r"""shift 3
 echo "$*" >>"$state/calls"
 [ ! -e "$state/down" ] || { echo "cannot connect" >&2; exit 1; }
@@ -189,8 +191,8 @@ esac
 export proc client(dir: Path) -> Result[Path, Error] {
   let copied = copy_of_boxes(dir)?
   (dir / "home/.local/bin").mkdir(parents: true)?
-  fs.symlink(fs.cwd()? / "bin/boxes", dir / "home/.local/bin/boxes")?
-  let ssh = copied / ".tools/bin/ssh"
+  fs.symlink(fs.cwd()?.parent() / "bin/boxes", dir / "home/.local/bin/boxes")?
+  let ssh = copied / "boxes/.tools/bin/ssh"
   ssh.write(f"#!/bin/sh\ndir='{dir}'\n" + r"""[ "$1" = -V ] && { echo OpenSSH_fake >&2; exit 0; }
 echo call >>"$dir/calls"
 for last; do case $last in -N) printf '%s\n' "$*"; exit 0 ;; esac; done
