@@ -12,7 +12,7 @@ This is the single plan for this repository: all current and future work, and th
 - Done: CE-1, CE-3, CE-4 and state copies. The service account was adopted on 2026-12-22 on Threadripper with a `cloud-platform` token from the owner's `gcloud` sign-in on `sentry`, which was not kept. A plan of the real state, account included, then showed nothing to change.
 - Next slices, in order:
   1. Done 2026-12-22: the role condition and the grant are applied, and the free drill (30 changes killed, all settled) and the probe pass as `iac-engine`.
-  2. Replace the kept sign-in with one that acts as `iac-engine` (`cloud_login.xsh login ... as`). It needs the owner's browser, and whether Google offers the scope `auth/iam` at sign-in is untested. Until then, `gcloud` can mint the account's token.
+  2. Done 2026-12-23: the kept sign-in on Threadripper acts as `iac-engine`. Google offers the scope `auth/iam` at sign-in. With it, `probe` passes, and a plan of the real state, service account included, shows nothing to change. Left: remove `gcloud` and its Python from boxes.
   3. Done 2026-12-22: CE-5 with boxes BOX-3. The instance runs from its Alpine disk with a separate data disk. Going back to Ubuntu and forward again through the engine was shown, each in under two minutes; then the Ubuntu disk was deleted, and what is left fits the free allowance. boxes no longer uses OpenTofu. `gcloud` goes after the sign-in of step 2.
   4. Done 2026-12-22: BOX-4. `boxes` is in `inventory/hosts.toml`, `observe` reads it, and it is reached over Tailscale only: the public SSH rule is deleted, and access came back by itself after two reboots. The first real XSH change was tested and committed there (`16a5d35`).
 - Next, in this order (owner, 2026-12-22):

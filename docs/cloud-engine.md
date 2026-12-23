@@ -42,6 +42,8 @@ $L logout PROJECT                           # withdraws the access at Google too
 
 This needs an OAuth client once. In Google's console, in the project that is to be managed, open Google Auth Platform, set it up for external users, publish it, and create a client of the type "Desktop app". Download its file and delete it after signing in. While the app is still in testing, Google ends every sign-in after seven days. Google has not reviewed the app, so it shows a warning that has to be clicked through.
 
+On a machine without a browser, open the printed address on any device. After the consent, that browser ends at a page that does not load, because its address, `http://127.0.0.1:PORT/?...`, means the machine that waits. Copy it and run `curl 'ADDRESS'` on that machine within five minutes. The code in it works once, and only for the login that waits.
+
 A sign-in is kept for the project that the client was made in, and `cloud.xsh` uses it only for declarations of that project. Google itself does not limit it so: the token would work for every project the account can reach.
 
 If `GOOGLE_OAUTH_ACCESS_TOKEN` holds an access token, that is used instead, and kept nowhere. The recorder does not use the sign-in, so it needs one. Nor does the drill if one is given; otherwise it gets a new token from the sign-in for each change, because a token lasts an hour and the drill with a machine takes longer.
@@ -115,7 +117,7 @@ $L status PROJECT                                       # asks Google for access
 - `ACCOUNT` must be the person that `cloud_bootstrap.xsh` was given. After a new grant it can take some minutes until Google knows it.
 - For each command the engine then asks Google for a token of the service account with [`generateAccessToken`](https://docs.cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/generateAccessToken). It ends after an hour, is printed nowhere and written to no file. If Google gives none, the command fails; the person's own access is never used instead.
 - That token has the scope `cloud-platform`, so the engine can also upload archives, look at the service account of the instances and run `probe`. The roles limit what it can do.
-- What is kept on this machine covers only the address of the person and the scope `iam`, not Compute Engine or Cloud Storage. It is still the person's own: whoever has it can use IAM as that person, for an owner also to change service accounts and roles. Google's reference names this scope for the request, but its API description names only `cloud-platform`, and nobody has tried yet whether Google offers it when signing in.
+- What is kept on this machine covers only the address of the person and the scope `iam`, not Compute Engine or Cloud Storage. It is still the person's own: whoever has it can use IAM as that person, for an owner also to change service accounts and roles. Google's reference names this scope for the request, but its API description names only `cloud-platform`. Google offers it when signing in (shown on 2026-12-23).
 - Without `as`, the engine acts as the person who signed in, as before.
 
 The other way is a Google account for a person that is used for nothing else. Give it the roles, and sign in as it without `as`.
