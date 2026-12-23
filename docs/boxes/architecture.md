@@ -8,7 +8,7 @@ The control host is a Google Cloud `e2-micro`: 1 GiB of memory, a fraction of a 
 - **Sessions and jobs:** tmux on the host, pinned like every other tool, so both outlive the connection. Each has a server of its own that ends with it.
 - **Containers:** the [ctrs](https://github.com/joshuarli/ctrs) engine that the host already runs. Whoever can use its socket is in effect root on that host.
 - **Heavy work:** goes straight from the client to a worker such as Threadripper. The control host never relays bulk data, because free outbound traffic is 1 GB a month.
-- **Reports:** each machine sends what it finished to [Stats](https://github.com/joshuarli/stats), if configured. Nothing runs for that between commands. See [receipts](rfc/BOX-5-lifecycle.md#receipts-for-stats).
+- **Reports:** each machine sends what it finished to [Stats](https://github.com/joshuarli/stats), if configured. A job does so when it ends, and the host's crond sends every hour what is left. Boxes runs no daemon for it. See [receipts](rfc/BOX-5-lifecycle.md#receipts-for-stats).
 - **State:** one SQLite file on each machine that holds environments, through XSH's `sqlite` module. The client keeps none. The [lifecycle design](rfc/BOX-5-lifecycle.md) has the details.
 
 ## The host's internet access

@@ -6,12 +6,17 @@ use disk_archive
 export const BUNDLE = "boxes.tar"
 const HOME = "opt/boxes"
 const LAUNCHER = "usr/local/bin/boxes"
+## Alpine's crond already runs what is in this directory every hour, as root.
+export const HOURLY = "etc/periodic/hourly/boxes-receipts"
 const SOURCES = ["bin/boxes", "boxes/boxes.xsh", "boxes/lib", "boxes/templates", "boxes/xsht-config.ini"]
 const SINGLE_PROGRAMS = ["xsh", "ssh", "tmux"]
 # Tailscale's SSH server reads none of sshd's settings, so the data directory is set here.
 const LAUNCH = r"""#!/bin/sh
 export BOXES_DATA="${BOXES_DATA:-/var/lib/boxes}"
 exec /opt/boxes/bin/boxes "$@"
+"""
+const SEND = r"""#!/bin/sh
+[ ! -e /var/lib/boxes/stats.json ] || exec su josh -c 'exec /usr/local/bin/boxes receipts send'
 """
 
 ## Pack the boxes of the checkout that holds `root`, its boxes directory, into `directory` and return the commit. The programs in its .tools must be this machine's.
@@ -32,10 +37,11 @@ export proc pack(root: Path, directory: Path) -> Result[Str, Error] {
   # Git finds its other programs beside its own directory.
   run cp -R -P (git.resolve()?.parent().parent()) (home / "boxes/.tools/git")
   fs.symlink(p"../git/bin/git", programs / "git")?
-  let launcher = tree / LAUNCHER
-  launcher.parent().mkdir(parents: true)?
-  launcher.write(LAUNCH)?
-  launcher.chmod(0o755)?
-  run $tar --owner=0 --group=0 --numeric-owner --mode=go-w -C $tree -cf (directory / BUNDLE) $HOME $LAUNCHER
+  for script in [{path: tree / LAUNCHER, text: LAUNCH}, {path: tree / HOURLY, text: SEND}] {
+    script.path.parent().mkdir(parents: true)?
+    script.path.write(script.text)?
+    script.path.chmod(0o755)?
+  }
+  run $tar --owner=0 --group=0 --numeric-owner --mode=go-w -C $tree -cf (directory / BUNDLE) $HOME $LAUNCHER $HOURLY
   Ok(commit)
 }

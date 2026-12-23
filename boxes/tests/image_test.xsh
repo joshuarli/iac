@@ -77,5 +77,6 @@ test the_bundle_holds_a_boxes_that_runs_elsewhere {
     assert "git version" in support.boxes_of(home, data, ["exec", "box", "--", (home / "boxes/.tools/bin/git").display(), "--version"])?.stdout
     assert support.boxes_of(home, data, ["rm", "box"])?.code == 0
     assert "/var/lib/boxes" in (elsewhere / "usr/local/bin/boxes").read_text()?
+    assert (run.capture --text test -x (elsewhere / bundle.HOURLY)).status.ok
   }
 }
