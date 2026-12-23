@@ -3,7 +3,7 @@ Next: 6
 
 # TODO
 
-Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` tickets are about [boxes](boxes/README.md) and kept their numbers when it moved here; the next one is BOX-30.
+Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` tickets are about [boxes](boxes/README.md) and kept their numbers when it moved here; the next one is BOX-31.
 
 ### IAC-1 · P2 · Authenticate private sibling checkout in CI
 
@@ -40,6 +40,16 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 - **Recommendation:** Revisit only with an explicit owner grant and a token supplied as a file reference.
 - **Fix with:** none
 - **Effort:** S
+
+### BOX-30 · P2 · A container has no memory or CPU limit
+
+- **Area:** Containers
+- **Where:** boxes/lib/containers.xsh, `start` and `limited`; boxes/lib/templates.xsh; boxes/templates/container.toml
+- **Problem:** Boxes starts containers without `--memory`, `--memory-swap` or `--cpus`. The engine starts them outside the cgroup of the caller, so `agent-admit` does not bound them either, and one job can use up the memory of a host that also runs production services. `exec --timeout --max-output` limits only time and output, and runs in a container of its own beside the environment's.
+- **Recommendation:** Let a container template set `memory` and `cpus`, require both, and pass them to both kinds of container, with `--memory-swap` equal to `--memory`. Choose the values in `container.toml` with the owner. Prove with a job that allocates more than the limit that only the container is killed and the job reads as failed.
+- **Fix with:** isolate-effects
+- **Effort:** S
+- **Blocked by:** none
 
 ### BOX-10 · P3 · Turn Secure Boot back on
 
