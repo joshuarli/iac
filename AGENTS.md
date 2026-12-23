@@ -93,6 +93,8 @@ Paths are relative to `boxes/`, except `bin/boxes`.
 - `lib/limits.xsh`: the time and output limits of a command in a native environment.
 - `lib/copies.xsh`: copying a workspace, and noticing that it changed meanwhile.
 - `lib/remote.xsh`: running boxes on another machine over SSH.
+- `lib/receipts.xsh`: what boxes tells Stats about finished changes and jobs. `lib/stats_producer.xsh` is copied verbatim from Stats and pinned by `lib/stats_producer.lock`; never edit it.
+- `lib/release.xsh`: the version.
 - `templates/`: one file for each way to make an environment. `image/`: the control host's image.
 - `tools/setup.xsh`, `tools/tasks.xsh`: toolchain setup and tasks, run by Buildlib.
 - `bootstrap/`: Buildlib's task entry, copied verbatim, and its lock, whose XSH rows repeat the root's `bootstrap/xsh.lock`.

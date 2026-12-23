@@ -72,6 +72,7 @@ boxes jobs ls ENV | logs ENV JOB [-f] | wait ENV JOB | kill ENV JOB
 boxes connect ENV
 boxes stop ENV | start ENV | suspend ENV
 boxes snapshot save ENV --name NAME | ls | rm NAME
+boxes receipts ls | send
 boxes new xsh-2 --snapshot NAME
 boxes fork ENV --name NAME | --count 6
 boxes forward ENV LOCAL_PORT:REMOTE_PORT
@@ -158,6 +159,38 @@ A job is a detached tmux session that runs a small POSIX `sh` wrapper. The wrapp
 | `lost` | The session is gone and no status was written, for example after a reboot |
 
 A lost job is never restarted automatically, because Boxes cannot know whether repeating it is safe.
+
+## Receipts for Stats
+
+With a `stats.json` in its data directory, a machine reports each finished change and job to [Stats](https://github.com/joshuarli/stats) as one event. Without that file nothing is written or sent. Nothing about reporting changes the output or exit status of another command.
+
+**What an event says.** Its kind, how it ended, when, after how long, the registered host ID from `stats.json` and the version of boxes. It never holds a name, a path, a command, output or a variable.
+
+| Kind | Ends with |
+| --- | --- |
+| `boxes.env.create`, `.fork`, `.stop`, `.start`, `.remove`; `boxes.snapshot.save`, `.restore`, `.remove` | `ok`; `failed` with `undone`; `cancelled` with `interrupted` after Ctrl-C; `failed` with `interrupted` when a later command settled it for a dead process |
+| `boxes.job.native`, `boxes.job.container` | `ok`; `failed` with `exit_nonzero`; `cancelled` with `killed`; `lost` |
+
+A command that refuses, such as `new` with a name in use, has changed nothing and is not reported. Neither is `exec` without `--detach`. A job's own exit status of 124 or 123 is an ordinary failure, because jobs have no limits. A fork of several environments is one event, with their number in `copies`. The time that `new` takes to download an image comes before the change and is not counted.
+
+**When a receipt is written.** In the transaction that makes the end visible, so there is never one without the other. A job ends without boxes, so its end is recorded later, together with its receipt: by `receipts send`, `jobs kill` and `stop`, and by `rm` before it deletes the job's files. Its duration still runs from its recorded start to the time of its status file. `jobs ls` and the other reads record nothing.
+
+**What makes an event one event.** Its ID is a digest of the host ID and the ID of the record: the operation with its start, or the environment and the job's number. So repeating a command with its operation ID reports nothing new. An attempt that was undone and its repetition are two operations, even under one operation ID, and are reported as two. `start` has no operation; it is reported when it changes a stopped environment, which a repetition does not.
+
+**Unknown durations** are sent as 0 with `duration_unknown` 1: a lost job, a killed one that recorded no status, a change settled for a dead process, and times that a clock set back has made impossible. Stats takes at most 24 hours, so a longer job is sent the same way, with the measured time in `elapsed_ms`.
+
+**Sending** is `boxes receipts send`. A job's shell starts it when the job has ended and its status is recorded, in a session of its own, so `jobs wait`, `jobs kill` and `rm` never wait for it. Other changes start nothing: their receipts leave with the next job or the next such command. It holds no transaction while it waits for Stats, stops after about 30 seconds, and only one runs at a time for a data directory. A later one that finds the first at work ends at once with status 0, and the first looks for new receipts after it has let go.
+
+| Stats answers | The receipt |
+| --- | --- |
+| Stored now or before | `acknowledged` |
+| This event is refused, or its ID has other content | `rejected`. A refusal that does not say which event it means is narrowed down by halving the batch, so the others still arrive |
+| The event lies in the future | stays `pending` until the clocks agree |
+| Too many requests, a wrong token, an error or nothing | stays `pending` |
+
+A receipt that is older than 7 days, which Stats would refuse, becomes `expired`. There are at most 5,000 receipts of at most 1 KiB. When there are more, finished ones go first and then the oldest pending ones, which count as `expired` with `overflow`. `boxes receipts ls` counts every receipt there has been by state and reason, also those since deleted.
+
+**Who can read the configuration.** `stats.json` holds the ingest token or names the file that does; both must be closed to other users. A container mounts only two directories below `environments`, so nothing in it can read them, and copies and snapshots take only a workspace. **A native environment separates nothing:** its commands run as you and can read the token, and send events in the name of this host.
 
 ## Agents
 

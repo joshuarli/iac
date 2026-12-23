@@ -48,7 +48,7 @@ export enum Request {
   JobsList(InspectOptions), JobsLogs(LogsOptions), JobsWait(JobOptions), JobsKill(JobOptions),
   Connect(Str), Stop(Str), Start(Str), Remove(RemoveOptions),
   Fork(ForkOptions), SnapshotSave(SaveOptions), SnapshotList(Bool), SnapshotRemove(Str), Doctor(Bool),
-  Forward(ForwardOptions),
+  Forward(ForwardOptions), ReceiptsList(Bool), ReceiptsSend,
 }
 
 ## What a command line asks for, and where. An empty `host` is this machine. `operation` is empty unless given.
@@ -199,6 +199,20 @@ export const COMMANDS: List[Subcommand] = [
     flags: [],
     environment: [],
     example: "boxes --host threadripper forward xsh 8080:3000",
+  ),
+  Subcommand(
+    name: "receipts ls", operands: [], trailing: false,
+    summary: "Count the receipts of finished changes and jobs by state: pending, acknowledged by Stats, rejected by it, or expired unsent. Changes nothing. There are none unless the data directory has a stats.json.",
+    flags: [Flag(name: "--json", value: "", required: false, help: "print one JSON object: {schema, configured, problem, receipts: [{state, answer, receipts}]}; answer says why, and problem what is wrong with stats.json; both can be empty")],
+    environment: [DATA],
+    example: "boxes receipts ls --json",
+  ),
+  Subcommand(
+    name: "receipts send", operands: [], trailing: false,
+    summary: "Write the receipts of jobs that have ended, and send all that are pending to Stats. Takes about 30 seconds at most. A job does this by itself when it ends, so this is for what was left. Exits 1 if some are left again, and 0 at once if another command is sending.",
+    flags: [],
+    environment: [DATA],
+    example: "boxes receipts send",
   ),
   Subcommand(
     name: "doctor", operands: [], trailing: false,
@@ -418,6 +432,8 @@ pure request(command: Subcommand, words: Words) -> Request {
     "rm" => Remove(RemoveOptions(name: words.operands[0], discard: "--discard" in words.flags))
     "doctor" => Doctor(json)
     "forward" => forward_request(command, words)
+    "receipts ls" => ReceiptsList(json)
+    "receipts send" => ReceiptsSend
     else => misuse(command, "is declared but not implemented")
   }
 }
@@ -450,7 +466,7 @@ export pure transport(request: Request) -> Transport {
   match request {
     Help | CommandHelp(_) | Version | Misuse(_) | Doctor(_) | Forward(_) => Stays
     Exec(_) | Connect(_) | JobsLogs(_) => Attached
-    List(_) | Inspect(_) | SnapshotList(_) | JobsList(_) | JobsWait(_) | JobsKill(_) | Start(_) => Repeatable
+    List(_) | Inspect(_) | SnapshotList(_) | JobsList(_) | JobsWait(_) | JobsKill(_) | Start(_) | ReceiptsList(_) | ReceiptsSend => Repeatable
     New(_) | Fork(_) | SnapshotSave(_) | SnapshotRemove(_) | Remove(_) | Stop(_) | Detach(_) => Recorded
   }
 }

@@ -12,14 +12,26 @@ const REFUSED = [61, 111]
 
 # The program of a job's session. A signal sent to the whole group must not end this shell, which still has
 # to record the status. Ignoring it would make the command ignore it too, so it is caught.
-const JOB_SCRIPT = r"""directory=$1
-shift
+# Once it has, and if Stats is configured, a process in a session of its own sends the receipt, so nothing that waits for the
+# job or ends it waits for that too.
+const JOB_SCRIPT = r"""directory=$1 boxes_command=$2 boxes_data=$3 boxes_stats=$4
+shift 4
 unset TMUX TMUX_PANE
 trap : HUP INT TERM
 "$@" >"$directory/log" 2>&1 </dev/null
 status=$?
 echo "$status" >"$directory/status.new" && /bin/mv "$directory/status.new" "$directory/status"
+[ -n "$boxes_command" ] && [ -e "$boxes_stats" ] && cd / || exit 0
+unset BOXES_HOST
+export BOXES_DATA="$boxes_data"
+# This shell is about to exit, and the hangup that follows could reach the process before it has left this session.
+trap '' HUP
+if command -v setsid >/dev/null; then set -- setsid "$boxes_command"; else set -m; set -- "$boxes_command"; fi
+"$@" receipts send </dev/null >/dev/null 2>&1 &
 """
+
+## What sends a job's receipt: the boxes command, its data directory, and the file without which there is nothing to send.
+export type Reporter = {boxes: Path, data: Path, configuration: Path}
 
 error SessionError = Failed
 
@@ -30,8 +42,9 @@ pure tmux_word(word: Str) -> Str {
 
 ## Start a command in the current directory and environment. Its output goes to `log` in the directory and,
 ## when it ends, its exit status to `status`.
-export proc start(tmux: Path, socket: Path, directory: Path, argv: List[Str]) -> Result[Unit, Error] {
-  let words = [tmux_word(word) for word in ["/bin/sh", "-c", JOB_SCRIPT, "boxes-job", directory.display()] + argv]
+export proc start(tmux: Path, socket: Path, directory: Path, argv: List[Str], reporter: Reporter? = null) -> Result[Unit, Error] {
+  let reporting = if reporter == null { ["", "", ""] } else { [reporter.boxes.display(), reporter.data.display(), reporter.configuration.display()] }
+  let words = [tmux_word(word) for word in ["/bin/sh", "-c", JOB_SCRIPT, "boxes-job", directory.display()] + reporting + argv]
   let out = run.capture --text $tmux -S $socket -f /dev/null new-session -d -- @words
   if !out.status.ok { return Err(SessionError.Failed(f"tmux did not start: {out.stderr.trim()}")) }
   Ok()

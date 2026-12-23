@@ -7,8 +7,10 @@
 use containers
 use copies
 use limits
+use receipts
 use saved
 use sessions
+use stats_producer
 use templates
 
 const DATABASE = "state.sqlite"
@@ -19,6 +21,8 @@ const MOST_ENTRIES_TO_FSYNC = 64
 const RECORD_LIMIT_MS = 60000
 # How long a job has to end by itself once asked.
 const GRACE_MS = 10000
+# How long one command may go on sending receipts.
+const SENDING_LIMIT_NS = 30000000000
 
 # Each entry takes the database from the version of its index to the next.
 const MIGRATIONS: List[List[Str]] = [[
@@ -59,6 +63,17 @@ const MIGRATIONS: List[List[Str]] = [[
   "DROP TABLE old_operations",
 ], [
   "ALTER TABLE operations ADD COLUMN made TEXT NOT NULL DEFAULT ''",
+], [
+  """CREATE TABLE receipts (
+    event_id TEXT PRIMARY KEY, event TEXT NOT NULL, ended_ms INTEGER NOT NULL, created_ms INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, answer TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'acknowledged', 'rejected', 'expired')))""",
+  """CREATE TABLE receipt_totals (
+    state TEXT NOT NULL CHECK (state IN ('acknowledged', 'rejected', 'expired')), answer TEXT NOT NULL,
+    receipts INTEGER NOT NULL, PRIMARY KEY (state, answer))""",
+  "ALTER TABLE jobs ADD COLUMN state TEXT CHECK (state IN ('exited', 'killed', 'lost'))",
+  "ALTER TABLE jobs ADD COLUMN status INTEGER",
+  "ALTER TABLE jobs ADD COLUMN ended_ms INTEGER",
 ]]
 
 ## A request that cannot be carried out as things stand.
@@ -85,20 +100,23 @@ export enum JobState: Str { Running = "running", Exited = "exited", Killed = "ki
 ## One detached command. `status` is null until it ends, and stays null if that was never recorded.
 export type Job = {job: Int, state: JobState, status: Int?, command: List[Str], started: Str}
 
-## The programs a change may need.
-export type Programs = {git: Path, tmux: Path, ctrs: Path}
+## The programs a change may need. `boxes` is this checkout's own command.
+export type Programs = {git: Path, tmux: Path, ctrs: Path, boxes: Path}
 
-## The programs that `make setup` links into a directory. There is no ctrs where it cannot run.
+## The programs that `make setup` links into a checkout's `boxes/.tools/bin`. There is no ctrs where it cannot run.
 export pure programs_in(bin: Path) -> Programs {
-  Programs(git: bin / "git", tmux: bin / "tmux", ctrs: bin / "ctrs")
+  Programs(git: bin / "git", tmux: bin / "tmux", ctrs: bin / "ctrs", boxes: bin.parent().parent().parent() / "bin/boxes")
 }
 
 ## Called after each step of a change, so a test can stop the process there.
 export type AfterStep = proc(step: Str) -> Result[Unit, Error]
 
-enum Kind: Str { New = "new", Remove = "rm", Stop = "stop", Fork = "fork", Save = "snapshot save", Forget = "snapshot rm", Detach = "exec --detach" }
+enum Kind: Str { New = "new", Restore = "new --snapshot", Remove = "rm", Stop = "stop", Fork = "fork", Save = "snapshot save", Forget = "snapshot rm", Detach = "exec --detach" }
 enum Outcome: Str { Done = "done", Undone = "undone" }
 enum Subject: Str { Environments = "environment", Snapshots = "snapshot" }
+
+# Who closes an operation: the process that began it, or a later one that found it dead and cannot know when it died.
+enum Closing { ByItself(receipts.Ending), ByAnother }
 
 # A name that an operation is making or changing. No other operation can claim it meanwhile.
 type Claim = {subject: Subject, name: Str, id: Str}
@@ -107,6 +125,9 @@ type Operation = {id: Str, kind: Kind, claims: List[Claim]}
 # What new environments and snapshots take from a template, an environment or a snapshot.
 type Origin = {id: Str, isolation: templates.Isolation, template: Str, template_body: Str}
 type Source = {subject: Subject, name: Str}
+
+type Standing = {state: JobState, status: Int?}
+type EndedJob = {environment: Str, number: Int, started_ms: Int, isolation: templates.Isolation, stands: Standing}
 enum Basis { Blank(Origin), CopyOf(Source) }
 
 pure text_cell(cell: Any) -> Result[Str, Error] {
@@ -262,8 +283,38 @@ proc operation_on(db: SqliteDb, subject: Subject, name: Str) -> Result[Operation
   open_operation(db, text_cell(rows[0][0])?)
 }
 
-proc finish(db: SqliteDb, operation: Operation, outcome: Outcome) -> Result[Unit, Error] {
+pure event_name(kind: Kind) -> Str {
+  match kind {
+    New => "boxes.env.create"
+    Restore => "boxes.snapshot.restore"
+    Remove => "boxes.env.remove"
+    Stop => "boxes.env.stop"
+    Fork => "boxes.env.fork"
+    Save => "boxes.snapshot.save"
+    Forget => "boxes.snapshot.remove"
+    Detach => "boxes.job.detach"
+  }
+}
+
+# An operation that was undone can be repeated under its ID, which is another attempt, so its start is part of the record's ID.
+proc add_receipt(db: SqliteDb, data: DataDirectory, operation: Operation, closing: Closing, ended_ms: Int) -> Result[Unit, Error] {
+  let config = receipts.configuration(data.path)
+  if config == null { return Ok() }
+  let began = integer_cell(db.query("SELECT started_ms FROM operations WHERE id = ?", [operation.id])?.rows[0][0])?
+  var ending = receipts.Failed("interrupted")
+  var started_ms: Int? = null
+  if let ByItself(own) = closing {
+    ending = own
+    started_ms = began
+  }
+  let work: Map[Int] = if operation.kind == Fork { {copies: operation.claims.len()} } else { {} }
+  receipts.add(db, config, receipts.Finished(record: f"operation {operation.id} {began}", name: event_name(operation.kind), ending:, started_ms:, ended_ms:, work:))
+}
+
+proc finish(db: SqliteDb, data: DataDirectory, operation: Operation, outcome: Outcome, closing: Closing) -> Result[Unit, Error] {
   let now = time.now()
+  # Reporting never makes a command fail.
+  let _ = add_receipt(db, data, operation, closing, now)
   let _ = db.execute("DELETE FROM claims WHERE operation_id = ?", [operation.id])?
   let made = [claim.name for claim in operation.claims].join("\n")
   let _ = db.execute("UPDATE operations SET result = ?, made = ?, finished_ms = ? WHERE id = ?", [f"{outcome}", made, now, operation.id])?
@@ -306,7 +357,7 @@ proc end_jobs(data: DataDirectory, programs: Programs, id: Str, sockets: List[Pa
 }
 
 # End everything Boxes started in an environment. Call it only under an open operation, which keeps new jobs out.
-proc end_processes(data: DataDirectory, programs: Programs, id: Str) -> Result[Unit, Error] {
+proc end_processes(db: SqliteDb, data: DataDirectory, programs: Programs, id: Str) -> Result[Unit, Error] {
   let jobs_root = data.path / "environments" / id / "jobs"
   if jobs_root.exists()? {
     for entry in fs.children(jobs_root)? { wait_until_started(entry.path)? }
@@ -314,6 +365,7 @@ proc end_processes(data: DataDirectory, programs: Programs, id: Str) -> Result[U
   let session = session_socket(data, id)
   end_jobs(data, programs, id, [found for found in tmux_files(data, id)? if found != session and !found.name().ends_with(".lock")])?
   sessions.close(programs.tmux, session)?
+  report_ended_jobs(db, data, id)?
   let lock = container_lock(data, id)
   if !lock.exists()? { return Ok() }
   let held = fs.lock(lock)?
@@ -325,12 +377,12 @@ pure directory_of(data: DataDirectory, subject: Subject, id: Str) -> Path {
   data.path / (if subject == Snapshots { "snapshots" } else { "environments" }) / id
 }
 
-proc delete_files(data: DataDirectory, programs: Programs, claim: Claim) -> Result[Unit, Error] {
+proc delete_files(db: SqliteDb, data: DataDirectory, programs: Programs, claim: Claim) -> Result[Unit, Error] {
   if !regex.compile("^[0-9a-f]{16}$")?.matches(claim.id) {
     return Err(LifecycleError.Refused("the state database holds an unexpected value"))
   }
   if claim.subject == Environments {
-    end_processes(data, programs, claim.id)?
+    end_processes(db, data, programs, claim.id)?
     for found in tmux_files(data, claim.id)? { found.remove(missing_ok: true)? }
   }
   let directory = directory_of(data, claim.subject, claim.id)
@@ -341,31 +393,31 @@ proc delete_files(data: DataDirectory, programs: Programs, claim: Claim) -> Resu
   Ok()
 }
 
-proc finish_stop(db: SqliteDb, operation: Operation) -> Result[Unit, Error] {
+proc finish_stop(db: SqliteDb, data: DataDirectory, operation: Operation, closing: Closing) -> Result[Unit, Error] {
   begin(db)?
   for claim in operation.claims {
     let _ = db.execute("UPDATE environments SET state = 'stopped' WHERE id = ?", [claim.id])?
   }
-  finish(db, operation, Done)?
+  finish(db, data, operation, Done, closing)?
   db.commit()
   Ok()
 }
 
-proc finish_removal(db: SqliteDb, operation: Operation) -> Result[Unit, Error] {
+proc finish_removal(db: SqliteDb, data: DataDirectory, operation: Operation, closing: Closing) -> Result[Unit, Error] {
   begin(db)?
   for claim in operation.claims {
     let _ = db.execute("DELETE FROM jobs WHERE environment_id = ?", [claim.id])?
     let _ = db.execute(f"DELETE FROM {claim.subject}s WHERE id = ?", [claim.id])?
   }
-  finish(db, operation, Done)?
+  finish(db, data, operation, Done, closing)?
   db.commit()
   Ok()
 }
 
-proc undo(db: SqliteDb, data: DataDirectory, programs: Programs, operation: Operation) -> Result[Unit, Error] {
-  for claim in operation.claims { delete_files(data, programs, claim)? }
+proc undo(db: SqliteDb, data: DataDirectory, programs: Programs, operation: Operation, closing: Closing) -> Result[Unit, Error] {
+  for claim in operation.claims { delete_files(db, data, programs, claim)? }
   begin(db)?
-  finish(db, operation, Undone)?
+  finish(db, data, operation, Undone, closing)?
   db.commit()
   Ok()
 }
@@ -413,14 +465,14 @@ proc settle_operation(db: SqliteDb, data: DataDirectory, programs: Programs, fou
       defer remove_lock(db, data, found.id)
       if open_operation(db, found.id)? == null { return Ok(true) }
       match found.kind {
-        New | Fork | Save => { undo(db, data, programs, found)? }
+        New | Restore | Fork | Save => { undo(db, data, programs, found, ByAnother)? }
         Remove | Forget => {
-          for claim in found.claims { delete_files(data, programs, claim)? }
-          finish_removal(db, found)?
+          for claim in found.claims { delete_files(db, data, programs, claim)? }
+          finish_removal(db, data, found, ByAnother)?
         }
         Stop => {
-          for claim in found.claims { end_processes(data, programs, claim.id)? }
-          finish_stop(db, found)?
+          for claim in found.claims { end_processes(db, data, programs, claim.id)? }
+          finish_stop(db, data, found, ByAnother)?
         }
         # Recorded as done from the start, so it is never found open.
         Detach => {}
@@ -474,7 +526,7 @@ proc settle(db: SqliteDb, data: DataDirectory, programs: Programs, id: Str, subj
 proc undo_abandoned(db: SqliteDb, data: DataDirectory, programs: Programs) -> Result[Unit, Error] {
   for row in db.query("SELECT id FROM operations WHERE result IS NULL")?.rows {
     let found = open_operation(db, text_cell(row[0])?)?
-    if found != null and found.kind in [New, Fork, Save] { let _ = settle_operation(db, data, programs, found)? }
+    if found != null and found.kind in [New, Restore, Fork, Save] { let _ = settle_operation(db, data, programs, found)? }
   }
   Ok()
 }
@@ -591,7 +643,7 @@ proc complete(db: SqliteDb, data: DataDirectory, programs: Programs, operation: 
   begin(db)?
   if !has_claims(db, operation)? {
     db.rollback()
-    for claim in operation.claims { delete_files(data, programs, claim)? }
+    for claim in operation.claims { delete_files(db, data, programs, claim)? }
     return Err(LifecycleError.Refused("another command undid this one while it ran; run it again"))
   }
   if let CopyOf(source) = basis {
@@ -611,16 +663,16 @@ proc complete(db: SqliteDb, data: DataDirectory, programs: Programs, operation: 
       )?
     }
   }
-  finish(db, operation, Done)?
+  finish(db, data, operation, Done, ByItself(receipts.Succeeded))?
   after("uncommitted")?
   db.commit()
   Ok()
 }
 
 # Runs when making something fails or is interrupted, which can also happen just after it was recorded.
-proc undo_unrecorded(db: SqliteDb, data: DataDirectory, programs: Programs, operation: Operation) -> Result[Unit, Error] {
+proc undo_unrecorded(db: SqliteDb, data: DataDirectory, programs: Programs, operation: Operation, ending: receipts.Ending) -> Result[Unit, Error] {
   if db.in_transaction() { db.rollback() }
-  if has_claims(db, operation)? { undo(db, data, programs, operation)? }
+  if has_claims(db, operation)? { undo(db, data, programs, operation, ByItself(ending))? }
   Ok()
 }
 
@@ -673,11 +725,16 @@ proc make(
     }
   }
   let operation = Operation(id:, kind:, claims: [Claim(subject:, name:, id: new_id()?) for name in names])
-  errdefer undo_unrecorded(db, data, programs, operation)
+  # A signal leaves here without an error of its own.
+  var ending = receipts.Cancelled("interrupted")
+  errdefer undo_unrecorded(db, data, programs, operation, ending)
   record(db, operation)?
   db.commit()
   after("recorded")?
-  complete(db, data, programs, operation, basis, origin, full, after)?
+  if let Err(failure) = complete(db, data, programs, operation, basis, origin, full, after) {
+    ending = receipts.Failed("undone")
+    return Err(failure)
+  }
   after("committed")?
   fs.unlock(held)?
   Ok(names)
@@ -698,7 +755,7 @@ export proc create(data: DataDirectory, name: Str, chosen: templates.Template, p
 ## Make an environment whose files, template and isolation come from a snapshot.
 export proc restore(data: DataDirectory, name: Str, snapshot: Str, full: Bool, programs: Programs, id: Str, after: AfterStep) -> Result[Unit, Error] {
   with db = open_existing(data, Snapshots, snapshot)? {
-    let _ = make(db, data, programs, id, New, Named(name), CopyOf(Source(subject: Snapshots, name: snapshot)), full, after)?
+    let _ = make(db, data, programs, id, Restore, Named(name), CopyOf(Source(subject: Snapshots, name: snapshot)), full, after)?
   }?
   Ok()
 }
@@ -744,9 +801,9 @@ export proc forget(data: DataDirectory, name: Str, programs: Programs, id: Str, 
     record(db, operation)?
     db.commit()
     after("recorded")?
-    for claim in operation.claims { delete_files(data, programs, claim)? }
+    for claim in operation.claims { delete_files(db, data, programs, claim)? }
     after("files")?
-    finish_removal(db, operation)?
+    finish_removal(db, data, operation, ByItself(receipts.Succeeded))?
     after("committed")?
     fs.unlock(held)?
   }?
@@ -812,11 +869,12 @@ export proc remove(data: DataDirectory, name: Str, discard: Bool, programs: Prog
       }
     }
     record(db, operation)?
+    if discard and receipts.configuration(data.path) != null { mark_running_killed(db, data, environment_id)? }
     db.commit()
     after("recorded")?
-    for claim in operation.claims { delete_files(data, programs, claim)? }
+    for claim in operation.claims { delete_files(db, data, programs, claim)? }
     after("files")?
-    finish_removal(db, operation)?
+    finish_removal(db, data, operation, ByItself(receipts.Succeeded))?
     after("committed")?
     fs.unlock(held)?
   }?
@@ -841,27 +899,34 @@ export proc stop(data: DataDirectory, name: Str, programs: Programs, id: Str, af
       return Err(LifecycleError.Refused(f"another command removed {name}"))
     }
     record(db, operation)?
-    for job in jobs_of(db, data, programs, environment_id)? {
-      if job.state == Running { mark_killed(db, environment_id, job.job)? }
-    }
+    mark_running_killed(db, data, environment_id)?
     db.commit()
     after("recorded")?
-    end_processes(data, programs, environment_id)?
+    end_processes(db, data, programs, environment_id)?
     after("processes")?
-    finish_stop(db, operation)?
+    finish_stop(db, data, operation, ByItself(receipts.Succeeded))?
     after("committed")?
     fs.unlock(held)?
   }?
   Ok()
 }
 
+proc report_start(db: SqliteDb, data: DataDirectory, started_ms: Int) -> Result[Unit, Error] {
+  let config = receipts.configuration(data.path)
+  if config == null { return Ok() }
+  receipts.add(db, config, receipts.Finished(record: f"start {new_id()?}", name: "boxes.env.start", ending: receipts.Succeeded, started_ms:, ended_ms: time.now(), work: {}))
+}
+
 ## Let an environment run commands again. Starts none.
 export proc start(data: DataDirectory, name: Str, programs: Programs) -> Result[Unit, Error] {
+  let started_ms = time.now()
   with db = open_existing(data, Environments, name)? {
     let _ = settle(db, data, programs, "", Environments, name)?
     begin(db)?
-    let _ = usable(db, data, name, true)?
+    let found = usable(db, data, name, true)?
     let _ = db.execute("UPDATE environments SET state = 'running' WHERE name = ?", [name])?
+    # A repetition finds it running and changes nothing, so the receipt needs no other record.
+    if found.state == Stopped { let _ = report_start(db, data, started_ms) }
     db.commit()
   }?
   Ok()
@@ -869,7 +934,7 @@ export proc start(data: DataDirectory, name: Str, programs: Programs) -> Result[
 
 # What still runs in an environment, or null.
 proc still_active(db: SqliteDb, data: DataDirectory, programs: Programs, id: Str) -> Result[Str?, Error] {
-  for job in jobs_of(db, data, programs, id)? {
+  for job in jobs_of(db, data, id)? {
     if job.state == Running { return Ok(f"job {job.job} is running") }
   }
   if sessions.alive(session_socket(data, id))? { return Ok("its session is open") }
@@ -996,7 +1061,8 @@ proc recorded_status(directory: Path) -> Result[Int?, Error] {
   Ok(recorded.read_text()?.trim().parse_int()?)
 }
 
-proc job_at(data: DataDirectory, programs: Programs, id: Str, number: Int, command: Str, killed: Bool, started_ms: Int) -> Result[Job, Error] {
+# How a job stands by its files and its session. Changes nothing.
+proc standing(data: DataDirectory, id: Str, number: Int, killed: Bool) -> Result[Standing, Error] {
   let directory = job_directory(data, id, number)
   # Ask in this order: a job records its status before its session ends.
   let active = is_held(directory / "lock")? or sessions.alive(job_socket(data, id, number))?
@@ -1004,23 +1070,93 @@ proc job_at(data: DataDirectory, programs: Programs, id: Str, number: Int, comma
   let state = if status != null {
     if killed { Killed } else { Exited }
   } else if active { Running } else if killed { Killed } else { Lost }
-  Ok(Job(
-    job: number, state:, status:, command: json.decode(command)?.require(List[Str])?,
-    started: moment(started_ms)?,
-  ))
+  Ok(Standing(state:, status:))
 }
 
-proc jobs_of(db: SqliteDb, data: DataDirectory, programs: Programs, id: Str) -> Result[List[Job], Error] {
-  let rows = db.query("SELECT number, command, killed, started_ms FROM jobs WHERE environment_id = ? ORDER BY number", [id])?.rows
+proc jobs_of(db: SqliteDb, data: DataDirectory, id: Str) -> Result[List[Job], Error] {
+  let rows = db.query("SELECT number, command, killed, started_ms, state, status FROM jobs WHERE environment_id = ? ORDER BY number", [id])?.rows
   var found: List[Job] = []
-  for row in rows { 
-    found += [job_at(data, programs, id, integer_cell(row[0])?, text_cell(row[1])?, integer_cell(row[2])? == 1, integer_cell(row[3])?)?]
+  for row in rows {
+    let number = integer_cell(row[0])?
+    let stands = if row[4] == null {
+      standing(data, id, number, integer_cell(row[2])? == 1)?
+    } else {
+      Standing(state: row[4].require(JobState)?, status: row[5].require(Int?)?)
+    }
+    found += [Job(
+      job: number, state: stands.state, status: stands.status, command: json.decode(text_cell(row[1])?)?.require(List[Str])?,
+      started: moment(integer_cell(row[3])?)?,
+    )]
   }
   Ok(found)
 }
 
 proc mark_killed(db: SqliteDb, id: Str, number: Int) -> Result[Unit, Error] {
-  let _ = db.execute("UPDATE jobs SET killed = 1 WHERE environment_id = ? AND number = ?", [id, number])?
+  let _ = db.execute("UPDATE jobs SET killed = 1 WHERE environment_id = ? AND number = ? AND state IS NULL", [id, number])?
+  Ok()
+}
+
+proc mark_running_killed(db: SqliteDb, data: DataDirectory, id: Str) -> Result[Unit, Error] {
+  for job in jobs_of(db, data, id)? {
+    if job.state == Running { mark_killed(db, id, job.job)? }
+  }
+  Ok()
+}
+
+# The jobs that have ended but have no record of it, of one environment or, with an empty ID, of all.
+proc unrecorded_ends(db: SqliteDb, data: DataDirectory, id: Str) -> Result[List[EndedJob], Error] {
+  let rows = db.query(
+    "SELECT environment_id, number, killed, started_ms, isolation FROM jobs JOIN environments ON id = environment_id WHERE jobs.state IS NULL AND ? IN ('', id)",
+    [id],
+  )?.rows
+  var found: List[EndedJob] = []
+  for row in rows {
+    let environment = text_cell(row[0])?
+    let number = integer_cell(row[1])?
+    let stands = standing(data, environment, number, integer_cell(row[2])? == 1)?
+    if stands.state != Running {
+      found += [EndedJob(environment:, number:, started_ms: integer_cell(row[3])?, isolation: row[4].require(templates.Isolation)?, stands:)]
+    }
+  }
+  Ok(found)
+}
+
+pure job_ending(stands: Standing) -> receipts.Ending {
+  match stands.state {
+    Killed => receipts.Cancelled("killed")
+    Exited => if stands.status == 0 { receipts.Succeeded } else { receipts.Failed("exit_nonzero") }
+    else => receipts.Lost
+  }
+}
+
+# Record the ends that `unrecorded_ends` finds, each in one transaction with its receipt. Call it in no transaction.
+proc record_ends(db: SqliteDb, data: DataDirectory, config: stats_producer.Config, id: Str) -> Result[Unit, Error] {
+  if unrecorded_ends(db, data, id)?.is_empty() { return Ok() }
+  begin(db)?
+  # Look again: a job may have been marked as killed since.
+  for job in unrecorded_ends(db, data, id)? {
+    let status = job.stands.status
+    var ended_ms: Int? = null
+    if status != null {
+      let recorded_ms = fs.stat(job_directory(data, job.environment, job.number) / "status")?.mtime_ns / 1000000
+      ended_ms = recorded_ms
+      let _ = db.execute("UPDATE jobs SET status = ?, ended_ms = ? WHERE environment_id = ? AND number = ?", [status, recorded_ms, job.environment, job.number])?
+    }
+    receipts.add(db, config, receipts.Finished(
+      record: f"job {job.environment} {job.number}", name: if job.isolation == templates.Container { "boxes.job.container" } else { "boxes.job.native" },
+      ending: job_ending(job.stands), started_ms: job.started_ms, ended_ms:, work: {},
+    ))?
+    let _ = db.execute("UPDATE jobs SET state = ? WHERE environment_id = ? AND number = ?", [f"{job.stands.state}", job.environment, job.number])?
+  }
+  db.commit()
+  Ok()
+}
+
+# The same for a command that has another purpose, which reporting must not make fail.
+proc report_ended_jobs(db: SqliteDb, data: DataDirectory, id: Str) -> Result[Unit, Error] {
+  let config = receipts.configuration(data.path)
+  if config == null { return Ok() }
+  if record_ends(db, data, config, id) is Err(_) and db.in_transaction()? { db.rollback()? }
   Ok()
 }
 
@@ -1028,7 +1164,7 @@ proc mark_killed(db: SqliteDb, id: Str, number: Int) -> Result[Unit, Error] {
 export proc jobs(data: DataDirectory, programs: Programs, name: Str) -> Result[List[Job], Error] {
   let id = environment(data, name)?.id
   var found: List[Job] = []
-  with db = open_to_read(data)? { found = jobs_of(db, data, programs, id)? }?
+  with db = open_to_read(data)? { found = jobs_of(db, data, id)? }?
   Ok(found)
 }
 
@@ -1045,8 +1181,9 @@ export proc job_log(data: DataDirectory, name: Str, number: Int) -> Result[Path,
 
 proc begin_job(data: DataDirectory, programs: Programs, found: Environment, number: Int, argv: List[Str]) -> Result[Unit, Error] {
   let words = if found.isolation == templates.Container { containers.job(programs.ctrs, found.id, found.name, number, argv) } else { argv }
+  let reporter = sessions.Reporter(boxes: programs.boxes, data: data.path, configuration: receipts.configuration_file(data.path))
   cd (Path(found.workspace)) {
-    env ({BOXES_ENVIRONMENT: found.name}) { sessions.start(programs.tmux, job_socket(data, found.id, number), job_directory(data, found.id, number), words)? }?
+    env ({BOXES_ENVIRONMENT: found.name}) { sessions.start(programs.tmux, job_socket(data, found.id, number), job_directory(data, found.id, number), words, reporter: reporter)? }?
   }
 }
 
@@ -1103,6 +1240,47 @@ export proc kill_job(data: DataDirectory, programs: Programs, name: Str, number:
   if found.state == Killed { return Ok() }
   if found.state != Running { return Err(LifecycleError.Refused(f"job {number} of {name} is not running")) }
   wait_until_started(job_directory(data, id, number))?
-  with db = open_existing(data, Environments, name)? { mark_killed(db, id, number)? }?
-  end_jobs(data, programs, id, [job_socket(data, id, number)])
+  with db = open_existing(data, Environments, name)? {
+    mark_killed(db, id, number)?
+    end_jobs(data, programs, id, [job_socket(data, id, number)])?
+    report_ended_jobs(db, data, id)?
+  }?
+  Ok()
+}
+
+## The receipts there have been, by state and reason. Changes nothing.
+export proc receipt_counts(data: DataDirectory) -> Result[List[receipts.Count], Error] {
+  if !has_database(data)? { return Ok([]) }
+  var found: List[receipts.Count] = []
+  with db = open_to_read(data)? { found = receipts.counts(db)? }?
+  Ok(found)
+}
+
+## Record the end of every job that has ended, and send the receipts to Stats. Returns why some are left, or an empty text.
+## Holds no transaction or lock that another command waits for while it sends.
+export proc send_receipts(data: DataDirectory) -> Result[Str, Error] {
+  let stored = has_database(data)?
+  let config = receipts.load(data.path)?
+  if config == null { return Err(LifecycleError.Refused(f"nothing is reported to Stats without {receipts.configuration_file(data.path)}")) }
+  if !stored { return Ok("") }
+  let deadline_ns = time.monotonic()? + SENDING_LIMIT_NS
+  var left = ""
+  with db = sqlite.open(data.path / DATABASE, mode: .ReadWrite)? {
+    upgrade(db)?
+    var more = true
+    while more and left == "" {
+      match fs.lock(data.path / "stats.lock", nonblocking: true) {
+        # That command looks for more after it lets go of the lock, so it finds what this one would have sent.
+        Err(is WouldBlock) => { more = false }
+        Err(failure) => { return Err(failure) }
+        Ok(sending) => {
+          record_ends(db, data, config, "")?
+          left = receipts.deliver(db, config, begin, deadline_ns)?
+          fs.unlock(sending)?
+          more = receipts.any_pending(db)? or !unrecorded_ends(db, data, "")?.is_empty()
+        }
+      }
+    }
+  }?
+  Ok(left)
 }

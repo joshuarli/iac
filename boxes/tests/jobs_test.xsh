@@ -236,7 +236,7 @@ test a_database_from_before_jobs_is_upgraded {
     let data = make(dir)?
     with db = sqlite.open(data / "state.sqlite")? {
       for statement in [
-        "DROP TABLE jobs", "DROP TABLE snapshots", "DROP TABLE claims", "DROP TABLE operations",
+        "DROP TABLE jobs", "DROP TABLE snapshots", "DROP TABLE claims", "DROP TABLE operations", "DROP TABLE receipts", "DROP TABLE receipt_totals",
         "CREATE TABLE operations (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('new', 'rm')), name TEXT NOT NULL, environment_id TEXT NOT NULL, result TEXT CHECK (result IN ('done', 'undone')), started_ms INTEGER NOT NULL, finished_ms INTEGER)",
         "CREATE UNIQUE INDEX one_open_operation ON operations (name) WHERE result IS NULL",
         "INSERT INTO operations VALUES ('a', 'new', 'box', 'b', 'done', 1, 2)",
