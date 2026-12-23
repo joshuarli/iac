@@ -5,11 +5,11 @@ use doctor
 use engine
 use limits
 use options
+use receipts
+use release
 use remote
 use templates
 
-# Two machines work together only with the same version, so raise it whenever what one sends the other changes.
-const VERSION = "0.4.0"
 const SCHEMA = 1
 # The status env, nohup and container runtimes use for their own failure, as opposed to the command's.
 const EXEC_FAILED = 125
@@ -30,6 +30,7 @@ type Listing = {schema: Int, environments: List[engine.Environment]}
 type SnapshotListing = {schema: Int, snapshots: List[engine.Snapshot]}
 type Reachable = {state: engine.EnvironmentState, address: Str}
 type JobListing = {schema: Int, jobs: List[engine.Job]}
+type ReceiptListing = {schema: Int, configured: Bool, problem: Str, receipts: List[receipts.Count]}
 
 let invocation = options.parse_invocation(args, env.get_or("BOXES_HOST", "")?)
 # What the host is given. It is recorded under an ID that also depends on the command.
@@ -69,7 +70,7 @@ proc pinned_ssh() -> Result[Path, Error] {
 }
 
 proc run_doctor(as_json: Bool) -> Result[Int, Error] {
-  let report = doctor.examine(pinned_ssh()?, invocation.host, f"boxes {VERSION}")
+  let report = doctor.examine(pinned_ssh()?, invocation.host, f"boxes {release.VERSION}")
   if as_json {
     print (json.encode(report)?)
   } else {
@@ -286,8 +287,33 @@ proc run_snapshot_remove(name: Str) -> Result[Int, Error] {
   Ok(0)
 }
 
+proc run_receipts_list(as_json: Bool) -> Result[Int, Error] {
+  let data = data_directory()?
+  let found = engine.receipt_counts(data)?
+  var configured = false
+  var problem = ""
+  match receipts.load(data.path) {
+    Ok(config) => { configured = config != null }
+    Err(failure) => { problem = failure.message }
+  }
+  if as_json {
+    print (json.encode(ReceiptListing(schema: SCHEMA, configured:, problem:, receipts: found))?)
+    return Ok(0)
+  }
+  if problem != "" { eprint f"boxes: stats.json does not work: {problem}" }
+  for item in found { print f"{item.state}  {item.receipts}{if item.answer == "" { "" } else { f"  {item.answer}" }}" }
+  Ok(0)
+}
+
+proc run_receipts_send() -> Result[Int, Error] {
+  let left = engine.send_receipts(data_directory()?)?
+  if left == "" { return Ok(0) }
+  eprint f"boxes: some receipts were not sent: {left}"
+  Ok(1)
+}
+
 proc run_forward(selected: options.ForwardOptions) -> Result[Int, Error] {
-  let answer = remote.call(pinned_ssh()?, invocation.host, ["--client", VERSION, "inspect", selected.name, "--json"])?
+  let answer = remote.call(pinned_ssh()?, invocation.host, ["--client", release.VERSION, "inspect", selected.name, "--json"])?
   if answer.status != 0 { return Ok(relay(answer)) }
   let found = json.decode(answer.stdout)?.require(Reachable)?
   if found.state != engine.Active {
@@ -315,11 +341,11 @@ proc run_there() -> Result[Int, Error] {
   if transport == options.Attached {
     if invocation.request is options.JobsLogs(_) {
       remote.hold_input()?
-      return Ok(start(remote.attached(pinned_ssh()?, invocation.host, ["--client", VERSION] + invocation.words, false)))
+      return Ok(start(remote.attached(pinned_ssh()?, invocation.host, ["--client", release.VERSION] + invocation.words, false)))
     }
-    return Ok(start(remote.attached(pinned_ssh()?, invocation.host, ["--client", VERSION] + invocation.words, unix.isatty(0) and unix.isatty(1))))
+    return Ok(start(remote.attached(pinned_ssh()?, invocation.host, ["--client", release.VERSION] + invocation.words, unix.isatty(0) and unix.isatty(1))))
   }
-  let words = ["--client", VERSION] + (if transport == options.Recorded { ["--operation", operation] } else { [] }) + invocation.words
+  let words = ["--client", release.VERSION] + (if transport == options.Recorded { ["--operation", operation] } else { [] }) + invocation.words
   match remote.call(pinned_ssh()?, invocation.host, words) {
     Ok(answer) => Ok(relay(answer))
     Err(failure) => {
@@ -357,8 +383,8 @@ on SIGTERM [io] {
   exit 143
 }
 
-if invocation.client not in ["", VERSION] {
-  eprint f"boxes: this machine has boxes {VERSION}, and the command came from {invocation.client}. In the older checkout, run: git pull && make -C boxes setup"
+if invocation.client not in ["", release.VERSION] {
+  eprint f"boxes: this machine has boxes {release.VERSION}, and the command came from {invocation.client}. In the older checkout, run: git pull && make -C boxes setup"
   exit EXEC_FAILED
 }
 
@@ -373,7 +399,7 @@ match invocation.request {
   options.Help => print (options.reference())
   options.CommandHelp(name) => print (options.command_help(name))
   options.Version => {
-    print f"boxes {VERSION}"
+    print f"boxes {release.VERSION}"
     if unix.isatty(1) { print (options.FOOTER) }
   }
   options.Misuse(message) => {
@@ -409,5 +435,7 @@ match invocation.request {
   options.SnapshotList(as_json) => { exit finish(run_snapshot_list(as_json), 1)? }
   options.SnapshotRemove(name) => { exit finish(run_snapshot_remove(name), 1)? }
   options.Forward(selected) => { exit finish(run_forward(selected), 1)? }
+  options.ReceiptsList(as_json) => { exit finish(run_receipts_list(as_json), 1)? }
+  options.ReceiptsSend => { exit finish(run_receipts_send(), 1)? }
   options.Doctor(as_json) => { exit finish(run_doctor(as_json), 1)? }
 }

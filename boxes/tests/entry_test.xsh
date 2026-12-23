@@ -17,7 +17,7 @@ test help_goes_to_stdout_and_usage_errors_to_stderr {
 
 test a_redirected_version_is_one_stable_line {
   let out = boxes(["--version"])?
-  assert out.code == 0 and out.stderr == "" and out.stdout == "boxes 0.4.0\n"
+  assert out.code == 0 and out.stderr == "" and out.stdout == "boxes 0.5.0\n"
 }
 
 test doctor_json_is_one_document {

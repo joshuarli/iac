@@ -45,7 +45,7 @@ test commands_act_on_the_host_and_pass_through {
     assert missing.code == 1 and missing.stderr == "boxes: there is no environment gone; see: boxes ls\n"
     spoil(far, [])?
     assert there(far, ["connect", "box"])? == support.Outcome(code: 1, stdout: "", stderr: "boxes: connect needs a terminal\n")
-    assert succeed(far, ["--version"])? == "boxes 0.4.0\n" and there(far, ["frobnicate"])?.code == 2 and calls(far)? == 0
+    assert succeed(far, ["--version"])? == "boxes 0.5.0\n" and there(far, ["frobnicate"])?.code == 2 and calls(far)? == 0
   }
 }
 
@@ -54,16 +54,16 @@ test a_host_with_another_version_does_nothing {
   tempdir dir {
     let far = connected(dir)?
     let _ = succeed(far, ["new", "box", "--template", "native"])?
-    let entry = far.client / "boxes/boxes.xsh"
-    entry.write(entry.read_text()?.replace("\"0.4.0\"", with: "\"0.5.0\""))?
+    let entry = far.client / "boxes/lib/release.xsh"
+    entry.write(entry.read_text()?.replace("\"0.5.0\"", with: "\"0.6.0\""))?
     for argv in [["rm", "box"], ["ls"], ["exec", "box", "--", "touch", "made"], ["forward", "box", "8080:80"]] {
       let refused = there(far, argv)?
       assert refused.code == 125 and refused.stdout == ""
-      assert refused.stderr == "boxes: this machine has boxes 0.4.0, and the command came from 0.5.0. In the older checkout, run: git pull && make -C boxes setup\n"
+      assert refused.stderr == "boxes: this machine has boxes 0.5.0, and the command came from 0.6.0. In the older checkout, run: git pull && make -C boxes setup\n"
     }
     assert support.succeed(far.data, ["exec", "box", "--", "ls"])? == ""
     let report = there(far, ["doctor"])?
-    assert report.code == 1 and "far has boxes 0.4.0, and this machine has boxes 0.5.0" in report.stdout
+    assert report.code == 1 and "far has boxes 0.5.0, and this machine has boxes 0.6.0" in report.stdout
   }
 }
 

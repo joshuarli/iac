@@ -2,7 +2,7 @@ use engine
 use templates
 
 # No engine is there, so containers cannot run.
-let PROGRAMS = engine.Programs(git: p".tools/bin/git", tmux: p".tools/bin/tmux", ctrs: p"/nonexistent/ctrs")
+let PROGRAMS = engine.Programs(git: p".tools/bin/git", tmux: p".tools/bin/tmux", ctrs: p"/nonexistent/ctrs", boxes: p"/nonexistent/boxes")
 const DIGEST = "294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6"
 
 proc nothing(step: Str) -> Result[Unit, Error] {
