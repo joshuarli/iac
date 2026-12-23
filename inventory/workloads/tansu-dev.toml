@@ -1,0 +1,81 @@
+schema = 2
+workload = "tansu-dev"
+
+# Tansu without login, for tests on the host itself. A server without auth
+# answers loopback names only; reach it with `ssh -L 3011:127.0.0.1:3011`.
+[[environments]]
+name = "dev"
+host = "threadripper"
+disposable = true
+kind = "native"
+root = "/opt/tansu-dev"
+services = ["tansu-dev"]
+retain = 2
+
+[[environments.config]]
+path = "/etc/init.d/tansu-dev"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="tansu-dev"
+description="Tansu note server without login, for tests"
+
+: "${TANSU_PORT:=3011}"
+: "${TANSU_HOME:=/var/lib/tansu-dev}"
+if [ -z "${TANSU_RELEASE:-}" ]; then
+  TANSU_RELEASE=$(basename "$(readlink /opt/tansu-dev/current 2>/dev/null || true)")
+fi
+export TANSU_RELEASE
+
+export HOME="$TANSU_HOME"
+export XDG_CONFIG_HOME="$TANSU_HOME/config"
+export XDG_DATA_HOME="$TANSU_HOME/data"
+
+command="/opt/tansu-dev/current/tansu"
+command_args="--port $TANSU_PORT"
+command_user="tansu-dev:tansu-dev"
+directory="$TANSU_HOME"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/tansu-dev/tansu.log"
+error_log="/var/log/tansu-dev/tansu.err"
+
+depend() {
+  need net
+}
+
+start_pre() {
+  checkpath --directory --owner root:tansu-dev --mode 0750 "$TANSU_HOME"
+  checkpath --directory --owner tansu-dev:tansu-dev --mode 0750 "$TANSU_HOME/config" "$TANSU_HOME/data" "$TANSU_HOME/vault" "/var/log/tansu-dev"
+  test -x /opt/tansu-dev/current/tansu || return 1
+  if [ ! -e "$XDG_CONFIG_HOME/tansu/settings.sqlite3" ]; then
+    su -s /bin/sh tansu-dev -c '/opt/tansu-dev/current/tansu config init --vault Dev "$HOME/vault"'
+  fi
+}
+"""
+
+[environments.account]
+name = "tansu-dev"
+home = "/var/lib/tansu-dev"
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 120 ))
+PATH=/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+while :; do
+  if /sbin/rc-service tansu-dev status >/dev/null 2>&1; then
+    body=$(wget -qO- http://127.0.0.1:3011/api/v2/health 2>/dev/null || true)
+    case "$body" in
+      *'"ok":true'*'"release":"{release}"'*|*'"release":"{release}"'*'"ok":true'*) printf '%s\n' "$body"; exit 0 ;;
+    esac
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'tansu-dev release {release} did not become healthy\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = '"ok":true'
+release_field = "release"
+timeout = 150

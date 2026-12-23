@@ -10,6 +10,7 @@ const EXPECTED = [
   "inventory/threadripper-smolrunners",
   "inventory/threadripper-smolrunners-macos",
   "inventory/threadripper-tansu",
+  "inventory/threadripper-tansu-dev",
   "inventory/threadripper-tansu-http-redirect",
 ]
 
