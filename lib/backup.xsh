@@ -238,9 +238,47 @@ export proc backup(link: lifecycle.Link, host: inventory.Host, workload: records
   let index_path = fp"{directory.parent()}/{store.name}.json"
   var index = lifecycle.read_json(index_path)?
   let entry: Map[Any] = {run: run_id, digest: digest, release: release}
-  index["backups"] = lifecycle.items(lifecycle.field(index, "backups")) + [entry]
+  let recorded: List[Any] = lifecycle.items(lifecycle.field(index, "backups")) + [entry]
+  index["backups"] = recorded
   let _ = lifecycle.atomic_json(directory.parent(), f"{store.name}.json", index)?
+  let listed: List[Any] = newest(recorded, spec.keep)
+  if listed.len() < recorded.len() {
+    drop_unlisted(directory, recorded, listed)?
+    index["backups"] = listed
+    let _ = lifecycle.atomic_json(directory.parent(), f"{store.name}.json", index)?
+  }
   Ok(BackupRecord(target: label, run: run_id, digest:, release:, path: kept))
+}
+
+# The last keep entries, or all of them without a limit.
+pure newest(entries: List[Any], keep: Int?) -> List[Any] {
+  guard let limit = keep else {
+    return entries
+  }
+  if entries.len() <= limit {
+    return entries
+  }
+  entries[entries.len() - limit..]
+}
+
+pure digests(entries: List[Any]) -> List[Str] {
+  [lifecycle.field_text(lifecycle.table_of(entry) ?? {}, "digest") ?? "" for entry in entries]
+}
+
+# Delete the stored copies of recorded backups the index no longer lists; equal backups share one copy.
+proc drop_unlisted(directory: Path, recorded: List[Any], listed: List[Any]) [fs, error] -> Result[Unit, lifecycle.LifecycleError] {
+  let wanted = digests(listed)
+  for digest in digests(recorded) {
+    if !lifecycle.SHA256.matches(digest) or digest in wanted {
+      continue
+    }
+    if let Err(error) = fp"{directory}/{digest}".remove() {
+      if !(error is NotFound) {
+        return Err(lifecycle.fault(f"the new backup is stored, but the old copy {digest} was not deleted: {error.message}"))
+      }
+    }
+  }
+  Ok()
 }
 
 ## The backups the local store keeps for a target, oldest first.

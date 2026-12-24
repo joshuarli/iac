@@ -719,7 +719,7 @@ pure handle(state: Map[Any], host: inventory.Host, script: Str) -> Handled {
     if parts[1] == "export-fails" {
       return failure(target, "command exited 1: disk full")
     }
-    target = put(target, "blobs", "/var/lib/synth/auth.db", encoded(bytes.from_text("export-bytes")))
+    target = put(target, "blobs", "/var/lib/synth/auth.db", encoded(bytes.from_text(lifecycle.field_text(target, "export_bytes") ?? "export-bytes")))
     target = appended(target, "private", shell_words(parts[2])[2])
     return answer(target, "backup ok\n")
   }

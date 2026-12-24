@@ -80,3 +80,37 @@ done'''
 expect = '"ok":true'
 release_field = "release"
 timeout = 150
+
+[environments.backup]
+path = "/var/lib/tansu-dev-backup.tar"
+keep = 14
+export = """set -eu
+work=/var/lib/tansu-dev-drill
+rm -rf "$work"
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -m 0750 "$work" "$work/live" "$work/restored" "$work/state"
+chown root:tansu-dev "$work"
+chown tansu-dev:tansu-dev "$work/live" "$work/restored"
+cat >"$work/export.sh" <<'EXPORT'
+umask 077
+HOME=/var/lib/tansu-dev XDG_CONFIG_HOME=/var/lib/tansu-dev/config XDG_DATA_HOME=/var/lib/tansu-dev/data exec /opt/tansu-dev/current/tansu transfer canonical-export "$1"
+EXPORT
+chmod 0644 "$work/export.sh"
+su -s /bin/sh tansu-dev -c "sh $work/export.sh $work/live"
+tar -C /var/lib -cf /var/lib/tansu-dev-backup.tar tansu-dev
+tar -C "$work/state" -xpf /var/lib/tansu-dev-backup.tar
+unshare -m sh -euc "mount --bind $work/state/tansu-dev /var/lib/tansu-dev; su -s /bin/sh tansu-dev -c 'sh $work/export.sh $work/restored'"
+test -s "$work/live/manifest.json"
+diff -rq "$work/live" "$work/restored" >&2"""
+restore = """set -eu
+if [ -e /var/lib/tansu-dev.iac-previous ]; then echo "/var/lib/tansu-dev.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
+rm -rf /var/lib/tansu-dev.iac-restore
+mkdir -m 0700 /var/lib/tansu-dev.iac-restore
+tar -C /var/lib/tansu-dev.iac-restore -xpf /var/lib/tansu-dev-backup.tar
+test -d /var/lib/tansu-dev.iac-restore/tansu-dev/vault
+mv /var/lib/tansu-dev /var/lib/tansu-dev.iac-previous
+mv /var/lib/tansu-dev.iac-restore/tansu-dev /var/lib/tansu-dev
+rm -rf /var/lib/tansu-dev.iac-restore"""
+settle = "rm -rf /var/lib/tansu-dev.iac-previous"
+timeout = 300

@@ -173,7 +173,7 @@ that matches the installed state is a no-op that restarts and rewrites nothing.
 `rollback` reactivates the verified previous release, or the named release, from
 its recorded tree and configuration. `backup` runs the record's
 `[environments.backup]` export under the target lock and keeps a digest-verified
-copy locally; `restore` uploads a stored copy by digest, verifies it on the target,
+copy locally, holding the newest `keep` when the record sets a limit; `restore` uploads a stored copy by digest, verifies it on the target,
 runs the restore and probes. Production targets require `--yes`.
 
 Each healthy activation queues a Stats deployment marker with its own id; an

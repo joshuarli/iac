@@ -78,7 +78,7 @@ environment has:
 | `account` | Native only, optional: `name` and `home` of the system user and group the services run as. Deploy and rollback create a missing one (`addgroup -S`, `adduser -S -D -H`, `/sbin/nologin`); an existing account is never changed |
 | `secret` | Native only, optional array: `path`, `owner` (`USER:GROUP`) and `mode` (no access for others) of a file the host operator provides. Deploy and rollback create a missing parent directory as `root:GROUP` 0750, then refuse before staging while the file is absent or its owner or mode differs. iac never reads or writes the content |
 | `marker` | Optional `service` that receives Stats deployment markers |
-| `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout`, and an optional `settle` run only after the restored release passes its probe |
+| `backup` | Optional application-state backup: `path`, `export`, `restore`, `timeout`, an optional `settle` run only after the restored release passes its probe, and an optional `keep`, the number of newest backups the local store holds (all of them without it) |
 
 A native environment adds `root` (the release tree root), `services`
 (OpenRC services restarted on activation), `retain` (releases kept), an
@@ -254,7 +254,21 @@ record's `export` command (native services are stopped around it, so the
 export is consistent; a container's command must be safe while it runs)
 under `umask 077` and then sets the file to `0600`, reads the file's digest on the target, downloads it byte for byte into
 `~/.local/state/iac/lifecycle/backups/<target>/<digest>` and checks the copy
-against that digest, then probes the live release. `restore DIGEST`
+against that digest, then probes the live release. With `keep`, storing a backup
+drops the oldest ones past the limit. An export that fails stores nothing and
+drops nothing.
+
+The `tansu` and `tansu-dev` exports are also restore drills. While Tansu is
+stopped, the export writes its canonical export of the live state, archives the
+state, unpacks the archive, mounts the unpacked copy over the state directory in
+a private mount namespace, and runs the same canonical export again. The backup
+fails unless both exports are identical, so every stored Tansu backup has been
+opened by the running release and read back whole. The canonical export covers
+notes, their history, drafts, assets and settings; it does not cover passkeys,
+client tokens or import records, which the archive holds but the drill does not
+compare.
+
+`restore DIGEST`
 re-verifies the local copy before any contact, uploads it, refuses a target
 copy whose digest differs, runs `restore` with services stopped, probes, and
 only then runs `settle`. The records' restores move the replaced state to

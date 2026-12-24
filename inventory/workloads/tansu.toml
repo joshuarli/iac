@@ -145,7 +145,26 @@ timeout = 150
 
 [environments.backup]
 path = "/var/lib/tansu-backup.tar"
-export = "set -eu; tar -C /var/lib -cf /var/lib/tansu-backup.tar tansu"
+keep = 14
+export = """set -eu
+work=/var/lib/tansu-drill
+rm -rf "$work"
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -m 0750 "$work" "$work/live" "$work/restored" "$work/state"
+chown root:tansu "$work"
+chown tansu:tansu "$work/live" "$work/restored"
+cat >"$work/export.sh" <<'EXPORT'
+umask 077
+HOME=/var/lib/tansu XDG_CONFIG_HOME=/var/lib/tansu/config XDG_DATA_HOME=/var/lib/tansu/data exec /opt/tansu/current/tansu transfer canonical-export "$1"
+EXPORT
+chmod 0644 "$work/export.sh"
+su -s /bin/sh tansu -c "sh $work/export.sh $work/live"
+tar -C /var/lib -cf /var/lib/tansu-backup.tar tansu
+tar -C "$work/state" -xpf /var/lib/tansu-backup.tar
+unshare -m sh -euc "mount --bind $work/state/tansu /var/lib/tansu; su -s /bin/sh tansu -c 'sh $work/export.sh $work/restored'"
+test -s "$work/live/manifest.json"
+diff -rq "$work/live" "$work/restored" >&2"""
 restore = """set -eu
 if [ -e /var/lib/tansu.iac-previous ]; then echo "/var/lib/tansu.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
 rm -rf /var/lib/tansu.iac-restore
