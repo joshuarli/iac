@@ -41,16 +41,6 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 - **Fix with:** none
 - **Effort:** S
 
-### BOX-30 · P1 · A container has no memory or CPU limit
-
-- **Area:** Containers
-- **Where:** boxes/lib/containers.xsh, `start` and `limited`; boxes/lib/templates.xsh; boxes/templates/container.toml
-- **Problem:** Boxes starts containers without `--memory`, `--memory-swap` or `--cpus`. The engine starts them outside the cgroup of the caller, so `agent-admit` does not bound them either, and one job can use up the memory of a host that also runs production services. On Threadripper they start in `/sys/fs/cgroup/ctrs`, which protects the production containers (`memory.low` 4G, `cpu.weight` 1000), so a runaway job is favoured over the work under `agent-admit`. `exec --timeout --max-output` limits only time and output, and runs in a container of its own beside the environment's.
-- **Recommendation:** Give each environment one budget that covers its own container and every limited one beside it. The owner chose 4 GB and 4 CPUs on 2026-12-24; a larger job asks for more in its template. First test whether ctrs can start these containers with `--cgroup-parent` under one capped group outside the protected one. If it cannot, limit each container, with `--memory-swap` equal to `--memory`, and refuse a job that would take the environment over its budget. Let a template set `memory` and `cpus`, and require both. Prove three things: a job that allocates too much ends as failed and nothing else is killed; two jobs at once stay within the one budget; and the production containers keep running. Reading CPU and peak memory per job from these groups can follow, for limited jobs only.
-- **Fix with:** isolate-effects
-- **Effort:** S
-- **Blocked by:** none
-
 ### BOX-10 · P3 · Turn Secure Boot back on
 
 - **Area:** Infrastructure / security
