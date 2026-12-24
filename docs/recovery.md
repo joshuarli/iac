@@ -54,7 +54,7 @@ disposable Alpine/OpenRC target.
 
 Application-state recovery runs through `iac backup` and `iac restore`,
 declared per workload in `[environments.backup]` (`path`, `export`, `restore`,
-`timeout`). [docs/ownership.md](ownership.md) is the reference for both
+`timeout`, and optionally `settle` and `keep`). [docs/ownership.md](ownership.md) is the reference for both
 commands, the lock and interrupt behavior, and the workloads that do not yet
 declare a backup.
 

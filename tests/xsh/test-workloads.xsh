@@ -374,13 +374,16 @@ test container_workload { |ctx|
   assert desired.probe.command == "curl -fsS -H 'Host: hq-iac-preview.17166969.xyz' http://127.0.0.1:18466/healthz"
   let backup = "[environments.backup]\npath = \"/state/backup.tar\"\nexport = \"make-backup\"\nrestore = \"load-backup\"\ntimeout = 60\n"
   let saved = container(scratch, CONTAINER_RECORD + backup)?
-  assert saved.backup == records.Backup(path: "/state/backup.tar", export: "make-backup", restore: "load-backup", timeout: 60, settle: null)
-  let settled = container(scratch, CONTAINER_RECORD + backup + "settle = \"drop-previous\"\n")?
+  assert saved.backup == records.Backup(path: "/state/backup.tar", export: "make-backup", restore: "load-backup", timeout: 60, settle: null, keep: null)
+  let settled = container(scratch, CONTAINER_RECORD + backup + "settle = \"drop-previous\"\nkeep = 3\n")?
   guard let kept = settled.backup else {
     assert false, "backup missing"
     return
   }
   assert kept.settle == "drop-previous"
+  assert kept.keep == 3
+  let none = container_refusal(scratch, CONTAINER_RECORD + backup + "keep = 0\n")?
+  assert "environments.backup.keep" in none or "backup.keep" in none, none
 }
 
 test container_refusals { |ctx|

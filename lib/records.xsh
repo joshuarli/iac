@@ -87,8 +87,8 @@ export type Probe = {command: Str, expect: Str, timeout: Int, release_field: Str
 ## A rendered configuration file outside the release root.
 export type ConfigFile = {path: Str, content: Str, mode: Str}
 
-## Application-state backup: export writes path on the target and restore reads it back; settle runs after the restored release passes its probe.
-export type Backup = {path: Str, export: Str, restore: Str, timeout: Int, settle: Str?}
+## Application-state backup: export writes path on the target and restore reads it back; settle runs after the restored release passes its probe. The local store holds the newest keep backups, or all of them when keep is null.
+export type Backup = {path: Str, export: Str, restore: Str, timeout: Int, settle: Str?, keep: Int?}
 
 ## A replacement for the service manager restart: command runs with {service} set to the quoted service name, bounded by timeout seconds.
 export type Restart = {command: Str, timeout: Int}
@@ -801,7 +801,7 @@ pure backup(raw: Any, location: Str, file: Str) -> Result[Backup?, check.RecordE
     return Ok(null)
   }
   let table = check.table(raw, file, location)?
-  check.known(table, BACKUP_KEYS + ["settle"], location, file)?
+  check.known(table, BACKUP_KEYS + ["settle", "keep"], location, file)?
   all_required(table, BACKUP_KEYS, location, file)?
   let backup_path = text(field(table, "path"), f"{location}.path", file)?
   let bad = [part for part in backup_path.byte_slice(1, length: backup_path.byte_len() - 1).split("/") if part in ["", ".", ".."]]
@@ -815,7 +815,11 @@ pure backup(raw: Any, location: Str, file: Str) -> Result[Backup?, check.RecordE
   if check.has(table, "settle") {
     settle = text(field(table, "settle"), f"{location}.settle", file)?
   }
-  Ok(Backup(path: backup_path, export: export_command, restore:, timeout:, settle:))
+  var keep: Int? = null
+  if check.has(table, "keep") {
+    keep = count(field(table, "keep"), f"{location}.keep", file, minimum: 1)?
+  }
+  Ok(Backup(path: backup_path, export: export_command, restore:, timeout:, settle:, keep:))
 }
 
 pure restart(raw: Any, location: Str, file: Str) -> Result[Restart?, check.RecordError] {

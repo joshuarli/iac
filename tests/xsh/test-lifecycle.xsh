@@ -1548,7 +1548,7 @@ test network_loss_then_retry { |ctx|
   }?
 }
 
-const BACKUP = records.Backup(path: "/var/lib/synth/auth.db", export: "export-auth", restore: "import-auth", timeout: 5, settle: "settle-auth")
+const BACKUP = records.Backup(path: "/var/lib/synth/auth.db", export: "export-auth", restore: "import-auth", timeout: 5, settle: "settle-auth", keep: null)
 
 proc desired(descriptor: records.Descriptor, spec: records.Backup? = BACKUP) [fs, error] -> Result[records.Workload, Error] {
   let plan = fake_target.make_plan(RELEASE, "run-x", descriptor)?
@@ -1619,6 +1619,27 @@ test backup_stops_services_and_keeps_a_verified_copy { |ctx|
     let kept = backup.backups(fake_target.link(), work.state, record.target)?
     assert json.encode(kept)? == json.encode([{run: "run-b", digest: record.digest, release: RELEASE}])?
     assert lock()? == null
+  }?
+}
+
+test backups_past_the_limit_are_dropped_oldest_first { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display()}) {
+    let found = deployed(work, RELEASE, "run-1")?
+    let workload = desired(found.descriptor, spec: {...BACKUP, keep: 2})?
+    var stored: List[backup.BackupRecord] = []
+    for content in ["first", "second", "first", "third"] {
+      fake_target.update("export_bytes", content)?
+      stored += [backup.backup(fake_target.link(), fake_target.host(), workload, work.state, f"run-{stored.len()}", observation_of(workload)?)?]
+    }
+    let kept = backup.backups(fake_target.link(), work.state, stored[0].target)?
+    assert json.encode(kept)? == json.encode([
+      {run: "run-2", digest: stored[2].digest, release: RELEASE},
+      {run: "run-3", digest: stored[3].digest, release: RELEASE},
+    ])?
+    assert !stored[1].path.exists()?
+    assert stored[2].path.read_text()? == "first"
+    assert stored[3].path.read_text()? == "third"
   }?
 }
 

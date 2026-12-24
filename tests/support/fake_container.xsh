@@ -32,7 +32,7 @@ export const ACTIVATOR = ["node", "{stage}/activate.mjs", "{mode}", "{release}",
 export const PROBE = records.Probe(command: "curl -fsS -H 'Host: hq-iac-preview.17166969.xyz' http://127.0.0.1:18466/healthz", expect: "\"ok\":true", timeout: 10, release_field: "release")
 
 ## The backup the fixtures declare.
-export const BACKUP = records.Backup(path: "/state/app.db", export: "export-state", restore: "import-state", timeout: 5, settle: null)
+export const BACKUP = records.Backup(path: "/state/app.db", export: "export-state", restore: "import-state", timeout: 5, settle: null, keep: null)
 
 ## The install root of the fixtures' target.
 export const INSTALL_ROOT = "/home/josh/.work/discover-iac-preview"

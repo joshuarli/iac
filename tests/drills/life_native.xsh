@@ -38,6 +38,7 @@ const BACKUP = records.Backup(
   restore: "set -eu\nif [ -e /var/lib/synth/data.iac-previous ]; then echo 'unsettled restore' >&2; exit 1; fi\nrm -rf /var/lib/synth/data.iac-restore\nmkdir -m 0700 /var/lib/synth/data.iac-restore\ntar -C /var/lib/synth/data.iac-restore -xpf /var/lib/synth-backup.tar\nmv /var/lib/synth/data /var/lib/synth/data.iac-previous\nmv /var/lib/synth/data.iac-restore/data /var/lib/synth/data\nrm -rf /var/lib/synth/data.iac-restore\n",
   timeout: 60,
   settle: "rm -rf /var/lib/synth/data.iac-previous",
+  keep: null,
 )
 
 ## A check that did not hold, or a drill step that could not run.
