@@ -313,7 +313,69 @@ test the_check_for_unsaved_work_is_limited_too {
   tempdir dir {
     let at = make(dir)?
     let _ = succeed(at, ["rm", "box"])?
-    assert calls(at, "run --detach --rm --network none --cgroup-parent boxes --memory 4g --memory-swap 4g --cpus 4 ")? == 1
+    let checks = [line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run --detach --name boxes-check-")]
+    assert checks.len() == 1 and " --cgroup-parent boxes --memory 4g --memory-swap 4g --cpus 4 --rm --network none " in checks[0]
+  }
+}
+
+proc make_sharing(dir: Path) -> Result[Checkout, Error] {
+  let at = make(dir)?
+  (at.engine / "tree/agent").mkdir(parents: true)?
+  Ok(at)
+}
+
+test an_environment_takes_its_budget_from_the_hosts_until_it_stops {
+  tempdir dir {
+    let at = make_sharing(dir)?
+    let _ = succeed(at, ["exec", "--timeout", "60", "box", "--", "true"])?
+    let id = support.names(at.data / "environments")?[0]
+    let admissions = (at.engine / "admissions").read_text()?.lines()
+    assert admissions[0].starts_with(f"--class agent --name boxes-budget-{id} --memory-max 4128M -- ")
+    assert support.names(at.engine / "tree/agent")? == [f"boxes-budget-{id}"]
+    let leaf = f"{at.engine}/tree/agent/boxes-budget-{id}"
+    assert (at.engine / f"up/boxes-budget-{id}/group").read_text()? == f"{leaf}\n"
+    assert (at.engine / f"up/boxes-{id}/group").read_text()?.starts_with(f"{leaf}/")
+    let _ = succeed(at, ["exec", "box", "--", "true"])?
+    let _ = succeed(at, ["stop", "box"])?
+    assert support.names(at.engine / "tree/agent")?.is_empty()
+    let _ = succeed(at, ["rm", "box"])?
+    let asked = [line for line in (at.engine / "admissions").read_text()?.lines() if line.starts_with("--class ")]
+    assert asked.len() == 2 and asked[1].starts_with("--class agent --name boxes-check-")
+    assert support.names(at.engine / "tree/agent")?.is_empty()
+  }
+}
+
+test a_host_without_room_starts_nothing_and_says_so {
+  tempdir dir {
+    let at = make_sharing(dir)?
+    (at.engine / "full").write("")?
+    for argv in [["exec", "box", "--", "true"], ["exec", "--detach", "box", "--", "true"], ["rm", "box"]] {
+      let refused = boxes(at, argv)?
+      assert refused.code == 75 and refused.stdout == ""
+      assert "this host has no room now for a container with 4g of memory, so nothing was started (launcher: cannot admit)" in refused.stderr
+    }
+    assert calls(at, "run")? == 0 and succeed(at, ["jobs", "ls", "box"])? == ""
+    (at.engine / "full").remove()?
+    let _ = succeed(at, ["exec", "box", "--", "true"])?
+  }
+}
+
+test a_failed_start_gives_its_room_back {
+  tempdir dir {
+    let at = make_sharing(dir)?
+    (at.engine / "unready").write("")?
+    assert boxes(at, ["exec", "box", "--", "true"])?.code == 125
+    assert support.names(at.engine / "tree/agent")?.is_empty()
+  }
+}
+
+test admission_that_is_switched_off_leaves_the_environments_own_budget {
+  tempdir dir {
+    let at = make_sharing(dir)?
+    (at.engine / "off").write("")?
+    let _ = succeed(at, ["exec", "--timeout", "60", "box", "--", "true"])?
+    let id = support.names(at.data / "environments")?[0]
+    assert (at.engine / f"up/boxes-budget-{id}/group").read_text()? == "boxes\n"
   }
 }
 

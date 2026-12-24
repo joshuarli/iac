@@ -19,8 +19,17 @@ const ACCOUNT = "boxes"
 const CHECK_SECONDS = "600"
 const RECORD_LIMIT_MS = 5000
 # Below the root of the host's cgroups, so apart from /ctrs, where the engine puts containers that name no parent and
-# which a host may protect for its services.
+# which a host may protect for its services. Only for a host without a budget that its experimental work shares.
 const GROUP = "boxes"
+# usr's agent-admit admits work to such a budget, in a group for each job below one of the classes of this tree. Its own
+# variable names another tree.
+const SHARED_BUDGET = "/sys/fs/cgroup/experimental"
+const CLASS = "agent"
+const NO_ROOM = 75
+# The kernel counts a little memory against the job's group itself. Its limit must not be reached before the containers'
+# own, because then everything in the environment would be killed.
+const ALLOWANCE_MB = 32
+const RELEASE_LIMIT_MS = 2000
 const BUDGET_LIMIT_MS = 10000
 
 # A process can ask for more privileges than it was given only through a set-user-ID program. Both are refused.
@@ -32,6 +41,16 @@ const TERMINAL = ["--interactive", "--tty", "--detach-keys", "ctrl-@,ctrl-],ctrl
 # process of the budget's container moves into a group of its own.
 const HOLD_BUDGET = r"""exec 2>&1; mkdir /sys/fs/cgroup/budget && echo 0 >/sys/fs/cgroup/budget/cgroup.procs && echo ready && exec sleep infinity"""
 
+# Starts a container below the job's group that agent-admit made, or in another one if it was told to admit nothing. This
+# process makes room for the container by leaving the group for one of its own, and keeps the place until the container has it.
+const ADMITTED = r"""leaf=$0 parent=$1 client=$2 engine=$3
+shift 3
+if [ -d "$leaf" ]; then
+  mkdir "$leaf/start" && echo 0 >"$leaf/start/cgroup.procs" || exit 125
+  parent=${leaf#/sys/fs/cgroup}
+fi
+exec "$client" client --host "$engine" run --detach --name "${leaf##*/}" --cgroup-parent "$parent" "$@"
+"""
 # The process group of a job is the one that this shell leads.
 const JOB_INSIDE = r"""echo $$ >"/tmp/.boxes-job-$0" && exec "$@"
 """
@@ -159,8 +178,8 @@ for job; do
 done
 :"""
 
-## An engine that is missing, or refused a request.
-export error ContainerError = Unavailable | Failed
+## An engine that is missing, or refused a request, or a host whose shared budget has no room for a container now.
+export error ContainerError = Unavailable | Failed | NoRoom
 
 proc answer(client: Path, words: List[Str]) -> Result[Str, Error] {
   let out = run.capture --text $client client --host $ENGINE @words
@@ -181,14 +200,55 @@ pure capped(budget: templates.Budget) -> List[Str] {
   ["--memory", budget.memory, "--memory-swap", budget.memory, "--cpus", f"{budget.cpus}"]
 }
 
+pure megabytes(memory: Str) -> Result[Int, Error] {
+  let count = memory[..-1].parse_int()?
+  Ok(if memory.ends_with("g") { count * 1024 } else { count })
+}
+
+proc shared_budget() -> Result[Path, Error] {
+  Ok(Path(env.get_or("USR_ADMISSION_TREE", SHARED_BUDGET)?))
+}
+
+# Start a container with the limits of an environment and return its ID. Where the host has a budget that all experimental
+# work shares, the container starts only if that has room for it.
+proc open_capped(client: Path, name: Str, made_from: templates.ContainerSource, words: List[Str]) -> Result[Str, Error] {
+  let settings = capped(made_from.budget) + words
+  let tree = shared_budget()?
+  if !tree.exists()? { return Ok(answer(client, ["run", "--detach", "--name", name, "--cgroup-parent", GROUP] + settings)?.trim()) }
+  if process.which("agent-admit") is Err(_) {
+    return Err(ContainerError.Failed(f"{tree} limits the experimental work of this host, but usr's agent-admit, which admits work to it, is not on PATH"))
+  }
+  let size = f"{megabytes(made_from.budget.memory)? + ALLOWANCE_MB}M"
+  let out = run.capture --text agent-admit --class $CLASS --name $name --memory-max $size -- /bin/sh -c $ADMITTED (tree / CLASS / name) $GROUP $client $ENGINE @settings
+  if out.status.ok { return Ok(out.stdout.trim()) }
+  let said = out.stderr.trim()
+  if out.status.exit_code()? == NO_ROOM {
+    return Err(ContainerError.NoRoom(f"this host has no room now for a container with {made_from.budget.memory} of memory, so nothing was started ({said}). Stop an environment you do not need, or try again later"))
+  }
+  Err(ContainerError.Failed(f"a container with {made_from.budget.memory} of memory could not be started: {said}"))
+}
+
+# Give back the room that a removed container had. The engine deletes a container's groups shortly after the container, and
+# the kernel deletes no group in which something runs. What stays is given back by a later admission, once it is a minute old.
+proc release(name: Str) -> Result[Unit, Error] {
+  let leaf = shared_budget()? / CLASS / name
+  let deadline = time.monotonic()? + RELEASE_LIMIT_MS * 1000000
+  while leaf.exists()? {
+    let _ = (leaf / "start").remove_dir()
+    if leaf.remove_dir() is Ok(_) or time.monotonic()? > deadline { break }
+    time.sleep(10ms)?
+  }
+  Ok()
+}
+
 # Start the container whose limits all others of an environment share, and return the group to start them in. Its
 # writable cgroups reach only its own group and those below. It runs nothing of the environment's.
 proc open_budget(client: Path, id: Str, made_from: templates.ContainerSource) -> Result[Str, Error] {
   let name = budget_container(id)
-  let started = answer(client, ["run", "--detach", "--name", name, "--cgroup-parent", GROUP] + capped(made_from.budget) + [
+  let started = open_capped(client, name, made_from, [
     "--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", "writable-cgroups=true", "--network", "none", "--read-only",
     "--entrypoint", "/bin/sh", made_from.image, "-c", HOLD_BUDGET,
-  ])?.trim()
+  ])?
   if !regex.compile("^[0-9a-f]{64}$")?.matches(started) { return Err(ContainerError.Failed(f"ctrs reported an unexpected container {started}")) }
   let deadline = time.monotonic()? + BUDGET_LIMIT_MS * 1000000
   while true {
@@ -198,13 +258,14 @@ proc open_budget(client: Path, id: Str, made_from: templates.ContainerSource) ->
     if !up or time.monotonic()? > deadline { return Err(ContainerError.Failed(f"the environment's limits could not be set up: {said}")) }
     time.sleep(10ms)?
   }
-  Ok(f"{GROUP}/{started}")
+  let parent = answer(client, ["container", "inspect", "--format", "{{.HostConfig.CgroupParent}}", name])?.trim()
+  Ok(f"{parent}/{started}")
 }
 
 # The group that an environment's running container shares with those beside it.
 proc shared_group(client: Path, id: Str) -> Result[Str, Error] {
   let found = answer(client, ["container", "inspect", "--format", "{{.HostConfig.CgroupParent}}", container(id)])?.trim()
-  if !regex.compile(f"^{GROUP}/[0-9a-f]{{64}}$")?.matches(found) {
+  if !regex.compile(f"(^{GROUP}|/{CLASS}/{budget_container(id)})/[0-9a-f]{{64}}$")?.matches(found) {
     return Err(ContainerError.Failed("the environment's container was started without a memory limit; run boxes stop and boxes start first"))
   }
   Ok(found)
@@ -285,7 +346,7 @@ export proc remove(client: Path, id: Str) -> Result[Unit, Error] {
   if !late.is_empty() { let _ = answer(client, ["rm", "--force"] + late)? }
   # Last, because the kernel keeps the group of a container while there are others in it.
   let _ = answer(client, ["rm", "--force", budget_container(id)])?
-  Ok()
+  release(budget_container(id))
 }
 
 ## Whether a command with limits runs, or anything runs in the container beyond the two processes that keep it open.
@@ -350,15 +411,17 @@ export proc end_jobs(client: Path, id: Str, numbers: List[Int], sockets: List[Pa
   sessions.ended(sockets, RECORD_LIMIT_MS)
 }
 
-## Start a container that holds only a workspace, git and the image, and return its ID. What runs in an environment can
+## Start a container that holds only a workspace, git and the image, and return its name. What runs in an environment can
 ## change its repository's configuration, which can name programs for git to run, so git must not run on this machine.
 ## It ends by itself if nobody discards it, and may use as much as the environment, beside it.
 export proc open_check(client: Path, made_from: templates.ContainerSource, workspace: Path, git: Path) -> Result[Str, Error] {
-  let words = ["run", "--detach", "--rm", "--network", "none", "--cgroup-parent", GROUP] + capped(made_from.budget) + CONFINED + [
+  let name = f"boxes-check-{hash.sha256(random.bytes(16)?).hex()[0..16]}"
+  errdefer release(name)
+  let _ = open_capped(client, name, made_from, ["--rm", "--network", "none"] + CONFINED + [
     "--user", owner(workspace)?, "--volume", f"{workspace}:{WORKSPACE}", "--volume", f"{git.resolve()?.parent().parent()}:{GIT}:ro",
     "--entrypoint", "sleep", made_from.image, CHECK_SECONDS,
-  ]
-  Ok(answer(client, words)?.trim())
+  ])?
+  Ok(name)
 }
 
 ## The command that runs git on the workspace in such a container.
@@ -369,5 +432,5 @@ export pure git_command(client: Path, check: Str) -> List[Str] {
 ## Delete such a container.
 export proc discard(client: Path, check: Str) -> Result[Unit, Error] {
   let _ = answer(client, ["rm", "--force", check])?
-  Ok()
+  release(check)
 }

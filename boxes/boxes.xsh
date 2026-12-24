@@ -13,6 +13,8 @@ use templates
 const SCHEMA = 1
 # The status env, nohup and container runtimes use for their own failure, as opposed to the command's.
 const EXEC_FAILED = 125
+# What the host's own admission returns when a full budget refuses work that may fit later.
+const NO_ROOM = 75
 
 # What ssh itself returns when it fails.
 const SSH_FAILED = 255
@@ -364,7 +366,7 @@ proc finish(outcome: Result[Int, Error], failure_status: Int) -> Result[Int, Err
     Ok(status) => Ok(status)
     Err(failure) => {
       eprint f"boxes: {failure.message}"
-      Ok(failure_status)
+      Ok(if failure is containers.ContainerError.NoRoom { NO_ROOM } else { failure_status })
     }
   }
 }

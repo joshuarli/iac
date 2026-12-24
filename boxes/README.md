@@ -37,6 +37,8 @@ Commands run as you, see the workspace at `/workspace`, have a home directory of
 
 Everything that runs in one environment shares 4 GB of memory and 4 processors. When it needs more memory, the kernel kills a process in that environment, usually the largest, and the command that ran it fails, normally with status 137. If several commands need too much together, more than one can be killed. Nothing outside the environment is killed for it. For a larger job, add a template with a higher `memory` and `cpus`; both are required.
 
+On Threadripper, that memory comes out of the [budget](https://github.com/joshuarli/usr/blob/main/docs/host-admission.md) that builds and agents share there. The environment reserves it from its first command until `stop` or `rm`, even while idle, so stop what you do not use. When there is no room, or the disk is below the host's floor for free space, the command that needs the container exits with 75, says why and starts nothing. `rm` briefly needs as much again to look for unsaved work; if it is refused, stop the environment first, wait, or pass `--discard`.
+
 For work that should outlive your terminal, run a job or open a session:
 
 ```sh
@@ -72,7 +74,7 @@ Environments live in `~/.local/share/boxes` on the machine that runs them. Set `
 
 Boxes can report what it did to [Stats](https://github.com/joshuarli/stats): which kinds of changes and jobs ended, how and after how long, but never a name, a path, a command or output. It does so only if the data directory holds a `stats.json`. `bin/boxes receipts ls` counts what was reported, and `bin/boxes receipts send` sends what is left. The [design](../docs/boxes/rfc/BOX-5-lifecycle.md#receipts-for-stats) has the details.
 
-`bin/boxes -h` prints every command. Commands that report something take `--json`. Exit status is 0 on success, 1 on failure, 2 on a usage error and 130 after Ctrl-C. `exec` returns the command's own status, or 125 if boxes failed first, 126 if the command could not be run and 127 if it was not found.
+`bin/boxes -h` prints every command. Commands that report something take `--json`. Exit status is 0 on success, 1 on failure, 2 on a usage error, 75 when the host has no room for a container now and 130 after Ctrl-C. `exec` returns the command's own status, or 125 if boxes failed first, 126 if the command could not be run and 127 if it was not found.
 
 ## Read more
 

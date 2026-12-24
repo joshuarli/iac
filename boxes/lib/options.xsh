@@ -271,7 +271,8 @@ export pure reference() -> Str {
     "Commands:",
   ]
   for command in COMMANDS { lines += command_lines(command) }
-  lines += ["", "Exit status: 0 success, 1 failure, 2 usage error, 130 after Ctrl-C. exec returns the command's own status.", "Ctrl-C undoes what new, fork and snapshot save were making. Repeat an interrupted rm, stop or snapshot rm to finish it.",
+  lines += ["", "Exit status: 0 success, 1 failure, 2 usage error, 130 after Ctrl-C. exec returns the command's own status.",
+    "75 means that this host's shared memory budget has no room for a container now, and nothing was started.", "Ctrl-C undoes what new, fork and snapshot save were making. Repeat an interrupted rm, stop or snapshot rm to finish it.",
     "With --host, a command whose connection is lost is repeated safely, except exec, connect and jobs logs. Ctrl-C then ends only the waiting:",
     "the host may still finish. exec without a terminal goes on running there too. Status 255 can mean a lost connection,", "and 125 that the host has no boxes or another version.", "", FOOTER]
   lines.join("\n")
