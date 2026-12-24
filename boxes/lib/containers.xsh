@@ -17,6 +17,9 @@ const GIT = "/opt/boxes-git"
 const ACCOUNT = "boxes"
 # How long an unattended check may keep its container.
 const CHECK_SECONDS = "600"
+# What that container may use, unless its environment has less. On 2026-12-24 git needed 33 MB at most to compare 59,000
+# files with their index and look for ignored ones, with every file read again.
+const CHECK_MB = 256
 const RECORD_LIMIT_MS = 5000
 # Below the root of the host's cgroups, so apart from /ctrs, where the engine puts containers that name no parent and
 # which a host may protect for its services. Only for a host without a budget that its experimental work shares.
@@ -413,11 +416,13 @@ export proc end_jobs(client: Path, id: Str, numbers: List[Int], sockets: List[Pa
 
 ## Start a container that holds only a workspace, git and the image, and return its name. What runs in an environment can
 ## change its repository's configuration, which can name programs for git to run, so git must not run on this machine.
-## It ends by itself if nobody discards it, and may use as much as the environment, beside it.
+## It ends by itself if nobody discards it. Its limits are its own, and small, so that a host with little room can still remove.
 export proc open_check(client: Path, made_from: templates.ContainerSource, workspace: Path, git: Path) -> Result[Str, Error] {
   let name = f"boxes-check-{hash.sha256(random.bytes(16)?).hex()[0..16]}"
   errdefer release(name)
-  let _ = open_capped(client, name, made_from, ["--rm", "--network", "none"] + CONFINED + [
+  let memory = if megabytes(made_from.budget.memory)? > CHECK_MB { f"{CHECK_MB}m" } else { made_from.budget.memory }
+  let small = {...made_from, budget: {...made_from.budget, memory}}
+  let _ = open_capped(client, name, small, ["--rm", "--network", "none"] + CONFINED + [
     "--user", owner(workspace)?, "--volume", f"{workspace}:{WORKSPACE}", "--volume", f"{git.resolve()?.parent().parent()}:{GIT}:ro",
     "--entrypoint", "sleep", made_from.image, CHECK_SECONDS,
   ])?

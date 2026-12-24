@@ -60,15 +60,6 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 - **Fix with:** security
 - **Effort:** M
 
-### BOX-32 · P3 · A full host refuses to delete a container environment
-
-- **Area:** Core product / reliability
-- **Where:** boxes/lib/containers.xsh (`boxes-check-ID`); boxes/lib/engine.xsh (`unsaved`)
-- **Problem:** `rm` looks for unsaved work in a container with the environment's whole budget. On 2026-12-24 Threadripper had less than 4 GB left to admit, so `rm` of an empty environment that had never run exited 75 and deleted nothing. The user can then not clean up at the moment room is needed.
-- **Recommendation:** Give the check a small budget of its own that is enough for `git status` on the largest workspace in use, and measure it. An environment whose workspace is empty needs no container at all.
-- **Fix with:** none
-- **Effort:** S
-
 ### BOX-10 · P3 · Turn Secure Boot back on
 
 - **Area:** Infrastructure / security

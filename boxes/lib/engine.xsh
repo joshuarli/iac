@@ -823,6 +823,7 @@ proc unsaved(db: SqliteDb, data: DataDirectory, programs: Programs, id: Str) -> 
   let workspace = directory_of(data, Environments, id) / "workspace"
   let made_from = container_of(db, id)?
   if made_from == null { return saved.unsaved([programs.git.display(), "-C", workspace.display()], workspace) }
+  if !saved.needs_git(workspace)? { return saved.unsaved_files(workspace) }
   let check = containers.open_check(programs.ctrs, made_from, workspace, programs.git)?
   defer containers.discard(programs.ctrs, check)
   saved.unsaved(containers.git_command(programs.ctrs, check), workspace)
