@@ -1,0 +1,65 @@
+diff --git a/TODO.md b/TODO.md
+index 7a70c14..aff22fc 100644
+--- a/TODO.md
++++ b/TODO.md
+@@ -181,15 +181,6 @@ Next: 257
+ - **Fix with:** root-cause
+ - **Effort:** S
+ 
+-### USR-248 · P3 · Sync gives steps a scratch directory it never creates
+-
+-- **Area:** Sync
+-- **Where:** tools/sync/sync_host.xsh (`step_tmpdir`); dotfiles/base/.local/bin/setup-kache
+-- **Problem:** Without a caller's `TMPDIR`, steps run with `TMPDIR` set to the checkout's `.work/tmp`. Nothing creates it, so on sentry (2026-12-22) the kache update failed with "mkdtemp failed ... No such file or directory" until the directory was made by hand. `.work/` is disposable, so any host can lose it.
+-- **Recommendation:** Create the directory in `step_tmpdir`, with a test that runs a step in a checkout that has no `.work`.
+-- **Fix with:** none
+-- **Effort:** S
+-
+ ### USR-249 · P3 · A broken GitHub login makes the fleet repository sync fail as 115 HTTP 403s
+ 
+ - **Area:** Sync · hosts
+diff --git a/tools/sync/sync_host.xsh b/tools/sync/sync_host.xsh
+index 9afb8dd..efbe9b4 100644
+--- a/tools/sync/sync_host.xsh
++++ b/tools/sync/sync_host.xsh
+@@ -47,7 +47,10 @@ proc program_of(argv: List[Str]) -> Result[Path, Error] {
+ # The TMPDIR a step runs with: the caller's, else the checkout's scratch directory.
+ proc step_tmpdir(context: Context) -> Result[Str, Error] {
+   let scratch = env.get_or("TMPDIR", "")?
+-  Ok(if scratch == "" { fp"{context.root}/.work/tmp".display() } else { scratch })
++  return Ok(scratch) when scratch != ""
++  let own = fp"{context.root}/.work/tmp"
++  own.mkdir(parents: true)?
++  Ok(own.display())
+ }
+ 
+ proc exit_of(status: Status) -> Result[Int, Error] {
+diff --git a/tools/sync/test_xsh_host.xsh b/tools/sync/test_xsh_host.xsh
+index 9f1d453..da78e4d 100644
+--- a/tools/sync/test_xsh_host.xsh
++++ b/tools/sync/test_xsh_host.xsh
+@@ -443,8 +443,15 @@ printf '%s\n' "$code" > "$9"
+   xp.has("progress on stderr", progress.read_text()?, "/usr/host/setup-linux ")
+ }
+ 
++# A step runs in a checkout without .work, for a caller without TMPDIR.
++proc a_step_gets_a_scratch_directory(c: xp.Case) -> Result[Unit, Error] {
++  install_script(c, "host/setup-linux", "#!/bin/sh\nmktemp -d >/dev/null || exit 9\n")?
++  let seen = run_task(c, {TMPDIR: ""}, "alpine", "apply", unchecked: ["TMPDIR"])?
++  xp.same("driver output", last_line(seen[0]), "ok")
++}
++
+ const CASES = [INSTALLS, NEWER_CASE, BEHIND_BUT_COMPLETE, STAYS, VOUCH, FOREIGN, PROOF, EXECUTABLE, FAILURES, OVERRIDES, SCRIPTS, BREW, RELATIVE, PROGRESS,
+-  "HostTaskTests.test_kache_verifies_under_the_default_nightly_from_any_caller_directory"]
++  "HostTaskTests.test_kache_verifies_under_the_default_nightly_from_any_caller_directory", "HostTaskTests.test_a_step_gets_a_scratch_directory"]
+ const REPLAY_CASES = [CORRUPTED]
+ 
+ proc dispatch(c: xp.Case) -> Result[Unit, Error] {
+@@ -464,6 +471,7 @@ proc dispatch(c: xp.Case) -> Result[Unit, Error] {
+     "HostTaskTests.test_homebrew_is_looked_up_beneath_the_host_root_then_on_path" => homebrew_is_looked_up_beneath_the_host_root_then_on_path(c)
+     "HostTaskTests.test_relative_host_root_is_refused_without_the_launcher" => relative_host_root_is_refused_without_the_launcher(c)
+     "HostTaskTests.test_host_setup_progress_does_not_reopen_stderr" => host_setup_progress_does_not_reopen_stderr(c)
++    "HostTaskTests.test_a_step_gets_a_scratch_directory" => a_step_gets_a_scratch_directory(c)
+     "HostTaskTests.test_a_corrupted_fixture_fails_the_replay" => a_corrupted_fixture_fails_the_replay(c)
+     else => xp.fail(f"unknown case: {c.name}")
+   }

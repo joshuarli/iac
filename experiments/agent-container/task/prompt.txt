@@ -1,0 +1,10 @@
+Fix ticket USR-248 in this repository, which is checked out in the current directory.
+
+Ticket: "Sync gives steps a scratch directory it never creates." When the caller sets no TMPDIR, step_tmpdir in tools/sync/sync_host.xsh gives the steps of sync a TMPDIR of .work/tmp in the checkout, but nothing creates that directory. A step that calls mktemp then fails with "No such file or directory" in a checkout that has no .work.
+
+Do this:
+1. Create the directory in step_tmpdir. When the caller has set TMPDIR, use that value unchanged and create nothing.
+2. Add a case to tools/sync/test_xsh_host.xsh that runs a step without TMPDIR in a checkout that has no .work, and list it in CASES. The case must fail without your fix.
+3. Delete the ticket USR-248 from TODO.md.
+
+There is no network. The code is XSH, not shell: run "sh dotfiles/base/.local/bin/xsht guide" before you write any, and look names up with "sh dotfiles/base/.local/bin/xsht api search:WORDS". Check your edits and run the tests of that file with "mkdir -p .work/tmp && TMPDIR=$PWD/.work/tmp sh tools/sync/run-xsh.sh test_xsh_host", which prints type errors too. Do not run sync itself, do not commit, and change no other file. Stop when the tests pass.
