@@ -3,7 +3,7 @@ Next: 6
 
 # TODO
 
-Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` tickets are about [boxes](boxes/README.md) and kept their numbers when it moved here; the next one is BOX-31.
+Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` tickets are about [boxes](boxes/README.md) and kept their numbers when it moved here; the next one is BOX-33.
 
 ### IAC-1 · P2 · Authenticate private sibling checkout in CI
 
@@ -38,6 +38,24 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 - **Where:** inventory/shared/cloudflare.toml; lib/adapters/stuff.xsh
 - **Problem:** On 2026-12-13 the owner decided that iac keeps verifying the Cloudflare zone, tunnel, DNS records and publication host read-only and does not own them. This ticket records the boundary so a later campaign does not treat it as unfinished.
 - **Recommendation:** Revisit only with an explicit owner grant and a token supplied as a file reference.
+- **Fix with:** none
+- **Effort:** S
+
+### BOX-31 · P2 · No agent can run inside a container, because its model key would have to be there
+
+- **Area:** Agents / security
+- **Where:** boxes/lib/containers.xsh; docs/boxes/rfc/BOX-5-lifecycle.md (Agents)
+- **Problem:** An agent on Threadripper runs as the owner and can use the owner's GitHub token, SSH key and passwordless root. In a container it would have none of these, but it needs a model key, and nothing can hold that key for it. A container also reaches the whole internet.
+- **Recommendation:** Try it once before building anything lasting. Run one real coding task with the agent inside a container whose network reaches only a small reverse proxy on the host, and through it the model provider and our package mirrors. The agent uses the proxy as its base URL with a dummy key, and the proxy adds the real one, so no HTTPS is intercepted. It passes if the task finishes, a planted fake secret cannot be sent to any other address over IPv4, IPv6 or DNS, and the real key is in no file, environment or process that the container can see. What the agent reads can still reach the model provider. Nono's published security advisories are a list of bypasses to test. Agree a spending limit with the owner first.
+- **Fix with:** security
+- **Effort:** M
+
+### BOX-32 · P3 · A full host refuses to delete a container environment
+
+- **Area:** Core product / reliability
+- **Where:** boxes/lib/containers.xsh (`boxes-check-ID`); boxes/lib/engine.xsh (`unsaved`)
+- **Problem:** `rm` looks for unsaved work in a container with the environment's whole budget. On 2026-12-24 Threadripper had less than 4 GB left to admit, so `rm` of an empty environment that had never run exited 75 and deleted nothing. The user can then not clean up at the moment room is needed.
+- **Recommendation:** Give the check a small budget of its own that is enough for `git status` on the largest workspace in use, and measure it. An environment whose workspace is empty needs no container at all.
 - **Fix with:** none
 - **Effort:** S
 
