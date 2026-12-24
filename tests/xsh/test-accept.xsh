@@ -255,6 +255,7 @@ proc args_of(arguments: List[Str]) -> options.Args {
         command: "", target: null, release: null, root: null, json: false, host: [], out: null, obs: null, check: false, verify: false,
         scope: null, plan: null, artifact: null, yes: false, takeover: null, revision: null, tree: null, executable: null, image: null,
         user: null, var: [], secret: [], guest_command: null, state: null,
+        profile: null, memory_reserved: null, cpu_lanes: null, disk_free_min: null, dry_run: false,
       )
     }
   }

@@ -15,7 +15,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 
 ## Layout
 
-- `inventory/hosts.toml`: canonical hosts, VMs and workstations, how long each lasts, and what usr keeps current there. After changing it, run `bin/iac render --scope usr` and commit the rendered `tools/sync/hosts.json` in usr.
+- `inventory/hosts.toml`: canonical hosts, VMs and workstations, how long each lasts, and what usr keeps current there. Add, replace or retire a host with `bin/iac host`, which edits this file and the host map in `render/tailscale/policy.json`, renders both into usr and commits both repositories. After changing another field by hand, commit and push it, then run `bin/iac host reconcile NAME` on the controller.
 - `inventory/scopes.toml`: deployment, control and inventory scopes; one scope per resource.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
@@ -28,6 +28,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `render/`: committed rendered configuration grouped by scope.
 - `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), and the campaign close report [docs/report.md](docs/report.md).
 - `bin/iac.xsh`, `lib/`: the XSH implementation: validator, observer, ledger, lifecycle engine and CLI.
+- `lib/host.xsh`: `bin/iac host`. `lib/tailnet.xsh` finds the node, `lib/hostfiles.xsh` edits the two files as text, and `lib/checkout.xsh` commits and pushes a checkout. A rerun works out what is left from the repositories, so there is no journal.
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
 - `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill on XSH, and `deploy-units.sh`.
@@ -60,6 +61,9 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `bin/iac --version`: version and source revision.
 - `bin/iac inventory [--json]`: show hosts, scopes and resources.
 - `bin/iac hosts [--json]`: show the tailnet host map.
+- `bin/iac host list [--json]`: list every host record.
+- `bin/iac host doctor [NAME] [--json]`: compare the inventory with usr's registry, the tailnet and the machines, and name the repair of each problem. It reads machines over ssh.
+- `bin/iac host register|replace|reconcile|retire NAME`: change the fleet, on the controller only; see [hosts](README.md#hosts).
 - `bin/iac validate [--json]`: validate the inventory and artifacts.
 - `bin/iac observe [--host HOST] [--out DIR]`: write schema-checked host snapshots.
 - `bin/iac observe --check [--out DIR]`: validate existing snapshots without connecting.

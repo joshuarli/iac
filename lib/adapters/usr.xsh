@@ -78,6 +78,17 @@ pure hosts_document(loaded: inventory.Inventory) -> Result[Bytes, adapters.Adapt
   Ok(bytes.from_text(text + "\n"))
 }
 
+## One file iac keeps in the usr tree, by its path below the tree's root.
+export type TreeFile = {path: Str, source: Str, content: Bytes}
+
+## The files the usr tree is to hold for an inventory and a policy.
+export pure tree_files(found: Config, loaded: inventory.Inventory, policy: Bytes) -> Result[List[TreeFile], adapters.AdapterError] {
+  Ok([
+    TreeFile(path: found.usr_policy, source: found.policy, content: policy),
+    TreeFile(path: found.usr_hosts, source: HOSTS_SOURCE, content: hosts_document(loaded)?),
+  ])
+}
+
 ## Render the usr scope's files from the checkout and the inventory.
 export proc render(root: Path, loaded: inventory.Inventory) [fs, error] -> Result[List[adapters.RenderedFile], adapters.AdapterError] {
   let found = config(root)?
@@ -103,8 +114,8 @@ export proc render(root: Path, loaded: inventory.Inventory) [fs, error] -> Resul
   ])
 }
 
-# The usr tree: IAC_USR_ROOT when it is set and not empty, else the configured root.
-proc usr_root(found: Config) [env, fs, error] -> Result[Path, Error] {
+## The usr tree: IAC_USR_ROOT when it is set and not empty, else the configured root.
+export proc usr_root(found: Config) [env, fs, error] -> Result[Path, Error] {
   var configured = found.usr_root
   let given = env.get("IAC_USR_ROOT") ?? ""
   if given != "" {
@@ -139,10 +150,10 @@ proc compare(actual: Path, expected: Bytes, source: Str) [fs] -> List[Str] {
 export proc verify_in(loaded: inventory.Inventory, base: Path) [fs, error] -> Result[List[Str], adapters.AdapterError] {
   var errors: List[Str] = []
   let found = config(loaded.root)?
-  let expected_policy = adapters.read(loaded.root, found.policy)?
-  errors += compare(fp"{base}/{found.usr_policy}", expected_policy, found.policy)
-  errors += compare(fp"{base}/{found.usr_hosts}", hosts_document(loaded)?, HOSTS_SOURCE)
   let policy_bytes = adapters.read(loaded.root, found.policy)?
+  for item in tree_files(found, loaded, policy_bytes)? {
+    errors += compare(fp"{base}/{item.path}", item.content, item.source)
+  }
   let policy_text = policy_bytes.utf8() ?? ""
   match json.decode(policy_text) {
     Err(error) => errors += [f"{found.policy}: invalid JSON: {error.message}"]

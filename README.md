@@ -50,6 +50,33 @@ revision fails. `make check` does not run the comparison.
 
 Threadripper is the controller: `iac` runs on it, and its record in `inventory/hosts.toml` has `transport = "local"`. A local host runs commands on the machine `iac` runs on, under the record's `elevate` (`doas -n sh -c SCRIPT`), and uploads and downloads stream through the same elevated shell. Threadripper runs no sshd, so nothing reaches it over ssh. A guest whose `runner` is a local host (`stats-recovery-vm`) is reached by running `ssh` in a local shell with the key, known-hosts file and port from its record; that `ssh` runs as the invoking user, as it does through an ssh runner, so the key must be readable by that user. Only the threadripper record uses `local`; running `iac` against it from another machine would act on that machine. Other hosts (`lisa`, `stuff-primary`) stay on `ssh` and `ssh_config`, and a guest may still name an `ssh` runner.
 
+## Hosts
+
+`bin/iac host` puts a provisioned machine under management and takes it out again. The commands that change something run on Threadripper only.
+
+```sh
+bin/iac host register NAME --profile server --dry-run   # what it would do
+bin/iac host register NAME --profile server             # enroll a machine that is in the tailnet
+bin/iac host list                                       # every host record
+bin/iac host doctor NAME                                # inventory, usr's registry, tailnet and machine compared
+bin/iac host reconcile NAME                             # publish the registry and bring the host up to date
+bin/iac host replace NAME                               # the same name on reinstalled hardware
+bin/iac host retire NAME                                # stop keeping it current; deletes nothing on it
+```
+
+Before `register`, provision the machine with usr's Alpine provisioner, join it to the tailnet under its name, sign it when Tailnet Lock asks for that, and accept its SSH host key once after checking it. `register` then:
+
+1. finds the one node of that name and asks the machine over ssh what it is, without changing it;
+2. shows what it found, the record it would write and which values are defaults, and asks you to type the name (`--yes` skips the question);
+3. commits and pushes `inventory/hosts.toml` and the host map of `render/tailscale/policy.json` here, then the files rendered from them in usr;
+4. runs `sh sync hosts reconcile NAME` in usr, and `host doctor NAME`.
+
+Both checkouts must be clean, on their default branch and level with origin. If a run stops part way, run the same command again: it finds out from the repositories what is left. A finished command run again says that there is nothing to do.
+
+Two steps stay with you, and the command names them when they are due. It never publishes the tailnet policy: run `make -C ~/usr/tailscale apply`. When `memory_reserved` was declared after the machine was provisioned, rerun its provisioner, which reads the value from usr's `tools/sync/hosts.json`.
+
+Remove the old node from the tailnet before `replace`. It shows the old and the new machine side by side and takes approval only at a terminal. `retire` refuses a host that a scope, service, workload, artifact or guest still names.
+
 ## Commands
 
 ```sh
@@ -70,6 +97,9 @@ bin/iac inventory
 bin/iac inventory --json
 bin/iac hosts
 bin/iac hosts --json
+bin/iac host list
+bin/iac host list --json
+bin/iac host doctor threadripper
 bin/iac validate
 bin/iac validate --json
 bin/iac observe

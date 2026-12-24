@@ -4,6 +4,7 @@ use options
 use accept
 use artifacts
 use backup
+use host
 use inventory
 use lifecycle
 use operate
@@ -40,11 +41,7 @@ proc usage(message: Str) [io] -> Int {
 pure inventory_json(loaded: inventory.Inventory) -> Map[Any] {
   {
     schema: inventory.SCHEMA,
-    hosts: [
-      inventory.host_json(host).set("lifecycle", host.lifecycle).set("retiring", host.retiring).set("reconcile", host.reconcile)
-        .set("memory_reserved", host.memory_reserved).set("cpu_lanes", host.cpu_lanes).set("disk_free_min", host.disk_free_min)
-      for host in loaded.hosts.values()
-    ],
+    hosts: [inventory.entry_json(host) for host in loaded.hosts.values()],
     scopes: [scope for scope in loaded.scopes.values()],
     resources: [inventory.resource_json(resource) for resource in loaded.resources.values()],
   }
@@ -165,6 +162,13 @@ proc run_command(parsed: options.Args, root: Path, home: Path) [env, fs, io, pro
   if parsed.command in options.OPERATIONS and parsed.command != "status" {
     return usage(f"{parsed.command} needs WORKLOAD[:ENV]")
   }
+  if parsed.command == "host" {
+    let refusal = host.misuse(parsed)
+    if refusal != null {
+      return usage(refusal)
+    }
+    return host_command(loaded, parsed)
+  }
   if parsed.command == "observe" {
     let refusal = observe.misuse(parsed)
     if refusal != null {
@@ -238,6 +242,30 @@ proc run_command(parsed: options.Args, root: Path, home: Path) [env, fs, io, pro
   }
   eprint f"iac: {parsed.command} is not available in this implementation"
   1
+}
+
+# Say what an interrupt leaves behind and end by the same signal.
+proc interrupted(message: Str) [io, process, error] {
+  eprint $message
+  let _ = io.flush_stdout()
+  let _ = io.flush_stderr()
+  let _ = process.set_signal_action("INT", "default")
+  if let Ok(pid) = process.current_pid() {
+    let _ = process.kill(pid, signal: "INT")
+  }
+}
+
+# Run a host command; a refusal is one message and status 1.
+proc host_command(loaded: inventory.Inventory, parsed: options.Args) [env, fs, io, net, process, time, error] -> Int {
+  errdefer { interrupted("iac: host command interrupted; running it again finishes what it began") }
+  let done = try { host.command(loaded, state_dir(null)?, parsed)? }
+  match done {
+    Ok(code) => code
+    Err(error) => {
+      eprint f"iac: {error.message}"
+      1
+    }
+  }
 }
 
 # Print an operator refusal: a usage refusal exits 2, any other 1.
@@ -364,15 +392,7 @@ proc print_outcome(outcome: operate.Outcome, as_json: Bool) [io] -> Int {
 # Run deploy, rollback, settle, backup, restore or status for one workload environment.
 proc operate_command(loaded: inventory.Inventory, root: Path, parsed: options.Args) [env, fs, io, net, process, time, error] -> Int {
   let command = parsed.command
-  errdefer {
-    eprint (interrupted_message(command))
-    let _ = io.flush_stdout()
-    let _ = io.flush_stderr()
-    let _ = process.set_signal_action("INT", "default")
-    if let Ok(pid) = process.current_pid() {
-      let _ = process.kill(pid, signal: "INT")
-    }
-  }
+  errdefer { interrupted(interrupted_message(command)) }
   let link = lifecycle.production(loaded.hosts)
   let spec = parsed.target ?? ""
   let state = match state_dir(parsed.state) {
