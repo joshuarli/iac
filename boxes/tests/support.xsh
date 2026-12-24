@@ -60,12 +60,14 @@ export proc with_engine(dir: Path) -> Result[Path, Error] {
   let setpriv = dir / "engine/bin/setpriv"
   setpriv.write(r"""#!/bin/sh
 while [ $# -gt 0 ]; do case $1 in --) shift; break ;; -*) shift ;; *) break ;; esac; done
+# The kernel lists a process before it runs, so this one lists itself before it becomes the command.
+set -- sh -c 'mkdir -p "$BOXES_FAKE_UP/proc/$$"
+printf "Uid:\t%s\t%s\n" "$(id -u)" "$(id -u)" >"$BOXES_FAKE_UP/proc/$$/status"
+echo $$ >>"$BOXES_FAKE_UP/pids"
+exec "$@"' sh "$@"
 if command -v setsid >/dev/null; then set -- setsid "$@"; else set -m; fi
 exec 3<&0
 "$@" <&3 3<&- &
-mkdir -p "$BOXES_FAKE_UP/proc/$!"
-printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" >"$BOXES_FAKE_UP/proc/$!/status"
-echo $! >>"$BOXES_FAKE_UP/pids"
 wait $! 2>/dev/null
 """)?
   setpriv.chmod(0o755)?
