@@ -35,6 +35,8 @@ bin/boxes exec demo -- git clone https://github.com/joshuarli/ctrs .
 
 Commands run as you, see the workspace at `/workspace`, have a home directory of their own, and get none of your environment variables. Only those two directories last: `stop` removes the container, and the next command after `start` makes a new one. The [template](templates/container.toml) names the image, which has Git, Clang, Make, CMake, curl and Python, and is a 660 MB download the first time. Nobody is root inside, so you cannot add Alpine packages, but you can install what goes into the home directory, such as Rust through rustup or the tools that a repository's `make setup` fetches. None of your credentials are inside, so clone a private repository from outside, into the directory that `inspect` shows. A container can use the internet and reach other containers. It shares the host's kernel, so do not trust it with hostile code.
 
+Everything that runs in one environment shares 4 GB of memory and 4 processors. When it needs more memory, the kernel kills a process in that environment, usually the largest, and the command that ran it fails, normally with status 137. If several commands need too much together, more than one can be killed. Nothing outside the environment is killed for it. For a larger job, add a template with a higher `memory` and `cpus`; both are required.
+
 For work that should outlive your terminal, run a job or open a session:
 
 ```sh

@@ -2,6 +2,10 @@
 # The container is remade whenever it is stopped: only /workspace and the home directory last.
 isolation = "container"
 # The fleet's image for building its own software: Alpine with Git, Clang, Make, CMake, curl and Python. Stuff builds it
-# and records its digest in fleet/policy/musl-toolchain.toml. Any image with sh and sleep will do. Alpine's packages
+# and records its digest in fleet/policy/musl-toolchain.toml. Any image with sh, mkdir and sleep will do. Alpine's packages
 # cannot be added from inside, but programs that install into the home directory can.
 image = "ghcr.io/joshuarli/musl-toolchain@sha256:c0219cb1f54adf5f28879ca646b21363ef2a0aefcd0b5d08654712ef061454c6"
+# What everything in one environment may use together, required. The kernel kills a process, usually the largest, when
+# they need more memory, and none of it is swapped out. A larger job needs a template of its own that asks for more.
+memory = "4g"
+cpus = 4

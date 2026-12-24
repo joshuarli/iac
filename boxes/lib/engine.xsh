@@ -743,7 +743,7 @@ proc make(
 ## Make an environment. The database row is what makes it exist.
 export proc create(data: DataDirectory, name: Str, chosen: templates.Template, programs: Programs, id: Str, after: AfterStep) -> Result[Unit, Error] {
   check_isolation(chosen.name, chosen.isolation, programs)?
-  if let image = chosen.image { containers.fetch(programs.ctrs, image)? }
+  if let made_from = chosen.container { containers.fetch(programs.ctrs, made_from.image)? }
   let origin = Origin(id: "", isolation: chosen.isolation, template: chosen.name, template_body: chosen.body)
   prepare(data)?
   with db = sqlite.open(data.path / DATABASE)? {
@@ -810,20 +810,20 @@ export proc forget(data: DataDirectory, name: Str, programs: Programs, id: Str, 
   Ok()
 }
 
-# The image of an environment, or null if it does not run in a container.
-proc image_of(db: SqliteDb, id: Str) -> Result[Str?, Error] {
+# What the container of an environment is made from, or null if it does not run in one.
+proc container_of(db: SqliteDb, id: Str) -> Result[templates.ContainerSource?, Error] {
   let rows = db.query("SELECT template, template_body FROM environments WHERE id = ?", [id])?.rows
   if rows.is_empty() { return Err(LifecycleError.Refused("another command removed the environment")) }
-  let template = templates.parse(text_cell(rows[0][0])?, text_cell(rows[0][1])?)?
-  Ok(template.image)
+  let template = templates.parse_kept(text_cell(rows[0][0])?, text_cell(rows[0][1])?)?
+  Ok(template.container)
 }
 
 # Why removing an environment could lose work, or null.
 proc unsaved(db: SqliteDb, data: DataDirectory, programs: Programs, id: Str) -> Result[Str?, Error] {
   let workspace = directory_of(data, Environments, id) / "workspace"
-  let image = image_of(db, id)?
-  if image == null { return saved.unsaved([programs.git.display(), "-C", workspace.display()], workspace) }
-  let check = containers.open_check(programs.ctrs, image, workspace, programs.git)?
+  let made_from = container_of(db, id)?
+  if made_from == null { return saved.unsaved([programs.git.display(), "-C", workspace.display()], workspace) }
+  let check = containers.open_check(programs.ctrs, made_from, workspace, programs.git)?
   defer containers.discard(programs.ctrs, check)
   saved.unsaved(containers.git_command(programs.ctrs, check), workspace)
 }
@@ -1025,8 +1025,8 @@ export proc running_environment(data: DataDirectory, programs: Programs, name: S
   let found = ready(environment(data, name)?, false)?
   if found.id != seen.id { return Err(LifecycleError.Refused(f"another command replaced {name}")) }
   with db = open_to_read(data)? {
-    let image = image_of(db, found.id)?
-    if image != null { containers.start(programs.ctrs, found.id, name, image, directory_of(data, Environments, found.id))? }
+    let made_from = container_of(db, found.id)?
+    if made_from != null { containers.start(programs.ctrs, found.id, name, made_from, directory_of(data, Environments, found.id))? }
   }?
   fs.unlock(held)?
   Ok(found)
@@ -1034,9 +1034,9 @@ export proc running_environment(data: DataDirectory, programs: Programs, name: S
 
 ## The command that runs `argv` under limits in an environment's container, which runs. See containers.limited.
 export proc limited_command(data: DataDirectory, programs: Programs, found: Environment, bounds: limits.Limits, argv: List[Str]) -> Result[List[Str], Error] {
-  var image: Str? = null
-  with db = open_to_read(data)? { image = image_of(db, found.id)? }?
-  if let chosen = image { return containers.limited(programs.ctrs, found.id, found.name, chosen, Path(found.workspace), bounds, argv) }
+  var made_from: templates.ContainerSource? = null
+  with db = open_to_read(data)? { made_from = container_of(db, found.id)? }?
+  if let chosen = made_from { return containers.limited(programs.ctrs, found.id, found.name, chosen.image, Path(found.workspace), bounds, argv) }
   Err(LifecycleError.Refused(f"{found.name} does not run in a container"))
 }
 

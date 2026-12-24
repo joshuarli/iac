@@ -20,7 +20,7 @@ test isolation_is_never_weakened {
   tempdir dir {
     let data = engine.DataDirectory(path: dir / "data", explicit: false)
     for isolation in ["container", "vm"] {
-      let rest = if isolation == "container" { f"image = \"alpine@sha256:{DIGEST}\"\n" } else { "" }
+      let rest = if isolation == "container" { f"image = \"alpine@sha256:{DIGEST}\"\nmemory = \"1g\"\ncpus = 1\n" } else { "" }
       (dir / "strict.toml").write(f"isolation = \"{isolation}\"\n{rest}")?
       let strict = templates.load(dir, "strict")?
       let message = refusal(engine.create(data, "box", strict, PROGRAMS, engine.new_id()?, nothing))?
@@ -50,6 +50,23 @@ test a_template_must_be_complete_and_understood {
     }
     assert templates.load(dir, "absent") is Err(_)
     assert templates.load(dir, "../bad") is Err(_)
+  }
+}
+
+test a_container_must_state_what_it_may_use {
+  tempdir dir {
+    let rest = f"isolation = \"container\"\nimage = \"alpine@sha256:{DIGEST}\"\n"
+    for budget in ["", "memory = \"4g\"\n", "cpus = 4\n", "memory = \"4\"\ncpus = 4\n", "memory = \"0g\"\ncpus = 4\n", "memory = \"4g\"\ncpus = 0\n", "memory = \"4g\"\ncpus = \"4\"\n"] {
+      (dir / "bad.toml").write(rest + budget)?
+      assert templates.load(dir, "bad") is Err(_)
+      assert budget == "" or templates.parse_kept("bad", rest + budget) is Err(_)
+    }
+    (dir / "native.toml").write("isolation = \"native\"\nmemory = \"4g\"\ncpus = 4\n")?
+    assert templates.load(dir, "native") is Err(_)
+    (dir / "large.toml").write(rest + "memory = \"12g\"\ncpus = 16\n")?
+    assert templates.load(dir, "large")?.container?.budget == templates.Budget(memory: "12g", cpus: 16)
+    assert templates.parse_kept("older", rest)?.container?.budget == templates.Budget(memory: "4g", cpus: 4)
+    assert templates.load(p"templates", "container")?.container?.budget == templates.Budget(memory: "4g", cpus: 4)
   }
 }
 
