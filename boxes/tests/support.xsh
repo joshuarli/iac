@@ -51,12 +51,27 @@ proc copy_of_boxes(dir: Path) -> Result[Path, Error] {
 ## for each container. While `down` exists it answers nothing. If `racing` exists, the next container removed has a command with
 ## limits start beside it, which records its process in `late`. A command with limits runs under the same shell as in a
 ## container, with the programs of `dir/engine/bin` first, and everything left in the container's process group ends with
-## that shell. Nothing here has process IDs of its own, so setpriv gives the command a process group of its own and lists
+## that shell. The host has a budget that its experimental work shares only once `tree/agent` exists there. Then a pretended
+## agent-admit records what it was asked in `admissions`, and refuses while `full` exists. Nothing here has process IDs of its own, so setpriv gives the command a process group of its own and lists
 ## it in the container's `proc` instead of /proc, and the shell ends that group rather than one process.
 export proc with_engine(dir: Path) -> Result[Path, Error] {
   let copied = copy_of_boxes(dir)?
   (dir / "engine/up").mkdir(parents: true)?
   (dir / "engine/bin").mkdir(parents: true)?
+  (dir / "engine/host").mkdir()?
+  (copied / "bin/boxes").write(f"#!/bin/sh\nUSR_ADMISSION_TREE='{dir}/engine/tree' PATH='{dir}/engine/host':$PATH\nexport USR_ADMISSION_TREE PATH\nexec '{copied}/boxes/.tools/bin/xsh' '{copied}/boxes/boxes.xsh' -- \"$@\"\n")?
+  let admit = dir / "engine/host/agent-admit"
+  admit.write(f"#!/bin/sh\nstate='{dir}/engine'\n" + r"""echo "$*" >>"$state/admissions"
+[ ! -e "$state/full" ] || { echo "launcher: cannot admit" >&2; exit 75; }
+while [ "$1" != -- ]; do
+  case $1 in --name) name=$2 ;; esac
+  shift
+done
+shift
+[ -e "$state/off" ] || mkdir "$state/tree/agent/$name" || exit 2
+exec "$@"
+""")?
+  admit.chmod(0o755)?
   let setpriv = dir / "engine/bin/setpriv"
   setpriv.write(r"""#!/bin/sh
 while [ $# -gt 0 ]; do case $1 in --) shift; break ;; -*) shift ;; *) break ;; esac; done
@@ -144,6 +159,8 @@ case $verb in
     mkdir "$state/up/$name" || { echo "Conflict" >&2; exit 125; }
     echo "$workspace" >"$state/up/$name/workspace"
     echo "$group" >"$state/up/$name/group"
+    # The kernel deletes a group with its files.
+    rm -f "$state/tree/agent/$name/start/cgroup.procs"
     case $name in
       boxes-budget-*)
         [ ! -e "$state/unready" ] || rm -rf "$state/up/$name"
