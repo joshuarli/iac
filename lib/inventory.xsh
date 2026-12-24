@@ -622,6 +622,12 @@ export pure host_json(host: Host) -> Map[Any] {
   optional_field(optional_field(document, "container", host.container), "cloud", host.cloud)
 }
 
+## A host as "inventory --json" and "host list --json" show it: how iac reaches it, and its standing in the fleet.
+export pure entry_json(host: Host) -> Map[Any] {
+  host_json(host).set("lifecycle", host.lifecycle).set("retiring", host.retiring).set("reconcile", host.reconcile)
+    .set("memory_reserved", host.memory_reserved).set("cpu_lanes", host.cpu_lanes).set("disk_free_min", host.disk_free_min)
+}
+
 ## A resource as the JSON object the inventory command and identity digests use.
 export pure resource_json(resource: Resource) -> Map[Any] {
   let document: Map[Any] = {

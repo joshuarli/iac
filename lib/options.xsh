@@ -3,7 +3,7 @@
 ## Every command `iac` accepts, in help order.
 export const COMMANDS = [
   "inventory", "hosts", "validate", "observe", "status", "project", "artifacts", "plan", "apply", "render", "accept",
-  "deploy", "rollback", "settle", "backup", "restore", "package", "stats-guest",
+  "host", "deploy", "rollback", "settle", "backup", "restore", "package", "stats-guest",
 ]
 ## Commands that act on one workload.
 export const OPERATIONS = ["deploy", "rollback", "settle", "backup", "restore", "status"]
@@ -16,8 +16,12 @@ export const USAGE = [
   "           [--revision REVISION] [--tree TREE] [--executable EXECUTABLE]",
   "           [--image IMAGE] [--user USER] [--var NAME=VALUE] [--secret NAME]",
   "           [--guest-command GUEST_COMMAND] [--state STATE] [--version]",
-  "           {inventory,hosts,validate,observe,status,project,artifacts,plan,apply,render,accept,deploy,rollback,settle,backup,restore,package,stats-guest}",
+  "           [--profile PROFILE] [--memory-reserved SIZE] [--cpu-lanes COUNT]",
+  "           [--disk-free-min SIZE] [--dry-run]",
+  "           {inventory,hosts,validate,observe,status,project,artifacts,plan,apply,render,accept,host,deploy,rollback,settle,backup,restore,package,stats-guest}",
   "           [WORKLOAD[:ENV]] [RELEASE|BACKUP]",
+  "       iac host {register,reconcile,replace,retire} NAME [--dry-run] [--yes]",
+  "       iac host {list,doctor} [NAME] [--json]",
 ]
 
 ## The complete help text.
@@ -28,13 +32,17 @@ export const HELP = [
   "           [--revision REVISION] [--tree TREE] [--executable EXECUTABLE]",
   "           [--image IMAGE] [--user USER] [--var NAME=VALUE] [--secret NAME]",
   "           [--guest-command GUEST_COMMAND] [--state STATE] [--version]",
-  "           {inventory,hosts,validate,observe,status,project,artifacts,plan,apply,render,accept,deploy,rollback,settle,backup,restore,package,stats-guest}",
+  "           [--profile PROFILE] [--memory-reserved SIZE] [--cpu-lanes COUNT]",
+  "           [--disk-free-min SIZE] [--dry-run]",
+  "           {inventory,hosts,validate,observe,status,project,artifacts,plan,apply,render,accept,host,deploy,rollback,settle,backup,restore,package,stats-guest}",
   "           [WORKLOAD[:ENV]] [RELEASE|BACKUP]",
+  "       iac host {register,reconcile,replace,retire} NAME [--dry-run] [--yes]",
+  "       iac host {list,doctor} [NAME] [--json]",
   "",
   "Deployed infrastructure inventory and operations",
   "",
   "positional arguments:",
-  "  {inventory,hosts,validate,observe,status,project,artifacts,plan,apply,render,accept,deploy,rollback,settle,backup,restore,package,stats-guest}",
+  "  {inventory,hosts,validate,observe,status,project,artifacts,plan,apply,render,accept,host,deploy,rollback,settle,backup,restore,package,stats-guest}",
   "                        inventory shows hosts and resources; hosts shows the",
   "                        tailnet map; validate checks them; observe snapshots",
   "                        live hosts; status reads the ledger and ownership",
@@ -42,7 +50,9 @@ export const HELP = [
   "                        health, rollback target and pending markers; project",
   "                        writes a versioned usr projection; artifacts checks",
   "                        digests; plan and apply run a scope no-op; render and",
-  "                        accept check a scope's committed bytes; deploy",
+  "                        accept check a scope's committed bytes; host enrolls,",
+  "                        lists, examines, reconciles, replaces or retires a",
+  "                        machine, see below; deploy",
   "                        activates a workload's selected artifact (or",
   "                        --artifact DIR) and rolls back a failed activation;",
   "                        rollback reactivates the verified previous or named",
@@ -62,6 +72,20 @@ export const HELP = [
   "  RELEASE|BACKUP        release for rollback (default: the previous verified",
   "                        release), or the backup digest for restore",
   "",
+  "host commands (all but list and doctor run on the controller, show a plan,",
+  "ask for approval, commit and push the inventory and usr, and can be run again",
+  "after an interruption):",
+  "  host register NAME --profile server",
+  "                        enroll a provisioned machine that is in the tailnet",
+  "  host list             list the registered hosts",
+  "  host doctor [NAME]    compare the inventory with what is rendered from it",
+  "                        and with the machines; with NAME also ask usr",
+  "  host reconcile NAME   publish the registry to usr and bring the host up to",
+  "                        date",
+  "  host replace NAME     enroll reinstalled hardware under its old name;",
+  "                        approved only at a terminal",
+  "  host retire NAME      stop keeping a host current; deletes nothing on it",
+  "",
   "options:",
   "  -h, --help            show this help message and exit",
   "  --root ROOT           repository root (default: this checkout)",
@@ -78,7 +102,16 @@ export const HELP = [
   "  --artifact ARTIFACT   artifact directory or artifact.json to import and",
   "                        deploy instead of the committed selection",
   "  --yes                 confirm deploy, rollback, settle, backup or restore of",
-  "                        a production target",
+  "                        a production target, or approve host register,",
+  "                        reconcile or retire without a terminal",
+  "  --dry-run             show the plan of a host command and change nothing",
+  "  --profile PROFILE     provisioner profile for host register: server",
+  "  --memory-reserved SIZE",
+  "                        memory that agent work leaves to a new host, such as",
+  "                        448M; needs --cpu-lanes",
+  "  --cpu-lanes COUNT     agent lanes that a new host sustains; needs",
+  "                        --memory-reserved",
+  "  --disk-free-min SIZE  free space below which a new host starts no agent work",
   "  --takeover RUN        settle RUN although it ran on another controller; only",
   "                        once that controller has stopped",
   "  --revision REVISION   full source Git hash for package",
@@ -101,6 +134,9 @@ export const HELP = [
   "  iac hosts",
   "  iac hosts --json",
   "  iac inventory --json",
+  "  iac host list",
+  "  iac host doctor threadripper",
+  "  iac host register NAME --profile server --dry-run",
   "  iac validate",
   "  iac validate --json",
   "  iac observe",
@@ -165,6 +201,11 @@ export type Args = {
   secret: List[Str],
   guest_command: Str?,
   state: Str?,
+  profile: Str?,
+  memory_reserved: Str?,
+  cpu_lanes: Str?,
+  disk_free_min: Str?,
+  dry_run: Bool,
 }
 
 ## What the command line asks for.
@@ -173,8 +214,9 @@ export enum Request { Help, Version, Run(Args), Usage(Str) }
 const VALUED = [
   "--root", "--host", "--out", "--obs", "--scope", "--plan", "--artifact", "--takeover", "--revision", "--tree",
   "--executable", "--image", "--user", "--var", "--secret", "--guest-command", "--state",
+  "--profile", "--memory-reserved", "--cpu-lanes", "--disk-free-min",
 ]
-const FLAGS = ["--json", "--check", "--verify", "--yes"]
+const FLAGS = ["--json", "--check", "--verify", "--yes", "--dry-run"]
 
 ## Parse the arguments after the program name.
 export pure parse(argv: List[Str]) -> Request {
@@ -274,6 +316,11 @@ export pure parse(argv: List[Str]) -> Request {
     secret: lists.get("--secret") ?? [],
     guest_command: given(values, "--guest-command"),
     state: given(values, "--state"),
+    profile: given(values, "--profile"),
+    memory_reserved: given(values, "--memory-reserved"),
+    cpu_lanes: given(values, "--cpu-lanes"),
+    disk_free_min: given(values, "--disk-free-min"),
+    dry_run: "--dry-run" in flags,
   ))
 }
 
@@ -288,10 +335,13 @@ pure check_quote(text: Str) -> Str {
 ## The option checks made before the inventory loads: the first violated rule, or null.
 export pure early(args: Args) -> Str? {
   let package_only = args.tree != null or args.executable != null or args.image != null or args.user != null or !args.var.is_empty() or !args.secret.is_empty()
+  if args.command != "host" and (args.profile != null or args.memory_reserved != null or args.cpu_lanes != null or args.disk_free_min != null or args.dry_run) {
+    return "--profile, --memory-reserved, --cpu-lanes, --disk-free-min and --dry-run are only valid with host"
+  }
   if args.command != "deploy" and args.artifact != null {
     return "--artifact is only valid with deploy"
   }
-  if args.target != null and args.command not in OPERATIONS and args.command != "package" {
+  if args.target != null and args.command not in OPERATIONS and args.command not in ["package", "host"] {
     return "WORKLOAD is only valid with deploy, rollback, settle, backup, restore, package or status"
   }
   if args.command != "package" and package_only {
@@ -300,11 +350,11 @@ export pure early(args: Args) -> Str? {
   if args.command == "package" and (args.target == null or args.tree == null or args.out == null or args.revision == null) {
     return "package needs WORKLOAD[:ENV], --tree, --out and --revision"
   }
-  if args.release != null and args.command not in ["rollback", "restore"] {
+  if args.release != null and args.command not in ["rollback", "restore", "host"] {
     return "RELEASE is only valid with rollback, and BACKUP with restore"
   }
-  if args.yes and args.command not in ["deploy", "rollback", "settle", "backup", "restore"] {
-    return "--yes is only valid with deploy, rollback, settle, backup or restore"
+  if args.yes and args.command not in ["deploy", "rollback", "settle", "backup", "restore", "host"] {
+    return "--yes is only valid with deploy, rollback, settle, backup, restore or host"
   }
   if args.takeover != null and args.command != "settle" {
     return "--takeover is only valid with settle"
