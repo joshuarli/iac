@@ -125,8 +125,9 @@ export proc push(repo: Repo) [env, process, error] -> Result[Unit, Error] {
 
 ## Whether the upstream branch, as last fetched, has this content in a file; null when the checkout tracks none.
 export proc pushed(root: Path, path: Str, content: Str) [env, process, error] -> Bool? {
+  if git(root, ["rev-parse", "--verify", "-q", "@{upstream}"]) is Err(_) { return null }
   match git(root, ["show", "@{upstream}:" + path]) {
     Ok(found) => found == content
-    Err(_) => null
+    Err(_) => false
   }
 }

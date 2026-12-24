@@ -176,7 +176,7 @@ export pure verify(name: Str, profile: Str, address: Str, facts: Facts) -> Resul
     fail f"{name}: runs {shown(facts.os)}, and the profile {profile} is for Alpine"
   }
   if facts.rootfs != "xfs" {
-    fail f"{name}: its root filesystem is {shown(facts.rootfs)}, not xfs; reinstall it with an XFS root"
+    fail f"{name}: its root filesystem is {shown(facts.rootfs)}, not xfs; usr's host/setup.sh converts a fresh ext4 install, and anything else needs a reinstall"
   }
   if facts.mode != profile {
     fail f"{name}: /etc/home/install-mode has {shown(facts.mode)}, not {profile}; provision it first"

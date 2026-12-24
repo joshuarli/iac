@@ -2,6 +2,7 @@
 
 use adapters.usr
 use host
+use checkout
 use hostfiles
 use inventory
 use options
@@ -581,6 +582,16 @@ test the_probe_runs_in_a_plain_shell {
   let lines = out.stdout.lines()
   assert lines.len() == 14 and [line for line in lines if "=" not in line].is_empty(), out.stdout
   assert lines[0].starts_with("hostname=") and lines[0] != "hostname=" and lines[1] != "user=", out.stdout
+}
+
+test a_file_that_upstream_lacks_differs_from_it { |ctx|
+  let fleet = fleet_in(test.temp_dir(ctx)?)?
+  let file = "render/tailscale/policy.json"
+  assert checkout.pushed(fleet.iac, file, POLICY) == true
+  assert checkout.pushed(fleet.iac, file, "other") == false
+  assert checkout.pushed(fleet.iac, "render/new.json", "") == false
+  let _ = git(fleet.iac, ["checkout", "-q", "--no-track", "-b", "local"])?
+  assert checkout.pushed(fleet.iac, file, POLICY) == null
 }
 
 test usage {
