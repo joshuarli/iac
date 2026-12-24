@@ -53,7 +53,7 @@ Later, or not at all:
 
 - **Depends on a backend:** suspending idle environments and waking them.
 - **After the Laputa Developer environment is in daily use:** moving an environment to another host. Start with its files (`workspace/` and `home/`), not a machine's memory. An environment may start elsewhere only from a complete, verified copy, and only after the first host has given it up. `fork` stays separate and makes a new identity.
-- **Evaluate through fleet infrastructure:** giving environments credentials through a proxy instead of copying them. The first trial is BOX-31.
+- **Evaluate through fleet infrastructure:** giving environments credentials through a proxy instead of copying them. The first trial (BOX-31) passed on 2026-12-24; xfx is the first lasting consumer.
 - **Deferred:** public HTTPS access, shared network volumes.
 - **Not needed yet:** MCP, an HTTP API, SDKs.
 - **Refused:** desktop streaming. Agent skills belong to `usr`.
