@@ -5,6 +5,7 @@
 
 use limits
 use sessions
+use templates
 
 # Not DOCKER_HOST: an engine on another machine would mount that machine's directories.
 const ENGINE = "unix:///run/ctrs/docker.sock"
@@ -17,11 +18,19 @@ const ACCOUNT = "boxes"
 # How long an unattended check may keep its container.
 const CHECK_SECONDS = "600"
 const RECORD_LIMIT_MS = 5000
+# Below the root of the host's cgroups, so apart from /ctrs, where the engine puts containers that name no parent and
+# which a host may protect for its services.
+const GROUP = "boxes"
+const BUDGET_LIMIT_MS = 10000
 
 # A process can ask for more privileges than it was given only through a set-user-ID program. Both are refused.
 const CONFINED = ["--init", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
 # The client takes the first key of its detach sequence from the user, by default Ctrl-P.
 const TERMINAL = ["--interactive", "--tty", "--detach-keys", "ctrl-@,ctrl-],ctrl-@", "--env", "TERM"]
+
+# The kernel lets a group share its limits among groups below it only while no process is in it directly, so the first
+# process of the budget's container moves into a group of its own.
+const HOLD_BUDGET = r"""exec 2>&1; mkdir /sys/fs/cgroup/budget && echo 0 >/sys/fs/cgroup/budget/cgroup.procs && echo ready && exec sleep infinity"""
 
 # The process group of a job is the one that this shell leads.
 const JOB_INSIDE = r"""echo $$ >"/tmp/.boxes-job-$0" && exec "$@"
@@ -163,6 +172,44 @@ pure container(id: Str) -> Str {
   f"boxes-{id}"
 }
 
+# Not boxes-ID-..., which names the containers of commands with limits.
+pure budget_container(id: Str) -> Str {
+  f"boxes-budget-{id}"
+}
+
+pure capped(budget: templates.Budget) -> List[Str] {
+  ["--memory", budget.memory, "--memory-swap", budget.memory, "--cpus", f"{budget.cpus}"]
+}
+
+# Start the container whose limits all others of an environment share, and return the group to start them in. Its
+# writable cgroups reach only its own group and those below. It runs nothing of the environment's.
+proc open_budget(client: Path, id: Str, made_from: templates.ContainerSource) -> Result[Str, Error] {
+  let name = budget_container(id)
+  let started = answer(client, ["run", "--detach", "--name", name, "--cgroup-parent", GROUP] + capped(made_from.budget) + [
+    "--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", "writable-cgroups=true", "--network", "none", "--read-only",
+    "--entrypoint", "/bin/sh", made_from.image, "-c", HOLD_BUDGET,
+  ])?.trim()
+  if !regex.compile("^[0-9a-f]{64}$")?.matches(started) { return Err(ContainerError.Failed(f"ctrs reported an unexpected container {started}")) }
+  let deadline = time.monotonic()? + BUDGET_LIMIT_MS * 1000000
+  while true {
+    let up = answer(client, ["ps", "--quiet", "--filter", f"name=^/{name}$"])?.trim() != ""
+    let said = answer(client, ["logs", name])?.trim()
+    if up and said == "ready" { break }
+    if !up or time.monotonic()? > deadline { return Err(ContainerError.Failed(f"the environment's limits could not be set up: {said}")) }
+    time.sleep(10ms)?
+  }
+  Ok(f"{GROUP}/{started}")
+}
+
+# The group that an environment's running container shares with those beside it.
+proc shared_group(client: Path, id: Str) -> Result[Str, Error] {
+  let found = answer(client, ["container", "inspect", "--format", "{{.HostConfig.CgroupParent}}", container(id)])?.trim()
+  if !regex.compile(f"^{GROUP}/[0-9a-f]{{64}}$")?.matches(found) {
+    return Err(ContainerError.Failed("the environment's container was started without a memory limit; run boxes stop and boxes start first"))
+  }
+  Ok(found)
+}
+
 # Programs such as ssh refuse to run for a user without a name, and no image knows this one. Return the mounts that name it.
 proc accounts(directory: Path, user: Str) -> Result[List[Str], Error] {
   (directory / "passwd").write(f"root:x:0:0:root:{HOME}:/bin/sh\n{ACCOUNT}:x:{user}::{HOME}:/bin/sh\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n")?
@@ -196,21 +243,29 @@ export proc running(client: Path, id: Str) -> Result[Bool, Error] {
   Ok(answer(client, ["ps", "--quiet", "--filter", f"name=^/{container(id)}$"])?.trim() != "")
 }
 
-## Start an environment's container unless it runs. `directory` holds the environment's files.
-export proc start(client: Path, id: Str, name: Str, image: Str, directory: Path) -> Result[Unit, Error] {
-  if running(client, id)? { return Ok() }
-  # One that ended, for example because the machine restarted, still has the name.
-  remove(client, id)?
+proc start_within_budget(client: Path, id: Str, name: Str, made_from: templates.ContainerSource, directory: Path) -> Result[Unit, Error] {
   let workspace = directory / "workspace"
   let home = directory / "home"
   home.mkdir(parents: true)?
   let user = owner(workspace)?
+  let group = open_budget(client, id, made_from)?
   # /tmp is a volume so that commands with limits, in containers of their own, share it.
   let _ = answer(client, ["run", "--detach"] + CONFINED + accounts(directory, user)? + [
-    "--name", container(id), "--hostname", name, "--user", user, "--workdir", WORKSPACE, "--env", f"HOME={HOME}",
-    "--volume", f"{workspace}:{WORKSPACE}", "--volume", f"{home}:{HOME}", "--volume", "/tmp", "--entrypoint", "sleep", image, "infinity",
+    "--cgroup-parent", group, "--name", container(id), "--hostname", name, "--user", user, "--workdir", WORKSPACE, "--env", f"HOME={HOME}",
+    "--volume", f"{workspace}:{WORKSPACE}", "--volume", f"{home}:{HOME}", "--volume", "/tmp", "--entrypoint", "sleep", made_from.image, "infinity",
   ])?
   Ok()
+}
+
+## Start an environment's container within its budget, unless it runs. `directory` holds the environment's files.
+export proc start(client: Path, id: Str, name: Str, made_from: templates.ContainerSource, directory: Path) -> Result[Unit, Error] {
+  if running(client, id)? { return Ok() }
+  # One that ended, for example because the machine restarted, still has the name.
+  remove(client, id)?
+  let started = start_within_budget(client, id, name, made_from, directory)
+  # What is left holds no work, and the next start or removal tries again to delete it.
+  if started is Err(_) { let _ = remove(client, id) }
+  started
 }
 
 # The containers in which commands with limits run beside an environment's.
@@ -228,6 +283,8 @@ export proc remove(client: Path, id: Str) -> Result[Unit, Error] {
   # A command with limits that was starting meanwhile could not join the container, but may still have been made.
   let late = beside(client, id, true)?
   if !late.is_empty() { let _ = answer(client, ["rm", "--force"] + late)? }
+  # Last, because the kernel keeps the group of a container while there are others in it.
+  let _ = answer(client, ["rm", "--force", budget_container(id)])?
   Ok()
 }
 
@@ -260,12 +317,13 @@ export pure command(client: Path, id: Str, name: Str, terminal: Bool, argv: List
 }
 
 ## The command that runs another one under limits, in a container of its own that shares the mounts, among them /tmp, and
-## the network of the environment's container, which must run. The command ends with everything it started.
+## the network and the budget of the environment's container, which must run. The command ends with everything it started.
 export proc limited(client: Path, id: Str, name: Str, image: Str, workspace: Path, bounds: limits.Limits, argv: List[Str]) -> Result[List[Str], Error] {
   let user = owner(workspace)?.split(":")
+  let group = shared_group(client, id)?
   let suffix = hash.sha256(random.bytes(16)?).hex()[0..16]
   let words = [
-    client.display(), "client", "--host", ENGINE, "run", "--rm", "--interactive", "--name", f"{container(id)}-{suffix}",
+    client.display(), "client", "--host", ENGINE, "run", "--rm", "--interactive", "--name", f"{container(id)}-{suffix}", "--cgroup-parent", group,
     "--network", f"container:{container(id)}", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
     "--security-opt", "no-new-privileges", "--volumes-from", container(id), "--workdir", WORKSPACE, "--env", f"HOME={HOME}",
     "--env", f"BOXES_ENVIRONMENT={name}", "--entrypoint", "/bin/sh", image, "-c", LIMITED, "boxes", f"{bounds.seconds ?? 0}", f"{bounds.bytes ?? 0}", user[0], user[1], ACCOUNT,
@@ -294,11 +352,11 @@ export proc end_jobs(client: Path, id: Str, numbers: List[Int], sockets: List[Pa
 
 ## Start a container that holds only a workspace, git and the image, and return its ID. What runs in an environment can
 ## change its repository's configuration, which can name programs for git to run, so git must not run on this machine.
-## It ends by itself if nobody discards it.
-export proc open_check(client: Path, image: Str, workspace: Path, git: Path) -> Result[Str, Error] {
-  let words = ["run", "--detach", "--rm", "--network", "none"] + CONFINED + [
+## It ends by itself if nobody discards it, and may use as much as the environment, beside it.
+export proc open_check(client: Path, made_from: templates.ContainerSource, workspace: Path, git: Path) -> Result[Str, Error] {
+  let words = ["run", "--detach", "--rm", "--network", "none", "--cgroup-parent", GROUP] + capped(made_from.budget) + CONFINED + [
     "--user", owner(workspace)?, "--volume", f"{workspace}:{WORKSPACE}", "--volume", f"{git.resolve()?.parent().parent()}:{GIT}:ro",
-    "--entrypoint", "sleep", image, CHECK_SECONDS,
+    "--entrypoint", "sleep", made_from.image, CHECK_SECONDS,
   ]
   Ok(answer(client, words)?.trim())
 }

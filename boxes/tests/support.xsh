@@ -60,12 +60,14 @@ export proc with_engine(dir: Path) -> Result[Path, Error] {
   let setpriv = dir / "engine/bin/setpriv"
   setpriv.write(r"""#!/bin/sh
 while [ $# -gt 0 ]; do case $1 in --) shift; break ;; -*) shift ;; *) break ;; esac; done
+# The kernel lists a process before it runs, so this one lists itself before it becomes the command.
+set -- sh -c 'mkdir -p "$BOXES_FAKE_UP/proc/$$"
+printf "Uid:\t%s\t%s\n" "$(id -u)" "$(id -u)" >"$BOXES_FAKE_UP/proc/$$/status"
+echo $$ >>"$BOXES_FAKE_UP/pids"
+exec "$@"' sh "$@"
 if command -v setsid >/dev/null; then set -- setsid "$@"; else set -m; fi
 exec 3<&0
 "$@" <&3 3<&- &
-mkdir -p "$BOXES_FAKE_UP/proc/$!"
-printf 'Uid:\t%s\t%s\n' "$(id -u)" "$(id -u)" >"$BOXES_FAKE_UP/proc/$!/status"
-echo $! >>"$BOXES_FAKE_UP/pids"
 wait $! 2>/dev/null
 """)?
   setpriv.chmod(0o755)?
@@ -101,7 +103,12 @@ case $verb in
       *'$') [ ! -d "$state/up/${filter%$}" ] || echo running ;;
       *) for found in "$state/up/$filter"*; do [ ! -d "$found" ] || echo "${found##*/}"; done ;;
     esac ;;
-  container) echo 172.17.0.9 ;;
+  container)
+    case $* in
+      *CgroupParent*) cat "$state/up/$last/group" ;;
+      *) echo 172.17.0.9 ;;
+    esac ;;
+  logs) if [ -e "$state/unready" ]; then echo "mkdir: denied"; else echo ready; fi ;;
   top) echo PID; echo 1; echo 2
     for pid in $(cat "$state/up/$1/pids" 2>/dev/null); do kill -0 "-$pid" 2>/dev/null && echo "$pid"; done; : ;;
   rm)
@@ -118,10 +125,11 @@ case $verb in
       fi
     done ;;
   run)
-    name=check-$$ workspace= detach= entry=
+    name=check-$$ workspace= detach= entry= group=
     while [ $# -gt 0 ]; do
       case $1 in
         --name) name=$2; shift ;;
+        --cgroup-parent) group=$2; shift ;;
         --volume) case $2 in *:/workspace) workspace=${2%:/workspace} ;; esac; shift ;;
         --volumes-from) workspace=$(cat "$state/up/$2/workspace"); shift ;;
         --env) case $2 in *=*) export "$2" ;; esac; shift ;;
@@ -135,6 +143,13 @@ case $verb in
     done
     mkdir "$state/up/$name" || { echo "Conflict" >&2; exit 125; }
     echo "$workspace" >"$state/up/$name/workspace"
+    echo "$group" >"$state/up/$name/group"
+    case $name in
+      boxes-budget-*)
+        [ ! -e "$state/unready" ] || rm -rf "$state/up/$name"
+        printf '%064d\n' "$$"
+        exit 0 ;;
+    esac
     if [ -n "$detach" ]; then echo "$name"; exit 0; fi
     up=$state/up/$name
     shift

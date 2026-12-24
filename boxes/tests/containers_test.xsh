@@ -26,8 +26,12 @@ proc make(dir: Path) -> Result[Checkout, Error] {
   Ok(at)
 }
 
+# How many containers run, without the one that each environment's container shares its budget with.
 proc containers_up(at: Checkout) -> Result[Int, Error] {
-  Ok(support.names(at.engine / "up")?.len())
+  let up = support.names(at.engine / "up")?
+  let budgets = [name.replace("boxes-budget-", with: "boxes-") for name in up if name.starts_with("boxes-budget-")]
+  assert budgets == [name for name in up if regex.compile("^boxes-[0-9a-f]{16}$")?.matches(name)]
+  Ok(up.len() - budgets.len())
 }
 
 proc calls(at: Checkout, verb: Str) -> Result[Int, Error] {
@@ -57,7 +61,7 @@ test the_image_is_downloaded_once_and_the_container_started_when_needed {
     assert json.decode(succeed(at, ["inspect", "box", "--json"])?)?.require(Reachable)?.address == ""
     assert containers_up(at)? == 0
     for _i in range(2) { let _ = succeed(at, ["exec", "box", "--", "true"])? }
-    assert calls(at, "run")? == 1 and containers_up(at)? == 1
+    assert calls(at, "run --detach --init")? == 1 and calls(at, "run")? == 2 and containers_up(at)? == 1
     assert "isolation  container" in succeed(at, ["inspect", "box"])? and "address    172.17.0.9" in succeed(at, ["inspect", "box"])?
   }
 }
@@ -67,7 +71,7 @@ test the_owner_has_a_name_inside {
   tempdir dir {
     let at = make(dir)?
     let _ = succeed(at, ["exec", "box", "--", "true"])?
-    let started = [line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run ")][0]
+    let started = [line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run --detach --init")][0]
     let mounted = [word.split(":")[0] for word in started.split(" ") if word.ends_with(":/etc/passwd:ro") or word.ends_with(":/etc/group:ro")]
     let uid = (run.text id -u)?.trim()
     let gid = (run.text id -g)?.trim()
@@ -273,6 +277,43 @@ test a_command_with_limits_runs_in_a_container_of_its_own_beside_the_environment
     let environment = [line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run --detach --init")][0]
     assert " --volume /tmp " in environment
     assert containers_up(at)? == 1
+  }
+}
+
+test everything_in_an_environment_shares_one_budget {
+  tempdir dir {
+    let at = make(dir)?
+    let _ = succeed(at, ["exec", "--timeout", "60", "box", "--", "true"])?
+    let id = support.names(at.data / "environments")?[0]
+    let runs = [line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run ")]
+    let group = (at.engine / f"up/boxes-{id}/group").read_text()?.trim()
+    assert runs.len() == 3 and regex.compile("^boxes/[0-9]{64}$")?.matches(group)
+    assert runs[0].starts_with(f"run --detach --name boxes-budget-{id} --cgroup-parent boxes --memory 4g --memory-swap 4g --cpus 4 --user 0:0 --cap-drop ALL ")
+    for line in [runs[1], runs[2]] { assert f" --cgroup-parent {group} " in line and " --memory " not in line }
+  }
+}
+
+test nothing_starts_without_its_budget {
+  tempdir dir {
+    let at = make(dir)?
+    (at.engine / "unready").write("")?
+    let failed = boxes(at, ["exec", "box", "--", "true"])?
+    assert failed.code == 125 and "the environment's limits could not be set up: mkdir: denied" in failed.stderr
+    assert containers_up(at)? == 0
+    (at.engine / "unready").remove()?
+    let _ = succeed(at, ["exec", "box", "--", "true"])?
+    let id = support.names(at.data / "environments")?[0]
+    (at.engine / f"up/boxes-{id}/group").write("\n")?
+    let older = boxes(at, ["exec", "--timeout", "60", "box", "--", "true"])?
+    assert older.code == 125 and "was started without a memory limit; run boxes stop and boxes start first" in older.stderr
+  }
+}
+
+test the_check_for_unsaved_work_is_limited_too {
+  tempdir dir {
+    let at = make(dir)?
+    let _ = succeed(at, ["rm", "box"])?
+    assert calls(at, "run --detach --rm --network none --cgroup-parent boxes --memory 4g --memory-swap 4g --cpus 4 ")? == 1
   }
 }
 
