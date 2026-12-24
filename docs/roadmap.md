@@ -45,7 +45,7 @@ The lanes run in parallel. Lanes B, C and D do not wait for the control host or 
 | --- | --- |
 | Own host | A second image has been rolled without losing the data disk |
 | Remote core | The same commands work on the control host, and a dropped connection loses nothing |
-| Agents | `usr` runs agents in environments, including a swarm over forks: [written and tested on a Mac](https://github.com/joshuarli/usr/blob/main/docs/swarm.md), not yet on Linux with a real model |
+| Agents | `usr` runs agents in environments, including a swarm over forks: [swarm](https://github.com/joshuarli/usr/blob/main/docs/swarm.md) ran on Threadripper with unmodified boxes and a real model on 2026-12-24 |
 | Workers | Heavy environments run on Threadripper or Niceforge |
 | Qualification | A month of daily use, plus recovery drills, within the [budgets](boxes/architecture.md#budgets) |
 
