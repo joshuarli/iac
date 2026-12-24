@@ -309,13 +309,46 @@ test nothing_starts_without_its_budget {
   }
 }
 
-test the_check_for_unsaved_work_is_limited_too {
+proc checks(at: Checkout) -> Result[List[Str], Error] {
+  Ok([line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run --detach --name boxes-check-")])
+}
+
+test the_check_for_unsaved_work_has_a_small_limit_of_its_own {
   tempdir dir {
     let at = make(dir)?
+    let _ = succeed(at, ["exec", "box", "--", "git", "init", "-q"])?
     let _ = succeed(at, ["rm", "box"])?
-    let checks = [line for line in (at.engine / "calls").read_text()?.lines() if line.starts_with("run --detach --name boxes-check-")]
-    assert checks.len() == 1 and " --cgroup-parent boxes --memory 4g --memory-swap 4g --cpus 4 --rm --network none " in checks[0]
+    assert checks(at)?.len() == 1 and " --cgroup-parent boxes --memory 256m --memory-swap 256m --cpus 4 --rm --network none " in checks(at)?[0]
   }
+}
+
+test a_workspace_without_a_checkout_needs_no_container {
+  tempdir dir {
+    let at = make(dir)?
+    let _ = succeed(at, ["exec", "box", "--", "touch", "new"])?
+    assert "box was not removed: it has files that are not in a Git checkout" in boxes(at, ["rm", "box"])?.stderr
+    let _ = succeed(at, ["exec", "box", "--", "rm", "new"])?
+    let _ = succeed(at, ["rm", "box"])?
+    assert checks(at)?.is_empty() and support.names(at.data / "environments")?.is_empty()
+  }
+}
+
+test a_check_that_is_killed_removes_nothing {
+  tempdir dir {
+    let at = make(dir)?
+    let _ = succeed(at, ["exec", "box", "--", "git", "init", "-q"])?
+    (at.engine / "starved").write("")?
+    let refused = boxes(at, ["rm", "box"])?
+    assert refused.code == 1 and "git was killed while it looked for unsaved work" in refused.stderr
+    assert support.names(at.data / "environments")?.len() == 1
+  }
+}
+
+# Put a repository into the workspace without starting a container.
+proc init_workspace(at: Checkout) -> Result[Unit, Error] {
+  let id = support.names(at.data / "environments")?[0]
+  run (at.root / "boxes/.tools/bin/git") init -q (at.data / f"environments/{id}/workspace")?
+  Ok()
 }
 
 proc make_sharing(dir: Path) -> Result[Checkout, Error] {
@@ -336,11 +369,12 @@ test an_environment_takes_its_budget_from_the_hosts_until_it_stops {
     assert (at.engine / f"up/boxes-budget-{id}/group").read_text()? == f"{leaf}\n"
     assert (at.engine / f"up/boxes-{id}/group").read_text()?.starts_with(f"{leaf}/")
     let _ = succeed(at, ["exec", "box", "--", "true"])?
+    let _ = succeed(at, ["exec", "box", "--", "git", "init", "-q"])?
     let _ = succeed(at, ["stop", "box"])?
     assert support.names(at.engine / "tree/agent")?.is_empty()
     let _ = succeed(at, ["rm", "box"])?
     let asked = [line for line in (at.engine / "admissions").read_text()?.lines() if line.starts_with("--class ")]
-    assert asked.len() == 2 and asked[1].starts_with("--class agent --name boxes-check-")
+    assert asked.len() == 2 and asked[1].starts_with("--class agent --name boxes-check-") and " --memory-max 288M -- " in asked[1]
     assert support.names(at.engine / "tree/agent")?.is_empty()
   }
 }
@@ -348,15 +382,31 @@ test an_environment_takes_its_budget_from_the_hosts_until_it_stops {
 test a_host_without_room_starts_nothing_and_says_so {
   tempdir dir {
     let at = make_sharing(dir)?
-    (at.engine / "full").write("")?
-    for argv in [["exec", "box", "--", "true"], ["exec", "--detach", "box", "--", "true"], ["rm", "box"]] {
+    init_workspace(at)?
+    (at.engine / "full").write("0")?
+    for {argv, memory} in [
+      {argv: ["exec", "box", "--", "true"], memory: "4g"},
+      {argv: ["exec", "--detach", "box", "--", "true"], memory: "4g"},
+      {argv: ["rm", "box"], memory: "256m"},
+    ] {
       let refused = boxes(at, argv)?
       assert refused.code == 75 and refused.stdout == ""
-      assert "this host has no room now for a container with 4g of memory, so nothing was started (launcher: cannot admit)" in refused.stderr
+      assert f"this host has no room now for a container with {memory} of memory, so nothing was started (launcher: cannot admit)" in refused.stderr
     }
     assert calls(at, "run")? == 0 and succeed(at, ["jobs", "ls", "box"])? == ""
     (at.engine / "full").remove()?
     let _ = succeed(at, ["exec", "box", "--", "true"])?
+  }
+}
+
+test a_host_with_little_room_still_removes_an_environment {
+  tempdir dir {
+    let at = make_sharing(dir)?
+    init_workspace(at)?
+    (at.engine / "full").write("300")?
+    assert boxes(at, ["exec", "box", "--", "true"])?.code == 75
+    let _ = succeed(at, ["rm", "box"])?
+    assert support.names(at.data / "environments")?.is_empty() and support.names(at.engine / "tree/agent")?.is_empty()
   }
 }
 
