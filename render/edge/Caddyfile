@@ -32,6 +32,10 @@ stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blob
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
+			# The identity service runs one thread per connection, and its container allows 32 processes.
+			transport http {
+				max_conns_per_host 20
+			}
 		}
 		reverse_proxy 127.0.0.1:18493 127.0.0.1:18494 {
 			header_up Stats-Gateway-Secret {$GW_SECRET_RECOVERY_STUFF}
