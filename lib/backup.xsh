@@ -238,11 +238,15 @@ export proc backup(link: lifecycle.Link, host: inventory.Host, workload: records
   let index_path = fp"{directory.parent()}/{store.name}.json"
   var index = lifecycle.read_json(index_path)?
   let entry: Map[Any] = {run: run_id, digest: digest, release: release}
-  let recorded = lifecycle.items(lifecycle.field(index, "backups")) + [entry]
-  let held_backups = newest(recorded, spec.keep)
-  index["backups"] = held_backups
+  let recorded: List[Any] = lifecycle.items(lifecycle.field(index, "backups")) + [entry]
+  index["backups"] = recorded
   let _ = lifecycle.atomic_json(directory.parent(), f"{store.name}.json", index)?
-  drop_unlisted(directory, recorded, held_backups)?
+  let listed: List[Any] = newest(recorded, spec.keep)
+  if listed.len() < recorded.len() {
+    drop_unlisted(directory, recorded, listed)?
+    index["backups"] = listed
+    let _ = lifecycle.atomic_json(directory.parent(), f"{store.name}.json", index)?
+  }
   Ok(BackupRecord(target: label, run: run_id, digest:, release:, path: kept))
 }
 
@@ -270,7 +274,7 @@ proc drop_unlisted(directory: Path, recorded: List[Any], listed: List[Any]) [fs,
     }
     if let Err(error) = fp"{directory}/{digest}".remove() {
       if !(error is NotFound) {
-        return Err(lifecycle.fault(error.message))
+        return Err(lifecycle.fault(f"the new backup is stored, but the old copy {digest} was not deleted: {error.message}"))
       }
     }
   }

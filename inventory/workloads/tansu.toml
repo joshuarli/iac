@@ -150,6 +150,7 @@ export = """set -eu
 work=/var/lib/tansu-drill
 rm -rf "$work"
 trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
 mkdir -m 0750 "$work" "$work/live" "$work/restored" "$work/state"
 chown root:tansu "$work"
 chown tansu:tansu "$work/live" "$work/restored"

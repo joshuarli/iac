@@ -1640,6 +1640,31 @@ test backups_past_the_limit_are_dropped_oldest_first { |ctx|
     assert !stored[1].path.exists()?
     assert stored[2].path.read_text()? == "first"
     assert stored[3].path.read_text()? == "third"
+    let broken = desired(found.descriptor, spec: {...BACKUP, keep: 2, export: "export-fails"})?
+    let _ = backup_failure(backup.backup(fake_target.link(), fake_target.host(), broken, work.state, "run-4", observation_of(broken)?))
+    assert json.encode(backup.backups(fake_target.link(), work.state, stored[0].target)?)? == json.encode(kept)?
+    assert stored[2].path.exists()?
+    assert stored[3].path.exists()?
+  }?
+}
+
+test a_cleanup_that_was_cut_off_is_finished_by_the_next_backup { |ctx|
+  let work = start(test.temp_dir(ctx)?, [fake_target.file_entry()])?
+  env ({IAC_FAKE_TARGET: work.fake.display()}) {
+    let found = deployed(work, RELEASE, "run-1")?
+    var stored: List[backup.BackupRecord] = []
+    for content in ["first", "second", "third"] {
+      let limit = if content == "third" { 1 } else { null }
+      let workload = desired(found.descriptor, spec: {...BACKUP, keep: limit})?
+      if content == "third" {
+        stored[0].path.remove()?
+      }
+      fake_target.update("export_bytes", content)?
+      stored += [backup.backup(fake_target.link(), fake_target.host(), workload, work.state, f"run-{content}", observation_of(workload)?)?]
+    }
+    assert !stored[1].path.exists()?
+    let kept = backup.backups(fake_target.link(), work.state, stored[0].target)?
+    assert json.encode(kept)? == json.encode([{run: "run-third", digest: stored[2].digest, release: RELEASE}])?
   }?
 }
 
