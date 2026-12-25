@@ -11,7 +11,7 @@ kind = "native"
 root = "/opt/tansu-dev"
 services = ["tansu-dev"]
 retain = 2
-artifact = { release = "3b03865fb9c4", sha256 = "624d04fbe017f42bafd56eefa4f866b02671c51ff42caf955a304247c8837eca", descriptor = "e57af7411b2ef9cbe8765bcd302713277f1d680dfbfc8f1c116f352e8a6f938d" }
+artifact = { release = "00a1b8dc3ff2", sha256 = "6502c0ae4b78b180c7cb8a62ab065fd5220ccd16c2bbefef3a1f7c7fc26464f9", descriptor = "2f16309ca1688bc203a3f22d85552b556aa46b060fb7cab9c9c40901bc90cf78" }
 
 [[environments.config]]
 path = "/etc/init.d/tansu-dev"
