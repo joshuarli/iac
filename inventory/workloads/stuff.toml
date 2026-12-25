@@ -57,6 +57,8 @@ error_log="$key_dir/native-tunnel.log"
 respawn_delay=3
 respawn_max=0
 respawn_period=60
+# A host short of memory reclaims from every cgroup without a floor, and this one carries public traffic.
+rc_cgroup_settings="memory.min 64M"
 
 depend() {
     need net stuff-primary-vm
@@ -117,6 +119,8 @@ error_log="$key_dir/reader-b-tunnel.log"
 respawn_delay=3
 respawn_max=0
 respawn_period=60
+# A host short of memory reclaims from every cgroup without a floor, and this one carries public traffic.
+rc_cgroup_settings="memory.min 64M"
 
 depend() {
     need net stuff-primary-vm
