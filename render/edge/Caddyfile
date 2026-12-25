@@ -37,7 +37,7 @@ stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blob
 				max_conns_per_host 20
 			}
 		}
-		reverse_proxy 127.0.0.1:18493 127.0.0.1:18494 {
+		reverse_proxy 127.0.0.1:18493 127.0.0.1:18495 {
 			header_up Stats-Gateway-Secret {$GW_SECRET_RECOVERY_STUFF}
 			lb_policy first
 			lb_try_duration 5s
@@ -318,7 +318,7 @@ http://stuff.17166969.xyz:18480, http://crates.17166969.xyz:18480, http://crates
 		@private_method not method GET HEAD
 		header @private_method Allow "GET, HEAD"
 		respond @private_method 405
-		reverse_proxy 127.0.0.1:18493 127.0.0.1:18494 {
+		reverse_proxy 127.0.0.1:18493 127.0.0.1:18495 {
 			header_up X-Forwarded-Proto https
 			lb_policy first
 			lb_try_duration 5s

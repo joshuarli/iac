@@ -327,6 +327,7 @@ test workload_record_owns_its_paths {
   let owned = recorded(fs.cwd()?, "stuff", found.loaded)?.keys()
   assert "threadripper /etc/init.d/stuff-primary-vm" in owned
   assert "threadripper /etc/init.d/stuff-reader-tunnel" in owned
+  assert "threadripper /etc/init.d/stuff-reader-b-tunnel" in owned
   assert "threadripper /etc/init.d/stuff-store-tunnel" in owned
   assert "stuff-primary /etc/init.d/stuff-store" in owned
   for item in found.files {
@@ -339,6 +340,18 @@ test workload_record_repeats_live_files {
   for name in RECORDED.keys() {
     assert sha256(files.get(name)?) == RECORDED.get(name)?, name
   }
+}
+
+test each_reader_has_its_own_tunnel {
+  let files = recorded(fs.cwd()?, "stuff", rendered()?.loaded)?
+  let a = files.get("threadripper /etc/init.d/stuff-reader-tunnel")?
+  let b = files.get("threadripper /etc/init.d/stuff-reader-b-tunnel")?
+  assert " -L 127.0.0.1:18493:127.0.0.1:8090 root@" in a
+  assert " -L 127.0.0.1:18495:127.0.0.1:8092 root@" in b
+  assert a.split(" -L ").len() == 2 and b.split(" -L ").len() == 2
+  let sites = fp"{fs.cwd()?}/render/edge/Caddyfile".read_text()?.split("reverse_proxy 127.0.0.1:18493 ")
+  assert sites.len() == 3
+  assert sites[1].starts_with("127.0.0.1:18495 {") and sites[2].starts_with("127.0.0.1:18495 {")
 }
 
 test byte_identical {
