@@ -132,6 +132,12 @@ start_pre() (
 		[ -d "$state/store/$dir" ] || { eerror "missing Store directory $state/store/$dir"; return 1; }
 	done
 	[ -r "$store_env" ] || { eerror "missing $store_env"; return 1; }
+	attempt=0
+	until docker info >/dev/null 2>&1; do
+		attempt=$((attempt + 1))
+		[ "$attempt" -lt 60 ] || { eerror "the Docker daemon did not answer within 60s"; return 1; }
+		sleep 1
+	done
 	network=$(docker network inspect --format '{{.Driver}} {{.Internal}} {{range .IPAM.Config}}{{.Subnet}}{{end}}' stuff-native) || return 1
 	[ "$network" = 'bridge true 172.29.80.0/24' ] || { eerror "unexpected Store bridge configuration"; return 1; }
 	mkdir -p /var/log/stuff-native "$admin" /sys/fs/cgroup/stuff.slice || return 1
@@ -300,7 +306,7 @@ vm_ssh_port=49187
 vm_host_key_alias=stuff-primary
 vm_cpus=8
 vm_memory_mib=8192
-vm_memory_min=9G
+vm_memory_min=10G
 '''
 
 [environments.probe]
