@@ -31,6 +31,7 @@ stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blob
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 			# The identity service runs one thread per connection, and its container allows 32 processes.
 			transport http {
@@ -83,6 +84,7 @@ tansu.17166969.xyz {
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 		}
 		reverse_proxy 127.0.0.1:3001 {
@@ -122,6 +124,7 @@ hq.17166969.xyz, research.17166969.xyz, hq-admin.17166969.xyz {
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 		}
 		reverse_proxy 127.0.0.1:18462 {
@@ -161,6 +164,7 @@ hq-preview.17166969.xyz, research-preview.17166969.xyz, hq-preview-admin.1716696
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 		}
 		reverse_proxy 127.0.0.1:18461 {
@@ -200,6 +204,7 @@ shop.17166969.xyz, shop-admin.17166969.xyz {
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 		}
 		reverse_proxy 127.0.0.1:18464 {
@@ -239,6 +244,7 @@ agentctl.17166969.xyz {
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 		}
 		reverse_proxy 127.0.0.1:18465 {
@@ -278,6 +284,7 @@ wine.17166969.xyz, wine-research.17166969.xyz, wine-admin.17166969.xyz {
 		forward_auth unix//run/identity/identity.sock {
 			uri /auth
 			header_up X-OO-Peer {http.request.remote}
+			header_up X-Stuff-Peer {http.request.remote}
 			copy_headers Stats-Tailnet-Identity
 		}
 		reverse_proxy 127.0.0.1:18463 {
