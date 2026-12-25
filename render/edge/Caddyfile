@@ -1,11 +1,11 @@
-# Stuff registries (tailnet)
-stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blobs.17166969.xyz, npm.17166969.xyz, pypi.17166969.xyz, oci.17166969.xyz, oci-blobs.17166969.xyz, mirror.17166969.xyz {
-	bind 100.98.145.91
-	tls {
-		dns cloudflare {env.CF_API_TOKEN}
-	}
+# One line per request, at most 250 MiB in all: the current file and four rolled ones of 50 MiB.
+# /data is /var/lib/stats-edge/data on Threadripper.
+(access_log) {
 	log {
-		output stdout
+		output file /data/logs/access.log {
+			roll_size 50MiB
+			roll_keep 4
+		}
 		format filter {
 			wrap console
 			fields {
@@ -14,6 +14,15 @@ stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blob
 			}
 		}
 	}
+}
+
+# Stuff registries (tailnet)
+stuff.17166969.xyz, stuff-publish.17166969.xyz, crates.17166969.xyz, crates-blobs.17166969.xyz, npm.17166969.xyz, pypi.17166969.xyz, oci.17166969.xyz, oci-blobs.17166969.xyz, mirror.17166969.xyz {
+	bind 100.98.145.91
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -59,16 +68,7 @@ tansu.17166969.xyz {
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -99,16 +99,7 @@ hq.17166969.xyz, research.17166969.xyz, hq-admin.17166969.xyz {
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -139,16 +130,7 @@ hq-preview.17166969.xyz, research-preview.17166969.xyz, hq-preview-admin.1716696
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -179,16 +161,7 @@ shop.17166969.xyz, shop-admin.17166969.xyz {
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -219,16 +192,7 @@ agentctl.17166969.xyz {
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -259,16 +223,7 @@ wine.17166969.xyz, wine-research.17166969.xyz, wine-admin.17166969.xyz {
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 	route {
 		@unverifiedPeer not remote_ip 0.0.0.0/0 ::/0
 		respond @unverifiedPeer 403
@@ -298,6 +253,7 @@ wine.17166969.xyz, wine-research.17166969.xyz, wine-admin.17166969.xyz {
 # Stuff registries (public)
 http://stuff.17166969.xyz:18480, http://crates.17166969.xyz:18480, http://crates-blobs.17166969.xyz:18480, http://npm.17166969.xyz:18480, http://pypi.17166969.xyz:18480, http://oci.17166969.xyz:18480, http://oci-blobs.17166969.xyz:18480, http://mirror.17166969.xyz:18480 {
 	bind 127.0.0.1
+	import access_log
 	route {
 		request_header -Tailscale-*
 		request_header -Stats-Gateway-Secret
@@ -343,6 +299,7 @@ http://stuff.17166969.xyz:18480, http://crates.17166969.xyz:18480, http://crates
 # Discover (public)
 http://hq.17166969.xyz:18480, http://research.17166969.xyz:18480 {
 	bind 127.0.0.1
+	import access_log
 	route {
 		request_header -Tailscale-*
 		request_header -Stats-Gateway-Secret
@@ -366,6 +323,7 @@ http://hq.17166969.xyz:18480, http://research.17166969.xyz:18480 {
 # Discover (preview) (public)
 http://hq-preview.17166969.xyz:18480, http://research-preview.17166969.xyz:18480 {
 	bind 127.0.0.1
+	import access_log
 	route {
 		request_header -Tailscale-*
 		request_header -Stats-Gateway-Secret
@@ -389,6 +347,7 @@ http://hq-preview.17166969.xyz:18480, http://research-preview.17166969.xyz:18480
 # Nanoshop (public)
 http://shop.17166969.xyz:18480 {
 	bind 127.0.0.1
+	import access_log
 	route {
 		request_header -Tailscale-*
 		request_header -Stats-Gateway-Secret
@@ -412,6 +371,7 @@ http://shop.17166969.xyz:18480 {
 # Discover Wine (public)
 http://wine.17166969.xyz:18480, http://wine-research.17166969.xyz:18480 {
 	bind 127.0.0.1
+	import access_log
 	route {
 		request_header -Tailscale-*
 		request_header -Stats-Gateway-Secret
