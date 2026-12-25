@@ -37,8 +37,8 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 
 | Workload | Environment | Kind | Host | Live release |
 | --- | --- | --- | --- | --- |
-| tansu | production | native | threadripper | `3b03865fb9c4` |
-| tansu-dev | dev (disposable) | native | threadripper | `3b03865fb9c4` |
+| tansu | production | native | threadripper | `00a1b8dc3ff2` |
+| tansu-dev | dev (disposable) | native | threadripper | `00a1b8dc3ff2` |
 | agent-mail-hub | production | native | threadripper | `685f50f5177e` |
 | discover | production, preview, wine | container | threadripper | per mode |
 | discover | iac-preview (disposable) | container | threadripper | `3b90d9219924` |
