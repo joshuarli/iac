@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/stuff-tunnels"
 services = ["stuff-store-tunnel", "stuff-reader-tunnel"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "404d7d6dad72f983a59bec8b3967a66fd1142aab57c9ad7253a5c5a51887f902" }
+artifact = { release = "f80aa854d2ed", sha256 = "97adc000d0e3a04a7c8dafaf6d2e22fa43d48f1c903dc19129b33be745eeb311", descriptor = "cbeffea83ad88063251c476ad03fced8bc44c8055359fc2d4cade0bdb6991194" }
 restart_on_release = false
 
 [[environments.config]]
@@ -97,6 +97,7 @@ kind = "native"
 root = "/opt/stuff-reader-b-tunnel"
 services = ["stuff-reader-b-tunnel"]
 retain = 3
+artifact = { release = "f80aa854d2ed", sha256 = "97adc000d0e3a04a7c8dafaf6d2e22fa43d48f1c903dc19129b33be745eeb311", descriptor = "b3f63ff86c5e6284ed81995a03111dde0c1a62810c1af8a46f6e8900da17c5ae" }
 restart_on_release = false
 
 [[environments.config]]

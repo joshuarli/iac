@@ -115,7 +115,7 @@ kind = "native"
 root = "/opt/edge-tunnel"
 services = ["stuff-tunnel"]
 retain = 3
-artifact = { release = "11d416e253f5", sha256 = "c36aa1ec7ec3cb2a29c7a4612fe3e92da112cb7af3df593166158a563030d376", descriptor = "25c49ba05b57394550472f9a95c202cdd33f950885de491d92d736ee918d077b" }
+artifact = { release = "f80aa854d2ed", sha256 = "97adc000d0e3a04a7c8dafaf6d2e22fa43d48f1c903dc19129b33be745eeb311", descriptor = "c63b2e4b78ac376e4cfe1209225de58db7a56be6193c7772f4969816fabebb86" }
 restart_on_release = false
 
 [[environments.config]]
