@@ -13,6 +13,17 @@ apply = true
 evidence = "obs:threadripper:service:stuff-reader-tunnel"
 
 [[resources]]
+id = "stuff/threadripper-stuff-reader-b-tunnel"
+kind = "service"
+host = "threadripper"
+name = "stuff-reader-b-tunnel"
+owner = "stuff"
+writer = "iac"
+state = "active"
+apply = true
+evidence = "obs:threadripper:service:stuff-reader-b-tunnel"
+
+[[resources]]
 id = "stuff/threadripper-stuff-store-tunnel"
 kind = "service"
 host = "threadripper"

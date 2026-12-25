@@ -12,6 +12,11 @@ const LIVE = {
   "/etc/conf.d/stuff-native.reader-a": "e89b31c4546bc1b47d29688c2d23f2a3eed180a52a760a8f8b9284e0d381f6a8",
   "/etc/conf.d/stuff-native.reader-b": "b61b8ff67cb4f9aebbc5ae733729666443cca572a12ece7bd6687f50caff4455",
 }
+# Host files whose live bytes the workload record must repeat, so a deployment changes nothing.
+const RECORDED = {
+  "stuff-primary /etc/init.d/stuff-store": "269866185aeca72c1a7c644bfed2971c269e34725d14bc6b6ce8d4c6da99fd64",
+  "threadripper /etc/conf.d/stuff-primary-vm": "de9381d6479705b2a1d4945d32245b4157e05802fe522cff0538e073db62c5af",
+}
 const UNIFIED = "stuff.17166969.xyz"
 const PUBLICATION = "stuff-publish.17166969.xyz"
 const TUNNEL = "5656ecc8-b9bd-4d70-8adb-14ff8cc91631"
@@ -222,19 +227,20 @@ pure printed(item: adapters.RenderedFile, mode: Str, digest: Str) -> Str {
   f"{mode} {item.owner} {item.group}\n{digest}  {item.path}\n"
 }
 
-proc owned_paths(root: Path, name: Str, loaded: inventory.Inventory) [fs, error] -> Result[List[Str]] {
-  var owned: List[Str] = []
+# The files the workload record holds, by "HOST PATH".
+proc recorded(root: Path, name: Str, loaded: inventory.Inventory) [fs, error] -> Result[Map[Str]] {
+  var found: Map[Str] = {}
   for environment in records.workload_environments(root, name)? {
     match records.load_workload(root, name, environment, loaded)? {
       records.Native(desired) => {
         for item in desired.config {
-          owned += [desired.target.host + " " + item.path]
+          found[desired.target.host + " " + item.path] = item.content
         }
       }
       records.Container(_) => {}
     }
   }
-  Ok(owned)
+  Ok(found)
 }
 
 proc verified(loaded: inventory.Inventory, fetch: stuff.Fetch) [env, fs, process, time, net, error] -> Result[List[Str]] {
@@ -318,14 +324,34 @@ test rendered_hashes {
 
 test workload_record_owns_its_paths {
   let found = rendered()?
-  let owned = owned_paths(fs.cwd()?, "stuff", found.loaded)?
+  let owned = recorded(fs.cwd()?, "stuff", found.loaded)?.keys()
   assert "threadripper /etc/init.d/stuff-primary-vm" in owned
   assert "threadripper /etc/init.d/stuff-reader-tunnel" in owned
+  assert "threadripper /etc/init.d/stuff-reader-b-tunnel" in owned
   assert "threadripper /etc/init.d/stuff-store-tunnel" in owned
   assert "stuff-primary /etc/init.d/stuff-store" in owned
   for item in found.files {
     assert item.host + " " + item.path not in owned, item.path
   }
+}
+
+test workload_record_repeats_live_files {
+  let files = recorded(fs.cwd()?, "stuff", rendered()?.loaded)?
+  for name in RECORDED.keys() {
+    assert sha256(files.get(name)?) == RECORDED.get(name)?, name
+  }
+}
+
+test each_reader_has_its_own_tunnel {
+  let files = recorded(fs.cwd()?, "stuff", rendered()?.loaded)?
+  let a = files.get("threadripper /etc/init.d/stuff-reader-tunnel")?
+  let b = files.get("threadripper /etc/init.d/stuff-reader-b-tunnel")?
+  assert " -L 127.0.0.1:18493:127.0.0.1:8090 root@" in a
+  assert " -L 127.0.0.1:18495:127.0.0.1:8092 root@" in b
+  assert a.split(" -L ").len() == 2 and b.split(" -L ").len() == 2
+  let sites = fp"{fs.cwd()?}/render/edge/Caddyfile".read_text()?.split("reverse_proxy 127.0.0.1:18493 ")
+  assert sites.len() == 3
+  assert sites[1].starts_with("127.0.0.1:18495 {") and sites[2].starts_with("127.0.0.1:18495 {")
 }
 
 test byte_identical {

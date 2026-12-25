@@ -42,21 +42,23 @@ path = "/etc/init.d/stuff-reader-tunnel"
 mode = "0755"
 content = '''#!/sbin/openrc-run
 
-description="Forward Stuff route to the native host in the Threadripper VM"
+description="Forward Stuff reader-a from the Threadripper VM"
 supervisor=supervise-daemon
 command=/usr/bin/ssh
 command_user=josh
 directory=/home/josh
 export HOME=/home/josh
 key_dir=/home/josh/.local/share/stuff-primary
-# 18493 and 18494 are the guest readers stuff-native.reader-a and reader-b. The forward key must list
-# permitopen for 127.0.0.1:8090 and 127.0.0.1:8092; stuff-store-tunnel keeps 18492.
-command_args="-o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18493:127.0.0.1:8090 -L 127.0.0.1:18494:127.0.0.1:8092 root@127.0.0.1"
+# 18493 is the guest reader stuff-native.reader-a; stuff-reader-b-tunnel carries the other reader. The
+# forward key must list permitopen for 127.0.0.1:8090.
+command_args="-o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18493:127.0.0.1:8090 root@127.0.0.1"
 output_log="$key_dir/native-tunnel.log"
 error_log="$key_dir/native-tunnel.log"
 respawn_delay=3
 respawn_max=0
 respawn_period=60
+# A host short of memory reclaims from every cgroup without a floor, and this one carries public traffic.
+rc_cgroup_settings="memory.min 64M"
 
 depend() {
     need net stuff-primary-vm
@@ -85,6 +87,68 @@ while :; do
   sleep 2
 done'''
 expect = "stuff-tunnels steady"
+timeout = 90
+
+[[environments]]
+name = "reader-b-tunnel"
+host = "threadripper"
+disposable = false
+kind = "native"
+root = "/opt/stuff-reader-b-tunnel"
+services = ["stuff-reader-b-tunnel"]
+retain = 3
+restart_on_release = false
+
+[[environments.config]]
+path = "/etc/init.d/stuff-reader-b-tunnel"
+mode = "0755"
+content = '''#!/sbin/openrc-run
+
+description="Forward Stuff reader-b from the Threadripper VM"
+supervisor=supervise-daemon
+command=/usr/bin/ssh
+command_user=josh
+directory=/home/josh
+export HOME=/home/josh
+key_dir=/home/josh/.local/share/stuff-primary
+# 18495 is the guest reader stuff-native.reader-b; stuff-reader-tunnel carries the other reader. The
+# forward key must list permitopen for 127.0.0.1:8092.
+command_args="-o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o HostKeyAlias=stuff-primary -o UserKnownHostsFile=$key_dir/known_hosts -o StrictHostKeyChecking=yes -i $key_dir/forward -p 49187 -NT -L 127.0.0.1:18495:127.0.0.1:8092 root@127.0.0.1"
+output_log="$key_dir/reader-b-tunnel.log"
+error_log="$key_dir/reader-b-tunnel.log"
+respawn_delay=3
+respawn_max=0
+respawn_period=60
+# A host short of memory reclaims from every cgroup without a floor, and this one carries public traffic.
+rc_cgroup_settings="memory.min 64M"
+
+depend() {
+    need net stuff-primary-vm
+}
+'''
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 60 ))
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/usr/sbin:/usr/bin:/bin
+export PATH
+seen=0
+while :; do
+  if /sbin/rc-service stuff-reader-b-tunnel status 2>/dev/null | grep -q started && wget -q -T 3 -O /dev/null http://127.0.0.1:18495/.well-known/stuff-native/ready; then
+    seen=$((seen + 1))
+    if [ "$seen" -ge 5 ]; then
+      printf 'stuff-reader-b-tunnel steady\n'
+      exit 0
+    fi
+  else
+    seen=0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'stuff-reader-b-tunnel did not stay up\n'
+    exit 1
+  fi
+  sleep 2
+done'''
+expect = "stuff-reader-b-tunnel steady"
 timeout = 90
 
 [[environments]]
@@ -132,6 +196,12 @@ start_pre() (
 		[ -d "$state/store/$dir" ] || { eerror "missing Store directory $state/store/$dir"; return 1; }
 	done
 	[ -r "$store_env" ] || { eerror "missing $store_env"; return 1; }
+	attempt=0
+	until docker info >/dev/null 2>&1; do
+		attempt=$((attempt + 1))
+		[ "$attempt" -lt 60 ] || { eerror "the Docker daemon did not answer within 60s"; return 1; }
+		sleep 1
+	done
 	network=$(docker network inspect --format '{{.Driver}} {{.Internal}} {{range .IPAM.Config}}{{.Subnet}}{{end}}' stuff-native) || return 1
 	[ "$network" = 'bridge true 172.29.80.0/24' ] || { eerror "unexpected Store bridge configuration"; return 1; }
 	mkdir -p /var/log/stuff-native "$admin" /sys/fs/cgroup/stuff.slice || return 1
@@ -300,7 +370,7 @@ vm_ssh_port=49187
 vm_host_key_alias=stuff-primary
 vm_cpus=8
 vm_memory_mib=8192
-vm_memory_min=9G
+vm_memory_min=10G
 '''
 
 [environments.probe]

@@ -41,12 +41,12 @@ Open work and the resume point: [docs/roadmap.md](docs/roadmap.md). `BOX-` ticke
 - **Fix with:** none
 - **Effort:** S
 
-### IAC-6 · P3 · The edge logs on Threadripper grow without a limit
+### IAC-6 · P3 · The identity log on Threadripper grows without a limit
 
 - **Area:** Host services
-- **Where:** inventory/services/edge.toml; render/edge/Caddyfile; /var/log/stats-edge/caddy.log; /var/log/stats-edge/identity.log
-- **Problem:** Neither log is rotated. On 2026-12-24 they held 2.1 GB and 339 MB on a disk with 120 GB free.
-- **Recommendation:** Let Caddy roll its own log by size, and give the identity service a bounded log.
+- **Where:** units/stats/stats-edge-identity.openrc; /var/log/stats-edge/identity.log
+- **Problem:** The log is not rotated. On 2026-12-24 it held 339 MB. Caddy rolls its own logs by size under `/var/lib/stats-edge/data/logs`.
+- **Recommendation:** Give the identity service a bounded log.
 - **Fix with:** none
 - **Effort:** S
 

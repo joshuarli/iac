@@ -142,7 +142,7 @@ start_pre() {
 	[ -r /etc/stuff-native/tunnel.env ] || { eerror "missing /etc/stuff-native/tunnel.env"; return 1; }
 	/bin/mkdir -p /var/log/stuff-native || return 1
 	/usr/local/bin/docker rm -f stuff-tunnel >/dev/null 2>&1 || true
-	command_args="run --rm --log-driver none --security-opt no-new-privileges --cap-drop ALL --name stuff-tunnel --network host --read-only --user 10001:10001 --env-file /etc/stuff-native/tunnel.env --memory 512m --cpus 0.5 --pids-limit 64 --tmpfs /tmp docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba tunnel --no-autoupdate --metrics 127.0.0.1:18486 run"
+	command_args="run --rm --log-driver none --security-opt no-new-privileges --cap-drop ALL --name stuff-tunnel --network host --read-only --user 10001:10001 --env-file /etc/stuff-native/tunnel.env --memory 512m --memory-reservation 128m --cpus 0.5 --pids-limit 64 --tmpfs /tmp docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba tunnel --no-autoupdate --metrics 127.0.0.1:18486 run"
 }
 
 stop_post() {

@@ -3,9 +3,19 @@
 	auto_https disable_redirects
 	grace_period 15s
 	skip_install_trust
+	# Everything but requests, at most 100 MiB in all. A failed upstream logs the request, so the headers go here too.
 	log {
-		output stdout
-		format console
+		output file /data/logs/error.log {
+			roll_size 20MiB
+			roll_keep 4
+		}
+		format filter {
+			wrap console
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
 	}
 }
 
@@ -16,16 +26,7 @@ import /etc/caddy/shared.Caddyfile
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 	}
-	log {
-		output stdout
-		format filter {
-			wrap console
-			fields {
-				request>headers delete
-				resp_headers delete
-			}
-		}
-	}
+	import access_log
 }
 
 (stats_gateway) {
@@ -43,6 +44,7 @@ import /etc/caddy/shared.Caddyfile
 	forward_auth unix//run/identity/identity.sock {
 		uri /auth
 		header_up X-OO-Peer {http.request.remote}
+		header_up X-Stuff-Peer {http.request.remote}
 		copy_headers Stats-Tailnet-Identity
 	}
 	reverse_proxy 127.0.0.1:18489 {

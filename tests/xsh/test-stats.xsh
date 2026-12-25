@@ -8,7 +8,7 @@ use transport
 
 const LIVE = {
   "threadripper /etc/init.d/stats-local-tunnel": "d3c793f9c38cae27fb9361b85ce8f58fbc8ea33e0d34ac94a06f4ee1c02c15ec",
-  "threadripper /etc/stats-edge/Caddyfile": "a2d19d167a49b3ee5cfa427a43c12f87ea481f9b6dd1204f2b3ba4dfada531c0",
+  "threadripper /etc/stats-edge/Caddyfile": "613659e0b6639e55437f5ab8d03d613b53ac72debc6fc3727cd514caed0cc1dc",
   "threadripper /etc/conf.d/stats-recovery-vm": "c299f401efc701bc21025e426d030ac0e9be45ff274a18cc86dd1c4ad3674036",
 }
 

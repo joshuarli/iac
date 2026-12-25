@@ -8,9 +8,9 @@ use rendering
 use transport
 
 const LIVE = {
-  "/etc/init.d/stats-edge": "b8428c228fc3761963db26ce7f9fbd7867aba2b9e6b0af334a7145db59f1e1ff",
+  "/etc/init.d/stats-edge": "f69028d61c4564be3863eb4fed90958640ca0344e78e5d7665b3b5ac34fad580",
   "/etc/init.d/stats-edge-identity": "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
-  "/etc/stuff-native/edge/Caddyfile": "3d502d78a31744a1da47d6cd9a8d0f7bb95f8f740d23ca9e9c65548f9cc068de",
+  "/etc/stuff-native/edge/Caddyfile": "5e3c935b5f7aee6ea22cf817c551ec7a598fdb46db3541e53cd9f05e46b2cbb8",
 }
 
 type Rendered = {loaded: inventory.Inventory, files: List[adapters.RenderedFile]}
@@ -54,6 +54,45 @@ test rendered_hashes {
     assert item.content.len() > 0, item.path
   }
   assert found.loaded.hosts.get("threadripper")?.managed
+}
+
+type Block = {head: Str, body: Str}
+
+# The first line of each top-level Caddyfile block and its body.
+pure blocks(text: Str) -> List[Block] {
+  var found: List[Block] = []
+  var head = ""
+  var body = ""
+  for line in text.lines() {
+    if line == "}" {
+      found += [{head: head, body: body}]
+      head = ""
+      body = ""
+    } else if head != "" {
+      body += line + "\n"
+    } else if line.ends_with("{") {
+      head = line
+    }
+  }
+  found
+}
+
+test every_site_logs_requests_to_the_bounded_file {
+  let shared = p"render/edge/Caddyfile".read_text()?
+  let sites = [block for block in blocks(shared) if !block.head.starts_with("(") and block.head != "http://:18480 {"]
+  assert sites.len() == 12
+  for site in sites {
+    assert "\timport access_log\n" in site.body, site.head
+  }
+  let main = p"render/stats/stats-edge.Caddyfile".read_text()?
+  for text in [shared, main] {
+    assert "output stdout" not in text
+    let logs = text.split("\tlog {\n")
+    assert logs.len() == 2
+    for wanted in ["output file /data/logs/", "roll_size ", "roll_keep ", "request>headers delete", "resp_headers delete"] {
+      assert wanted in logs[1], wanted
+    }
+  }
 }
 
 test workload_record_owns_its_paths {
