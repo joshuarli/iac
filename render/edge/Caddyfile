@@ -248,6 +248,16 @@ wine.17166969.xyz, wine-research.17166969.xyz, wine-admin.17166969.xyz {
 	}
 }
 
+# Boss (tailnet). It pairs devices itself, so it uses neither the identity service nor a gateway secret.
+boss.17166969.xyz {
+	bind 100.98.145.91
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	import access_log
+	reverse_proxy 127.0.0.1:18790
+}
+
 # Public listener: plain HTTP on loopback only, reached by the outbound cloudflared tunnel.
 # No identity sidecar and no gateway secret: the app sees `X-OO-Ingress: public` and nothing else.
 # Stuff registries (public)

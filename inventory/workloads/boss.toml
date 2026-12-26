@@ -1,0 +1,70 @@
+schema = 2
+workload = "boss"
+
+[[environments]]
+name = "production"
+host = "threadripper"
+disposable = false
+kind = "native"
+root = "/home/josh/.local/share/boss"
+services = ["boss"]
+retain = 3
+
+[[environments.config]]
+path = "/etc/init.d/boss"
+mode = "0755"
+content = """#!/sbin/openrc-run
+description="Boss, the owner's Chief of Staff chat"
+supervisor=supervise-daemon
+command=/usr/bin/env
+command_args="HOME=/home/josh USER=josh PATH=/home/josh/.local/bin:/usr/local/bin:/usr/bin:/bin XSH_PREPARED_CACHE=off /home/josh/.local/share/boss/current/xsh /home/josh/.local/share/boss/current/main.xsh -- serve /home/josh/.config/boss/boss.toml"
+command_user="josh:josh"
+directory=/home/josh
+output_log=/var/log/boss.log
+error_log=/var/log/boss.log
+respawn_delay=3
+respawn_max=0
+retry="TERM/10/KILL/5"
+
+depend() {
+  need net
+  use dns
+}
+
+start_pre() {
+  checkpath --file --owner josh:josh --mode 0600 "$output_log"
+}
+"""
+
+[environments.probe]
+command = '''deadline=$(( $(date +%s) + 30 ))
+while :; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H 'Host: boss.17166969.xyz' http://127.0.0.1:18790/entries || true)
+  if [ "$code" = 401 ] && /sbin/rc-service boss status >/dev/null 2>&1; then
+    printf 'refusing strangers\n'
+    exit 0
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'boss did not answer: %s\n' "$code"
+    exit 1
+  fi
+  sleep 1
+done'''
+expect = "refusing strangers"
+timeout = 45
+
+[environments.backup]
+path = "/var/lib/boss-backup.tar"
+export = "set -eu; tar -C /home/josh/.local/state -cf /var/lib/boss-backup.tar boss"
+restore = """set -eu
+if [ -e /home/josh/.local/state/boss.iac-previous ]; then echo "/home/josh/.local/state/boss.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
+rm -rf /home/josh/.local/state/boss.iac-restore
+mkdir -m 0700 /home/josh/.local/state/boss.iac-restore
+tar -C /home/josh/.local/state/boss.iac-restore -xpf /var/lib/boss-backup.tar
+test -f /home/josh/.local/state/boss.iac-restore/boss/boss.sqlite
+mv /home/josh/.local/state/boss /home/josh/.local/state/boss.iac-previous
+mv /home/josh/.local/state/boss.iac-restore/boss /home/josh/.local/state/boss
+rm -rf /home/josh/.local/state/boss.iac-restore"""
+settle = "rm -rf /home/josh/.local/state/boss.iac-previous"
+timeout = 120
+keep = 10
