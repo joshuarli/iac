@@ -21,6 +21,7 @@ export type Offer = {
 ## still worth anything after that. `campaign` is who pays.
 export type Order = {lease: Str, offer: Offer, image: Str, disk_gib: Int, ipv4: Bool, until: Int, campaign: Str, boot: Bytes}
 
+## Where a machine is in its life.
 export enum Stage: Str { Starting = "starting", Running = "running", Ending = "ending", Off = "off", Gone = "gone" }
 
 ## A machine that a provider has. `id` is what the provider calls it, and `until` when the provider will end it, or null if it will not.
@@ -36,14 +37,21 @@ export type Credit = {provider: Str, plan: Str, nanos: Int, expires: Int?, read:
 ## means that nobody knows whether there is a machine now, and only asking again with the same order, or `machines`, can tell.
 export error LaunchError = Full(message: Str) | Dear(message: Str) | Refused(message: Str)
 
-## The most effects that a provider may have.
+## Everything that could do for a wish, also what cannot be had, with the reason.
 export type Offers = proc(want: Want) [env, fs, net, time, error] -> Result[List[Offer], Error]
+## Ask how much credit is left.
 export type Credits = proc() [env, fs, net, time, error] -> Result[Credit, Error]
+## Get a machine, or an error of `LaunchError`.
 export type Launch = proc(order: Order) [env, fs, net, time, error] -> Result[Machine, Error]
+## Every machine of this fleet.
 export type Machines = proc() [env, fs, net, time, error] -> Result[List[Machine], Error]
+## Let the provider end a machine at another time.
 export type Prolong = proc(machine: Machine, ends: Int) [env, fs, net, time, error] -> Result[Unit, Error]
+## End a machine now.
 export type End = proc(machine: Machine) [env, fs, net, time, error] -> Result[Unit, Error]
+## Everything else of this fleet that costs money.
 export type Leftovers = proc() [env, fs, net, time, error] -> Result[List[Leftover], Error]
+## Remove one of those.
 export type Remove = proc(leftover: Leftover) [env, fs, net, time, error] -> Result[Unit, Error]
 
 ## A provider. `machines` and `leftovers` list only what carries this fleet's tag, in every region that is used. `end` and `remove` may be repeated,
