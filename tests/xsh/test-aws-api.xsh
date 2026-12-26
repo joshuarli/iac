@@ -49,6 +49,10 @@ pure world() -> aws_api.World {
   aws_api.World(send:, pause:, now:)
 }
 
+pure place() -> aws_api.Place {
+  aws_api.Place(world: world(), access: ACCESS, region: "us-east-2")
+}
+
 proc sent(dir: Path) -> Result[List[Sent], Error] {
   Ok([json.decode(line)?.require(Sent)? for line in (dir / "sent").read_lines()?])
 }
@@ -63,7 +67,7 @@ pure ec2_error(status: Int, code: Str, message: Str) -> Told {
 
 proc asked(dir: Path, answers: List[Told], again: Bool) -> Result[Any, Error] {
   (dir / "answers").write(json.encode(answers)?)
-  env ({IAC_FAKE_ANSWERS: dir}) { aws_api.ec2(world(), ACCESS, "us-east-2", "Stop", {Id: ["i-1", "i-2"], Dry: false, Spec: {Count: 2}}, again:)? }
+  env ({IAC_FAKE_ANSWERS: dir}) { aws_api.ec2(place(), "Stop", {Id: ["i-1", "i-2"], Dry: false, Spec: {Count: 2}}, again:)? }
 }
 
 test a_request_carries_its_fields_and_a_signature { |ctx|
@@ -149,10 +153,10 @@ test every_page_is_read_and_a_list_without_end_is_not { |ctx|
   let last = "<ListResponse><set><item><id>2</id></item></set></ListResponse>"
   env ({IAC_FAKE_ANSWERS: dir}) {
     (dir / "answers").write(json.encode([told(200, first), told(200, last)])?)
-    assert aws_api.pages(world(), ACCESS, "us-east-2", "List", {Max: 1}, "set")?.len() == 2
+    assert aws_api.pages(place(), "List", {Max: 1}, "set")?.len() == 2
     assert "NextToken=t%2B1" in sent(dir)?[1].body and "Max=1" in sent(dir)?[1].body
     (dir / "answers").write(json.encode([told(200, first)])?)
-    if let Ok(_) = aws_api.pages(world(), ACCESS, "us-east-2", "List", {}, "set") { fail "it ended" }
+    if let Ok(_) = aws_api.pages(place(), "List", {}, "set") { fail "it ended" }
   }
 }
 
@@ -160,10 +164,10 @@ test services_that_speak_json_are_asked_where_they_are { |ctx|
   let dir = test.temp_dir(ctx)?
   env ({IAC_FAKE_ANSWERS: dir}) {
     (dir / "answers").write(json.encode([told(200, """{"a": 1}""")])?)
-    let _ = aws_api.read(world(), ACCESS, .Pricing, "us-east-2", "GetProducts", {A: 1})?
-    let _ = aws_api.read(world(), ACCESS, .FreeTier, "us-east-2", "GetAccountPlanState", {})?
-    let _ = aws_api.read(world(), ACCESS, .Quotas, "us-east-2", "GetServiceQuota", {})?
-    let found = aws_api.rest(world(), ACCESS, .Scheduler, "us-east-2", "GetSchedule", "GET", "/schedules/iac-w-1", {groupName: "default"}, null)?
+    let _ = aws_api.read(place(), .Pricing, "GetProducts", {A: 1})?
+    let _ = aws_api.read(place(), .FreeTier, "GetAccountPlanState", {})?
+    let _ = aws_api.read(place(), .Quotas, "GetServiceQuota", {})?
+    let found = aws_api.rest(place(), .Scheduler, "GetSchedule", "GET", "/schedules/iac-w-1", {groupName: "default"}, null)?
     assert found.get("a")? == 1
   }
   let requests = sent(dir)?
@@ -186,7 +190,7 @@ test an_error_in_json_has_its_code { |ctx|
     let dir = test.temp_dir(ctx)?
     (dir / "answers").write(json.encode([answer])?)
     env ({IAC_FAKE_ANSWERS: dir}) {
-      if let Err(failure) = aws_api.rest(world(), ACCESS, .Scheduler, "us-east-2", "GetSchedule", "GET", "/schedules/iac-w-1", {}, null) {
+      if let Err(failure) = aws_api.rest(place(), .Scheduler, "GetSchedule", "GET", "/schedules/iac-w-1", {}, null) {
         assert aws_api.code_of(failure) == "ResourceNotFoundException" and "does not exist" in failure.message
       } else {
         fail "it was found"

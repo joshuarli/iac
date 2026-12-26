@@ -247,6 +247,17 @@ test every_answer_of_a_launch_can_be_lost { |ctx|
   }
 }
 
+test a_refusal_after_a_lost_answer_says_nothing_about_the_first_try { |ctx|
+  for how in ["InsufficientInstanceCapacity 500", "SpotMaxPriceTooLow 400", "UnauthorizedOperation 403"] {
+    let dir = begun(ctx)?
+    env ({IAC_FAKE_AWS: dir, HOME: dir}) {
+      change([fake_aws.Fault(action: "RunInstances", after: 0, how: "lost"), fake_aws.Fault(action: "RunInstances", after: 0, how:)])
+      assert outcome(launch()) == "unknown" and alive()?.len() == 1
+      settled(how)
+    }
+  }
+}
+
 test a_launch_can_be_cut_off_after_every_request { |ctx|
   let asked = steps(ctx)?
   for step in range(asked.len() + 1) {
