@@ -209,7 +209,7 @@ cli main schema(compute: Path, iam: Path) {
   }
   let named = object(accounts.get("schemas") ?? null)
   found["service-account"] = described(named, object(named.get("ServiceAccount")?))
-  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "globalOperations", "regionOperations", "zoneOperations"]
+  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "addresses", "globalOperations", "regionOperations", "zoneOperations"]
   found["requests"] = requests(object(document.get("resources") ?? null), collections)?
   print (json.encode(found, pretty: true)?)
 }

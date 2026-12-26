@@ -139,7 +139,7 @@ name = "external address"
 [[cases.edits]]
 resource = "instance/iac-trial-vm"
 fields = {networkInterfaces = [{subnetwork = "@subnetwork/iac-trial-subnet", stackType = "IPV4_ONLY", accessConfigs = [{networkTier = "PREMIUM"}]}]}
-beside = {costs = ["e2-micro", "external IPv4 address"]}
+beside = {costs = ["e2-micro", "external IPv4 address"], external_ipv4 = "a test"}
 
 [[cases]]
 name = "ip forwarding"

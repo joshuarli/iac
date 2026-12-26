@@ -126,10 +126,34 @@ pure unopened(instance: Map[Any], name: Str) -> Str {
   if items_of(found[0].get("accessConfigs") ?? null).is_empty() { "" } else { "At most one access config currently supported" }
 }
 
-# An instance whose network interfaces have the names that Google gives them.
+# The names that Google gives to entries of external addresses without one.
+const ENTRIES: Map[Str] = {accessConfigs: "External NAT", ipv6AccessConfigs: "External IPv6"}
+
+# An instance whose network interfaces and external addresses have the names that Google gives them.
 pure wired(fields: Map[Any]) -> Map[Any] {
-  let wires = items_of(fields.get("networkInterfaces") ?? null)
-  if wires.is_empty() { fields } else { fields.set("networkInterfaces", [object(wires[index]).set("name", f"nic{index}") for index in range(wires.len())]) }
+  var wires: List[Map[Any]] = []
+  for index, item in items_of(fields.get("networkInterfaces") ?? null) {
+    var wire = object(item).set("name", f"nic{index}")
+    for {key: list, value: name} in ENTRIES { if list in wire { wire = wire.set(list, [patched({name: name}, object(entry)) for entry in items_of(wire.get(list) ?? null)]) } }
+    wires += [wire]
+  }
+  if wires.is_empty() { fields } else { fields.set("networkInterfaces", wires) }
+}
+
+## An instance without the entry of that name at an interface, in whichever list it is.
+export pure closed(instance: Map[Any], wire: Str, name: Str) -> Map[Any] {
+  var wires: List[Map[Any]] = []
+  for item in items_of(instance.get("networkInterfaces") ?? null) {
+    var now = object(item)
+    if text(now.get("name") ?? null) == wire {
+      for list in ENTRIES.keys() {
+        let left = [entry for entry in items_of(now.get(list) ?? null) if text(object(entry).get("name") ?? null) != name]
+        now = if left.is_empty() { now.remove(list) } else { now.set(list, left) }
+      }
+    }
+    wires += [now]
+  }
+  instance.set("networkInterfaces", wires)
 }
 
 # What a method makes of a resource.
@@ -143,6 +167,7 @@ pure changed(target: Str, verb: Str, before: Map[Any], body: Map[Any], query: Ma
       if object(item).get("deviceName") == query.get("deviceName") { reported(object(item).set("autoDelete", query.get("autoDelete") == Ok("true"))) } else { object(item) }
       for item in items_of(before.get("disks") ?? null)
     ])
+    "deleteAccessConfig" => closed(before, query.get("networkInterface") ?? "", query.get("accessConfig") ?? "")
     "addAccessConfig" => {
       let given: Map[Any] = {name: "External NAT", networkTier: "PREMIUM", type: "ONE_TO_ONE_NAT"}
       let entry = patched(given, body).set("natIP", query.get("address") ?? "")
@@ -238,6 +263,12 @@ pure attached(disks: List[Any]) -> List[Any] {
   out
 }
 
+# The names of the addresses that someone has reserved, which a test writes to the file `reserved`.
+proc reserved() [env, fs, error] -> Result[Map[Str], Error] {
+  let source = directory() / "reserved"
+  if source.exists()? { json.decode(source.read_text()?)?.require(Map[Str]) } else { Ok({}) }
+}
+
 # What Cloud Storage has, by the addresses that images are made from, or null if no test has written the file `archives`.
 proc archives() [env, fs, error] -> Result[Map[Map[Any]]?, Error] {
   let source = directory() / "archives"
@@ -317,6 +348,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     let problem = unopened(now, query.get("networkInterface") ?? "")
     if problem != "" { return Ok(refusal(400, problem)) }
   }
+  if verb == "deleteAccessConfig" and closed(now, query.get("networkInterface") ?? "", query.get("accessConfig") ?? "") == now { return Ok(refusal(400, "The instance has no such access config")) }
   if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] {
     let busy = [
       text(object(disk).get("source") ?? null) for {key: other, value: fields} in before.resources if other != target
@@ -409,7 +441,7 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
   if url.starts_with("https://storage.googleapis.com/storage/v1/b/") { return stored(method, url) }
   let parts = url.split("compute/v1/")[1].split("?")
   var query: Map[Str] = {}
-  if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1] } }
+  if parts.len() > 1 { for item in parts[1].split("&") { query[item.split("=")[0]] = item.split("=")[1].replace("%20", with: " ") } }
   let requests = object(json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?.get("requests")?)
   if !described(requests, method, parts[0], query.keys()) { fail f"Google has no such request: {method} {url}" }
   let fault = directory() / "fault"
@@ -438,6 +470,10 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     return Ok(reply)
   }
   let now = known()?
+  if parts[0].ends_with("/addresses") {
+    let wanted = parts[1].split("%22")[1]
+    return Ok(answer(200, {items: [{name: name, address: ip, status: "IN_USE"} for {key: ip, value: name} in reserved()? if ip == wanted]}))
+  }
   if "/operations" in parts[0] {
     let place = parts[0].split("/operations")[0].split("/")[2..].join("/")
     if parts.len() > 1 {

@@ -48,12 +48,16 @@ export const REQUESTS: Map[List[Str]] = {
   "POST projects/*/zones/*/instances/*/setTags": ["compute.instances.setTags"],
   # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/addAccessConfig
   "POST projects/*/zones/*/instances/*/addAccessConfig": ["compute.instances.addAccessConfig", "compute.networks.useExternalIp", "compute.subnetworks.useExternalIp"],
+  # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/deleteAccessConfig
+  "POST projects/*/zones/*/instances/*/deleteAccessConfig": ["compute.instances.deleteAccessConfig"],
   "POST projects/*/zones/*/instances/*/stop": ["compute.instances.stop"],
   "POST projects/*/zones/*/instances/*/detachDisk": ["compute.instances.detachDisk"],
   "PATCH projects/*/zones/*/instances/*/updateShieldedInstanceConfig": ["compute.instances.updateShieldedInstanceConfig"],
   "POST projects/*/zones/*/instances/*/attachDisk": ["compute.disks.use", "compute.instances.attachDisk"],
   "POST projects/*/zones/*/instances/*/start": ["compute.instances.start"],
   "DELETE projects/*/zones/*/instances/*": ["compute.instances.delete"],
+  # https://docs.cloud.google.com/compute/docs/reference/rest/v1/addresses/list
+  "GET projects/*/regions/*/addresses": ["compute.addresses.list"],
   # https://docs.cloud.google.com/compute/docs/reference/rest/v1/globalOperations, and the same for regions and zones
   "GET projects/*/global/operations": ["compute.globalOperations.list"],
   "GET projects/*/global/operations/*": ["compute.globalOperations.get"],
@@ -134,7 +138,7 @@ export pure roles() -> List[Role] {
 
 ## Things that the engine never does, some of which would let it give itself more. Only a sample: Google has thousands.
 export const OUTSIDE = [
-  "compute.addresses.create", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.deleteAccessConfig", "compute.instances.osAdminLogin",
+  "compute.addresses.create", "compute.addresses.delete", "compute.disks.createSnapshot", "compute.disks.setIamPolicy", "compute.instances.osAdminLogin",
   "compute.instances.setIamPolicy", "compute.instances.setMachineType", "compute.projects.setCommonInstanceMetadata", "compute.routes.create", "iam.roles.create",
   "iam.roles.update", "iam.serviceAccountKeys.create", "iam.serviceAccounts.create", "iam.serviceAccounts.getAccessToken",
   "iam.serviceAccounts.implicitDelegation", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",

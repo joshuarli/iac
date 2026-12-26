@@ -685,7 +685,7 @@ proc committed() -> Result[List[cloud_role.Role], Error] {
 test no_role_lets_the_engine_give_itself_more { |_ctx|
   let roles = committed()?
   assert roles.len() == 4 and excessive(roles) == []
-  for permission in FORBIDDEN + ["iam.serviceAccounts.*", "newservice.things.create", "cloudbuild.builds.create", "run.services.setIamPolicy"] {
+  for permission in FORBIDDEN + ["compute.addresses.create", "compute.addresses.delete", "iam.serviceAccounts.*", "newservice.things.create", "cloudbuild.builds.create", "run.services.setIamPolicy"] {
     for index, role in roles {
       let worse = roles[..index] + [{...role, permissions: role.permissions + [permission]}] + roles[index + 1..]
       assert excessive(worse) == [f"{role.role}: {permission}"]

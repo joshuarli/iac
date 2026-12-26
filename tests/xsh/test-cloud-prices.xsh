@@ -19,6 +19,7 @@ kind = "instance"
 location = "zones/us-west1-b"
 name = "iac-trial-vm"
 costs = ["e2-micro"]
+external_ipv4 = "a test"
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-micro"
 networkInterfaces = [{stackType = "IPV4_ONLY", accessConfigs = [{type = "ONE_TO_ONE_NAT"}]}]

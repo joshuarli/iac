@@ -1658,6 +1658,12 @@
       "operation",
       "project"
     ],
+    "DELETE projects/{project}/regions/{region}/addresses/{address}": [
+      "address",
+      "project",
+      "region",
+      "requestId"
+    ],
     "DELETE projects/{project}/regions/{region}/operations/{operation}": [
       "operation",
       "project",
@@ -1686,6 +1692,16 @@
       "operation",
       "project",
       "zone"
+    ],
+    "GET projects/{project}/aggregated/addresses": [
+      "filter",
+      "includeAllScopes",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "returnPartialSuccess",
+      "serviceProjectNumber"
     ],
     "GET projects/{project}/aggregated/disks": [
       "filter",
@@ -1809,6 +1825,20 @@
     "GET projects/{project}/global/operations/{operation}": [
       "operation",
       "project"
+    ],
+    "GET projects/{project}/regions/{region}/addresses": [
+      "filter",
+      "maxResults",
+      "orderBy",
+      "pageToken",
+      "project",
+      "region",
+      "returnPartialSuccess"
+    ],
+    "GET projects/{project}/regions/{region}/addresses/{address}": [
+      "address",
+      "project",
+      "region"
     ],
     "GET projects/{project}/regions/{region}/operations": [
       "filter",
@@ -2062,6 +2092,28 @@
     "POST projects/{project}/global/operations/{operation}/wait": [
       "operation",
       "project"
+    ],
+    "POST projects/{project}/regions/{region}/addresses": [
+      "project",
+      "region",
+      "requestId"
+    ],
+    "POST projects/{project}/regions/{region}/addresses/{address}/move": [
+      "address",
+      "project",
+      "region",
+      "requestId"
+    ],
+    "POST projects/{project}/regions/{region}/addresses/{resource}/setLabels": [
+      "project",
+      "region",
+      "requestId",
+      "resource"
+    ],
+    "POST projects/{project}/regions/{region}/addresses/{resource}/testIamPermissions": [
+      "project",
+      "region",
+      "resource"
     ],
     "POST projects/{project}/regions/{region}/operations/{operation}/wait": [
       "operation",

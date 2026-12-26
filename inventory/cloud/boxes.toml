@@ -1,5 +1,4 @@
 # The Google Cloud resources of boxes; see docs/cloud-engine.md. The host is reached over Tailscale only: no rule lets anything in from the internet.
-# Its external IPv4 address is only for reaching what has no IPv6, such as api.github.com.
 # Reading the service account needs access that the sign-in does not ask for; without it, a plan says so.
 project = "default-512823"
 
@@ -56,6 +55,7 @@ location = "zones/us-west1-b"
 name = "boxes"
 protected = true
 costs = ["e2-micro", "external IPv4 address"]
+external_ipv4 = "to reach what has no IPv6, such as api.github.com and ghcr.io"
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/e2-micro"
 labels = {managed-by = "iac"}
