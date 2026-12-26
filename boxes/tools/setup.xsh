@@ -1,4 +1,4 @@
-##! Install the pinned toolchain into .tools/bin. Run with `sh bootstrap/buildlib-tasks tools/setup.xsh`.
+##! Install the pinned toolchain into .tools/bin, and on a Mac also that of its Linux guests into .tools/linux/bin, for the disks that are built there. Run with `sh bootstrap/buildlib-tasks tools/setup.xsh`.
 ##!
 ##! XSH comes from the locks that iac uses, other owned tools from tools.lock.json and upstream ones from
 ##! sources.lock.json. All are verified by Buildlib and cached by digest, so a repeat run needs no network.
@@ -77,7 +77,13 @@ proc install_source(item: locks.Input, cache: Path, bin: Path) -> Result[Unit, E
 }
 
 proc setup(root: Path) -> Result[Unit, Error] {
-  let triple = targets.native_target()?.triple
+  let native = targets.native_target()?.triple
+  install_all(root, native, root / ".tools/bin")?
+  if native == "aarch64-apple-darwin" { install_all(root, "aarch64-unknown-linux-musl", root / ".tools/linux/bin")? }
+  Ok()
+}
+
+proc install_all(root: Path, triple: Str, bin: Path) -> Result[Unit, Error] {
   let sources = locks.load_sources(root / "sources.lock.json")?
   let home = env.get_or("HOME", "")?
   let home_cache = env.get_or("XDG_CACHE_HOME", if home == "" { "" } else { f"{home}/.cache" })?
@@ -85,7 +91,6 @@ proc setup(root: Path) -> Result[Unit, Error] {
     return Err(SetupError.Failed("set HOME or XDG_CACHE_HOME to an absolute path"))
   }
   let cache = fp"{home_cache}/boxes/tools"
-  let bin = root / ".tools/bin"
   cache.mkdir(parents: true)?
   bin.mkdir(parents: true)?
   for program in RUNTIME { install_source(runtime_input(root.parent() / f"bootstrap/{program}.lock", program, triple)?, cache, bin)? }

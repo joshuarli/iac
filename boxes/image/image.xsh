@@ -67,7 +67,7 @@ proc share(here: Places, work: Path) -> Result[Path, Error] {
   let shared = work / "shared"
   shared.mkdir()?
   let vm = here.usr / "host/alpine/vm"
-  for source in [here.root / "image/boxes.pub", here.root / ".tools/bin/xsh", vm / "seal.xsh", vm / "sealed.xsh"] {
+  for source in [here.root / "image/boxes.pub", bundle.programs(here.root)? / "xsh", vm / "seal.xsh", vm / "sealed.xsh"] {
     source.resolve()?.copy(to: shared / source.name())?
   }
   Ok(shared)
