@@ -3,12 +3,14 @@
 use aws_api
 use aws_sign
 use aws_xml
+use files
 
 ## What is kept between runs, in a file that only its owner can read. `regions` are those that are used, and `spot` is whether the account may start Spot instances.
 export type Kept = {account: Str, access_key_id: Str, secret_access_key: Str, regions: List[Str], spot: Bool}
 
 ## The role that every request is made with.
 export const ROLE = "iac-compute"
+const FILE = "compute.json"
 const ACCOUNT = rx"^[0-9]{12}$"
 
 ## The directory for the key and for what may be remembered of prices and machines.
@@ -20,7 +22,12 @@ export proc place() [env, error] -> Result[Path, Error] {
 
 ## The file with the key that lasts.
 export proc source() [env, error] -> Result[Path, Error] {
-  Ok(place()? / "compute.json")
+  Ok(place()? / FILE)
+}
+
+## Write that file, which only its owner can read then.
+export proc keep(all: Kept) [env, fs, process, error] -> Result[Unit, Error] {
+  let _ = files.write_atomic(place()?, FILE, json.encode(all, pretty: true)? + "\n")?
 }
 
 ## What is wrong with settings, or an empty text.
@@ -63,6 +70,13 @@ export proc from_environment() [env, error] -> Result[aws_sign.Keys?, Error] {
   Ok(aws_sign.Keys(id:, secret:, token: env.get_or("AWS_SESSION_TOKEN", "")?))
 }
 
+## Take on the role with the key that lasts.
+export proc assumed(world: aws_api.World, all: Kept) -> Result[aws_api.Access, Error] {
+  let lasting = aws_sign.Keys(id: all.access_key_id, secret: all.secret_access_key, token: "")
+  let answer = aws_api.query(world, lasting, .Sts, all.regions[0], "AssumeRole", {RoleArn: f"arn:aws:iam::{all.account}:role/{ROLE}", RoleSessionName: "iac", DurationSeconds: 3600})?
+  Ok(aws_api.Access(given(answer)?, all.account, all.regions, all.spot))
+}
+
 ## Get access: with the key in the usual variables as it is, for the region in AWS_REGION, or else with the kept one through the role.
 export proc access(world: aws_api.World) [env, fs, net, time, error] -> Result[aws_api.Access, Error] {
   let keys = from_environment()?
@@ -73,7 +87,5 @@ export proc access(world: aws_api.World) [env, fs, net, time, error] -> Result[a
   }
   let found = kept()?
   if found == null { return Err(aws_api.AwsError.Invalid(f"there is no key for AWS: {source()?} is missing; see docs/aws.md")) }
-  let lasting = aws_sign.Keys(id: found.access_key_id, secret: found.secret_access_key, token: "")
-  let answer = aws_api.query(world, lasting, .Sts, found.regions[0], "AssumeRole", {RoleArn: f"arn:aws:iam::{found.account}:role/{ROLE}", RoleSessionName: "iac", DurationSeconds: 3600})?
-  Ok(aws_api.Access(given(answer)?, found.account, found.regions, found.spot))
+  assumed(world, found)
 }

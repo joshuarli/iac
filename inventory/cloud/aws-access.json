@@ -1,0 +1,318 @@
+{
+  "user": {
+    "name": "iac-compute",
+    "policy": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "Role",
+          "Effect": "Allow",
+          "Action": [
+            "sts:AssumeRole"
+          ],
+          "Resource": [
+            "arn:aws:iam::ACCOUNT:role/iac-compute"
+          ]
+        }
+      ]
+    }
+  },
+  "roles": [
+    {
+      "name": "iac-compute",
+      "trust": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {
+              "AWS": "arn:aws:iam::ACCOUNT:user/iac-compute"
+            },
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "Read",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:DescribeAddresses",
+              "ec2:DescribeAvailabilityZones",
+              "ec2:DescribeImages",
+              "ec2:DescribeInstanceTypeOfferings",
+              "ec2:DescribeInstanceTypes",
+              "ec2:DescribeInstances",
+              "ec2:DescribeInternetGateways",
+              "ec2:DescribeNetworkInterfaces",
+              "ec2:DescribeRouteTables",
+              "ec2:DescribeSecurityGroups",
+              "ec2:DescribeSnapshots",
+              "ec2:DescribeSpotInstanceRequests",
+              "ec2:DescribeSpotPriceHistory",
+              "ec2:DescribeSubnets",
+              "ec2:DescribeVolumes",
+              "ec2:DescribeVpcs",
+              "freetier:GetAccountPlanState",
+              "pricing:GetProducts",
+              "scheduler:ListSchedules",
+              "servicequotas:GetServiceQuota"
+            ],
+            "Resource": [
+              "*"
+            ]
+          },
+          {
+            "Sid": "Launch",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:RunInstances"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:instance/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:RequestTag/iac-compute": "false"
+              },
+              "StringEquals": {
+                "ec2:MetadataHttpTokens": "required"
+              }
+            }
+          },
+          {
+            "Sid": "LaunchWith",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:RunInstances"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:network-interface/*",
+              "arn:aws:ec2:*:ACCOUNT:spot-instances-request/*",
+              "arn:aws:ec2:*:ACCOUNT:volume/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:RequestTag/iac-compute": "false"
+              }
+            }
+          },
+          {
+            "Sid": "LaunchFrom",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:RunInstances"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*::image/*"
+            ]
+          },
+          {
+            "Sid": "LaunchInto",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:RunInstances"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:security-group/*",
+              "arn:aws:ec2:*:ACCOUNT:subnet/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:ResourceTag/iac-compute": "false"
+              }
+            }
+          },
+          {
+            "Sid": "Make",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:CreateInternetGateway",
+              "ec2:CreateRouteTable",
+              "ec2:CreateSecurityGroup",
+              "ec2:CreateSubnet",
+              "ec2:CreateVpc",
+              "ec2:RegisterImage"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:internet-gateway/*",
+              "arn:aws:ec2:*:ACCOUNT:route-table/*",
+              "arn:aws:ec2:*:ACCOUNT:security-group/*",
+              "arn:aws:ec2:*:ACCOUNT:subnet/*",
+              "arn:aws:ec2:*:ACCOUNT:vpc/*",
+              "arn:aws:ec2:*::image/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:RequestTag/iac-compute": "false"
+              }
+            }
+          },
+          {
+            "Sid": "Change",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:AssociateRouteTable",
+              "ec2:AttachInternetGateway",
+              "ec2:AuthorizeSecurityGroupEgress",
+              "ec2:CancelSpotInstanceRequests",
+              "ec2:CreateRoute",
+              "ec2:CreateRouteTable",
+              "ec2:CreateSecurityGroup",
+              "ec2:CreateSubnet",
+              "ec2:DeleteNetworkInterface",
+              "ec2:DeleteSnapshot",
+              "ec2:DeleteVolume",
+              "ec2:DeregisterImage",
+              "ec2:RegisterImage",
+              "ec2:ReleaseAddress",
+              "ec2:TerminateInstances",
+              "ebs:CompleteSnapshot",
+              "ebs:PutSnapshotBlock"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:elastic-ip/*",
+              "arn:aws:ec2:*:ACCOUNT:instance/*",
+              "arn:aws:ec2:*:ACCOUNT:internet-gateway/*",
+              "arn:aws:ec2:*:ACCOUNT:network-interface/*",
+              "arn:aws:ec2:*:ACCOUNT:route-table/*",
+              "arn:aws:ec2:*:ACCOUNT:security-group/*",
+              "arn:aws:ec2:*:ACCOUNT:spot-instances-request/*",
+              "arn:aws:ec2:*:ACCOUNT:subnet/*",
+              "arn:aws:ec2:*:ACCOUNT:volume/*",
+              "arn:aws:ec2:*:ACCOUNT:vpc/*",
+              "arn:aws:ec2:*::image/*",
+              "arn:aws:ec2:*::snapshot/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:ResourceTag/iac-compute": "false"
+              }
+            }
+          },
+          {
+            "Sid": "Upload",
+            "Effect": "Allow",
+            "Action": [
+              "ebs:StartSnapshot",
+              "ec2:CreateTags"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*::snapshot/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:RequestTag/iac-compute": "false"
+              }
+            }
+          },
+          {
+            "Sid": "TagWhatIsMade",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:CreateTags"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:instance/*",
+              "arn:aws:ec2:*:ACCOUNT:internet-gateway/*",
+              "arn:aws:ec2:*:ACCOUNT:network-interface/*",
+              "arn:aws:ec2:*:ACCOUNT:route-table/*",
+              "arn:aws:ec2:*:ACCOUNT:security-group/*",
+              "arn:aws:ec2:*:ACCOUNT:spot-instances-request/*",
+              "arn:aws:ec2:*:ACCOUNT:subnet/*",
+              "arn:aws:ec2:*:ACCOUNT:volume/*",
+              "arn:aws:ec2:*:ACCOUNT:vpc/*",
+              "arn:aws:ec2:*::image/*"
+            ],
+            "Condition": {
+              "StringEquals": {
+                "ec2:CreateAction": [
+                  "CreateInternetGateway",
+                  "CreateRouteTable",
+                  "CreateSecurityGroup",
+                  "CreateSubnet",
+                  "CreateVpc",
+                  "RegisterImage",
+                  "RunInstances"
+                ]
+              }
+            }
+          },
+          {
+            "Sid": "Schedule",
+            "Effect": "Allow",
+            "Action": [
+              "scheduler:CreateSchedule",
+              "scheduler:DeleteSchedule",
+              "scheduler:GetSchedule",
+              "scheduler:UpdateSchedule"
+            ],
+            "Resource": [
+              "arn:aws:scheduler:*:ACCOUNT:schedule/default/iac-*"
+            ]
+          },
+          {
+            "Sid": "ScheduleAs",
+            "Effect": "Allow",
+            "Action": [
+              "iam:PassRole"
+            ],
+            "Resource": [
+              "arn:aws:iam::ACCOUNT:role/iac-compute-end"
+            ],
+            "Condition": {
+              "StringEquals": {
+                "iam:PassedToService": "scheduler.amazonaws.com"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "iac-compute-end",
+      "trust": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "scheduler.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+              "StringEquals": {
+                "aws:SourceAccount": "ACCOUNT"
+              },
+              "ArnLike": {
+                "aws:SourceArn": "arn:aws:scheduler:*:ACCOUNT:schedule-group/default"
+              }
+            }
+          }
+        ]
+      },
+      "policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "End",
+            "Effect": "Allow",
+            "Action": [
+              "ec2:TerminateInstances"
+            ],
+            "Resource": [
+              "arn:aws:ec2:*:ACCOUNT:instance/*"
+            ],
+            "Condition": {
+              "Null": {
+                "aws:ResourceTag/iac-compute": "false"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

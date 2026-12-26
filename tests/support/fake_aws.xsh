@@ -4,6 +4,7 @@
 use aws_api
 use aws_sign
 use aws_xml
+use google_login
 
 ## The variable naming the pretended AWS's directory.
 export const VARIABLE = "IAC_FAKE_AWS"
@@ -15,6 +16,8 @@ export const REGION = "us-east-2"
 export const LASTING = aws_sign.Keys(id: "AKIALASTING", secret: "lasting/secret", token: "")
 ## The key that the role gets.
 export const SHORT = aws_sign.Keys(id: "ASIASHORT", secret: "short/secret", token: "short/token==")
+## The owner's key, which is the only one that IAM listens to.
+export const OWNER = aws_sign.Keys(id: "ASIAOWNER", secret: "owner/secret", token: "owner/token")
 ## Where it begins: 2027-01-01.
 export const START = 1798761600000
 
@@ -25,16 +28,19 @@ export type Fault = {action: Str, after: Int, how: Str}
 ## Something that was made. `shown` is as AWS shows it.
 export type Made = {kind: Str, at: Int, shown: Map[Any]}
 
-## Everything it knows. `lag` is how many milliseconds pass until a new resource is listed, `full` what has no capacity, as a type and a zone with a blank
+## A user or a role of IAM. `policies` are documents by name, `more` are attached policies and groups, and `keys` say when each was made.
+export type Identity = {at: Int, trust: Str, policies: Map[Str], more: List[Str], keys: Map[Int]}
+
+## Everything it knows. `identities` are IAM's, by `user/` or `role/` and the name. `lag` is how many milliseconds pass until a new resource is listed, `full` what has no capacity, as a type and a zone with a blank
 ## between them, and `orphans` whether disks outlive their instance. `asked` has every request that was understood, as its service and action,
 ## `forms` the last one of each action, and `wrong` those that AWS would not understand.
 export type Known = {
   clock: Int, next: Int, lag: Int, plan: Map[Any], spot_denied: Bool, orphans: Bool, full: List[Str], unsold: List[Str], spot_prices: Map[Str], quotas: Map[Int],
-  roles: List[Str], faults: List[Fault], made: Map[Made], tokens: Map[Str], schedules: Map[Map[Any]], identities: Map[Any], asked: List[Str], forms: Map[Map[Str]], wrong: List[Str],
+  roles: List[Str], faults: List[Fault], made: Map[Made], tokens: Map[Str], schedules: Map[Map[Any]], identities: Map[Identity], asked: List[Str], forms: Map[Map[Str]], wrong: List[Str],
 }
 
 # One request as it was understood.
-type Asked = {service: Str, action: Str, region: Str, form: Map[Str], body: Bytes}
+type Asked = {key: Str, service: Str, action: Str, region: Str, form: Map[Str], body: Bytes}
 # What comes back, and what is known then. A `code` is an error.
 type Outcome = {known: Known, status: Int, code: Str, message: Str, body: Any}
 
@@ -528,6 +534,56 @@ pure sold_as(product: Any, form: Map[Str]) -> Bool {
   true
 }
 
+# What IAM answers with. It escapes the documents.
+pure policy(text: Str) -> Str {
+  google_login.encoded({"": text}).byte_slice(1)
+}
+
+proc iam(known: Known, asked: Asked) -> Result[Outcome, Error] {
+  let {form, action, ..} = asked
+  return Ok(no(known, "AccessDenied", "It is not authorized to perform this", 403)) when asked.key != OWNER.id
+  let kind = if "UserName" in form { "user" } else { "role" }
+  let name = if action == "CreateServiceLinkedRole" { "AWSServiceRoleForEC2Spot" } else { form.get(if kind == "user" { "UserName" } else { "RoleName" })? }
+  let id = f"{kind}/{name}"
+  if action.starts_with("Create") and action != "CreateAccessKey" {
+    return Ok(no(known, if name.starts_with("AWS") { "InvalidInput" } else { "EntityAlreadyExists" }, f"{id} exists", 409)) when id in known.identities
+    let trust = form.get("AssumeRolePolicyDocument") ?? ""
+    if ":user/" in trust {
+      # A user that was made a moment ago is not known everywhere.
+      let user = trust.split(":user/")[1].split("\"")[0]
+      let ready = if let Ok(one) = known.identities.get(f"user/{user}") { one.at + 5000 <= known.clock } else { false }
+      return Ok(no(known, "MalformedPolicyDocument", "Invalid principal in policy")) unless ready
+    }
+    let fresh = Identity(at: known.clock, trust:, policies: {}, more: [], keys: {})
+    return Ok(ok({...known, identities: known.identities.set(id, fresh), roles: if kind == "role" { [@known.roles, name] } else { known.roles }}, {}))
+  }
+  guard let there = known.identities.get(id) else { return Ok(no(known, "NoSuchEntity", f"{id} cannot be found.", 404)) }
+  let named = form.get("PolicyName") ?? ""
+  let text = form.get("PolicyDocument") ?? ""
+  match action {
+    "GetUser" => Ok(ok(known, {GetUserResult: {User: {UserName: name}}}))
+    "GetRole" => Ok(ok(known, {GetRoleResult: {Role: {RoleName: name, AssumeRolePolicyDocument: policy(there.trust)}}}))
+    "PutUserPolicy" | "PutRolePolicy" => Ok(ok({...known, identities: known.identities.set(id, {...there, policies: there.policies.set(named, text)})}, {}))
+    "UpdateAssumeRolePolicy" => Ok(ok({...known, identities: known.identities.set(id, {...there, trust: text})}, {}))
+    "GetUserPolicy" | "GetRolePolicy" => {
+      return Ok(no(known, "NoSuchEntity", f"{named} cannot be found.", 404)) unless named in there.policies
+      Ok(ok(known, {[f"{action}Result"]: {PolicyName: named, PolicyDocument: policy(there.policies.get(named)?)}}))
+    }
+    "ListUserPolicies" | "ListRolePolicies" => Ok(ok(known, {[f"{action}Result"]: {PolicyNames: there.policies.keys(), IsTruncated: false}}))
+    "ListAttachedUserPolicies" | "ListAttachedRolePolicies" => Ok(ok(known, {[f"{action}Result"]: {AttachedPolicies: [{PolicyName: one} for one in there.more if !one.starts_with("group ")], IsTruncated: false}}))
+    "ListGroupsForUser" => Ok(ok(known, {ListGroupsForUserResult: {Groups: [{GroupName: one} for one in there.more if one.starts_with("group ")], IsTruncated: false}}))
+    "ListAccessKeys" => Ok(ok(known, {ListAccessKeysResult: {AccessKeyMetadata: [{AccessKeyId: one, Status: "Active"} for one in there.keys.keys()], IsTruncated: false}}))
+    "CreateAccessKey" => {
+      return Ok(no(known, "LimitExceeded", "Cannot exceed quota for AccessKeysPerUser: 2", 409)) when there.keys.len() == 2
+      # The first is the one that lasts here. The secret of another is never of use.
+      let key = if LASTING.id in there.keys { "AKIAOTHER" } else { LASTING.id }
+      Ok(ok({...known, identities: known.identities.set(id, {...there, keys: there.keys.set(key, known.clock)})}, {CreateAccessKeyResult: {AccessKey: {UserName: name, AccessKeyId: key, SecretAccessKey: LASTING.secret, Status: "Active"}}}))
+    }
+    "DeleteAccessKey" => Ok(ok({...known, identities: known.identities.set(id, {...there, keys: there.keys.remove(form.get("AccessKeyId")?)})}, {}))
+    else => fail f"the pretended AWS has no {action}"
+  }
+}
+
 proc answered(known: Known, asked: Asked) -> Result[Outcome, Error] {
   let global = asked.service in ["pricing", "freetier", "iam"]
   let denied = asked.region != REGION and !global
@@ -537,6 +593,7 @@ proc answered(known: Known, asked: Asked) -> Result[Outcome, Error] {
     "ebs" => ebs(known, asked)
     "scheduler" => scheduler(known, asked)
     "pricing" => prices(known, asked.form)
+    "iam" => iam(known, asked)
     "freetier" => Ok(ok(known, known.plan.set("accountId", ACCOUNT)))
     "servicequotas" => {
       let code = asked.form.get("QuotaCode")?
@@ -545,6 +602,10 @@ proc answered(known: Known, asked: Asked) -> Result[Outcome, Error] {
     }
     "sts" => {
       return Ok(ok(known, {GetCallerIdentityResult: {Account: ACCOUNT, Arn: f"arn:aws:iam::{ACCOUNT}:user/iac-compute"}})) when asked.action == "GetCallerIdentity"
+      # A key that was made a moment ago is not known everywhere either.
+      if let Ok(user) = known.identities.get("user/iac-compute") {
+        return Ok(no(known, "InvalidClientTokenId", "The security token included in the request is invalid.", 403)) unless (user.keys.get(asked.key) ?? known.clock) + 8000 <= known.clock
+      }
       let role = (asked.form.get("RoleArn")?).split("/")[-1]
       return Ok(no(known, "AccessDenied", "It may not assume the role", 403)) unless role in known.roles
       Ok(ok(known, {AssumeRoleResult: {Credentials: {AccessKeyId: SHORT.id, SecretAccessKey: SHORT.secret, SessionToken: SHORT.token, Expiration: stamp(known.clock + 3600000)}}}))
@@ -604,7 +665,7 @@ proc understood(rules: Rules, method: Str, url: Str, headers: Map[Str], body: By
   let path = address.byte_slice(host.byte_len())
   let query = if "?" in url { url.split("?")[1] } else { "" }
   let scope = (headers.get("authorization")?).split("Credential=")[1].split(",")[0].split("/")
-  let keys = if scope[0] == LASTING.id { LASTING } else { SHORT }
+  let keys = if scope[0] == LASTING.id { LASTING } else if scope[0] == OWNER.id { OWNER } else { SHORT }
   let plain = {[name]: value for {key: name, value} in headers if name not in ["authorization", "x-amz-date", "x-amz-security-token"]}
   let signed = aws_sign.signed(aws_sign.Request(method:, host:, path:, query: pairs(query, ""), headers: plain, body:), keys, scope[2], scope[3], headers.get("x-amz-date")?)?
   fail "the signature is wrong" when signed.get("authorization")? != headers.get("authorization")? or (headers.get("x-amz-security-token") ?? "") != keys.token
@@ -612,15 +673,15 @@ proc understood(rules: Rules, method: Str, url: Str, headers: Map[Str], body: By
   let service = scope[3]
   if service in ["ec2", "sts", "iam"] {
     let form = pairs(text, "")
-    return Ok(Asked(service:, action: form.get("Action")?, region: scope[2], form: form.remove("Action").remove("Version"), body:))
+    return Ok(Asked(key: keys.id, service:, action: form.get("Action")?, region: scope[2], form: form.remove("Action").remove("Version"), body:))
   }
   let target = (headers.get("x-amz-target") ?? "").split(".")
-  if target.len() == 2 { return Ok(Asked(service: TARGETS.get(target[0])?, action: target[1], region: scope[2], form: flat("", json.decode(text)?), body:)) }
+  if target.len() == 2 { return Ok(Asked(key: keys.id, service: TARGETS.get(target[0])?, action: target[1], region: scope[2], form: flat("", json.decode(text)?), body:)) }
   let route = routed(rules, service, method, path)
   let action = route.get("action")?
   let inner: Map[Str] = if action == "PutSnapshotBlock" or text == "" { {} } else { flat("", json.decode(text)?) }
   let named = {[name]: headers.get(name.byte_slice(1).lower()) ?? "" for name in rules.requests.get(f"{service}:{action}")?.params.keys() if name.starts_with("@") and name.byte_slice(1).lower() in headers}
-  Ok(Asked(service:, action:, region: scope[2], form: {...inner, ...pairs(query, "?"), ...route.remove("action"), ...named}, body:))
+  Ok(Asked(key: keys.id, service:, action:, region: scope[2], form: {...inner, ...pairs(query, "?"), ...route.remove("action"), ...named}, body:))
 }
 
 pure encoded(asked: Asked, outcome: Outcome) -> aws_api.Reply {
