@@ -7,17 +7,23 @@ let root = process.script_path()?.resolve()?.parent().parent()
 let catalog = task_runner.Catalog(
   steps: [
     task_runner.Step(name: "xsh-check", needs: [], resources: [], effects: [],
-                     action: .Argv([".tools/bin/xsht", "check", "boxes.xsh", "image/image.xsh", "lib", "tests", "tools"])),
+                     action: .Argv([".tools/bin/xsht", "check", "boxes.xsh", "image/image.xsh", "image/worker/opt/worker/worker.xsh", "image/pretend/metadata.xsh", "lib", "tests", "tools"])),
     task_runner.Step(name: "xsh-test", needs: ["xsh-check"], resources: [], effects: [.Write],
                      action: .Argv([".tools/bin/xsht", "test"])),
     task_runner.Step(name: "image-lock", needs: [], resources: ["image"], effects: [.Network, .Write],
-                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "lock"])),
+                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "lock", "host"])),
     task_runner.Step(name: "image-build", needs: [], resources: ["image"], effects: [.Network, .Write],
-                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "build"])),
+                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "build", "host"])),
     task_runner.Step(name: "bundle", needs: [], resources: ["image"], effects: [.Write],
                      action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "bundle"])),
     task_runner.Step(name: "image-qualify", needs: [], resources: ["image"], effects: [.Network, .Write],
-                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "qualify"])),
+                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "qualify", "host"])),
+    task_runner.Step(name: "worker-lock", needs: [], resources: ["image"], effects: [.Network, .Write],
+                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "lock", "worker"])),
+    task_runner.Step(name: "worker-build", needs: [], resources: ["image"], effects: [.Network, .Write],
+                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "build", "worker"])),
+    task_runner.Step(name: "worker-qualify", needs: [], resources: ["image"], effects: [.Network, .Write],
+                     action: .Argv([".tools/bin/xsh", "image/image.xsh", "--", "qualify", "worker"])),
   ],
   tasks: [
     task_runner.Task(name: "check", summary: "everything lint and test do", targets: ["xsh-test"]),
@@ -27,6 +33,9 @@ let catalog = task_runner.Catalog(
     task_runner.Task(name: "bundle", summary: "pack only boxes, for a host that already runs", targets: ["bundle"]),
     task_runner.Task(name: "image-lock", summary: "resolve the packages of the image again and rewrite the lock", targets: ["image-lock"]),
     task_runner.Task(name: "image-qualify", summary: "boot the newest image in QEMU and check it", targets: ["image-qualify"]),
+    task_runner.Task(name: "worker", summary: "build the disk of a leased machine from its package lock", targets: ["worker-build"]),
+    task_runner.Task(name: "worker-lock", summary: "resolve the packages of that disk again and rewrite its lock", targets: ["worker-lock"]),
+    task_runner.Task(name: "worker-qualify", summary: "start the newest disk of a leased machine in QEMU and watch it work and end", targets: ["worker-qualify"]),
   ],
 )
 

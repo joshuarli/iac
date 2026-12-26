@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+
+description="Pretend that this machine is at AWS and in a tailnet"
+
+depend() {
+	before net dhcpcd worker
+	after sysfs modules
+}
+
+# The third network card stands for the tailnet. The metadata service's IPv6 address leads to the program that has the IPv4 one.
+start() {
+	ebegin "Pretending"
+	ip link set lo up
+	if [ -e /sys/class/net/eth2 ]; then
+		ip link set eth2 name tailscale0
+		ip address add 10.0.9.15/24 dev tailscale0
+		ip link set tailscale0 up
+	fi
+	ip address add fd00:ec2::254/128 dev lo
+	start-stop-daemon --start --background --exec /bin/busybox -- nc -lk -s fd00:ec2::254 -p 80 -e /bin/busybox nc 169.254.169.250 80
+	eend $?
+}

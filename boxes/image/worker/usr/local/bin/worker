@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/worker/xsh /opt/worker/worker.xsh -- "$@"
