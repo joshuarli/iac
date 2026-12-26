@@ -288,9 +288,20 @@ test an_answer_that_is_lost_never_makes_two_machines_or_one_without_an_end { |ct
   }
 }
 
+test a_request_of_which_nobody_knows_is_not_undone { |ctx|
+  let dir = begun(ctx)?
+  env ({IAC_FAKE_AZURE: dir, HOME: dir}) {
+    change([fake_azure.Fault(request: "put deployment", after:, how: "lost") for after in [1, 1, 1, 1, 1, 1]])
+    assert outcome(launch()) == "unknown" and "delete group" not in fake_azure.memory()?.asked
+    change([])
+    assert outcome(launch()) == "machine" and alive()?.len() == 1
+  }
+}
+
 # The most that a crash leaves is a machine that ends a little later than it should, or a day before.
 test a_crash_at_any_point_leaves_no_machine_without_an_end { |ctx|
-  for last in [NOW + 2 * HOUR, NOW + 5 * DAY] {
+  # The first is not on a whole minute, and the time of day of the second comes soon after the launch.
+  for last in [NOW + 2 * HOUR + 30, NOW + 5 * DAY + 2400] {
     var after = 0
     var going = true
     while going {
@@ -302,6 +313,9 @@ test a_crash_at_any_point_leaves_no_machine_without_an_end { |ctx|
         change([])
         wait_until(NOW + 1000)
         for machine in machines()? { assert machine.until != null and machine.until <= last + 60 }
+        let made = alive()?.len()
+        wait_until(if last < NOW + DAY { last - 1 } else { NOW + 22 * HOUR })
+        assert f"{after}: {alive()?.len()}" == f"{after}: {made}"
         wait_until(last + 60)
         assert f"{after}: {alive()?.len()}" == f"{after}: 0"
         after += 1
