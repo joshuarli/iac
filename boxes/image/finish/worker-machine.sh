@@ -6,7 +6,8 @@ fail() { printf 'finish: %s\n' "$*" >&2; exit 1; }
 
 # A virtual machine loads no firmware and no microcode, and usr installs a lot of both for real ones.
 firmware=$(grep -E '^(linux-firmware|(amd|intel)-ucode)' /etc/apk/world | grep -v '^linux-firmware-none' || :)
-apk add --quiet dhcpcd partx sfdisk xfsprogs-extra nftables mdadm linux-firmware-none
+# Kache runs rustc with jemalloc, without which musl's allocator makes large builds several times slower.
+apk add --quiet dhcpcd partx sfdisk xfsprogs-extra nftables mdadm linux-firmware-none jemalloc
 # shellcheck disable=SC2086 # one word for each package
 [ -z "$firmware" ] || apk del --quiet $firmware
 
