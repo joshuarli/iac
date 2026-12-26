@@ -94,7 +94,10 @@ export proc memory() [env, fs, error] -> Result[Known, Error] {
 
 ## Replace what it knows, as time or someone else would.
 export proc know(next: Known) [env, fs, error] -> Result[Unit, Error] {
-  (directory() / "known.json").write(json.encode(next)?)
+  # Whoever is stopped in the middle of this leaves what was known before.
+  let partial = directory() / "known.partial"
+  partial.write(json.encode(next)?)
+  partial.rename(to: directory() / "known.json", overwrite: true)
 }
 
 ## A new account in a directory, with the free plan, room for 16 vCPUs on demand and 32 of Spot, and no network yet.
@@ -741,6 +744,8 @@ export proc send(method: Str, url: Str, headers: List[aws_api.Header], body: Byt
 
 ## Let time pass, as aws_api.Pause.
 export proc pause(ms: Int) [env, fs, net, time, error] -> Result[Unit, Error] {
+  let held = fs.lock(directory() / "lock")?
+  defer { fs.unlock(held) }
   let now = memory()?
   know(later({...now, clock: now.clock + ms}))
 }
