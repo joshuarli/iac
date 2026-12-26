@@ -35,11 +35,11 @@ pure ready() -> cloud_budget.Ledger {
 }
 
 pure machine(name: Str = "iac-trial-vm", most: Int = DOLLAR / 4, lasts: Int = 9 * HOUR) -> cloud_budget.Item {
-  cloud_budget.Item(kind: "instance", location: "zones/z-1", name:, list: DOLLAR / 10, most:, lasts:, why: cloud.Adds, problems: [])
+  cloud_budget.Item(kind: "instance", location: "zones/z-1", name:, machine: "n4a-standard-8", list: DOLLAR / 10, most:, lasts:, why: cloud.Adds, problems: [])
 }
 
 pure disk() -> cloud_budget.Item {
-  {...machine(name: "iac-trial-disk", most: 3000000, lasts: 0), kind: "disk", list: 3000000}
+  {...machine(name: "iac-trial-disk", most: 3000000, lasts: 0), machine: "", kind: "disk", list: 3000000}
 }
 
 pure asked(ledger: cloud_budget.Ledger, items: List[cloud_budget.Item], hours: Int? = null, now: Int = noon()) -> Result[cloud_budget.Ledger, cloud.CloudError] {
@@ -212,6 +212,7 @@ test the_rules_of_this_repository_leave_room_for_one_worker { |ctx|
   cloud_budget.reserve(root, ledger, dir / "one", wanted.project, due, 9, noon())?
   # The firewall rule costs nothing.
   assert [lease.kind for lease in cloud_budget.load(ledger)?.leases] == ["image", "disk", "instance"]
+  assert [lease.architecture for lease in cloud_budget.load(ledger)?.leases] == ["", "", "aarch64"]
   assert "2026-12 could then cost" in message(cloud_budget.reserve(root, ledger, dir / "two", wanted.project, due, 9, noon())) and cloud_budget.load(ledger)?.leases.len() == 3
 }
 
@@ -367,6 +368,84 @@ test an_archive_counts_until_it_is_removed { |ctx|
   assert cloud_budget.load(ledger)?.leases[0].released == noon() + HOUR
 }
 
+const WORKER = """
+project = "trial-project"
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-arm"
+protected = false
+costs = ["30 GB hyperdisk-balanced"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/diskTypes/hyperdisk-balanced"
+sizeGb = "30"
+provisionedIops = "3000"
+provisionedThroughput = "140"
+
+[[resources]]
+kind = "instance"
+location = "zones/us-west1-b"
+name = "iac-trial-arm"
+costs = ["n4a-standard-8 Spot"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/n4a-standard-8"
+disks = [{source = "@disk/iac-trial-arm", boot = true, autoDelete = true}]
+scheduling = {maxRunDuration = {seconds = "28800"}, instanceTerminationAction = "DELETE", automaticRestart = false, onHostMaintenance = "TERMINATE", provisioningModel = "SPOT"}
+"""
+const NONE = "project = \"trial-project\"\nresources = []\n"
+const ARM_VM = "projects/trial-project/zones/us-west1-b/instances/iac-trial-arm"
+
+# Apply a declaration until nothing is left to do, and die at a step of every change.
+proc driven(at: Trial, body: Str, step: Str) -> Result[Unit, Error] {
+  for _ in range(10) {
+    let before = writes(at)?
+    match apply(at, body, stop_at: step) {
+      Ok(_) => return Ok()
+      Err(failure) => { if failure.message != "killed" { return Err(failure) } }
+    }
+    if let Err(failure) = settled(at) {
+      # Google has deleted it by itself, so it never lists the deletion that was written down, and that is given up once it can no longer arrive.
+      if "it is gone, but Google does not list this change yet" not in failure.message { return Err(failure) }
+      (at.google / "clock").write(f"{HOUR * 1000}")?
+      env ({IAC_FAKE_GOOGLE: at.google}) { let _ = cloud.abandon(world(), at.state, "trial-project")? }?
+      return apply(at, body)
+    }
+    assert writes(at)? <= before + 1
+  }
+  fail "it never ended"
+}
+
+# Google deletes it on time or for a preemption, leaves its disk behind, or stops it only.
+test a_worker_leaves_nothing_that_costs_money_however_it_ends { |ctx|
+  for step in cloud.STEPS {
+    for ending in ["deleted", "deleted without its disk", "stopped", "still running"] {
+      let at = trial(test.temp_dir(ctx)? / f"{step}-{ending}")?
+      cloud_budget.record_credit(at.ledger, credit(noon()))?
+      driven(at, WORKER, step)?
+      assert cloud_budget.load(at.ledger)?.leases.len() == 2
+      env ({IAC_FAKE_GOOGLE: at.google}) {
+        let now = fake_google.known()?
+        let gone: Map[Map[Any]] = {}
+        let resources = match ending {
+          "deleted" => gone
+          "deleted without its disk" => now.resources.remove(ARM_VM)
+          "stopped" => now.resources.set(ARM_VM, now.resources.get(ARM_VM)?.set("status", "TERMINATED"))
+          else => now.resources
+        }
+        fake_google.know({...now, resources: resources})?
+      }?
+      let seen = looked(at, noon() + 10 * HOUR)?
+      assert seen.len() == 2 and seen.join("; ").split(": gone").len() - 1 == (if ending == "deleted" { 2 } else if ending == "deleted without its disk" { 1 } else { 0 }), seen.join("; ")
+      if ending == "stopped" { assert "still there, TERMINATED, although it was to be gone" in seen.join("; "), seen.join("; ") }
+      if ending in ["stopped", "still running"] { driven(at, WORKER.replace("autoDelete = true", with: "autoDelete = false"), step)? }
+      driven(at, NONE, step)?
+      let _ = looked(at, noon() + 10 * HOUR)?
+      assert env ({IAC_FAKE_GOOGLE: at.google}) { fake_google.known()?.resources.is_empty() }?
+      assert true not in [lease.released == null for lease in cloud_budget.load(at.ledger)?.leases], f"{step}, {ending}"
+    }
+  }
+}
+
 pure row(values: List[Str?]) -> Map[Any] {
   {jobComplete: true, rows: [{f: [{v: value} for value in values]}]}
 }
@@ -412,7 +491,7 @@ test the_three_amounts_stay_apart { |_ctx|
   let report = cloud_budget.Reported(month: "2026-12", read: noon(), through: noon() - 3 * HOUR, gross: 3 * DOLLAR, free: DOLLAR, credits: 2 * DOLLAR, charged: 2 * DOLLAR)
   let text = cloud_budget.render(cloud_budget.costs(rules(), cloud_budget.with_report(held, report), "2026-12", noon() + HOUR), noon() + HOUR)
   for part in [
-    "estimate:  $4.62 at the prices that were read, $3.72 of it", "committed: at most $5.97 of the $8.50", "Google ends it for 8 more hours",
+    "estimate:  $4.62 at the prices that were read, $3.72 of it", "committed: at most $5.97 of the $8.50", "  instance iac-trial-vm (n4a-standard-8, aarch64): $2.40 a day, at most $6.00; Google ends it within 8 more hours",
     "reported:  $3.00, less $1.00 free and $2.00 credits, is $0.00; read 60 minutes ago, with usage until 4 hours ago",
     "credit:    $100.00, seen by a person 60 minutes ago (the console); expires in 299 days",
   ] { assert part in text, text }

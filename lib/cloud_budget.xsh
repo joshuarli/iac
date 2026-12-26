@@ -11,9 +11,9 @@ use files
 use stamp
 
 ## Something that costs money, or can. `directory` is where the engine keeps its state of it, and empty for an archive in Cloud Storage. `list` is what it
-## costs for an hour at the price that was read, and `most` what it can cost. It was planned until `until`; if `ends`, Google ends it by then.
+## costs for an hour at the price that was read, and `most` what it can cost. `machine` is an instance's type and `architecture` that of its processor. It was planned until `until`; if `ends`, Google ends it by then.
 ## `released` is when it was known to be gone.
-export type Lease = {directory: Str, project: Str, kind: Str, location: Str, name: Str, list: Int, most: Int, since: Int, until: Int, ends: Bool, released: Int?}
+export type Lease = {directory: Str, project: Str, kind: Str, location: Str, name: Str, machine: Str, architecture: Str, list: Int, most: Int, since: Int, until: Int, ends: Bool, released: Int?}
 ## The credit that somebody has seen in Google's console, because no API of Google's tells it.
 export type Credit = {who: Str, recorded: Int, nanos: Int, expires: Int, source: Str}
 ## What Google has reported for a month, when it was read, and up to when it had usage then. `charged` is the most that it has ever reported after the
@@ -26,7 +26,7 @@ export type Ledger = {leases: List[Lease], credits: List[Credit], reported: List
 export type Days = {price: Int, spot: Int, credit: Int}
 type Written = {month: Str, planned: Str, fixed: List[Str], export: Str, free: Map[Int], days: Days}
 ## Something about to cost money. `lasts` is after how many seconds Google ends it, and zero if it does not. `problems` are why its cost is not known well enough.
-export type Item = {kind: Str, location: Str, name: Str, list: Int, most: Int, lasts: Int, why: cloud.Billing, problems: List[Str]}
+export type Item = {kind: Str, location: Str, name: Str, machine: Str, list: Int, most: Int, lasts: Int, why: cloud.Billing, problems: List[Str]}
 type Place = {project: Str, item: Item}
 ## The rules: how much a month may cost and how much of it may be planned, and what exists all the time, with what that costs for an hour.
 export type Policy = {month: Int, planned: Int, export: Str, days: Days, fixed: List[Place], rate: Int}
@@ -138,6 +138,15 @@ export pure estimated(policy: Policy, ledger: Ledger, month: Str, now: Int) -> I
   nanos
 }
 
+# The architecture of the machine types that have a price here, or an empty text.
+pure architecture_of(machine: Str) -> Str {
+  match machine.split("-")[0] {
+    "n4a" => "aarch64"
+    "e2" => "x86_64"
+    else => ""
+  }
+}
+
 # How something is called in a message.
 pure called(kind: Str, name: Str) -> Str {
   f"{kind} {name}"
@@ -182,7 +191,7 @@ export pure itemized(schema: Map[Any], days: Days, project: Str, due: cloud.Bill
   let item = due.resource
   let found = cloud_prices.estimate(schema, cloud.Declaration(project:, resources: [item], upload: null), prices:)
   Item(
-    kind: f"{item.kind}", location: item.location, name: item.name, list: summed(found.lines, false), most: summed(found.lines, true), lasts: lasting(item), why: due.why,
+    kind: f"{item.kind}", location: item.location, name: item.name, machine: if item.kind == cloud.Instance { cloud.text(item.fields.get("machineType") ?? null).split("/")[-1] } else { "" }, list: summed(found.lines, false), most: summed(found.lines, true), lasts: lasting(item), why: due.why,
     problems: found.unknown + [f"{called(f"{item.kind}", item.name)}: {problem}" for problem in too_old(days, found.lines, now)],
   )
 }
@@ -223,7 +232,7 @@ export pure admitted(policy: Policy, ledger: Ledger, directory: Str, project: St
       problems += [f"{label} has no end; plan it with DOLLARS and HOURS"]
       continue
     }
-    let new = Lease(directory:, project:, kind: item.kind, location: item.location, name: item.name, list: item.list, most: item.most, since: now, until: now + lasts, ends: item.lasts > 0, released: null)
+    let new = Lease(directory:, project:, kind: item.kind, location: item.location, name: item.name, machine: item.machine, architecture: architecture_of(item.machine), list: item.list, most: item.most, since: now, until: now + lasts, ends: item.lasts > 0, released: null)
     final = larger(final, new.until)
     if mine.is_empty() { leases += [new] } else {
       let old = leases[mine[0]]
@@ -338,7 +347,7 @@ export proc admit_archive(schema: Map[Any], root: Path, ledger: Path, wanted: cl
   let found = cloud_prices.estimate(schema, wanted)
   let lines = [line for line in found.lines if line.name == "upload"]
   if lines.is_empty() { return Err(refused(found.unknown.join("\n"))) }
-  let item = Item(kind: ARCHIVE, location: upload.location, name: upload.bucket, list: summed(lines, false), most: summed(lines, true), lasts: 0, why: cloud.Adds, problems: too_old(policy.days, lines, now))
+  let item = Item(kind: ARCHIVE, location: upload.location, name: upload.bucket, machine: "", list: summed(lines, false), most: summed(lines, true), lasts: 0, why: cloud.Adds, problems: too_old(policy.days, lines, now))
   hold(policy, ledger, "", wanted.project, [item], STORED_HOURS, now)
 }
 
@@ -469,13 +478,13 @@ pure standing(lease: Lease, now: Int) -> Str {
   let released = lease.released
   if released != null { return f"gone since {age(released, now)}" }
   if now > lease.until { return "it was to be gone; run costs reconcile" }
-  f"{if lease.ends { "Google ends it" } else { "planned" }} for {(lease.until - now + HOUR - 1) / HOUR} more hours"
+  f"{if lease.ends { "Google ends it within" } else { "planned for" }} {(lease.until - now + HOUR - 1) / HOUR} more hours"
 }
 
 ## The three amounts as text.
 export pure render(found: Costs, now: Int) -> Str {
   let report = found.reported
-  let leases = [f"  {called(lease.kind, lease.name)}: {cloud_prices.dollars(lease.list * 24)} a day, at most {cloud_prices.dollars(lease.most * 24)}; {standing(lease, now)}" for lease in found.leases]
+  let leases = [f"  {called(lease.kind, lease.name)}{if lease.machine == "" { "" } else { f" ({lease.machine}, {lease.architecture})" }}: {cloud_prices.dollars(lease.list * 24)} a day, at most {cloud_prices.dollars(lease.most * 24)}; {standing(lease, now)}" for lease in found.leases]
   ([
     f"{found.month}, in UTC",
     f"estimate:  {cloud_prices.dollars(found.estimate)} at the prices that were read, {cloud_prices.dollars(found.fixed)} of it for what exists all the time",

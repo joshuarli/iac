@@ -355,6 +355,24 @@ One worker ran on 2026-12-23 from 17:51 to 20:52 UTC, from `8259ac9`, with `maxR
 
 **The end.** Right after the start Google reported the action `DELETE`, the end at 20:51:48, a disk with `autoDelete`, and no external address. The instance was stopping at 20:51:54. The disk was gone at 20:52:10 and the instance at 20:52:15. Then the image and the firewall rule were deleted as above. Google answered 404 for all four, and the bucket was gone too.
 
+### The ARM worker
+
+`tests/fixtures/cloud/arm-worker.toml` declares one `n4a-standard-8` (8 Arm Neoverse N3 vCPUs, 32 GB) with a 30 GB `hyperdisk-balanced` disk for eight hours. It is a Spot instance: Google may take it back at any time, and then deletes it with its disk, as at the end of its time. It is used like [the trial worker](#the-trial-worker), with this declaration, a state directory of its own, and the address `10.42.0.78`. **It has not been made yet, and cannot be: there is no ARM64 image.** [Build one](boxes/development.md#an-image-for-arm64) on an ARM64 machine, and put the lines that `upload` prints into the declaration. Until then its zeros name an archive that does not exist, and the engine refuses.
+
+It costs $0.11 an hour at the Spot price that was read, but counts $0.31 an hour in [the budget](#the-budget), for nine hours, and its disk $2.45 for a whole month until Google says that it is gone. So at the beginning of a month it does not fit while boxes has its external IPv4 address: that would be about $9 of $8.50. Without the address a single worker can last about 18 hours. Run `costs reconcile` when it has ended; from then on it and its disk count only for the time that they existed.
+
+What runs, on which architecture, what it costs and when it ends is in the ledger, not in Git, and not in the host registry:
+
+```sh
+$X costs --json | jaq '.leases[] | select(.released == null) | {name, machine, architecture, list, most, until, ends}'
+```
+
+- **If Google stops it instead of deleting it,** or someone runs `poweroff`, its time is cleared and its disk goes on costing money. It counts until it is deleted by hand, as in "End it early"; `costs reconcile` says that it is still there although it was to be gone.
+- **If it was never made,** its disk may exist alone. Apply a declaration without it.
+- **If Google deletes it while the engine is deleting it** and the engine is interrupted just then, `settle` cannot tell who did it. After 20 minutes `abandon` gives that change up, and the next plan only forgets it.
+
+`tests/xsh/test-cloud-lease-model.xsh` goes through every order of these events for two workers at once.
+
 ### Making an image
 
 Compute Engine makes an image from an archive in Cloud Storage. `tests/fixtures/cloud/trial-image.toml` shows a declaration with both the image and, in `[upload]`, the bucket for its archive. A bucket's name is taken for everyone, and must start with `iac-trial-`.
