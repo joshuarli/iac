@@ -55,7 +55,7 @@ proc cut(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 proc tell(call: cloud.Call, place: Path) [env, fs, net, process, time, error] -> Result[Unit, Error] {
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let made = cloud_story.anonymous((fs.cwd()? / "tests/fixtures/cloud/trial.toml").read_text()?, "default-512823")
-  let world = cloud.World(call:, pause:, uptime: awake, after: go_on)
+  let world = cloud.World(call:, pause:, uptime: awake, after: go_on, admit: fake_google.admit)
   (place / "google").mkdir(parents: true)?
   env ({IAC_CLOUD_STORY: place, IAC_FAKE_GOOGLE: place / "google"}) { cloud_story.tell(world, {...world, after: cut}, schema, made, place / "state", "01234567-89ab-4def-a123-456789abcdef")? }?
   Ok()

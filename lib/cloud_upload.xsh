@@ -169,10 +169,15 @@ proc send(world: World, start: Request, archive: Archive) -> Result[Answer, Erro
   }
 }
 
+## Refuse an archive that may cost something else than its declaration allows.
+export pure within_costs(place: cloud.Upload, archive: Archive) -> Result[Unit, Error] {
+  let costs = [f"{cloud.gigabytes(archive.size)} GB Cloud Storage in {place.location}"]
+  if place.costs == costs { Ok() } else { Err(cloud.CloudError.Refused(f"Google may charge for {json.encode(costs)?}, and upload.costs allows {json.encode(place.costs)?}. Nothing was sent")) }
+}
+
 ## Bring an archive to Cloud Storage. Returns what Cloud Storage says of it.
 export proc upload(world: World, project: Str, place: cloud.Upload, archive: Archive) -> Result[Map[Any], Error] {
-  let costs = [f"{cloud.gigabytes(archive.size)} GB Cloud Storage in {place.location}"]
-  if place.costs != costs { return Err(cloud.CloudError.Refused(f"Google may charge for {json.encode(costs)?}, and upload.costs allows {json.encode(place.costs)?}. Nothing was sent")) }
+  within_costs(place, archive)?
   Ok(cloud.object(reach(world, Uploaded, project, place, archive)?))
 }
 

@@ -32,7 +32,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
 - `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill on XSH, and `deploy-units.sh`.
-- `lib/cloud.xsh`, `lib/cloud_upload.xsh`, `lib/cloud_google.xsh`, `lib/cloud_prices.xsh`, `lib/cloud_role.xsh`, `lib/google_login.xsh`, `tools/cloud*.xsh`: an [experiment](docs/cloud-engine.md) that compares Google Cloud resources with `inventory/cloud/` and changes disposable ones; nothing depends on it.
+- `lib/cloud.xsh`, `lib/cloud_upload.xsh`, `lib/cloud_google.xsh`, `lib/cloud_prices.xsh`, `lib/cloud_budget.xsh`, `lib/cloud_role.xsh`, `lib/google_login.xsh`, `tools/cloud*.xsh`: an [experiment](docs/cloud-engine.md) that compares Google Cloud resources with `inventory/cloud/` and changes disposable ones; nothing depends on it.
 - `lib/cloud_types.xsh`, `lib/cloud_compute.json`, `tools/cloud_types.json`: made from Google's API description by `tools/cloud_schema.xsh`. Never edit them by hand.
 - `lib/cloud_bootstrap.xsh`: sets up the account that the engine is to act as. It can change who may do what, so the engine must never use it.
 - `lib/cloud_backup.xsh`, `bootstrap/rage.lock`: encrypted copies of the engine's state, and the pinned program that encrypts them.

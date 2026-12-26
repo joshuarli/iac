@@ -177,7 +177,7 @@ test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
   let accounts: Map[Map[Any]] = {[robot]: account}
   (google / "accounts").write(json.encode(accounts)?)?
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
-  let world = cloud.World(call:, pause:, uptime: fake_google.uptime, after: go_on)
+  let world = cloud.World(call:, pause:, uptime: fake_google.uptime, after: go_on, admit: fake_google.admit)
   let looked = dir / "looked"
   env ({IAC_FAKE_GOOGLE: google, IAC_FAKE_STORAGE: storage}) {
     env ({IAC_ASKED: looked}) { let _ = cloud.adopt(world, schema, declared(ACCOUNT)?, dir / "state")? }?

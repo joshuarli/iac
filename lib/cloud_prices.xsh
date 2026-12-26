@@ -47,15 +47,21 @@ export const MONTH = 744
 const DOLLAR = 1000000000
 const CENT = 10000000
 
-## One thing that costs something, for an hour.
-export type Line = {name: Str, cost: Str, nanos: Int}
+## One thing that costs something, for an hour. `amount` is how many or how many GB of `what` it is. `most` is what it can cost if its price changes, which
+## only that of a Spot instance does from day to day. `read` is the day on which the price was read.
+export type Line = {name: Str, cost: Str, nanos: Int, what: Str, amount: Int, most: Int, spot: Bool, read: Str}
 ## What everything declared costs for an hour, and what has no price.
 export type Estimate = {lines: List[Line], unknown: List[Str]}
 
-# What one charge costs for an hour, or null.
-pure priced(charge: cloud.Charge) -> Int? {
-  for price in PRICES { if price.what == charge.what and price.region == charge.region and charge.amount > 0 { return price.nanos * charge.amount } }
-  null
+const SPOT = " Spot"
+
+# What one charge costs for an hour, or null if there is no price for it, or more than one.
+pure priced(prices: List[Price], name: Str, charge: cloud.Charge) -> Line? {
+  let spot = charge.what.ends_with(SPOT)
+  let highest = if spot { charge.what.replace(SPOT, with: "") } else { charge.what }
+  let found = [price for what in [charge.what, highest] for price in prices if price.what == what and price.region == charge.region]
+  if found.len() != 2 or found[0].what != charge.what or found[1].what != highest or charge.amount <= 0 { return null }
+  Line(name:, cost: charge.cost, nanos: found[0].nanos * charge.amount, what: charge.what, amount: charge.amount, most: found[1].nanos * charge.amount, spot:, read: found[0].read)
 }
 
 # The archives in a bucket until Cloud Storage deletes them: as large as `upload` may make one, or as all that images are made from, if that is more.
@@ -78,7 +84,7 @@ pure stored(wanted: cloud.Declaration, upload: cloud.Upload) -> cloud.Charge {
 }
 
 ## What everything in a declaration costs, whether it exists already or not, and every disk that a plan keeps although it is no longer declared.
-export pure estimate(schema: Map[Any], wanted: cloud.Declaration, later: List[cloud.Later] = []) -> Estimate {
+export pure estimate(schema: Map[Any], wanted: cloud.Declaration, later: List[cloud.Later] = [], prices: List[Price] = PRICES) -> Estimate {
   var lines: List[Line] = []
   var unknown: List[Str] = []
   for item in wanted.resources + [kept.disk for kept in later] {
@@ -92,23 +98,23 @@ export pure estimate(schema: Map[Any], wanted: cloud.Declaration, later: List[cl
     }
     unknown += [f"{name}: {problem}" for problem in due.problems]
     for charge in due.found {
-      let nanos = priced(charge)
-      if nanos == null { unknown += [unpriced(name, charge)] } else { lines += [Line(name:, cost: charge.cost, nanos:)] }
+      let line = priced(prices, name, charge)
+      if line == null { unknown += [unpriced(name, charge)] } else { lines += [line] }
     }
   }
   let upload = wanted.upload
   if upload != null {
     let charge = stored(wanted, upload)
-    let nanos = priced(charge)
+    let line = priced(prices, "upload", charge)
     let missing = if charge.amount == 0 { f"; add costs = [\"N GB Cloud Storage in {upload.location}\"] under [upload], with the size of the archive in whole GB" } else { "" }
-    if nanos == null { unknown += [unpriced("upload", charge) + missing] } else { lines += [Line(name: "upload", cost: charge.cost, nanos:)] }
+    if line == null { unknown += [unpriced("upload", charge) + missing] } else { lines += [line] }
   }
   Estimate(lines:, unknown:)
 }
 
 pure unpriced(name: Str, charge: cloud.Charge) -> Str {
   if charge.amount == 0 { return f"{name}: how much {charge.what} there will be is not declared, so its cost is not known" }
-  f"{name}: the price of {charge.what} in {charge.region} is not known here; see lib/cloud_prices.xsh"
+  f"{name}: the price of {charge.what} in {charge.region} is not known here, or there is more than one; see lib/cloud_prices.xsh"
 }
 
 ## What an estimate comes to for some hours, in billionths of a dollar.

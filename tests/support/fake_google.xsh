@@ -49,6 +49,11 @@ export proc clock() [env, fs, error] -> Result[Int, Error] {
   number("clock", 1000)
 }
 
+## Let everything cost what it costs.
+export proc admit(directory: Path, project: Str, items: List[cloud.Billable], hours: Int?) [env, fs, process, time, error] -> Result[Unit, Error] {
+  Ok()
+}
+
 ## How long this machine has been up. A test that has written a number of milliseconds to the file `nap` lets it sleep for that
 ## long before every look.
 export proc uptime() [env, fs, time, error] -> Result[Int, Error] {

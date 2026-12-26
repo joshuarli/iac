@@ -129,7 +129,7 @@ There is one copy.
 
 ## Costs
 
-Apart from the external IPv4 address, which costs about $3.72 a month from credits and can be [taken away](../../docs/cloud-engine.md#an-external-ipv4-address), the resources fit Google's Always Free allowance: one `e2-micro` in an eligible US region, 30 GB of standard disk and 1 GB of outbound traffic a month. That is not a billing guarantee. The disks use all 30 GB of it. Snapshots, extra disks, stored images and further traffic can all cost money. Set a budget alert; it warns but does not cap spending.
+Apart from the external IPv4 address, which costs about $3.72 a month from credits and can be [taken away](../../docs/cloud-engine.md#an-external-ipv4-address), the resources fit Google's Always Free allowance: one `e2-micro` in an eligible US region, 30 GB of standard disk and 1 GB of outbound traffic a month. That is not a billing guarantee. The disks use all 30 GB of it. Snapshots, extra disks, stored images and further traffic can all cost money. Set a budget alert; it warns but does not cap spending. What the cloud engine itself makes has to fit [a monthly budget](../../docs/cloud-engine.md#the-budget), from which this address is subtracted first.
 
 ## Update a pinned tool
 

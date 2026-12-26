@@ -1,0 +1,507 @@
+##! Keep what Google Cloud can cost in a month within a budget.
+##!
+##! Three amounts are kept apart. The estimate is what is declared at the prices that were read. What is committed is the most that everything
+##! can still cost, until it is known to be gone. What is reported is what Google says it has charged. A ledger on this machine
+##! holds a lease for each thing that costs money. It is written before the request that makes the thing, and
+##! ends only when Google says that the thing does not exist. Amounts are whole billionths of a dollar, and times are seconds since 1970.
+
+use cloud
+use cloud_prices
+use files
+use stamp
+
+## Something that costs money, or can. `directory` is where the engine keeps its state of it, and empty for an archive in Cloud Storage. `list` is what it
+## costs for an hour at the price that was read, and `most` what it can cost. It was planned until `until`; if `ends`, Google ends it by then.
+## `released` is when it was known to be gone.
+export type Lease = {directory: Str, project: Str, kind: Str, location: Str, name: Str, list: Int, most: Int, since: Int, until: Int, ends: Bool, released: Int?}
+## The credit that somebody has seen in Google's console, because no API of Google's tells it.
+export type Credit = {who: Str, recorded: Int, nanos: Int, expires: Int, source: Str}
+## What Google has reported for a month, when it was read, and up to when it had usage then. `charged` is the most that it has ever reported after the
+## free allowance and before other credits.
+export type Reported = {month: Str, read: Int, through: Int, gross: Int, free: Int, credits: Int, charged: Int}
+## Everything that is kept.
+export type Ledger = {leases: List[Lease], credits: List[Credit], reported: List[Reported]}
+
+## How many days old something may be.
+export type Days = {price: Int, spot: Int, credit: Int}
+type Written = {month: Str, planned: Str, fixed: List[Str], export: Str, free: Map[Int], days: Days}
+## Something about to cost money. `lasts` is after how many seconds Google ends it, and zero if it does not. `problems` are why its cost is not known well enough.
+export type Item = {kind: Str, location: Str, name: Str, list: Int, most: Int, lasts: Int, why: cloud.Billing, problems: List[Str]}
+type Place = {project: Str, item: Item}
+## The rules: how much a month may cost and how much of it may be planned, and what exists all the time, with what that costs for an hour.
+export type Policy = {month: Int, planned: Int, export: Str, days: Days, fixed: List[Place], rate: Int}
+
+const DAY = 86400
+const HOUR = 3600
+# Google's deletion begins up to 30 seconds late, and the time counts only from when the instance runs.
+const SLACK = HOUR
+# How long a request can be on its way, as in lib/cloud.xsh.
+const ARRIVED = 1200
+# Cloud Storage deletes an archive some time after a day.
+const STORED_HOURS = 48
+const ARCHIVE = "archive"
+const TABLE = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9][.][A-Za-z0-9_]{1,200}[.]gcp_billing_export_v1_[0-9A-Fa-f_]{1,60}$"
+const MONTH = rx"^20[0-9]{2}-(0[1-9]|1[0-2])$"
+
+pure refused(message: Str) -> cloud.CloudError {
+  cloud.CloudError.Refused(message)
+}
+
+pure number(text: Str) -> Int {
+  text.parse_int() ?? 0
+}
+
+# The days from 1970 to a day such as 2026-12-26: https://howardhinnant.github.io/date_algorithms.html
+pure day_number(date: Str) -> Int {
+  let parts = [number(part) for part in date.split("-")]
+  let year = if parts[1] <= 2 { parts[0] - 1 } else { parts[0] }
+  let of_era = year % 400
+  year / 400 * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + (153 * ((parts[1] + 9) % 12) + 2) / 5 + parts[2] - 1 - 719468
+}
+
+## Whether a text is a month such as 2026-12.
+export pure is_month(text: Str) -> Bool {
+  MONTH.matches(text)
+}
+
+## When a month begins.
+export pure start_of(month: Str) -> Int {
+  day_number(f"{month}-01") * DAY
+}
+
+## The month after another.
+export pure month_after(month: Str) -> Str {
+  month_of(start_of(month) + 32 * DAY)
+}
+
+## The month that a time is in.
+export pure month_of(seconds: Int) -> Str {
+  let days = seconds / DAY + 719468
+  let of_era = days % 146097
+  let year = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+  let shifted = (5 * (of_era - (365 * year + year / 4 - year / 100)) + 2) / 153
+  let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
+  let full = days / 146097 * 400 + year + (if month <= 2 { 1 } else { 0 })
+  f"{full}-{if month < 10 { "0" } else { "" }}{month}"
+}
+
+pure larger(one: Int, other: Int) -> Int {
+  if one > other { one } else { other }
+}
+
+pure smaller(one: Int, other: Int) -> Int {
+  if one < other { one } else { other }
+}
+
+# What something costs from `begins` to `ends`, as far as that is between two times, rounded up.
+pure cost(rate: Int, begins: Int, ends: Int, from: Int, to: Int) -> Int {
+  let seconds = smaller(ends, to) - larger(begins, from)
+  if seconds <= 0 { 0 } else { (rate * seconds + HOUR - 1) / HOUR }
+}
+
+# The most that a lease costs between two times. One that Google has not ended in time, and anything that Google does not end, is
+# taken to go on. How much a Spot instance has cost once it is gone is not known exactly; the price that was read is the best that is known.
+pure at_most(lease: Lease, from: Int, to: Int, now: Int) -> Int {
+  let released = lease.released
+  if released != null { return cost(lease.list, lease.since, released, from, to) }
+  cost(lease.most, lease.since, if lease.ends and now <= lease.until { lease.until } else { to }, from, to)
+}
+
+pure between(policy: Policy, ledger: Ledger, from: Int, to: Int, now: Int) -> Int {
+  var nanos = cost(policy.rate, from, to, from, to)
+  for lease in ledger.leases { nanos += at_most(lease, from, to, now) }
+  nanos
+}
+
+pure reported_for(ledger: Ledger, month: Str) -> Reported? {
+  for item in ledger.reported { if item.month == month { return item } }
+  null
+}
+
+## The most that a month can cost by what is known now. Up to where Google has reported, the larger of the report and the ledger counts, so that nothing
+## counts twice, and a report never leaves more than there was.
+export pure committed(policy: Policy, ledger: Ledger, month: Str, now: Int) -> Int {
+  let from = start_of(month)
+  let to = start_of(month_after(month))
+  let report = reported_for(ledger, month)
+  if report == null { return between(policy, ledger, from, to, now) }
+  let cut = smaller(larger(report.through, from), to)
+  larger(report.charged, between(policy, ledger, from, cut, now)) + between(policy, ledger, cut, to, now)
+}
+
+## What a month costs at the prices that were read, if everything ends when it was planned to.
+export pure estimated(policy: Policy, ledger: Ledger, month: Str, now: Int) -> Int {
+  let from = start_of(month)
+  let to = start_of(month_after(month))
+  var nanos = cost(policy.rate, from, to, from, to)
+  for lease in ledger.leases { nanos += cost(lease.list, lease.since, lease.released ?? (if lease.ends { lease.until } else { larger(lease.until, now) }), from, to) }
+  nanos
+}
+
+# How something is called in a message.
+pure called(kind: Str, name: Str) -> Str {
+  f"{kind} {name}"
+}
+
+pure days_since(then: Int, now: Int) -> Int {
+  (now - then) / DAY
+}
+
+## How long ago something was.
+export pure age(then: Int, now: Int) -> Str {
+  let seconds = now - then
+  if seconds < 0 { return "in the future" }
+  let {amount, unit} = if seconds >= 2 * DAY { {amount: seconds / DAY, unit: "days"} } else if seconds >= 2 * HOUR { {amount: seconds / HOUR, unit: "hours"} } else { {amount: seconds / 60, unit: "minutes"} }
+  f"{amount} {unit} ago"
+}
+
+# Why prices are too old to rely on.
+pure too_old(days: Days, lines: List[cloud_prices.Line], now: Int) -> List[Str] {
+  [
+    f"the price of {line.what} was read on {line.read}, {days_since(day_number(line.read) * DAY, now)} days ago, and may be at most {if line.spot { days.spot } else { days.price }} days old; read it again, and see lib/cloud_prices.xsh"
+    for line in lines
+    if days_since(day_number(line.read) * DAY, now) > (if line.spot { days.spot } else { days.price })
+  ]
+}
+
+pure summed(lines: List[cloud_prices.Line], most: Bool) -> Int {
+  var nanos = 0
+  for line in lines { nanos += if most { line.most } else { line.nanos } }
+  nanos
+}
+
+# After how many seconds Google deletes an instance by itself, or zero.
+pure lasting(item: cloud.Resource) -> Int {
+  let rules = cloud.object(item.fields.get("scheduling") ?? null)
+  let seconds = number(cloud.text(cloud.object(rules.get("maxRunDuration") ?? null).get("seconds") ?? null))
+  if item.kind == cloud.Instance and seconds > 0 and rules.get("instanceTerminationAction") == Ok("DELETE") and rules.get("automaticRestart") == Ok(false) { seconds + SLACK } else { 0 }
+}
+
+## What a resource costs that is about to cost money.
+export pure itemized(schema: Map[Any], days: Days, project: Str, due: cloud.Billable, now: Int, prices: List[cloud_prices.Price] = cloud_prices.PRICES) -> Item {
+  let item = due.resource
+  let found = cloud_prices.estimate(schema, cloud.Declaration(project:, resources: [item], upload: null), prices:)
+  Item(
+    kind: f"{item.kind}", location: item.location, name: item.name, list: summed(found.lines, false), most: summed(found.lines, true), lasts: lasting(item), why: due.why,
+    problems: found.unknown + [f"{called(f"{item.kind}", item.name)}: {problem}" for problem in too_old(days, found.lines, now)],
+  )
+}
+
+# What is wrong with the record of the credit.
+pure doubts(policy: Policy, ledger: Ledger, final: Int, now: Int) -> List[Str] {
+  let again = "look at the credit in Google's console, and record it: cloud.xsh budget credit WHO DOLLARS EXPIRES SOURCE"
+  if ledger.credits.is_empty() { return [f"nobody has recorded how much credit is left; {again}"] }
+  let last = ledger.credits[-1]
+  let need = between(policy, ledger, last.recorded, larger(final, last.recorded), now)
+  (if now - last.recorded > policy.days.credit * DAY or now < last.recorded { [f"the credit was recorded {age(last.recorded, now)}, and that may be at most {policy.days.credit} days old; {again}"] } else { [] })
+    + (if last.expires < final { [f"the credit that was recorded expires before this ends; {again}"] } else { [] })
+    + (if last.nanos < need { [f"{cloud_prices.dollars(last.nanos)} of credit were recorded, and up to {cloud_prices.dollars(need)} can be needed from then on"] } else { [] })
+}
+
+pure is_same(lease: Lease, directory: Str, project: Str, item: Item) -> Bool {
+  lease.released == null and [lease.directory, lease.project, lease.kind, lease.location, lease.name] == [directory, project, item.kind, item.location, item.name]
+}
+
+## The ledger with leases for everything in `items`, or why it may not cost money. What is fixed gets no lease, because it is counted
+## all the time, and starting it again is never refused.
+export pure admitted(policy: Policy, ledger: Ledger, directory: Str, project: Str, items: List[Item], hours: Int?, now: Int) -> Result[Ledger, cloud.CloudError] {
+  var leases = ledger.leases
+  var final = 0
+  var problems: List[Str] = []
+  for item in items {
+    let label = called(item.kind, item.name)
+    let fixed = true in [place.project == project and [place.item.kind, place.item.location, place.item.name] == [item.kind, item.location, item.name] and place.item.list == item.list for place in policy.fixed]
+    let mine = [index for index in range(leases.len()) if is_same(leases[index], directory, project, item)]
+    if (fixed and item.why != cloud.Adds) or (item.why == cloud.Resumes and !mine.is_empty() and leases[mine[0]].most >= item.most) { continue }
+    problems += item.problems
+    let lasts = if item.lasts > 0 { item.lasts } else { (hours ?? 0) * HOUR }
+    if fixed {
+      final = larger(final, now)
+      continue
+    }
+    if lasts == 0 {
+      problems += [f"{label} has no end; plan it with DOLLARS and HOURS"]
+      continue
+    }
+    let new = Lease(directory:, project:, kind: item.kind, location: item.location, name: item.name, list: item.list, most: item.most, since: now, until: now + lasts, ends: item.lasts > 0, released: null)
+    final = larger(final, new.until)
+    if mine.is_empty() { leases += [new] } else {
+      let old = leases[mine[0]]
+      let both = {...new, list: larger(old.list, new.list), most: larger(old.most, new.most), since: smaller(old.since, now), until: larger(old.until, new.until)}
+      leases = [if index == mine[0] { both } else { leases[index] } for index in range(leases.len())]
+    }
+  }
+  if final == 0 and problems.is_empty() { return Ok(ledger) }
+  let after = {...ledger, leases: leases}
+  problems += doubts(policy, after, final, now)
+  var month = month_of(now)
+  while start_of(month) <= final {
+    let sum = committed(policy, after, month, now)
+    if sum > policy.planned {
+      problems += [f"{month} could then cost {cloud_prices.dollars(sum)}, and at most {cloud_prices.dollars(policy.planned)} of the budget of {cloud_prices.dollars(policy.month)} may be planned; {cloud_prices.dollars(committed(policy, ledger, month, now))} of that are committed already"]
+    }
+    month = month_after(month)
+  }
+  if problems.is_empty() { Ok(after) } else { Err(refused(f"the budget does not allow this:\n{problems.join("\n")}")) }
+}
+
+## The ledger after something was found to be gone.
+export pure released(ledger: Ledger, gone: Lease, now: Int) -> Ledger {
+  {...ledger, leases: [if lease == gone { {...lease, released: larger(now, lease.since)} } else { lease } for lease in ledger.leases]}
+}
+
+## The rules in a file of a checkout, with what the declarations that it names cost all the time, after the free allowance.
+export proc policy_of(root: Path, schema: Map[Any]) -> Result[Policy, Error] {
+  let written = toml.decode((root / "inventory/cloud/budget.toml").read_text()?)?.require(Written)?
+  let month = cloud_prices.limit(written.month, "1")?.nanos
+  let planned = cloud_prices.limit(written.planned, "1")?.nanos
+  if planned > month { return Err(cloud.CloudError.Invalid("more may be planned than the budget is")) }
+  if written.export != "" and !TABLE.matches(written.export) { return Err(cloud.CloudError.Invalid(f"not the table of a standard billing export: {written.export}")) }
+  var fixed: List[Place] = []
+  var lines: List[cloud_prices.Line] = []
+  for name in written.fixed {
+    let wanted = cloud.declared(schema, (root / name).read_text()?)?
+    let found = cloud_prices.estimate(schema, wanted)
+    if !found.unknown.is_empty() { return Err(refused(f"{name}: {found.unknown.join("; ")}")) }
+    lines += found.lines
+    # Only what it is and what it costs is compared.
+    fixed += [Place(project: wanted.project, item: itemized(schema, written.days, wanted.project, cloud.Billable(resource: item, why: cloud.Adds), 0)) for item in wanted.resources]
+  }
+  var rate = summed(lines, true)
+  for {key: what, value: amount} in written.free {
+    var left = amount
+    for line in lines {
+      if line.what != what { continue }
+      let part = smaller(left, line.amount)
+      rate -= line.most / line.amount * part
+      left -= part
+    }
+  }
+  Ok(Policy(month:, planned:, export: written.export, days: written.days, fixed:, rate:))
+}
+
+## Where the ledger is: one for everything that this user does, whatever state directory a command is given.
+export proc place() -> Result[Path, Error] {
+  let home = env.get_or("HOME", "")?
+  if !home.starts_with("/") { return Err(cloud.CloudError.Invalid("HOME is not set")) }
+  Ok(Path(home) / ".local/state/iac/cloud/budget")
+}
+
+## The ledger in a directory, or an empty one.
+export proc load(directory: Path) -> Result[Ledger, Error] {
+  let source = directory / "ledger.json"
+  if !source.exists()? { return Ok(Ledger(leases: [], credits: [], reported: [])) }
+  json.decode(source.read_text()?)?.require(Ledger)
+}
+
+## A change of the ledger.
+export type Change = pure(ledger: Ledger) -> Result[Ledger, cloud.CloudError]
+
+proc saved(directory: Path, ledger: Ledger) -> Result[Unit, Error] {
+  let _ = files.write_atomic(directory, "ledger.json", json.encode(ledger, pretty: true)? + "\n")?
+  Ok()
+}
+
+# Whoever changes the ledger waits for others who do: that takes a moment, and nobody asks Google anything meanwhile.
+proc locked(directory: Path) -> Result[FsLock, Error] {
+  files.private_directory(directory)?
+  fs.lock(directory / "lock")
+}
+
+## Admit something and write it down, for a checkout and a ledger.
+export proc reserve(root: Path, ledger: Path, directory: Path, project: Str, due: List[cloud.Billable], hours: Int?, now: Int) -> Result[Unit, Error] {
+  let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
+  let policy = policy_of(root, schema)?
+  let items = [itemized(schema, policy.days, project, item, now) for item in due]
+  hold(policy, ledger, files.resolve(directory)?.display(), project, [item for item in items if item.most > 0 or !item.problems.is_empty()], hours, now)
+}
+
+proc hold(policy: Policy, ledger: Path, directory: Str, project: Str, items: List[Item], hours: Int?, now: Int) -> Result[Unit, Error] {
+  if items.is_empty() { return Ok() }
+  let _held = locked(ledger)?
+  let before = load(ledger)?
+  let after = admitted(policy, before, directory, project, items, hours, now)?
+  if after != before { saved(ledger, after)? }
+  Ok()
+}
+
+## What `cloud.World` calls, with the rules of this checkout and the ledger of this user.
+export proc admit(directory: Path, project: Str, items: List[cloud.Billable], hours: Int?) [env, fs, process, time, error] -> Result[Unit, Error] {
+  reserve(process.script_path()?.resolve()?.parent().parent(), place()?, directory, project, items, hours, stamp.now_seconds())
+}
+
+## Admit the archive that a declaration names under `[upload]`.
+export proc admit_archive(schema: Map[Any], root: Path, ledger: Path, wanted: cloud.Declaration, now: Int) -> Result[Unit, Error] {
+  let policy = policy_of(root, schema)?
+  let upload = wanted.upload
+  if upload == null { return Ok() }
+  let found = cloud_prices.estimate(schema, wanted)
+  let lines = [line for line in found.lines if line.name == "upload"]
+  if lines.is_empty() { return Err(refused(found.unknown.join("\n"))) }
+  let item = Item(kind: ARCHIVE, location: upload.location, name: upload.bucket, list: summed(lines, false), most: summed(lines, true), lasts: 0, why: cloud.Adds, problems: too_old(policy.days, lines, now))
+  hold(policy, ledger, "", wanted.project, [item], STORED_HOURS, now)
+}
+
+## Write down that the archive of a declaration is gone, once Cloud Storage has said so.
+export proc release_archive(ledger: Path, wanted: cloud.Declaration, now: Int) -> Result[Unit, Error] {
+  let upload = wanted.upload
+  if upload == null or !(ledger / "ledger.json").exists()? { return Ok() }
+  let _held = locked(ledger)?
+  var after = load(ledger)?
+  for lease in after.leases { if lease.released == null and [lease.kind, lease.project, lease.name] == [ARCHIVE, wanted.project, upload.bucket] { after = released(after, lease, now) } }
+  saved(ledger, after)
+}
+
+## Record the credit that somebody has seen.
+export proc record_credit(ledger: Path, credit: Credit) -> Result[Unit, Error] {
+  if credit.nanos <= 0 or credit.expires <= credit.recorded or credit.who.trim() == "" or credit.source.trim() == "" { return Err(cloud.CloudError.Invalid("a credit has somebody who saw it, an amount, a day on which it expires, which is still to come, and a source")) }
+  let _held = locked(ledger)?
+  let before = load(ledger)?
+  saved(ledger, {...before, credits: before.credits + [credit]})
+}
+
+## Record what Google has reported for a month.
+export proc record_report(ledger: Path, report: Reported) -> Result[Unit, Error] {
+  let _held = locked(ledger)?
+  let before = load(ledger)?
+  saved(ledger, with_report(before, report))
+}
+
+## The ledger with a newer report for a month. What was reported once is never taken back.
+export pure with_report(ledger: Ledger, report: Reported) -> Ledger {
+  let known = reported_for(ledger, report.month)
+  let both = if known == null { report } else { {...report, charged: larger(known.charged, report.charged), through: larger(known.through, report.through)} }
+  {...ledger, reported: [item for item in ledger.reported if item.month != report.month] + [both]}
+}
+
+## Ask Google whether the thing of a lease still exists, and end the lease if not. Returns what was found, in words.
+export proc reconcile(call: cloud.Call, ledger: Path, lease: Lease, now: Int) -> Result[Str, Error] {
+  let label = called(lease.kind, lease.name)
+  if lease.kind == ARCHIVE { return Ok(f"{label}: ends with cloud.xsh remove") }
+  let directory = Path(lease.directory)
+  # Nothing may be sent for it meanwhile, and nothing that was sent may still be on its way.
+  if directory.exists()? {
+    let _held = cloud.locked(directory)?
+    if cloud.load(directory, lease.project)?.intent != null { return Ok(f"{label}: a change was interrupted; settle it first") }
+    return looked(call, ledger, lease, label, now)
+  }
+  if now - lease.since < ARRIVED { return Ok(f"{label}: a request for it may still be on its way") }
+  looked(call, ledger, lease, label, now)
+}
+
+proc looked(call: cloud.Call, ledger: Path, lease: Lease, label: Str, now: Int) -> Result[Str, Error] {
+  let kinds = [kind for kind in [cloud.Network, cloud.Subnetwork, cloud.Firewall, cloud.Disk, cloud.Instance, cloud.Image] if f"{kind}" == lease.kind]
+  if kinds.is_empty() { return Err(cloud.CloudError.Invalid(f"{label}: not a kind of resource")) }
+  let reply = call("GET", cloud.address(lease.project, kinds[0], lease.location, lease.name), null)?
+  if reply.status == 200 {
+    let status = cloud.text(reply.body.get("status") ?? null)
+    return Ok(f"{label}: still there{if status == "" { "" } else { f", {status}" }}{if lease.until < now { ", although it was to be gone; delete it" } else { "" }}")
+  }
+  if reply.status != 404 { return Ok(f"{label}: {cloud.reason(reply)}") }
+  let _held = locked(ledger)?
+  saved(ledger, released(load(ledger)?, lease, now))?
+  Ok(f"{label}: gone")
+}
+
+## The question for BigQuery what Google has charged for in a month, by the standard export:
+## https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage
+export type Question = {url: Str, body: Map[Any]}
+
+# A sum of dollars as whole billionths.
+pure billionths(what: Str) -> Str {
+  f"CAST(ROUND(IFNULL(SUM({what}), 0) * 1000000000) AS INT64)"
+}
+
+# The credits of a row whose type passes a test.
+pure credits_of(test: Str) -> Str {
+  f"(SELECT IFNULL(SUM(CAST(c.amount AS NUMERIC)), 0) FROM UNNEST(credits) c WHERE c.type {test} 'FREE_TIER')"
+}
+
+## That question for a table.
+export pure question(table: Str, month: Str) -> Result[Question, cloud.CloudError] {
+  if !TABLE.matches(table) or !is_month(month) { return Err(cloud.CloudError.Invalid("not a billing export and a month")) }
+  let body: Map[Any] = {
+    query: f"SELECT {billionths("CAST(cost AS NUMERIC)")}, {billionths(credits_of("="))}, {billionths(credits_of("!="))}, UNIX_SECONDS(MAX(usage_end_time)), IFNULL(STRING_AGG(DISTINCT currency), '') FROM `{table}` WHERE invoice.month = @month",
+    useLegacySql: false, parameterMode: "NAMED", timeoutMs: 25000, maximumBytesBilled: "1073741824",
+    queryParameters: [{name: "month", parameterType: {type: "STRING"}, parameterValue: {value: month.replace("-", with: "")}}],
+  }
+  Ok(Question(url: f"https://bigquery.googleapis.com/bigquery/v2/projects/{table.split(".")[0]}/queries", body:))
+}
+
+## What BigQuery answered, or null if the export has nothing for the month yet.
+export pure answered(month: Str, reply: cloud.Response, now: Int) -> Result[Reported?, cloud.CloudError] {
+  let odd = refused(f"reading the billing export: {if reply.status == 200 { "BigQuery did not answer with one whole row" } else { cloud.reason(reply) }}")
+  let rows = cloud.items_of(reply.body.get("rows") ?? null)
+  if reply.status != 200 or reply.body.get("jobComplete") != Ok(true) or rows.len() != 1 { return Err(odd) }
+  let values = [cloud.object(cell).get("v") ?? null for cell in cloud.items_of(cloud.object(rows[0]).get("f") ?? null)]
+  if values.len() != 5 { return Err(odd) }
+  if values[3] == null { return Ok(null) }
+  let words = [cloud.text(value) for value in values]
+  if words[4] != "USD" { return Err(refused(f"the billing export is in {words[4]}, and only US dollars can be compared here")) }
+  let numbers = [word.parse_int() for word in words[..4]]
+  if true in [value is Err(_) for value in numbers] { return Err(odd) }
+  let amounts = [value ?? 0 for value in numbers]
+  # Google reports credits as negative costs.
+  Ok(Reported(month:, read: now, through: smaller(amounts[3], now), gross: amounts[0], free: -amounts[1], credits: -amounts[2], charged: amounts[0] + amounts[1]))
+}
+
+## The three amounts for a month, and what stands behind them. `left` is what may still be planned, and `doubts` are why nothing may be admitted now.
+export type Costs = {month: Str, estimate: Int, fixed: Int, committed: Int, planned: Int, budget: Int, left: Int, leases: List[Lease], reported: Reported?, credit: Credit?, doubts: List[Str]}
+
+## All of it for a month.
+export pure costs(policy: Policy, ledger: Ledger, month: Str, now: Int) -> Costs {
+  let from = start_of(month)
+  let to = start_of(month_after(month))
+  let sum = committed(policy, ledger, month, now)
+  Costs(
+    month:, estimate: estimated(policy, ledger, month, now), fixed: cost(policy.rate, from, to, from, to), committed: sum, planned: policy.planned, budget: policy.month,
+    left: larger(policy.planned - sum, 0), leases: [lease for lease in ledger.leases if lease.since < to and (lease.released ?? to) >= from], reported: reported_for(ledger, month),
+    credit: if ledger.credits.is_empty() { null } else { ledger.credits[-1] }, doubts: doubts(policy, ledger, now, now),
+  )
+}
+
+pure below_zero(nanos: Int) -> Str {
+  if nanos < 0 { "-" + cloud_prices.dollars(-nanos) } else { cloud_prices.dollars(nanos) }
+}
+
+# How a lease stands.
+pure standing(lease: Lease, now: Int) -> Str {
+  let released = lease.released
+  if released != null { return f"gone since {age(released, now)}" }
+  if now > lease.until { return "it was to be gone; run costs reconcile" }
+  f"{if lease.ends { "Google ends it" } else { "planned" }} for {(lease.until - now + HOUR - 1) / HOUR} more hours"
+}
+
+## The three amounts as text.
+export pure render(found: Costs, now: Int) -> Str {
+  let report = found.reported
+  let leases = [f"  {called(lease.kind, lease.name)}: {cloud_prices.dollars(lease.list * 24)} a day, at most {cloud_prices.dollars(lease.most * 24)}; {standing(lease, now)}" for lease in found.leases]
+  ([
+    f"{found.month}, in UTC",
+    f"estimate:  {cloud_prices.dollars(found.estimate)} at the prices that were read, {cloud_prices.dollars(found.fixed)} of it for what exists all the time",
+    f"committed: at most {cloud_prices.dollars(found.committed)} of the {cloud_prices.dollars(found.planned)} that may be planned, in a budget of {cloud_prices.dollars(found.budget)}",
+  ] + leases + [
+    if report == null { "reported:  nothing" } else {
+      f"reported:  {below_zero(report.gross)}, less {below_zero(report.free)} free and {below_zero(report.credits)} credits, is {below_zero(report.gross - report.free - report.credits)}; read {age(report.read, now)}, with usage until {age(report.through, now)}"
+    },
+    credited(found.credit, now),
+  ]).join("\n")
+}
+
+pure credited(credit: Credit?, now: Int) -> Str {
+  if credit == null { return "credit:    nobody has recorded any" }
+  f"credit:    {cloud_prices.dollars(credit.nanos)}, seen by {credit.who} {age(credit.recorded, now)} ({credit.source}); {if credit.expires <= now { "expired" } else { f"expires in {(credit.expires - now) / DAY} days" }}"
+}
+
+## What may still be planned, and why nothing may be.
+export pure render_status(found: Costs, now: Int) -> Str {
+  let open = [lease for lease in found.leases if lease.released == null].len()
+  ([f"{found.month}: {cloud_prices.dollars(found.left)} of {cloud_prices.dollars(found.planned)} may still be planned; {open} leases are open", credited(found.credit, now)]
+    + [f"nothing may be made now: {doubt}" for doubt in found.doubts]).join("\n")
+}
+
+## The day that a text such as 2027-01-31 means: when it ends, or zero.
+export proc end_of_day(text: Str) [time] -> Int {
+  let start = stamp.parse(f"{text}T00:00:00Z")
+  if start == null { 0 } else { start + DAY }
+}

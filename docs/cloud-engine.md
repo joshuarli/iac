@@ -18,7 +18,7 @@ $X plan inventory/cloud/boxes.toml ~/.local/state/iac/cloud/boxes     # compare;
 sh bootstrap/pinned xsh tools/cloud_drill.xsh -- .work/drill    # kills real changes at every step
 ```
 
-Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine: it makes one, gives it another boot disk together with a data disk and Secure Boot, takes all that back, replaces it, and deletes it with its disks. It checks that the machine runs after each part and keeps its ID and internal address until it is replaced. That costs money, so ask the owner first. Its first run against Google got through three quarters of it in fifty minutes, and then stopped at a deletion of the machine that had ended on its own; what that change said was not kept then. The second run, with a new token for each change, reached the last deletion of the machine after about seventy minutes. Google then took more than the five minutes the engine waits, so the engine left the change for `settle`, which finished it.
+Run the drill whenever `lib/cloud.xsh` or `lib/cloud_google.xsh` changes. The owner has allowed that without asking each time: it makes only free `iac-trial-` networks and firewall rules, and deletes them. `cloud_drill.xsh -- .work/drill instance` does the same with a virtual machine: it makes one, gives it another boot disk together with a data disk and Secure Boot, takes all that back, replaces it, and deletes it with its disks. It checks that the machine runs after each part and keeps its ID and internal address until it is replaced. That costs money, so ask the owner first, and it has to fit [the budget](#the-budget). Its first run against Google got through three quarters of it in fifty minutes, and then stopped at a deletion of the machine that had ended on its own; what that change said was not kept then. The second run, with a new token for each change, reached the last deletion of the machine after about seventy minutes. Google then took more than the five minutes the engine waits, so the engine left the change for `settle`, which finished it.
 
 To try the drill itself without Google or a token, set `IAC_FAKE_GOOGLE` to a directory, for example `.work/drill/google`. It then uses the pretended Google of the tests. The drill stops if a change ends on its own before it can be killed, for example because Google refused it or a token expired, and prints what that change said. A change that the engine left for `settle`, because its connection failed, its answer was lost or Google had not finished it in time, is settled and counted as left unfinished instead. The third run against Google lost a connection while stopping the machine, about forty minutes in: the engine reported the network error as a plain failure then, although the change was recorded and `settle` finished it. A failed connection now leaves the change unfinished, as a lost answer always did. The fourth run got through all but the last few changes in about seventy minutes. It stopped at the deletion of a disk that Google had done in 150 milliseconds but did not list yet when `settle` asked, less than a second later, so `settle` said that nobody could know whether it happened. Twenty seconds later Google listed it, and `settle` finished it. While a change could still be sent again, a deletion of something that is gone but not listed now leaves the change unfinished, and the drill settles it again until Google lists it. The fifth run, with that change, killed and settled 94 of the 165 changes before it was stopped because the work was paused. The sixth, the first on Threadripper, stopped after nine changes, when a read before the change timed out: nothing had been sent, but the drill took the change for one that ended on its own. The drill now asks again when a read cannot reach Google. The seventh killed and settled all 132 changes of the four steps, and four more killed midway, in an hour. It then stopped at turning on the machine's deletion protection: Google did that 1.3 seconds after the change was written down and took 112 milliseconds, but did not list it yet when `settle` asked, so `settle` took the engine's own change for someone else's and told to give it up. Two minutes later Google listed it, and `settle` finished it. While a change could still be sent again, an update after which everything it would replace is already as it makes it now leaves the change unfinished too, and the drill settles it again until Google lists it; if Google never does, it is given up like any other change that nobody knows about. The eighth run, with that change, killed all 165 changes in 75 minutes, settled each and left nothing; none of its reads failed, and Google listed every change before `settle` asked, so that run did not need the new wait.
 
@@ -188,7 +188,7 @@ Beside `kind`, a resource can have:
 
 ### What it costs
 
-The amount is an estimate, and nothing enforces it. It is worked out from list prices over the hours given, before anything is asked of Google. It is not a cap on the bill, Google is told nothing about it, and nothing stops or deletes a resource when the hours are over, except [an instance with an end](#an-instance-that-google-ends). Use a budget in Google's billing console to be warned about what is actually charged.
+The amount is an estimate. It is worked out from list prices over the hours given, before anything is asked of Google. Google is told nothing about it, and nothing stops or deletes a resource when the hours are over, except [an instance with an end](#an-instance-that-google-ends). What the engine may make in a month is limited by [the budget](#the-budget). Neither is a cap on the bill: use a budget in Google's billing console too, to be warned about what is actually charged.
 
 `plan` prints what everything declared costs for a month of 744 hours at Google's list prices, whether it exists already or not. With an amount and a number of hours it refuses, before it asks Google anything, if that would cost more. Disks that are no longer declared but [not deleted yet](#another-boot-disk) count too, as they are recorded; `plan` knows them only after it has asked Google, and then refuses. The limit is saved with the plan, and `apply` holds all of this against it once more before it asks Google anything.
 
@@ -240,6 +240,31 @@ networkInterfaces = [{ subnetwork = "@subnetwork/boxes-subnet", accessConfigs = 
 - **Google finds the entry by its name.** So just before the request the engine looks whether that name still means this address, whether no IPv6 entry has the same one, and whether the IPv6 address is still there. If not, it sends nothing.
 - **It opens nothing by itself.** What may come in is decided by the firewall rules of the network. Without one that allows it, Google [denies all incoming traffic](https://docs.cloud.google.com/firewall/docs/firewalls), also to an instance with an external address.
 
+### The budget
+
+`inventory/cloud/budget.toml` says how much Google Cloud may cost in a calendar month for the whole billing account, and how much of that may be planned: $8.50 of $10. Before `apply` or `upload` sends anything, everything that it would make, start or give an external IPv4 address has to fit, all of it together. `settle` sends nothing that was not admitted.
+
+```sh
+$X costs                    # this month; or --month 2027-01, and --json with amounts in billionths of a dollar
+$X costs reconcile          # ask Google what is gone, so that it no longer counts
+$X budget status            # how much may still be planned, and what is missing
+$X budget credit WHO DOLLARS EXPIRES "where it was seen"    # EXPIRES is a day such as 2027-01-31
+```
+
+Three amounts are kept apart:
+
+- **estimate**: the prices that were read, for as long as everything was planned to last;
+- **committed**: the most that it can still cost. This is what has to fit. A Spot instance counts at the price of one that is not Spot, because Google can change the Spot price every day and promises no more than that it is lower. An instance that Google deletes by itself counts for its time and an hour more. Everything else, also a disk that is to go with its instance, counts until the end of the month, and in every later month, until Google says that it does not exist;
+- **reported**: what Google has charged, with the free allowance and other credits listed separately.
+
+What exists all the time, which is the declaration of boxes, is subtracted first, less the free allowance. That is $3.72 a month while boxes has its external IPv4 address, and nothing without it. Starting an instance of that declaration again is never refused.
+
+The engine refuses if a price is missing, there is more than one, or it was read too long ago: 60 days, or 7 for Spot. It also refuses something without an end, so plan with DOLLARS and HOURS. And it refuses if nobody has recorded the credit in the last 35 days, or if the credit expires before the end or is less than what can still be needed. No API of Google's tells the credit, so somebody has to look at it in the console and record it with `budget credit`.
+
+**The ledger** is `~/.local/state/iac/cloud/budget/ledger.json`, the same for all state directories. What is admitted is written there as a lease before the request is sent, under a lock, so two commands at once cannot both use the same money. A lease ends only when `costs reconcile` gets a 404 from Google, or `remove` has deleted the archive. A crash leaves it open. While a change is interrupted, `costs reconcile` leaves its leases alone; settle it first. Run it after a worker has ended, or the worker's disk goes on counting.
+
+**What Google reports** can be read from the standard [export of billing data to BigQuery](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage). This is off. To use it, turn the export on in the console, write the table's name into `export`, and let whoever runs `costs reconcile` read the table and run queries in its project (`roles/bigquery.dataViewer` on the dataset, `roles/bigquery.jobUser`, and the scope `bigquery.readonly` or `cloud-platform`); the engine's own roles do not have that. Up to the time that a report covers, the larger of the report and the ledger counts, so nothing counts twice. A report that comes late never leaves more to plan than there was.
+
 ### An instance that Google ends
 
 An instance bigger than `e2-small` is made only if Google deletes it by itself, so that it ends even if this machine does not run any more:
@@ -270,7 +295,7 @@ W=.work/worker; mkdir -p $W
 
 # Start
 $X upload $D $A
-$X plan $D $S 3 24                      # prints DIGEST
+$X plan $D $S 3 24                      # prints DIGEST; the budget has to allow it too
 $X apply $D $S DIGEST                   # if interrupted: $X settle $D $S, then plan and apply again
 $X remove $D $A                         # the archive is not needed once the image is made
 
@@ -301,6 +326,7 @@ echo 'project = "default-512823"' >$W/none.toml
 $X plan $W/none.toml $S
 $X apply $W/none.toml $S DIGEST
 $X remove $D $A                         # again, in case the first one was missed
+$X costs reconcile                      # so that none of it counts any more
 
 # Proof: each of the four is to be made anew, so Google has none of them. Do not apply this one.
 $X plan $D $W/proof 3 24
@@ -424,6 +450,8 @@ sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >
 
 ## Limits
 
+- The budget knows only what this engine makes on this machine for this user. What others make, what `adopt` records, traffic and taxes are not in it, except in what Google reports. Months are in UTC there, while Google's bill goes by Pacific time.
+- The billing export has been read from written examples only, never from BigQuery.
 - Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that is overwritten if it is to the same field. If it is to another one, the next plan reports it.
 - Google keeps operations for a limited time. If a resource was made by a change that is looked into after that, the engine cannot tell: after `abandon`, `plan` says that the resource exists, and `adopt` records it.
 - Two machines with a state directory each could both change the same resource. Use one machine; for boxes it is Threadripper, since 2026-12-21.

@@ -29,8 +29,16 @@ export type AfterStep = proc(step: Str) [env, fs, process, error] -> Result[Unit
 ## Milliseconds since this machine started, including the time it slept.
 export type Uptime = proc() [env, fs, time, error] -> Result[Int, Error]
 
+## Why something is about to cost money: it is made, it is started and its time begins anew, or a request for it that was admitted before is sent.
+export enum Billing: Str { Adds = "adds", Starts = "starts", Resumes = "resumes" }
+## A resource that is about to cost money.
+export type Billable = {resource: Resource, why: Billing}
+## Count what is about to cost money against the budget, and write that down, before anything is sent for it. An error means that it may not be sent.
+## `hours` is how long the plan is for, if it says so. All of it is admitted, or nothing.
+export type Admit = proc(directory: Path, project: Str, items: List[Billable], hours: Int?) [env, fs, process, time, error] -> Result[Unit, Error]
+
 ## The outside world.
-export type World = {call: Call, pause: Pause, uptime: Uptime, after: AfterStep}
+export type World = {call: Call, pause: Pause, uptime: Uptime, after: AfterStep, admit: Admit}
 
 ## The steps of one change, in order.
 export const STEPS = ["intended", "sent", "finished", "recorded"]
@@ -1567,11 +1575,37 @@ export pure only_recorded(state: State, reviewed: Plan) -> State {
   {...state, resources: resources}
 }
 
+# What a step makes cost money that did not before, or not at the time. Every other step costs nothing.
+pure billing(step: Step) -> Billing? {
+  if step.action == Create or step.verb == "addAccessConfig" { return Adds }
+  if step.verb == "start" { Starts } else { null }
+}
+
+# The declared resources that the steps of a plan make cost money, each once.
+pure billed(wanted: Declaration, steps: List[Step]) -> List[Billable] {
+  var found: List[Billable] = []
+  for item in wanted.resources {
+    let reasons = [billing(step) for step in steps if step.kind == item.kind and step.name == item.name]
+    if Adds in reasons { found += [Billable(resource: item, why: Adds)] } else if Starts in reasons { found += [Billable(resource: item, why: Starts)] }
+  }
+  found
+}
+
+# What a step is about to make, as a declaration would have it.
+pure as_declared(step: Step) -> Resource {
+  let needs = step.needs
+  let archive = if needs == null { null } else { Archive(bytes: needs.bytes, md5: needs.md5) }
+  Resource(kind: step.kind, location: step.location, name: step.name, protected: step.protected, detach: "", archive:, costs: step.costs, external_ipv4: "", internal_only: "", fields: step.fields)
+}
+
 ## Carry out exactly the reviewed plan. Refuses if the plan would be different now.
 export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory: Path, reviewed: Plan) -> Result[Unit, Error] {
   let _held = locked(directory)?
   var state = load(directory, wanted.project)?
   if json.encode(plan(schema, wanted, state, observe(world, wanted, state)?)?)? != json.encode({...reviewed, limit: null})? { return Err(CloudError.Stale("something changed since this plan was made; plan again")) }
+  let most = reviewed.limit
+  let due = billed(wanted, reviewed.steps)
+  if !due.is_empty() { world.admit(directory, wanted.project, due, if most == null { null } else { most.hours })? }
   let resources = only_recorded(state, reviewed).resources
   if resources != state.resources { state = save(directory, {...state, resources: resources})? }
   for step in reviewed.steps {
@@ -1807,6 +1841,9 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
     if !blocked.is_empty() { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {blocked.join("; ")}")) }
     let archive = archive_problem(world, step)?
     if archive != "" { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {archive}")) }
+    if billing(step) != null {
+      if let Err(failure) = world.admit(directory, state.project, [Billable(resource: as_declared(step), why: Resumes)], null) { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {failure.message}")) }
+    }
     if outdated(found.asked, world.uptime()?) { return Err(CloudError.Unfinished(f"{label}: this machine slept or stalled just before sending; settle it")) }
     # Google ignores a request whose ID it has already seen, and refuses labels for an old fingerprint, so sending one again is safe.
     let reply = world.call(sending.method, sending.url, sending.body)?

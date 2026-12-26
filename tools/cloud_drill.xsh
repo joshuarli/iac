@@ -6,6 +6,7 @@
 ##! If IAC_FAKE_GOOGLE names a directory, the pretended Google of the tests is used, and no token is needed.
 
 use lib.cloud
+use lib.cloud_budget
 use lib.cloud_google
 use tests.support.cloud_story
 use tests.support.crash
@@ -29,7 +30,7 @@ proc is_pretended() -> Bool {
 }
 
 proc world(after: cloud.AfterStep) -> cloud.World {
-  cloud.World(call: if is_pretended() { fake_google.call } else { cloud_google.call }, pause: cloud_google.pause, uptime: cloud_google.uptime, after:)
+  cloud.World(call: if is_pretended() { fake_google.call } else { cloud_google.call }, pause: cloud_google.pause, uptime: cloud_google.uptime, after:, admit: if is_pretended() { fake_google.admit } else { cloud_budget.admit })
 }
 
 proc schema_of(root: Path) -> Result[Map[Any], Error] {
@@ -145,7 +146,8 @@ proc perform() -> Result[Unit, Error] {
     let directory = Path(args[1])
     let wanted = declared(schema, Path(args[2]))?
     let state = cloud.load(directory, wanted.project)?
-    let outcome = cloud.apply(world(die), schema, wanted, directory, cloud.plan(schema, wanted, state, observed(wanted, state)?)?)
+    # The budget admits only what is to end.
+    let outcome = cloud.apply(world(die), schema, wanted, directory, {...cloud.plan(schema, wanted, state, observed(wanted, state)?)?, limit: cloud.Limit(nanos: 1000000000, hours: 3)})
     if let Err(failure) = outcome {
       if failure is cloud.CloudError.Unfinished {
         eprint f"drill: {failure.message}"

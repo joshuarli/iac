@@ -166,7 +166,7 @@ proc stop(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 pure world() -> cloud.World {
-  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop)
+  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop, admit: fake_google.admit)
 }
 
 proc schema() -> Result[Map[Any], Error] {
@@ -1567,7 +1567,7 @@ proc switch_off(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 proc applied_and_switched_off(at: Trial, body: Str, plan: cloud.Plan) -> Result[Unit, Error] {
-  let world = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: switch_off)
+  let world = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: switch_off, admit: fake_google.admit)
   env ({IAC_FAKE_GOOGLE: at.google}) { cloud.apply(world, at.schema, declared(at, body)?, at.state, plan)? }
 }
 

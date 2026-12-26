@@ -48,7 +48,7 @@ proc stop(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 pure world() -> cloud.World {
-  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop)
+  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop, admit: fake_google.admit)
 }
 
 proc committed() -> Result[Str, Error] {
