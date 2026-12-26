@@ -40,7 +40,7 @@ revision fails. `make check` does not run the comparison.
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
 - `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill, and `deploy-units.sh`.
-- `tests/`: XSH tests (`tests/xsh/`), delegation tests, the life drill and fixtures.
+- `tests/`: XSH tests (`tests/xsh/`), the cloud engine's model searches (`tests/models/`), delegation tests, the life drill and fixtures.
 
 ## Boxes
 
@@ -131,7 +131,7 @@ bin/iac restore tansu BACKUP_DIGEST --yes
 
 `make check` runs `xsht check` and the XSH test suite and validates the committed inventory. It never contacts a host.
 
-`.github/workflows/check.yml` runs `make check`, `make accept-engine` and
+`.github/workflows/check.yml` runs `make check`, `make models`, `make accept-engine` and
 `make accept-delegation` on push and pull request with the pinned XSH runtime
 and `jaq`; it checks out the four sibling repositories at the revisions in
 `tests/fixtures/delegation/integration.toml`.
