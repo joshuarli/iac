@@ -1,5 +1,6 @@
 use bundle
 use disk_archive
+use hardware
 use support
 
 const PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake boxes"
@@ -14,6 +15,12 @@ test the_finishing_script_takes_exactly_one_public_key {
 
 test the_committed_lock_names_one_installer_image {
   assert disk_archive.installer_digest(p"image/packages.lock".read_text()?)?.count_chars() == 64
+}
+
+test an_image_is_built_only_for_a_known_architecture {
+  let names = [hardware.hardware(name)?.lock for name in ["x86_64", "aarch64", "arm64"]]
+  assert names == ["packages.lock", "packages-aarch64.lock", "packages-aarch64.lock"]
+  assert hardware.hardware("riscv64") is Err(_)
 }
 
 # An image's directory, made the way the build makes it.

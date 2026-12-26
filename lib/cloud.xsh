@@ -29,8 +29,16 @@ export type AfterStep = proc(step: Str) [env, fs, process, error] -> Result[Unit
 ## Milliseconds since this machine started, including the time it slept.
 export type Uptime = proc() [env, fs, time, error] -> Result[Int, Error]
 
+## Why something is about to cost money: it is made, it is started and its time begins anew, or a request for it that was admitted before is sent.
+export enum Billing: Str { Adds = "adds", Starts = "starts", Resumes = "resumes" }
+## A resource that is about to cost money.
+export type Billable = {resource: Resource, why: Billing}
+## Count what is about to cost money against the budget, and write that down, before anything is sent for it. An error means that it may not be sent.
+## `hours` is how long the plan is for, if it says so. All of it is admitted, or nothing.
+export type Admit = proc(directory: Path, project: Str, items: List[Billable], hours: Int?) [env, fs, process, time, error] -> Result[Unit, Error]
+
 ## The outside world.
-export type World = {call: Call, pause: Pause, uptime: Uptime, after: AfterStep}
+export type World = {call: Call, pause: Pause, uptime: Uptime, after: AfterStep, admit: Admit}
 
 ## The steps of one change, in order.
 export const STEPS = ["intended", "sent", "finished", "recorded"]
@@ -38,8 +46,11 @@ export const STEPS = ["intended", "sent", "finished", "recorded"]
 ## A resource as declared. Links to other resources are complete. `location` is global, regions/NAME or zones/NAME.
 ## No plan deletes or replaces it while it is `protected`. `costs` names everything about it that Google may charge for. `detach` is the
 ## boot disk that a plan may take off a protected instance, for which it stops it; empty for none. `archive` is what an image is made from, as
-## `upload` reports it.
-export type Resource = {kind: Kind, location: Str, name: Str, protected: Bool, detach: Str, archive: Archive?, costs: List[Str], fields: Map[Any]}
+## `upload` reports it. `external_ipv4` says why an instance has an external IPv4 address, and `internal_only` why it may lose the last external
+## address it has; both are empty for no reason.
+export type Resource = {
+  kind: Kind, location: Str, name: Str, protected: Bool, detach: Str, archive: Archive?, costs: List[Str], external_ipv4: Str, internal_only: Str, fields: Map[Any],
+}
 ## The size and the MD5, in Base64, of the archive of a disk image.
 export type Archive = {bytes: Int, md5: Str}
 ## Where archives of disk images are put. `costs` is as in a resource.
@@ -84,7 +95,8 @@ export type Recorded = {kind: Kind, location: Str, name: Str, id: Str, protected
 export type Intent = {request: Str, at: Int, step: Step}
 ## A change that was given up without knowing whether it happened, or whose result someone replaced before it was recorded: when, and the ID of the resource that then had its name, or an empty text.
 export type Abandoned = {intent: Intent, at: Int, found: Str}
-## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out. What could not be read is named in `unseen`.
+## What Google has of the declared resources, by KIND/NAME. One that does not exist is left out. What could not be read is named in `unseen`. An external
+## IPv4 address that an instance is to lose is there too, as address/IP, if someone has reserved it.
 export type Live = {resources: Map[Map[Any]], unseen: List[Str]}
 ## Everything made or adopted here, the change that was interrupted, if any, and the changes that were given up.
 export type State = {project: Str, resources: List[Recorded], intent: Intent?, abandoned: List[Abandoned]}
@@ -107,6 +119,11 @@ const DEVICE = rx"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
 const INTERFACE = rx"^nic[0-9]+$"
 # The only kind of external IPv4 address: https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/addAccessConfig
 const NAT = "ONE_TO_ONE_NAT"
+# The method that takes that away. The field has another one that adds it; see `VERBS`.
+const CLOSES = "deleteAccessConfig"
+# The name of an entry of external addresses. Google's own one has a space in it.
+const ACCESS = rx"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,62}$"
+const IPV4 = rx"^[0-9]{1,3}([.][0-9]{1,3}){3}$"
 const PROJECT = rx"^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
 # Google ignores a request whose ID it has seen, but does not say for how long it remembers one.
 const REPEATABLE_MS = 600000
@@ -246,10 +263,15 @@ export pure gigabytes(count: Int) -> Int {
   (count + 1073741823) / 1073741824
 }
 
+# The region that a location is or belongs to.
+pure region_of(location: Str) -> Str {
+  let area = location.split("/")[-1].split("-")
+  if location.starts_with("zones/") { area[..area.len() - 1].join("-") } else { area.join("-") }
+}
+
 ## What Google may charge for in a resource, and what nobody can tell from its declaration.
 export pure charges(schema: Map[Any], project: Str, item: Resource) -> Result[Charges, Error] {
-  let area = item.location.split("/")[-1].split("-")
-  let region = if item.location.starts_with("zones/") { area[..area.len() - 1].join("-") } else { area.join("-") }
+  let region = region_of(item.location)
   let full = complete(schema, item.kind, item.fields)?
   let problems = [f"{path}: whether this costs something is not known here" for path in unnamed(typed(item.kind, full)?, item.fields, "")]
   match item.kind {
@@ -264,11 +286,19 @@ export pure charges(schema: Map[Any], project: Str, item: Resource) -> Result[Ch
       let sort_of_disk = (disk.type ?? "").split("/")[-1]
       # Some images have a licence fee.
       let image = disk.sourceImage ?? ""
+      # Google charges for these beyond what every volume has, and gives a volume that does not declare them more of both the larger it is:
+      # https://docs.cloud.google.com/compute/docs/disks/hd-types/hyperdisk-balanced
+      let asked = [disk.provisionedIops ?? "", disk.provisionedThroughput ?? ""]
+      let tuned = sort_of_disk == "hyperdisk-balanced"
+      let beyond = if tuned { [(asked[0].parse_int() ?? 0) - 3000, (asked[1].parse_int() ?? 0) - 140] } else { [0, 0] }
+      let extra = [Charge(cost: f"{beyond[index]} more {unit} hyperdisk-balanced", what: f"hyperdisk-balanced {unit}", amount: beyond[index], region:) for index in range(2) for unit in [["IOPS", "MBps"][index]] if beyond[index] > 0]
       let owner = if "projects/" in image { image.split("projects/")[1].split("/")[0] } else { project }
       Ok(Charges(
-        found: [Charge(cost: f"{size} GB {sort_of_disk}", what: sort_of_disk, amount: size.parse_int() ?? 0, region:)]
+        found: [Charge(cost: f"{size} GB {sort_of_disk}", what: sort_of_disk, amount: size.parse_int() ?? 0, region:)] + extra
           + (if owner == project { [] } else { [Charge(cost: f"image of {owner}", what: f"image of {owner}", amount: 1, region:)] }),
-        problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] }),
+        problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] })
+          + (if tuned and true in [value.parse_int() is Err(_) for value in asked] { ["provisionedIops and provisionedThroughput must be declared, because they decide the cost"] } else { [] })
+          + (if tuned { [] } else { [f"{field}: whether this costs something is not known here" for field in ["provisionedIops", "provisionedThroughput"] if field in item.fields] }),
       ))
     }
     Image => {
@@ -282,14 +312,19 @@ export pure charges(schema: Map[Any], project: Str, item: Resource) -> Result[Ch
     }
     Instance => {
       let machine = full.require(cloud_types.Instance)?
-      let model = (machine.machineType ?? "").split("/")[-1]
+      let rules = machine.scheduling
+      let given = if rules == null { null } else { rules.provisioningModel }
+      let terms = if given == null { "STANDARD" } else { f"{given}" }
+      let preemptible = rules != null and (rules.preemptible ?? false)
+      let model = (machine.machineType ?? "").split("/")[-1] + (if terms == "SPOT" { " Spot" } else { "" })
       let attached = machine.disks ?? []
       let made = [index for index in range(attached.len()) if (attached[index].source ?? "") == ""]
       let external = [address for wire in machine.networkInterfaces ?? [] for address in wire.accessConfigs ?? []]
       Ok(Charges(
         found: [Charge(cost: model, what: model, amount: 1, region:)]
           + [Charge(cost: "external IPv4 address", what: "external IPv4 address", amount: 1, region:) for _address in external],
-        problems: problems + [f"disks[{index}]: declare the disk as a resource and link to it" for index in made],
+        problems: problems + [f"disks[{index}]: declare the disk as a resource and link to it" for index in made]
+          + (if terms not in ["SPOT", "STANDARD"] or (preemptible and terms != "SPOT") { ["scheduling: the price is known only for provisioningModel SPOT and STANDARD, and preemptible only with SPOT"] } else { [] }),
       ))
     }
   }
@@ -591,7 +626,7 @@ pure linked(links: Map[Str], value: Any) -> Result[Any, CloudError] {
 
 ## Read a declaration and check it against Google's description, without asking Google.
 export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] {
-  let unspoken: Map[Any] = {archive: null, costs: [], detach: ""}
+  let unspoken: Map[Any] = {archive: null, costs: [], detach: "", external_ipv4: "", internal_only: ""}
   let without: Map[Any] = {resources: [], upload: null}
   let document = filled_in(merged(without, toml.decode(body)?.require(Map[Any])?), unspoken)?.require(Document)?
   let names = [f"{item.kind}/{item.name}" for item in document.resources]
@@ -620,6 +655,7 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
       found += [f"{names[index]}.archive: must be the size and the MD5 that `upload` prints, for an image made from an archive that it uploaded"]
     }
     if item.detach != "" and (item.kind != Instance or !item.detach.starts_with("@disk/")) { found += [f"{names[index]}.detach: must be a disk of an instance, as @disk/NAME"] }
+    found += [f"{names[index]}{problem}" for problem in unexplained(item, fields)]
     resources += [{...item, fields: fields, detach: text(linked(links, item.detach)?)}]
   }
   let upload = document.upload
@@ -629,6 +665,17 @@ export pure declared(schema: Map[Any], body: Str) -> Result[Declaration, Error] 
   }
   if !found.is_empty() { return Err(CloudError.Invalid(found.join("\n"))) }
   Ok(Declaration(project: document.project, resources: ordered(document.project, resources)?, upload:))
+}
+
+# What is wrong with the reasons that a resource gives for its external addresses. An external IPv4 address costs money and is open to everyone, so
+# having one is the exception.
+pure unexplained(item: Resource, fields: Map[Any]) -> List[Str] {
+  let given = [item.external_ipv4.trim() != "", item.internal_only.trim() != ""]
+  if item.kind != Instance { return if true in given { [": only an instance has external_ipv4 or internal_only"] } else { [] } }
+  let has = true in [!items_of(object(wire).get("accessConfigs") ?? null).is_empty() for wire in items_of(fields.get("networkInterfaces") ?? null)]
+  (if has and !given[0] { [": it has an external IPv4 address, which costs money; declare why, as external_ipv4 = \"...\", or declare accessConfigs = []"] } else { [] })
+    + (if !has and given[0] { [".external_ipv4: gives a reason for an external IPv4 address, but none is declared"] } else { [] })
+    + (if has and given[1] { [".internal_only: gives a reason to have no external address, but one is declared"] } else { [] })
 }
 
 pure mentions(value: Any, wanted: Str) -> Bool {
@@ -716,7 +763,35 @@ export proc observe(world: World, wanted: Declaration, state: State) -> Result[L
       Err(failure) => { return Err(failure) }
     }
   }
+  for item in wanted.resources {
+    if item.kind != Instance { continue }
+    for address in losing(item.fields, found.get(f"instance/{item.name}") ?? {}) {
+      let name = reserved_as(world, wanted.project, item.location, address)?
+      if name != "" { found[f"address/{address}"] = {name: name} }
+    }
+  }
   Ok(Live(resources: found, unseen:))
+}
+
+# The external IPv4 addresses of an instance's interfaces that are declared to have none.
+pure losing(wanted: Map[Any], live: Map[Any]) -> List[Str] {
+  let have = items_of(live.get("networkInterfaces") ?? null)
+  var found: List[Str] = []
+  for index, item in items_of(wanted.get("networkInterfaces") ?? null) {
+    let wire = object(item)
+    if index >= have.len() or "accessConfigs" not in wire or !items_of(wire.get("accessConfigs") ?? null).is_empty() { continue }
+    found += [text(object(entry).get("natIP") ?? null) for entry in items_of(object(have[index]).get("accessConfigs") ?? null)]
+  }
+  [address for address in found if IPV4.matches(address)]
+}
+
+# The name under which someone has reserved an external IPv4 address, or an empty text. Google charges for a reserved one also while nothing uses it:
+# https://cloud.google.com/vpc/network-pricing
+proc reserved_as(world: World, project: Str, zone: Str, address: Str) -> Result[Str, Error] {
+  let reply = world.call("GET", f"{API}projects/{project}/regions/{region_of(zone)}/addresses?filter=address%3D%22{address}%22", null)?
+  if reply.status != 200 { return Err(CloudError.Refused(f"looking whether {address} is reserved: {reason(reply)}")) }
+  let found = [object(item) for item in items_of(reply.body.get("items") ?? null) if object(item).get("address") == Ok(address)]
+  Ok(if found.is_empty() { "" } else { text(found[0].get("name") ?? null) })
 }
 
 pure seen(observed: Live, kind: Kind, name: Str) -> Map[Any]? {
@@ -1059,26 +1134,53 @@ pure unaddressed(value: Any) -> Any {
   }
 }
 
-# What to send for each network interface that is to get an external IPv4 address, or null if anything else about the interfaces is to change. It is
-# empty if an address that is declared as gone is gone already. Nothing is taken away by this, so it is done to a protected instance too.
-pure opened(before: Map[Any], wanted: Map[Any], live: Map[Any]) -> List[Map[Any]]? {
+# The external IPv6 addresses of an instance.
+pure outside_ipv6(live: Map[Any]) -> List[Str] {
+  [
+    text(object(entry).get("externalIpv6") ?? null)
+    for wire in items_of(live.get("networkInterfaces") ?? null) for entry in items_of(object(wire).get("ipv6AccessConfigs") ?? null)
+    if text(object(entry).get("externalIpv6") ?? null) != ""
+  ]
+}
+
+# An instance without the external IPv4 addresses of the interfaces with these names.
+pure without_ipv4(live: Map[Any], names: List[Str]) -> Map[Any] {
+  if names.is_empty() { return live }
+  live.set("networkInterfaces", [if text(object(wire).get("name") ?? null) in names { object(wire).remove("accessConfigs") } else { object(wire) } for wire in items_of(live.get("networkInterfaces") ?? null)])
+}
+
+# A request that gives a network interface an external IPv4 address, or takes it away.
+type Outside = {verb: Str, body: Map[Any], address: Str, changes: List[Change]}
+
+# What to send for each network interface that is to get an external IPv4 address or to lose it, or null if anything else about the interfaces is to
+# change. It is empty if an address that is declared as gone is gone already. The instance stays as it is otherwise, so this is done to a protected one too.
+pure opened(before: Map[Any], wanted: Map[Any], live: Map[Any]) -> List[Outside]? {
   let field = "networkInterfaces"
   let list = "accessConfigs"
   let had = items_of(before.get(field) ?? null)
   let want = items_of(wanted.get(field) ?? null)
   let have = items_of(live.get(field) ?? null)
   if want.len() != have.len() or (field in before and had.len() != want.len()) { return null }
-  var bodies: List[Map[Any]] = []
+  var found: List[Outside] = []
   for index, item in want {
     let wire = object(item)
     if field in before and !covers(if list in wire { object(had[index]).remove(list) } else { had[index] }, wire) { return null }
     if covers(wire, have[index]) { continue }
     let entries = items_of(wire.get(list) ?? null)
-    if entries.len() != 1 or !items_of(object(have[index]).get(list) ?? null).is_empty() or !covers(wire.remove(list), have[index]) { return null }
-    if (object(entries[0]).get("type") ?? NAT) != NAT { return null }
-    bodies += [merged({networkInterface: object(have[index]).get("name") ?? null, type: NAT}, object(entries[0]))]
+    let present = items_of(object(have[index]).get(list) ?? null)
+    if entries.len() + present.len() != 1 or !covers(wire.remove(list), have[index]) { return null }
+    let entry = object((entries + present)[0])
+    if (entry.get("type") ?? NAT) != NAT { return null }
+    let name = text(object(have[index]).get("name") ?? null)
+    if present.is_empty() {
+      found += [Outside(verb: "addAccessConfig", body: merged({networkInterface: name, type: NAT}, entry), address: "", changes: [Change(path: outside_of(name), from: null, to: NAT)])]
+    } else {
+      # Another address than the one in the plan is not taken away.
+      let address = text(entry.get("natIP") ?? null)
+      found += [Outside(verb: CLOSES, body: {networkInterface: name, accessConfig: entry.get("name") ?? null}, address:, changes: [Change(path: outside_of(name), from: NAT, to: null), Change(path: f"{field}[{index}].{list}[0].natIP", from: address, to: null)])]
+    }
   }
-  bodies
+  found
 }
 
 # An instance with the recorded entries of these lists of external addresses where Google lists none. Google may leave an entry out together with the
@@ -1099,7 +1201,7 @@ pure readdressed(before: Map[Any], live: Map[Any], lists: List[Str]) -> Map[Any]
 }
 
 # The updates that make a resource match, or null if some change cannot be made in place.
-pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Change], near: List[Str]) -> List[Step]? {
+pure updates(item: Resource, known: Recorded, live: Map[Any], observed: Live, changes: List[Change], near: List[Str]) -> List[Step]? {
   let fields_in_place = changeable(item.kind)
   if true in [top(change.path) not in fields_in_place for change in changes] { return null }
   # Google lets a subnetwork choose this once.
@@ -1115,8 +1217,20 @@ pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Chan
   let rewires = true in [top(change.path) in ["disks", "shieldedInstanceConfig"] for change in changes]
   let resumes = item.kind == Instance and known.restart != null and status_of(live) == STOPPED and !rewires
   var steps: List[Step] = if resumes { [started({...update, fields: known.fields}, live)] } else { [] }
-  # An address comes last, because one that an instance has before it is stopped is lost again.
-  let sequence = [field for field in fields_in_place if field != "networkInterfaces"] + [field for field in fields_in_place if field == "networkInterfaces"]
+  let wires = "networkInterfaces"
+  var outsides: List[Outside] = []
+  if true in [top(change.path) == wires for change in changes] {
+    let found = opened(known.fields, item.fields, live)
+    if found == null { return null }
+    outsides = found
+  }
+  let closing = [text(one.body.get("networkInterface") ?? null) for one in outsides if one.verb == CLOSES]
+  if !closing.is_empty() and closing.len() != outsides.len() { return null }
+  # A new address comes last, because one that an instance has before it is stopped is lost again. One that is to go is taken away first: stopping
+  # would change it, and then it would not be the one in the plan.
+  let others = [field for field in fields_in_place if field != wires]
+  let sequence = if closing.is_empty() { others + [wires] } else { [wires] + others }
+  let after = without_ipv4(live, closing)
   var left = [field for field in sequence if true in [top(change.path) == field for change in changes]]
   while !left.is_empty() {
     let field = left[0]
@@ -1138,14 +1252,17 @@ pure updates(item: Resource, known: Recorded, live: Map[Any], changes: List[Chan
         steps += [{...part, body: body}]
       }
       "disks" | "shieldedInstanceConfig" => {
-        let own = rewired(part, known, live, changes, near)
+        let own = rewired(part, known, after, changes, near)
         if own == null { return null }
         steps += own
       }
       "networkInterfaces" => {
-        let bodies = opened(known.fields, item.fields, live)
-        if bodies == null { return null }
-        steps += [{...part, body: body, changes: [Change(path: outside_of(text(body.get("networkInterface") ?? null)), from: null, to: NAT)]} for body in bodies]
+        let left_over = (outside_ipv6(live) + [""])[0]
+        for one in outsides {
+          let reserved = text((observed.resources.get(f"address/{one.address}") ?? {}).get("name") ?? null)
+          let known_too: Map[Any] = if one.verb == CLOSES { {keeps: left_over, reserved: reserved, why: item.internal_only} } else { {} }
+          steps += [{...part, verb: one.verb, body: merged(one.body, known_too), changes: one.changes}]
+        }
       }
       else => { steps += [{...part, body: {...object(wanted), fingerprint: object(have).get("fingerprint") ?? null}}] }
     }
@@ -1220,13 +1337,19 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
       problems += [f"{label}: {change.path} is {shown(change.from)}, not {shown(change.to)}; {limit(item.kind)}" for change in changes]
     } else if !changes.is_empty() or known.restart != null {
       problems += unpaid(schema, wanted.project, item)
-      let parts = updates(item, known, live, changes, nearby(wanted, item))
+      let parts = updates(item, known, live, observed, changes, nearby(wanted, item))
       if parts != null {
         own = parts
         if item.kind != Instance { steps += parts } else {
           if known.restart != null or true in [part.verb in SWAP + ["updateShieldedInstanceConfig"] for part in parts] { problems += [f"{label}: {hindrance}" for hindrance in hindrances(wanted, item, known, live, observed, parts)] }
           let verbs = [part.verb for part in parts]
           if "addAccessConfig" in verbs and "start" not in verbs and status_of(live) != RUNNING { problems += [f"{label}: it is {status_of(live)}, and gets an external IPv4 address only while it runs; plan again when it is {RUNNING}"] }
+          for part in parts {
+            if part.verb != CLOSES { continue }
+            if status_of(live) != RUNNING { problems += [f"{label}: it is {status_of(live)}, and loses its external IPv4 address only while it runs, because only then Google says which one that is; plan again when it is {RUNNING}"] }
+            problems += [f"{label}: {problem}" for problem in blocking(part, live)]
+            if text(part.body.get("keeps") ?? null) == "" and item.internal_only.trim() == "" { problems += [f"{label}: without its external IPv4 address it has no external address at all, because it has no external IPv6 address; declare why that is right, as internal_only = \"...\", if it is"] }
+          }
           let detaching = [index + 1 for index in range(parts.len()) if parts[index].verb == "detachDisk"]
           let free = if detaching.is_empty() { 0 } else { detaching[-1] }
           taken += parts[..free]
@@ -1271,7 +1394,7 @@ export pure plan(schema: Map[Any], wanted: Declaration, state: State, observed: 
   var surplus: List[Resource] = []
   for item in state.resources {
     if f"{item.kind}/{item.name}" in names { continue }
-    surplus += [Resource(kind: item.kind, location: item.location, name: item.name, protected: item.protected, detach: "", archive: null, costs: [], fields: item.fields)]
+    surplus += [Resource(kind: item.kind, location: item.location, name: item.name, protected: item.protected, detach: "", archive: null, costs: [], external_ipv4: "", internal_only: "", fields: item.fields)]
     let label = f"{item.kind} {item.name} is no longer declared"
     if !allowed(wanted.project, item.kind, item.location, item.name) { problems += [f"{label}; {limit(item.kind)}"] }
     if item.protected { problems += [f"{label}, but it is protected; declare it as not protected and apply that first"] }
@@ -1452,11 +1575,37 @@ export pure only_recorded(state: State, reviewed: Plan) -> State {
   {...state, resources: resources}
 }
 
+# What a step makes cost money that did not before, or not at the time. Every other step costs nothing.
+pure billing(step: Step) -> Billing? {
+  if step.action == Create or step.verb == "addAccessConfig" { return Adds }
+  if step.verb == "start" { Starts } else { null }
+}
+
+# The declared resources that the steps of a plan make cost money, each once.
+pure billed(wanted: Declaration, steps: List[Step]) -> List[Billable] {
+  var found: List[Billable] = []
+  for item in wanted.resources {
+    let reasons = [billing(step) for step in steps if step.kind == item.kind and step.name == item.name]
+    if Adds in reasons { found += [Billable(resource: item, why: Adds)] } else if Starts in reasons { found += [Billable(resource: item, why: Starts)] }
+  }
+  found
+}
+
+# What a step is about to make, as a declaration would have it.
+pure as_declared(step: Step) -> Resource {
+  let needs = step.needs
+  let archive = if needs == null { null } else { Archive(bytes: needs.bytes, md5: needs.md5) }
+  Resource(kind: step.kind, location: step.location, name: step.name, protected: step.protected, detach: "", archive:, costs: step.costs, external_ipv4: "", internal_only: "", fields: step.fields)
+}
+
 ## Carry out exactly the reviewed plan. Refuses if the plan would be different now.
 export proc apply(world: World, schema: Map[Any], wanted: Declaration, directory: Path, reviewed: Plan) -> Result[Unit, Error] {
   let _held = locked(directory)?
   var state = load(directory, wanted.project)?
   if json.encode(plan(schema, wanted, state, observe(world, wanted, state)?)?)? != json.encode({...reviewed, limit: null})? { return Err(CloudError.Stale("something changed since this plan was made; plan again")) }
+  let most = reviewed.limit
+  let due = billed(wanted, reviewed.steps)
+  if !due.is_empty() { world.admit(directory, wanted.project, due, if most == null { null } else { most.hours })? }
   let resources = only_recorded(state, reviewed).resources
   if resources != state.resources { state = save(directory, {...state, resources: resources})? }
   for step in reviewed.steps {
@@ -1608,7 +1757,7 @@ pure request(project: Str, step: Step, id: Str) -> Result[Request, CloudError] {
       let device = text(step.body.get("deviceName") ?? null)
       if without_id(step) { return Ok(Request(method: "POST", url: f"{target}/{step.verb}", body: step.body)) }
       let url = f"{target}/{step.verb}?requestId={id}"
-      if step.verb not in verbs.values() and !(step.kind == Instance and step.verb in SWAP) { return Err(CloudError.Refused(f"{step.kind}s have no method {step.verb}")) }
+      if step.verb not in verbs.values() and !(step.kind == Instance and step.verb in SWAP + [CLOSES]) { return Err(CloudError.Refused(f"{step.kind}s have no method {step.verb}")) }
       match step.verb {
         "setDeletionProtection" => Ok(Request(method: "POST", url: f"{url}&deletionProtection={flag(step.body, "deletionProtection")}", body: null))
         "setDiskAutoDelete" => {
@@ -1620,6 +1769,13 @@ pure request(project: Str, step: Step, id: Str) -> Result[Request, CloudError] {
           let wire = text(step.body.get("networkInterface") ?? null)
           if !INTERFACE.matches(wire) { return Err(CloudError.Refused(f"not the name of a network interface: {shown(wire)}")) }
           Ok(Request(method: "POST", url: f"{url}&networkInterface={wire}", body: step.body.remove("networkInterface")))
+        }
+        # Google finds the entry by its name: https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/deleteAccessConfig
+        "deleteAccessConfig" => {
+          let wire = text(step.body.get("networkInterface") ?? null)
+          let entry = text(step.body.get("accessConfig") ?? null)
+          if !INTERFACE.matches(wire) or !ACCESS.matches(entry) { return Err(CloudError.Refused(f"not the names of a network interface and of its external address: {shown(wire)}, {shown(entry)}")) }
+          Ok(Request(method: "POST", url: f"{url}&accessConfig={entry.replace(" ", with: "%20")}&networkInterface={wire}", body: null))
         }
         "updateShieldedInstanceConfig" => Ok(Request(method: "PATCH", url:, body: step.body))
         "detachDisk" => {
@@ -1685,6 +1841,9 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
     if !blocked.is_empty() { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {blocked.join("; ")}")) }
     let archive = archive_problem(world, step)?
     if archive != "" { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {archive}")) }
+    if billing(step) != null {
+      if let Err(failure) = world.admit(directory, state.project, [Billable(resource: as_declared(step), why: Resumes)], null) { return stopped(directory, without, before, step, CloudError.Refused(f"{label}: {failure.message}")) }
+    }
     if outdated(found.asked, world.uptime()?) { return Err(CloudError.Unfinished(f"{label}: this machine slept or stalled just before sending; settle it")) }
     # Google ignores a request whose ID it has already seen, and refuses labels for an old fingerprint, so sending one again is safe.
     let reply = world.call(sending.method, sending.url, sending.body)?
@@ -1723,7 +1882,7 @@ proc carry_out(world: World, schema: Map[Any], directory: Path, state: State, in
 ## A step in words.
 export pure named(step: Step) -> Str {
   let disk = if step.verb in ["attachDisk", "detachDisk"] { step.changes[0].path } else { "" }
-  let words: Map[Str] = {addAccessConfig: "add an external IPv4 address to", attachDisk: f"attach {if disk == "boot disk" { "a" } else { "the" }} {disk} to", detachDisk: f"detach the {disk} of", start: "start", stop: "stop"}
+  let words: Map[Str] = {addAccessConfig: "add an external IPv4 address to", deleteAccessConfig: "take the external IPv4 address away from", attachDisk: f"attach {if disk == "boot disk" { "a" } else { "the" }} {disk} to", detachDisk: f"detach the {disk} of", start: "start", stop: "stop"}
   f"{words.get(step.verb) ?? f"{step.action}"} {step.kind} {step.name}"
 }
 
@@ -1745,6 +1904,16 @@ export pure made(step: Step, live: Map[Any]) -> Bool {
 export pure blocking(step: Step, live: Map[Any]) -> List[Str] {
   if step.action == Delete { return obstacles(live) }
   if "lastStartTimestamp" in step.body and step.body.get("lastStartTimestamp") != Ok(last_start(live)) { return ["someone has started it since this was planned; plan again"] }
+  if step.verb == CLOSES {
+    let entry = step.body.get("accessConfig") ?? null
+    let keeps = text(step.body.get("keeps") ?? null)
+    let lists = [
+      list for wire in items_of(live.get("networkInterfaces") ?? null) if object(wire).get("name") == step.body.get("networkInterface")
+      for list in ADDRESSES.keys() for found in items_of(object(wire).get(list) ?? null) if object(found).get("name") == Ok(entry)
+    ]
+    return (if lists == ["accessConfigs"] { [] } else { [f"the name {shown(entry)} does not mean its external IPv4 address alone"] })
+      + (if keeps == "" or keeps in outside_ipv6(live) { [] } else { [f"it no longer has the external IPv6 address {keeps}, which it was to keep; plan again"] })
+  }
   if step.verb not in ["detachDisk", "setDiskAutoDelete"] { return [] }
   # Google goes by the device name, which can belong to another disk by now.
   let device = step.body.get("deviceName") ?? null
@@ -1754,7 +1923,8 @@ export pure blocking(step: Step, live: Map[Any]) -> List[Str] {
   if step.verb == "detachDisk" { tied(meant) } else { [] }
 }
 
-# What is recorded of an instance, without the former external IPv4 address of the interface that has got one: it says nothing about the new one.
+# What is recorded of an instance, without the former external IPv4 address of the interface that has got one or lost it: it says nothing about what is
+# there now.
 pure renewed(settled: Map[Any], live: Map[Any], name: Any) -> Map[Any] {
   let wires = items_of(live.get("networkInterfaces") ?? null)
   let had = items_of(settled.get("networkInterfaces") ?? null)
@@ -1765,7 +1935,7 @@ pure renewed(settled: Map[Any], live: Map[Any], name: Any) -> Map[Any] {
 ## The state after a resource was made or updated, when Google has it as `live`.
 export pure done(schema: Map[Any], state: State, step: Step, live: Map[Any]) -> State {
   let recorded = recorded_as(state.resources, step.kind, step.name)
-  let known = if recorded == null or step.verb != "addAccessConfig" { recorded } else { {...recorded, settled: renewed(recorded.settled, live, step.body.get("networkInterface") ?? null)} }
+  let known = if recorded == null or step.verb not in ["addAccessConfig", CLOSES] { recorded } else { {...recorded, settled: renewed(recorded.settled, live, step.body.get("networkInterface") ?? null)} }
   let found = in_order(step.kind, object(chosen(schema.get(f"{step.kind}") ?? null, live)))
   let now = if known == null { found } else { readdressed(known.settled, found, ADDRESSES.keys()) }
   var settled = if step.action == Update and known != null { object(accepted(in_order(step.kind, step.fields), in_order(step.kind, known.settled), now)) } else { now }
@@ -1813,6 +1983,15 @@ pure not_seen(names: List[Str]) -> List[Str] {
   [f"not looked at, because this access does not cover it: {name.replace("/", with: " ")}" for name in names]
 }
 
+# What becomes of the external IPv4 address that a step takes away, and what the instance has left.
+pure fate(step: Step) -> List[Str] {
+  let words = {reserved: text(step.body.get("reserved") ?? null), keeps: text(step.body.get("keeps") ?? null), why: text(step.body.get("why") ?? null)}
+  [
+    if words.reserved == "" { "  Nobody has reserved this address, so it goes back to Google and cannot be had again" } else { f"  This address is reserved as {words.reserved}, so Google goes on charging for it, more than while it was in use, until someone releases it, which is not done here" },
+    if words.keeps == "" { f"  No external address is left: {words.why}" } else { f"  The external IPv6 address {words.keeps} stays" },
+  ]
+}
+
 ## The plan as text.
 export pure render(plan: Plan) -> Str {
   var lines = plan.halfway
@@ -1825,6 +2004,7 @@ export pure render(plan: Plan) -> Str {
     lines += [f"{named(step)}{if step.action == Delete and !step.changes.is_empty() { ", to make it anew, because these cannot change in place" } else { "" }}"]
     if !step.costs.is_empty() { lines += [f"  Google may charge for: {step.costs.join(", ")}"] }
     for change in step.changes { lines += [f"  {change.path}: {shown(change.from)} -> {shown(change.to)}"] }
+    if step.verb == CLOSES { lines += fate(step) }
     if step.verb == "stop" and true in [change.path.starts_with("networkInterfaces") for change in step.changes] { lines += ["  Unless someone has reserved these addresses, the instance gets others when it starts"] }
     let needs = step.needs
     if needs != null { lines += [f"  only if this archive is in Cloud Storage by then: {needs.source}, {needs.bytes} bytes"] }

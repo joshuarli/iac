@@ -3,6 +3,7 @@
     "condition": "",
     "on": "project",
     "permissions": [
+      "compute.addresses.list",
       "compute.disks.get",
       "compute.disks.list",
       "compute.firewalls.get",
@@ -62,6 +63,7 @@
       "compute.instances.attachDisk",
       "compute.instances.create",
       "compute.instances.delete",
+      "compute.instances.deleteAccessConfig",
       "compute.instances.detachDisk",
       "compute.instances.setDeletionProtection",
       "compute.instances.setDiskAutoDelete",

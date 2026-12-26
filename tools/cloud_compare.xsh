@@ -190,7 +190,7 @@ proc after(step: Str) [env, fs, process, error] -> Result[Unit, Error] { Ok() }
 
 # What the engine plans in a case, from a state that it has recorded itself by adopting the beginning, and what it then does.
 proc engine(bench: Bench, case: cloud_compare.Case, place: Path, live: Map[Map[Any]], wanted: cloud.Declaration) -> Result[Done, Error] {
-  let world = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after:)
+  let world = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after:, admit: fake_google.admit)
   let before = cloud_compare.declared(bench.schema, bench.base, case, true)?
   let directory = place / "engine"
   env ({IAC_FAKE_GOOGLE: place / "google"}) {

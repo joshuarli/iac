@@ -63,7 +63,7 @@ const FIELDS: Map[List[Str]] = {
   # An address of one's own choice would be a reserved one, which can cost more.
   AccessConfig: ["name", "networkTier", "type"],
   AttachedDisk: ["autoDelete", "boot", "deviceName", "mode", "source"],
-  Disk: ["description", "guestOsFeatures", "labels", "sizeGb", "sourceImage", "type"],
+  Disk: ["description", "guestOsFeatures", "labels", "provisionedIops", "provisionedThroughput", "sizeGb", "sourceImage", "type"],
   Duration: ["seconds"],
   Image: ["architecture", "description", "family", "guestOsFeatures", "labels", "rawDisk", "storageLocations"],
   Instance: [
@@ -72,7 +72,7 @@ const FIELDS: Map[List[Str]] = {
   ],
   # Google sets the fingerprints of these anew with each change.
   Metadata: ["items"],
-  NetworkInterface: ["accessConfigs", "ipv6AccessConfigs", "network", "networkIP", "stackType", "subnetwork"],
+  NetworkInterface: ["accessConfigs", "ipv6AccessConfigs", "network", "networkIP", "nicType", "stackType", "subnetwork"],
   Scheduling: ["automaticRestart", "instanceTerminationAction", "maxRunDuration", "onHostMaintenance", "preemptible", "provisioningModel"],
   Subnetwork: ["description", "ipCidrRange", "ipv6AccessType", "network", "privateIpGoogleAccess", "secondaryIpRanges", "stackType"],
   Tags: ["items"],
@@ -209,7 +209,7 @@ cli main schema(compute: Path, iam: Path) {
   }
   let named = object(accounts.get("schemas") ?? null)
   found["service-account"] = described(named, object(named.get("ServiceAccount")?))
-  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "globalOperations", "regionOperations", "zoneOperations"]
+  let collections = ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "addresses", "globalOperations", "regionOperations", "zoneOperations"]
   found["requests"] = requests(object(document.get("resources") ?? null), collections)?
   print (json.encode(found, pretty: true)?)
 }

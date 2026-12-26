@@ -399,7 +399,7 @@ test an_image_outlives_the_archive_it_was_made_from { |ctx|
   let body = (fs.cwd()? / "tests/fixtures/cloud/trial-image.toml").read_text()?
   let address = [line for line in body.lines() if line.starts_with("rawDisk")][0].split("\"")[1]
   let wanted = cloud.declared(schema, body.replace(address, with: source))?
-  let compute = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop)
+  let compute = cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after: stop, admit: fake_google.admit)
   let state = google / "state"
   let nothing = cloud.load(state, wanted.project)?
   env ({IAC_FAKE_GOOGLE: google}) {
@@ -417,15 +417,17 @@ test the_commands_refuse_before_anything_is_sent { |ctx|
   let dir = test.temp_dir(ctx)?
   let archive = dir / "image.tar.gz"
   archive.write("x")?
+  let cache = env.get_or("XDG_CACHE_HOME", f"{env.get("HOME")?}/.cache")?
   let declaration = dir / "here.toml"
   let runner = fs.cwd()? / "bootstrap/pinned"
   let tool = fs.cwd()? / "tools/cloud.xsh"
   for case in [
     {body: "project = \"trial-project\"\n", says: "cloud: the declaration has no [upload]"},
     {body: "project = \"trial-project\"\n[upload]\nbucket = \"iac-trial-box\"\nlocation = \"US-WEST1\"\ncosts = []\n", says: "cloud: Google may charge for"},
+    {body: "project = \"trial-project\"\n[upload]\nbucket = \"iac-trial-box\"\nlocation = \"US-WEST1\"\ncosts = [\"1 GB Cloud Storage in US-WEST1\"]\n", says: "cloud: the budget does not allow this"},
   ] {
     declaration.write(case.body)?
-    let out = env ({GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) { run.capture --text sh $runner xsh $tool -- upload $declaration $archive }?
+    let out = env ({HOME: dir, XDG_CACHE_HOME: cache, GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) { run.capture --text sh $runner xsh $tool -- upload $declaration $archive }?
     assert !out.status.ok and out.stderr.starts_with(case.says), out.stderr
   }
 }

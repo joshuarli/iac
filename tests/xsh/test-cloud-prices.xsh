@@ -19,6 +19,7 @@ kind = "instance"
 location = "zones/us-west1-b"
 name = "iac-trial-vm"
 costs = ["e2-micro"]
+external_ipv4 = "a test"
 [resources.fields]
 machineType = "https://www.googleapis.com/compute/v1/projects/trial-project/zones/us-west1-b/machineTypes/e2-micro"
 networkInterfaces = [{stackType = "IPV4_ONLY", accessConfigs = [{type = "ONE_TO_ONE_NAT"}]}]
@@ -148,6 +149,31 @@ test each_price_says_where_it_is_from { |_ctx|
   let names = [f"{price.what} {price.region}" for price in cloud_prices.PRICES]
   for index, price in cloud_prices.PRICES {
     assert price.nanos > 0 and rx"^202[0-9]-[01][0-9]-[0-3][0-9]$".matches(price.read) and price.page.starts_with("https://cloud.google.com/") and names[index] not in names[..index], names[index]
+  }
+}
+
+pure hyperdisk(iops: Str, throughput: Str) -> Str {
+  DISK.replace("pd-standard", with: "hyperdisk-balanced").replace("sizeGb =", with: f"provisionedIops = \"{iops}\"\nprovisionedThroughput = \"{throughput}\"\nsizeGb =")
+}
+
+test a_hyperdisk_costs_more_beyond_what_every_volume_has { |_ctx|
+  let plain = estimated(hyperdisk("3000", "140"))?
+  assert plain.unknown.is_empty() and [line.nanos for line in plain.lines] == [10 * 109589]
+  let fast = estimated(hyperdisk("3010", "142"))?
+  assert fast.unknown.is_empty() and [f"{line.cost}: {line.nanos}" for line in fast.lines] == ["10 GB hyperdisk-balanced: 1095890", "10 more IOPS hyperdisk-balanced: 68490", "2 more MBps hyperdisk-balanced: 109590"]
+  for body in [hyperdisk("3000", "140").replace("provisionedIops", with: "# "), hyperdisk("3000", "140").replace("provisionedThroughput", with: "# "), hyperdisk("many", "140")] {
+    assert "provisionedIops and provisionedThroughput must be declared, because they decide the cost" in estimated(body)?.unknown.join("\n")
+  }
+}
+
+test a_spot_instance_has_a_price_of_its_own { |_ctx|
+  let bare = MACHINE.replace("e2-micro", with: "n4a-standard-8").replace("networkInterfaces = [{stackType = \"IPV4_ONLY\", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]}]", with: "scheduling = {}").replace("external_ipv4 = \"a test\"\n", with: "")
+  for case in [{rules: "", nanos: 308000000}, {rules: "provisioningModel = \"STANDARD\"", nanos: 308000000}, {rules: "provisioningModel = \"SPOT\", preemptible = true", nanos: 110448000}] {
+    let found = estimated(bare.replace("scheduling = {}", with: f"scheduling = {{{case.rules}}}"))?
+    assert found.unknown.is_empty() and [line.nanos for line in found.lines] == [case.nanos], case.rules
+  }
+  for rules in ["provisioningModel = \"FLEX_START\"", "provisioningModel = \"RESERVATION_BOUND\"", "preemptible = true"] {
+    assert "the price is known only for provisioningModel SPOT and STANDARD" in estimated(bare.replace("scheduling = {}", with: f"scheduling = {{{rules}}}"))?.unknown.join("\n"), rules
   }
 }
 

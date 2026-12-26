@@ -6,6 +6,7 @@
 ##! and writes the recording without IDs, names of people, or the project to tests/fixtures/cloud/recorded.json.
 
 use lib.cloud
+use lib.cloud_budget
 use lib.cloud_google
 use lib.files
 use tests.support.cloud_story
@@ -36,7 +37,7 @@ proc record(work: Path) -> Result[Unit, Error] {
   if raw.exists()? { raw.remove()? }
   let schema = json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
   let made = (root / "tests/fixtures/cloud/trial.toml").read_text()?
-  let steady = cloud.World(call:, pause: cloud_google.pause, uptime: cloud_google.uptime, after: go_on)
+  let steady = cloud.World(call:, pause: cloud_google.pause, uptime: cloud_google.uptime, after: go_on, admit: cloud_budget.admit)
   env ({IAC_CLOUD_RECORDING: raw}) { cloud_story.tell(steady, {...steady, after: cut}, schema, made, work / "state", cloud.request_id()?)? }?
   let entries = [json.decode(line)?.require(cloud_story.Exchange)? for line in raw.read_text()?.lines() if line != ""]
   # Only the time since the beginning matters.

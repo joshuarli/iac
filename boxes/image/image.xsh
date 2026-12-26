@@ -3,6 +3,7 @@
 
 use bundle
 use disk_archive
+use hardware
 
 const USAGE = "usage: image.xsh lock | build | qualify | bundle"
 const USR = "https://github.com/joshuarli/usr"
@@ -20,7 +21,7 @@ proc places() -> Result[Places, Error] {
   let home = env.get("HOME")?
   if !home.starts_with("/") { return Err(failed("HOME must be an absolute path")) }
   let alpine = fp"{home}/alpine"
-  let here = Places(root:, lock: root / "image/packages.lock", store: alpine / "store", images: alpine / "images", usr: alpine / "images/.usr")
+  let here = Places(root:, lock: root / "image" / hardware.hardware(system.uname()?.machine)?.lock, store: alpine / "store", images: alpine / "images", usr: alpine / "images/.usr")
   here.store.mkdir(parents: true)?
   here.images.mkdir(parents: true)?
   Ok(here)
@@ -49,6 +50,7 @@ proc guests(here: Places, argv: List[Str]) -> Result[Unit, Error] {
 }
 
 proc installer(here: Places) -> Result[Path, Error] {
+  if !here.lock.exists()? { return Err(failed(f"{here.lock} does not exist; run: make image-lock")) }
   let sha256 = disk_archive.installer_digest(here.lock.read_text()?)?
   let iso = here.store / sha256
   if hash.digest_file(iso, "sha256")?.hex() != sha256 { return Err(failed(f"{iso} does not match its name")) }
