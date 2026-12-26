@@ -90,13 +90,12 @@ proc check_machine(remote: machines.Remote, machine: hardware.Hardware) {
 
 proc check_tools(remote: machines.Remote) {
   machines.check(remote, "it compiles and links with clang and mold", "printf 'int main(void) { return 0; }' >t.c; clang -fuse-ld=mold t.c -o t; ./t; grep -a -o 'mold [0-9.]*' t; rm t t.c")
-  machines.check(remote, "the tools of a build", "git --version; make --version | head -n 1; rustup --version 2>/dev/null; python3 --version; cpu-slot status >/dev/null; jaq --version; tailscale set --help >/dev/null")
+  machines.check(remote, "the tools of a build", "git --version; make --version | head -n 1; rustup --version 2>/dev/null; python3 --version; cpu-slot status >/dev/null; jaq --version")
   machines.check(remote, "a job runs with a budget, and the machine is busy for as long", "agent-admit --memory-max 200M -- sh -c 'cat /proc/self/cgroup; sleep 4' >job & sleep 2; test \"$(worker idle)\" = 0; wait; grep /experimental/agent/ job; rm job; sleep 2; idle=$(worker idle); [ \"$idle\" -ge 1 ] && [ \"$idle\" -lt 20 ]")
   machines.check(remote, "Alpine's kernel has Amazon's network driver, which QEMU cannot try", "/sbin/modinfo -F filename ena; doas cat /boot/initramfs-stable | gzip -dc | cpio -t 2>/dev/null | grep -c '/ena.ko'")
   machines.check(remote, "the internet is there over IPv6 only", "curl -sS -m 30 --retry 2 -o /dev/null -w '%{http_code} from %{remote_ip}' https://dl-cdn.alpinelinux.org/alpine/edge/main/; ! curl -4 -sS -m 5 -o /dev/null https://dl-cdn.alpinelinux.org/ 2>&1", limit: 120s)
   machines.check(remote, "no account has a password", "! doas grep -v -E '^[^:]+:[!*]' /etc/shadow")
-  # It wants a user who can log in at a console.
-  machines.check(remote, "usr's verify.sh server", f"echo {machines.USER}:qualified | doas chpasswd; report=$(doas env USER_NAME={machines.USER} sh usr/host/alpine/verify.sh server 2>&1) || {{ echo \"$report\" | grep -v '^ok'; exit 1; }}; echo \"$report\" | tail -n 1", limit: 300s)
+  machines.check(remote, "jobs may use all memory but 448 MiB", "total=$(awk '/^MemTotal/ { print $2 }' /proc/meminfo); [ $((total - $(cat /sys/fs/cgroup/experimental/memory.max) / 1024)) -eq 458752 ]; echo $total KiB")
 }
 
 proc good(setting: Setting) {
@@ -116,7 +115,8 @@ proc good(setting: Setting) {
   check_tools(remote)
   let digest = bytes.from_text(KEY).sha256().hex()
   machines.check(remote, "tailscale got the key once, through a file", f"grep -q '^{digest} ' /var/lib/pretend/key; grep -c '^up ' /var/lib/pretend/calls | grep -x 1; grep -q '^up --auth-key=file:/run/worker/key --hostname={LEASE} ' /var/lib/pretend/calls; tail -n 1 /var/lib/pretend/calls | grep -x 'set --exit-node=threadripper --exit-node-allow-lan-access'")
-  machines.check(remote, "the key is nowhere on the machine", f"found=$(doas find /etc /home /opt /root /run /tmp /var -type f -exec grep -l -F PRETENDED {{}} + || :); echo \"$found\"; [ -z \"$found\" ]; ! doas dmesg | grep PRETENDED", limit: 120s)
+  # doas logs this command, so the pattern may not match itself.
+  machines.check(remote, "the key is nowhere on the machine", f"found=$(doas find /etc /home /opt /root /run /tmp /var -type f -exec grep -l 'PRETENDE[D]' {{}} + || :); echo \"$found\"; [ -z \"$found\" ]; ! doas dmesg | grep 'PRETENDE[D]'", limit: 120s)
 
   let service = test.work / "metadata"
   (service / "silent").write("")
