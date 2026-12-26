@@ -19,11 +19,51 @@ This is the single plan for this repository: all current and future work, and th
   1. One host registry, which is `inventory/hosts.toml`; boxes and usr do not keep their own. Done early, at the owner's request of 2026-12-22, because usr reads them now: `lifecycle`, `retiring` and `reconcile`, which usr takes as the rendered `tools/sync/hosts.json` and uses for `sh sync hosts repos`. `boxes` is `static` and has its `tailnet` address, but is not resynced, because its `reconcile` is empty; its swarm environments stay unregistered. Its admission limits, `memory_reserved` and `cpu_lanes`, are declared, and usr's `agent-admit` refuses to start work there until a budget tree enforces them; that tree waits for a published launcher (USR-246). `threadripper` declares a free-disk floor, `disk_free_min`. `bin/iac host` enrolls, examines, reconciles, replaces and retires a host, so no one edits the record, the policy's host map and usr's copies by hand; it has not run against a live host yet. Still to come: add a field only when usr reads it to place work: architecture, OS, CPU, memory, disk, isolation, supported work, cost class. What is observed (free capacity, active leases) is runtime state and stays out of Git. usr places and admits work from it (USR-246). Threadripper and boxes qualify through the same interface. No daemon, scheduler or cluster software.
   2. Done 2026-12-23: one `e2-standard-2` ran for three hours, for about $0.21 at list prices, and Google deleted it and its disk at the announced time. Nothing is left. A job cost between $0.01 and $0.15 by its run time, but the worker is slow, and it gains nothing over asking Threadripper for the right amount of memory (2 GB for `xsht test` here, not 4). So step 3 is not justified now: [what the trial showed](cloud-engine.md#what-the-trial-showed). Google lists $10 a month of Cloud credit for Google AI Pro ([plans](https://developers.google.com/program/plans-and-pricing)). Whether this billing account receives it, and when it expires, is not checked.
   3. Starting workers on demand, Spot and other providers: only if that trial justifies it.
-  4. In work since 2026-12-26 (owner): native ARM64 workers within a monthly budget. First the engine learns to [take the external IPv4 address away](cloud-engine.md#an-external-ipv4-address) (written; tested against a pretended Google only), which frees most of the budget. Before it is used on boxes, the engine's roles have to be granted again, and reaching and repairing boxes over IPv6 alone has to be shown. The [monthly budget](cloud-engine.md#the-budget) is written; before anything can be made, the owner records the credit with `budget credit`. [The ARM worker](cloud-engine.md#the-arm-worker) is declared and tested offline; it needs an image that only an ARM64 machine can build.
+  4. In work since 2026-12-26 (owner): [AWS compute](#campaign-aws-compute), for machines much larger than these.
+  5. In work since 2026-12-26 (owner): native ARM64 workers within a monthly budget. First the engine learns to [take the external IPv4 address away](cloud-engine.md#an-external-ipv4-address) (written; tested against a pretended Google only), which frees most of the budget. Before it is used on boxes, the engine's roles have to be granted again, and reaching and repairing boxes over IPv6 alone has to be shown. The [monthly budget](cloud-engine.md#the-budget) is written; before anything can be made, the owner records the credit with `budget credit`. [The ARM worker](cloud-engine.md#the-arm-worker) is declared and tested offline; it needs an image that only an ARM64 machine can build.
 - Boxes moved into this repository on 2026-12-23. Its plan is [below](#boxes); its commands and state stay separate.
 - Done 2026-12-23: removed the `stuff-failover` Cloudflare Worker and its routes, and the `stuff-replica-sync` service with `/etc/init.d/stuff-replica-sync` and `/etc/stuff-native/replica-sync.env` on Threadripper. Their inventory declarations, adapter checks and tests are gone; DNS records, the Cloudflare zone and the remaining Stuff services stay declared and checked.
 - Parked: none from this campaign. The `evacuation/cutover` worktree and the `xsh4-container-tests` branch belong to other lanes.
 - First command, on Threadripper: `cd ~/repos/iac && git pull && TMPDIR=$PWD/.work/tmp make xsh-check`.
+
+## Campaign: AWS compute
+
+**Goal (owner, 2026-12-26).** One command gets a large machine from AWS, the fleet works on it, and it is gone when its lease ends. The first user is Manganese. The owner's brief also named Akamai/Linode; the owner has no account there, so it is out of scope. Prefer working functions over completeness, and few parts over many.
+
+**Started from:** iac `a1f295b28`, usr `67f9fc0a4`, xsh `9e5f075b6`, stats `d930a30a1`, manganese `c75d52f39`.
+
+### Decisions
+
+- **Leases, not declarations.** The cloud engine changes declared Google resources by reviewed plans. A worker is never declared: a lease makes it, keeps it and ends it. [`lib/compute.xsh`](../lib/compute.xsh) is all that a provider has to do, and the one interface that the lanes share.
+- **Commands.** `boxes providers|offers|acquire|hosts|renew|release|gc|costs|credits` start `tools/compute.xsh` in this repository. It runs on Threadripper, which holds the credentials and the ledger. The control host's bundle does not have it.
+- **One ledger.** `lib/cloud_budget.xsh` already writes a lease down before a request that costs money. It learns whose lease it is, and has limits for each provider and for all together. AWS starts at $0 out of pocket: only credit that AWS confirms, or that the owner has recorded, can be spent.
+- **`RunInstances` with a client token,** one offer after the other in the order that `offers` prints. It makes one machine however often it is repeated, and says which offer was full. No fleets, launch templates or Spot requests that last. Spot always names the highest price, and never becomes on-demand by itself.
+- **A machine ends without us.** Three things end it, and each works alone: a one-time schedule at AWS (EventBridge Scheduler), the machine's own timer (it is made so that switching off deletes it), and `boxes gc` on Threadripper.
+- **Our own Alpine disk.** `boxes/image` builds it, and the EBS direct API writes it into a snapshot, block by block, without S3 or a conversion. XFS, musl, no systemd, and what a worker needs is already in it.
+- **IPv6 only,** with no rule that lets anything in. A machine is reached over the tailnet, and reaches GitHub through Threadripper as [exit node](cloud-engine.md#reaching-ipv4-without-an-address). `--ipv4 REASON` buys an address for $0.005 an hour.
+- **A worker gets no secret that is worth keeping:** one key for the tailnet that works once, for a short time and only with `tag:cloud-worker`. AWS credentials, vault contents and lasting Tailscale keys stay on Threadripper.
+- **vCPUs are not cores.** `offers` shows both, from what AWS reports for each type.
+- **No AWS CLI or SDK in what we ship.** The CLI is installed on Threadripper for the owner's sign-in, and to compare answers during development.
+
+### What a new account allows
+
+Read on 2026-12-26 and not yet seen in the account: a new account may run [5 vCPUs of Spot instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html) in a region (`L-34B43A08`), so asking for more comes first. It gets $100 of credit and can earn $100 more. The free plan does not charge anyone, but [ends after six months or with the credit](https://aws.amazon.com/blogs/aws/aws-free-tier-update-new-customers-can-get-started-and-explore-aws-with-up-to-200-in-credits), and may allow only small types. Changing to the paid plan is the owner's decision; nothing here does it.
+
+### Lanes
+
+| Lane | Result | Owns | Accepted when |
+| --- | --- | --- | --- |
+| A1 Provider | `lib/aws*.xsh`: signing, credentials, EC2, prices, quotas, plan and credit, the end schedule, snapshots and images; a pretended AWS | `lib/aws*.xsh`, `tests/support/fake_aws.xsh`, `tests/xsh/test-aws*.xsh` | AWS's signing vectors pass; every request and error is tested without a network; read-only calls agree with the AWS CLI |
+| A2 Lifecycle | Offers, acquire, renew, release, gc, costs and credits over any provider; the ledger for all of them | `lib/compute*.xsh`, `lib/cloud_budget.xsh`, `tools/compute.xsh`, `inventory/cloud/budget.toml`, `boxes/boxes.xsh` | Parallel acquisitions cannot pass the budget, and a coordinator killed at any step leaves nothing that is not found again, both shown with a pretended provider |
+| A3 Worker | An Alpine image for x86_64 and ARM64 that starts on AWS, joins the tailnet, ends on time, and says when AWS takes it back | `boxes/image/`, usr's `host/alpine/` | The image starts in QEMU with NVMe and a pretended metadata service, and does all of that |
+| A4 Fleet | A worker takes work through `agent-admit` and `cpu-slot`, reports to Stats, and leaves the inventory when it ends; Manganese builds on it | usr, `lib/host*.xsh`, Manganese's rules | A pretended worker is used and drained by the existing commands |
+| A5 Real | One small machine, then Manganese: a clean build, an incremental build and a test shard; Google's ARM worker through the same commands | | The three results are recorded here, with what they cost |
+
+A1, A2 and A3 run at the same time. A4 follows A2 and A3, and A5 needs the account, the quota and a credit budget.
+
+### Not planned
+
+Spot Fleet, Auto Scaling, reserved capacity, savings plans, NAT gateways, load balancers, a scheduler of our own, a daemon, a benchmark suite of providers.
 
 ## Boxes
 
