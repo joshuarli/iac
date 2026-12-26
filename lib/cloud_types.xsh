@@ -37,6 +37,8 @@ export type Disk = {
   description: Str?,
   guestOsFeatures: List[GuestOsFeature]?,
   labels: Map[Str]?,
+  provisionedIops: Str?,
+  provisionedThroughput: Str?,
   sizeGb: Str?,
   sourceImage: Str?,
   type: Str?,
@@ -191,6 +193,15 @@ export type Network = {
   routingConfig: NetworkRoutingConfig?,
 }
 
+enum NetworkInterfaceNicType: Str {
+  NetworkInterfaceNicType_GVNIC = "GVNIC",
+  NetworkInterfaceNicType_IDPF = "IDPF",
+  NetworkInterfaceNicType_IRDMA = "IRDMA",
+  NetworkInterfaceNicType_MRDMA = "MRDMA",
+  NetworkInterfaceNicType_UNSPECIFIED_NIC_TYPE = "UNSPECIFIED_NIC_TYPE",
+  NetworkInterfaceNicType_VIRTIO_NET = "VIRTIO_NET",
+}
+
 enum NetworkInterfaceStackType: Str {
   NetworkInterfaceStackType_IPV4_IPV6 = "IPV4_IPV6",
   NetworkInterfaceStackType_IPV4_ONLY = "IPV4_ONLY",
@@ -202,6 +213,7 @@ type NetworkInterface = {
   ipv6AccessConfigs: List[AccessConfig]?,
   network: Str?,
   networkIP: Str?,
+  nicType: NetworkInterfaceNicType?,
   stackType: NetworkInterfaceStackType?,
   subnetwork: Str?,
 }

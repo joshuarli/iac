@@ -1,0 +1,19 @@
+# How much Google Cloud may cost in a calendar month (UTC), for the whole billing account; see docs/cloud-engine.md, "The budget".
+month = "10.00"
+# What may be planned. The rest is for what is only known afterwards: traffic, taxes, and Spot prices that rose.
+planned = "8.50"
+# These exist all the time, so they are subtracted first.
+fixed = ["inventory/cloud/boxes.toml"]
+# The table of the standard export of billing data to BigQuery, as PROJECT.DATASET.TABLE. Empty: nothing that Google reports is read.
+export = ""
+
+# Read on 2026-12-20: https://docs.cloud.google.com/free/docs/free-cloud-features. Subtracted from what is fixed, and from nothing else.
+[free]
+e2-micro = 1
+pd-standard = 30
+
+# How many days old a price and the record of the credit may be. Google can change Spot prices every day.
+[days]
+price = 60
+spot = 7
+credit = 35

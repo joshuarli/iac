@@ -40,7 +40,7 @@ const LABELS = {use: "trial"}
 
 pure disk(name: Str) -> cloud.Resource {
   let fields: Map[Any] = {sizeGb: "10", type: "x/pd-standard"}
-  cloud.Resource(kind: cloud.Disk, location: "zones/z-1", name: f"iac-trial-{name}", protected: false, detach: "", archive: null, costs: ["10 GB pd-standard"], fields:)
+  cloud.Resource(kind: cloud.Disk, location: "zones/z-1", name: f"iac-trial-{name}", protected: false, detach: "", archive: null, costs: ["10 GB pd-standard"], external_ipv4: "", internal_only: "", fields:)
 }
 
 pure owing(item: cloud.Recorded, restart: Str?) -> cloud.Recorded {
@@ -69,7 +69,7 @@ pure planned(schema: Map[Any], now: State, flaw: Str) -> Next {
   let both = [disk("old"), disk("new")]
   let plain = fields_with(now.goal, false)
   let fields = if now.label == "declared" { plain.set("labels", LABELS) } else { plain }
-  let machine = cloud.Resource(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", protected: false, detach: "", archive: null, costs: [""], fields:)
+  let machine = cloud.Resource(kind: cloud.Instance, location: "zones/z-1", name: "iac-trial-vm", protected: false, detach: "", archive: null, costs: [""], external_ipv4: "", internal_only: "", fields:)
   var live: Map[Map[Any]] = {"instance/iac-trial-vm": now.machine}
   let unnoticed = flaw == "a start by hand is not noticed" and now.kept.restart != null
   var resources = [if unnoticed { owing(now.kept, last_start(now.machine)) } else { now.kept }]

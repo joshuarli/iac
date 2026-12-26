@@ -90,8 +90,13 @@ metadata = {items = [{key = "a", value = "web"}]}
 
 pure altered() -> Str {
   ALL.replace("REGIONAL", with: "GLOBAL").replace("IPV4_ONLY", with: "IPV4_IPV6").replace("\"22\"", with: "\"2222\"").replace("\"one\"", with: "\"two\"")
-    .replace("iac-trial-subnet\"}]", with: "iac-trial-subnet\", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]}]").replace("[\"e2-micro\"]", with: "[\"e2-micro\", \"external IPv4 address\"]")
+    .replace("iac-trial-subnet\"}]", with: "iac-trial-subnet\", accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]}]").replace("[\"e2-micro\"]", with: "[\"e2-micro\", \"external IPv4 address\"]\nexternal_ipv4 = \"a test\"")
     .replace("\"web\"", with: "\"db\"").replace("= true}", with: "= false}").replace("deletionProtection = true", with: "deletionProtection = false")
+}
+
+# The same without the external IPv4 address again.
+pure shut() -> Str {
+  altered().replace("accessConfigs = [{type = \"ONE_TO_ONE_NAT\"}]", with: "accessConfigs = []").replace(", \"external IPv4 address\"]\nexternal_ipv4", with: "]\ninternal_only")
 }
 
 # The same with another boot disk for the instance.
@@ -172,11 +177,11 @@ test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
   let accounts: Map[Map[Any]] = {[robot]: account}
   (google / "accounts").write(json.encode(accounts)?)?
   let schema = json.decode((fs.cwd()? / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?
-  let world = cloud.World(call:, pause:, uptime: fake_google.uptime, after: go_on)
+  let world = cloud.World(call:, pause:, uptime: fake_google.uptime, after: go_on, admit: fake_google.admit)
   let looked = dir / "looked"
   env ({IAC_FAKE_GOOGLE: google, IAC_FAKE_STORAGE: storage}) {
     env ({IAC_ASKED: looked}) { let _ = cloud.adopt(world, schema, declared(ACCOUNT)?, dir / "state")? }?
-    for body in [ALL, altered(), moved(), ACCOUNT] {
+    for body in [ALL, altered(), shut(), moved(), ACCOUNT] {
       let wanted = declared(body)?
       let plan = env ({IAC_ASKED: looked}) {
         let state = cloud.load(dir / "state", PROJECT)?
@@ -467,7 +472,7 @@ test the_probe_finds_a_condition_that_was_forgotten { |ctx|
 test no_answer_is_not_taken_for_a_good_one { |ctx|
   let dir = test.temp_dir(ctx)?
   for case in [
-    {instead: "{\"status\": 200, \"body\": {}}", says: "refused, but needed: compute.disks.get"},
+    {instead: "{\"status\": 200, \"body\": {}}", says: "refused, but needed: compute.addresses.list, compute.disks.get"},
     {instead: "{\"status\": 403, \"body\": {\"error\": {\"message\": \"API is off\"}}}", says: "project trial-project: HTTP 403 API is off"},
     {instead: "{\"status\": 403, \"body\": {\"error\": {\"details\": [{\"reason\": \"ACCESS_TOKEN_SCOPE_INSUFFICIENT\"}]}}}", says: "needs the scope cloud-platform"},
   ] {

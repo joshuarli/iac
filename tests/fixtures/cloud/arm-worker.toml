@@ -1,0 +1,61 @@
+# A native ARM64 worker for one day at most: docs/cloud-engine.md, "The ARM worker". It is a Spot instance, so Google may take it back at any time,
+# and deletes it with its disk then, and at the latest 8 hours after it starts.
+#
+# It has no external address and no service account; the one way in is SSH through boxes, as for trial-worker.toml.
+project = "default-512823"
+
+[upload]
+bucket = "iac-trial-arm-default-512823"
+location = "US-WEST1"
+costs = ["1 GB Cloud Storage in US-WEST1"]
+
+# No image for ARM64 has been built yet, so these zeros stand for none, and the engine refuses to make this. cloud.xsh upload prints the real lines.
+[[resources]]
+kind = "image"
+location = "global"
+name = "iac-trial-arm"
+protected = false
+archive = {bytes = 536870912, md5 = "AAAAAAAAAAAAAAAAAAAAAA=="}
+costs = ["image storage in us-west1"]
+[resources.fields]
+rawDisk = {source = "https://storage.googleapis.com/iac-trial-arm-default-512823/0000000000000000000000000000000000000000000000000000000000000000.tar.gz"}
+storageLocations = ["us-west1"]
+architecture = "ARM64"
+guestOsFeatures = [{type = "UEFI_COMPATIBLE"}, {type = "GVNIC"}]
+
+[[resources]]
+kind = "firewall"
+location = "global"
+name = "iac-trial-arm-ssh"
+[resources.fields]
+network = "https://www.googleapis.com/compute/v1/projects/default-512823/global/networks/boxes-vpc"
+direction = "INGRESS"
+allowed = [{IPProtocol = "tcp", ports = ["22"]}]
+sourceRanges = ["10.42.0.0/24"]
+targetTags = ["iac-trial-arm"]
+
+# N4A has no other kind of disk. The image grows its root filesystem to the size of the disk.
+[[resources]]
+kind = "disk"
+location = "zones/us-west1-b"
+name = "iac-trial-arm"
+protected = false
+costs = ["30 GB hyperdisk-balanced"]
+[resources.fields]
+type = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/diskTypes/hyperdisk-balanced"
+sizeGb = "30"
+provisionedIops = "3000"
+provisionedThroughput = "140"
+sourceImage = "@image/iac-trial-arm"
+
+[[resources]]
+kind = "instance"
+location = "zones/us-west1-b"
+name = "iac-trial-arm"
+costs = ["n4a-standard-8 Spot"]
+[resources.fields]
+machineType = "https://www.googleapis.com/compute/v1/projects/default-512823/zones/us-west1-b/machineTypes/n4a-standard-8"
+tags = {items = ["iac-trial-arm"]}
+disks = [{source = "@disk/iac-trial-arm", boot = true, autoDelete = true}]
+networkInterfaces = [{subnetwork = "https://www.googleapis.com/compute/v1/projects/default-512823/regions/us-west1/subnetworks/boxes-subnet", stackType = "IPV4_ONLY", networkIP = "10.42.0.78", nicType = "GVNIC"}]
+scheduling = {maxRunDuration = {seconds = "28800"}, instanceTerminationAction = "DELETE", automaticRestart = false, onHostMaintenance = "TERMINATE", provisioningModel = "SPOT"}

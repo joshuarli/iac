@@ -63,7 +63,7 @@ test the_digest_is_of_what_a_description_says { |ctx|
   let place = test.temp_dir(ctx)?
   let source = read("tools/cloud_types.json")?
   var resources: Map[Any] = {}
-  for name in ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "globalOperations", "regionOperations", "zoneOperations"] { resources[name] = {methods: {}} }
+  for name in ["networks", "subnetworks", "firewalls", "disks", "instances", "images", "addresses", "globalOperations", "regionOperations", "zoneOperations"] { resources[name] = {methods: {}} }
   let rest = json.encode(source.remove("revision").set("resources", resources))?
   let iam = place / "iam.json"
   iam.write(json.encode({revision: "1", schemas: {ServiceAccount: {type: "object"}}})?)?

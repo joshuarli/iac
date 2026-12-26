@@ -64,6 +64,12 @@
           },
           "type": "object"
         },
+        "provisionedIops": {
+          "type": "string"
+        },
+        "provisionedThroughput": {
+          "type": "string"
+        },
         "sizeGb": {
           "type": "string"
         },
@@ -414,6 +420,17 @@
           "type": "string"
         },
         "networkIP": {
+          "type": "string"
+        },
+        "nicType": {
+          "enum": [
+            "GVNIC",
+            "IDPF",
+            "IRDMA",
+            "MRDMA",
+            "UNSPECIFIED_NIC_TYPE",
+            "VIRTIO_NET"
+          ],
           "type": "string"
         },
         "stackType": {

@@ -3,6 +3,7 @@
 
 use vmlib.vm
 use guest
+use hardware
 use sealed
 use vm_qemu
 
@@ -13,6 +14,7 @@ type Remote = {ssh: Path, key: Path, known: Path, port: Int}
 type Service = {name: Str, url: Str}
 
 const USER = "josh"
+# As the installer image sees the disk, on every architecture.
 const ROOT = "/dev/sda3"
 const BOOT = "/dev/sda1"
 const GROWN_DISK = "10G"
@@ -20,7 +22,7 @@ const DATA = "/var/lib/boxes"
 const SERVICES = [
   Service(name: "Tailscale control", url: "https://controlplane.tailscale.com/key?v=130"),
   Service(name: "Tailscale packages", url: "https://pkgs.tailscale.com/stable/"),
-  Service(name: "Alpine packages", url: "https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/APKINDEX.tar.gz"),
+  Service(name: "Alpine packages", url: "https://dl-cdn.alpinelinux.org/alpine/edge/main/"),
   Service(name: "fleet mirror", url: "https://mirror.17166969.xyz/current/dwl-0.9.tar.xz"),
   Service(name: "fleet registry", url: "https://pypi.17166969.xyz/current/"),
   Service(name: "Anthropic", url: "https://api.anthropic.com/v1/models"),
@@ -105,24 +107,24 @@ proc authorize(work: Path, overlay: Path, iso: Path, share: Path) -> Result[Unit
 
 # Like an instance with no external IPv4 address: the internet is reached over IPv6 alone, and the IPv4 network
 # leads nowhere. QEMU forwards ports only to IPv4 addresses, so the login comes in through the second.
-proc start_instance(work: Path, overlay: Path, data: Path, port: Int) -> Result[Booted, Error] {
+proc start_instance(work: Path, overlay: Path, data: Path, port: Int, machine: hardware.Hardware) -> Result[Booted, Error] {
   let config = vm.qemu_config(vm.host_target()?)?
+  let target = config.target
   let firmware = vm.firmware(config)?
   let vars = vm_qemu.prepare_vars_store(firmware, work)?
   let console_log = work / "console.log"
   let qemu_log = work / "qemu.log"
+  let board = if target.arch == "x86_64" { ["-M", "pc,accel=kvm"] } else { ["-M", target.machine] + target.machine_args }
   let argv = [
-    config.qemu.display(), "-M", "pc,accel=kvm", "-vga", "none", "-display", "none", "-cpu", config.target.cpu, "-smp", "2", "-m", "1024",
+    config.qemu.display(), @board, "-vga", "none", "-display", "none", "-cpu", target.cpu, "-smp", "2", "-m", "1024",
     "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={vm.qemu_option_value(firmware.code.display())}",
     "-drive", f"if=pflash,format=raw,unit=1,file={vm.qemu_option_value(vars.display())}",
-    "-device", "virtio-scsi-pci,id=scsi",
     "-drive", f"file={vm.qemu_option_value(overlay.display())},format=qcow2,if=none,id=boot",
-    "-device", "scsi-hd,bus=scsi.0,drive=boot,physical_block_size=4096,bootindex=0",
     "-drive", f"file={vm.qemu_option_value(data.display())},format=qcow2,if=none,id=data",
     "-netdev", "user,id=internet,ipv4=off,ipv6=on,ipv6-net=2001:db8::/64", "-device", "virtio-net-pci,netdev=internet",
     "-netdev", f"user,id=internal,ipv6=off,restrict=on,hostfwd=tcp:127.0.0.1:{port}-:22", "-device", "virtio-net-pci,netdev=internal",
     "-qmp", f"unix:{vm.qemu_option_value((work / "qmp.sock").display())},server=on,wait=off",
-  ] + vm.console_argv(work / "serial.sock", console_log)?
+  ] + machine.attach + vm.console_argv(work / "serial.sock", console_log)?
   for name in ["serial.sock", "qmp.sock"] { (work / name).remove()? }
   let running = vm.start(config.qemu, argv, console_log, qemu_log)?
   let rig = guest.Rig(work:, arch: config.target.arch, config:, firmware:, mirror: "", root_password: "", user_password: "", nic: "", devices: [])
@@ -160,12 +162,12 @@ proc require(remote: Remote, what: Str, command: Str, limit: Duration = 60s) -> 
   Ok()
 }
 
-proc check_boot(remote: Remote) -> Result[Unit, Error] {
+proc check_boot(remote: Remote, machine: hardware.Hardware) -> Result[Unit, Error] {
   require(remote, "the host is named boxes", "test \"$(cat /etc/hostname)\" = boxes && test \"$(hostname)\" = boxes && awk '$1 == \"127.0.0.1\" { for (i = 2; i <= NF; i++) { if ($i == \"boxes\") found = 1; if ($i == \"alpine\") old = 1 } } END { exit !(found && !old) }' /etc/hosts")?
   require(remote, "memory", "awk '$1 == \"MemTotal:\" { print $2 \" KiB\"; exit $2 > 1048576 }' /proc/meminfo")?
   require(remote, "no service crashed or is stopped", "! rc-status --all | grep -E 'crashed|stopped' | grep -v -E '^ *(savecache|killprocs|mount-ro) '")?
   require(remote, "no filesystem was repaired", "log=$(doas dmesg); ! echo \"$log\" | grep -i -E 'xfs.*(recovery|corrupt|error)'")?
-  require(remote, "the root filesystem fills the disk", "set -- $(df -k / | awk 'NR == 2 { print $2 }') $(cat /sys/class/block/sda/size) $(cat /sys/class/block/sda3/start); [ $(($1 * 2 + 250000)) -gt $(($2 - $3)) ]; echo $1 KiB")?
+  require(remote, "the root filesystem fills the disk", f"set -- $(df -k / | awk 'NR == 2 {{ print $2 }}') $(cat /sys/class/block/{machine.disk}/size) $(cat /sys/class/block/{machine.root}/start); [ $(($1 * 2 + 250000)) -gt $(($2 - $3)) ]; echo $1 KiB")?
   require(remote, "an IPv6 address", "ip -6 address show dev eth0 scope global | awk '$1 == \"inet6\" { print $2; found = 1 } END { exit !found }'")?
   require(remote, "usr's verify.sh control-plane", f"report=$(doas env USER_NAME={USER} sh usr/host/alpine/verify.sh control-plane 2>&1) || {{ echo \"$report\"; exit 1; }}; echo \"$report\" | tail -n 1", limit: 300s)
 }
@@ -186,27 +188,28 @@ proc qualify(work: Path, disk: Path, iso: Path, share: Path, ssh: Path, key: Pat
   authorize(work, overlay, iso, share)?
   let started = time.monotonic()?
   let port = 20000 + started / 1000 % 40000
-  let booted = start_instance(work, overlay, data, port)?
+  let machine = hardware.hardware(system.uname()?.machine)?
+  let booted = start_instance(work, overlay, data, port, machine)?
   errdefer { let _ = vm.stop(booted.running) }
   let seen = vm.watch(booted.running, "login:", ["Kernel panic"], started, seconds_from(started, 180))?
-  print --flush f"ok    a login prompt on ttyS0 after {seen.elapsed_ms} ms"
+  print --flush f"ok    a login prompt on {machine.console} after {seen.elapsed_ms} ms"
   let remote = Remote(ssh:, key:, known: work / "known_hosts", port:)
   let first = answered_boot(remote, "")?
   print --flush f"ok    login over SSH by key after {(time.monotonic()? - started) / 1000000} ms"
-  check_boot(remote)?
+  check_boot(remote, machine)?
   require(remote, "the boot without a data disk leaves its mount point unwritable", f"! mountpoint -q {DATA}; ! doas touch {DATA}/file 2>/dev/null")?
   require(remote, "boxes refuses to run without its data disk", "if answer=$(boxes ls 2>&1); then exit 1; fi; echo \"$answer\" | grep -o 'its disk may not be mounted' || { echo \"$answer\" | head; exit 1; }")?
   check_internet(remote)?
   require(remote, "a tmux session starts", "tmux new-session -d -s qualify 'sleep 600'")?
   require(remote, "the tmux session outlives its connection", "tmux has-session -t qualify")?
 
-  vm.qmp_run(work / "qmp.sock", [.QmpExecute("device_add", json.encode({driver: "scsi-hd", bus: "scsi.0", drive: "data", id: "data-disk"})?, vm.QmpMutation)], 10000)?
-  require(remote, "a data disk is formatted", "sleep 2; doas mkfs.xfs -q -L boxes-data /dev/sdb")?
+  vm.qmp_run(work / "qmp.sock", [.QmpExecute("device_add", json.encode(machine.late)?, vm.QmpMutation)], 10000)?
+  require(remote, "a data disk is formatted", f"sleep 2; doas mkfs.xfs -q -L boxes-data /dev/{machine.data}")?
   let rebooted = time.monotonic()?
   let _ = ask(remote, "doas reboot")
   let _ = answered_boot(remote, first)?
   print --flush f"ok    the second boot answers with the same host key after {(time.monotonic()? - rebooted) / 1000000} ms"
-  check_boot(remote)?
+  check_boot(remote, machine)?
   require(remote, "the second boot mounts the data disk", f"mountpoint -q {DATA}; doas chown {USER}:{USER} {DATA}; touch {DATA}/.boxes-data")?
   require(remote, "boxes makes an environment, runs a job in it and removes it", "boxes new qualify --template native; boxes exec --detach qualify -- sh -c 'echo made by a job'; boxes jobs wait qualify 1; boxes jobs logs qualify 1; boxes exec qualify -- git --version; boxes rm qualify; [ -z \"$(boxes ls)\" ]", limit: 120s)?
 

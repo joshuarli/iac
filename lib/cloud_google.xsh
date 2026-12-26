@@ -51,6 +51,9 @@ export proc access_token(project: Str) -> Result[Str, Error] {
   google_login.access(google_login.private_place()?, project, google_login.post, google_login.mint)
 }
 
+# A question for the billing export.
+const BILLING = rx"^https://bigquery[.]googleapis[.]com/bigquery/v2/projects/[a-z0-9-]+/queries$"
+
 # The exact requests that the engine needs. Of service accounts and archives it only reads one.
 pure known(method: Str, url: Str) -> Bool {
   url.starts_with(COMPUTE) or (method == "GET" and ACCOUNT.matches(url)) or OBJECT.matches(f"{method} {url}")
@@ -116,6 +119,12 @@ export proc put(session: Str, data: Bytes, offset: Int, archive: cloud_upload.Ar
 export proc call(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
   if !known(method, url) { return Err(cloud.CloudError.Refused(f"not a request that is needed here: {method} {url}")) }
   responded(method, url, body)
+}
+
+## Ask BigQuery what Google has charged. `cloud_budget.question` makes the only question there is.
+export proc query(url: Str, body: Map[Any]) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
+  if !BILLING.matches(url) or !cloud.text(body.get("query") ?? null).starts_with("SELECT ") { return Err(cloud.CloudError.Refused(f"not a question for the billing export: {url}")) }
+  responded("POST", url, body)
 }
 
 ## Ask which of some permissions the access in use has for the thing at an address.

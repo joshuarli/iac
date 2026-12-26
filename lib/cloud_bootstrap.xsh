@@ -57,7 +57,7 @@ const RESERVED = "Google keeps the ID of a role that was deleted more than 7 day
 
 # What a role may be about. Anything else is refused, because Google adds permissions all the time.
 const SUBJECTS = [
-  "compute.disks", "compute.firewalls", "compute.globalOperations", "compute.images", "compute.instances", "compute.networks",
+  "compute.addresses", "compute.disks", "compute.firewalls", "compute.globalOperations", "compute.images", "compute.instances", "compute.networks",
   "compute.regionOperations", "compute.subnetworks", "compute.zoneOperations", "storage.buckets", "storage.objects",
 ]
 # These let their holder give access away, also by a tag that a condition asks for, or work inside an instance as its account.
@@ -73,6 +73,8 @@ pure harmless(role: cloud_role.Role, permission: Str) -> Bool {
   if role.on == cloud_role.Account { return permission in ACTING }
   let words = permission.split(".")
   if words.len() != 3 or f"{words[0]}.{words[1]}" not in SUBJECTS or words[2] in GIVING { return false }
+  # Reserved addresses are only looked at. Making or keeping one costs money.
+  if words[1] == "addresses" { return words[2] == "list" }
   # Whoever can change an instance can run programs as its account.
   words[1] != "instances" or words[2] in ["get", "list"] or role.condition != ""
 }

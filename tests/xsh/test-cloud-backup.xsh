@@ -56,7 +56,7 @@ proc copy_now(step: Str) [env, fs, process, error] -> Result[Unit, Error] {
 }
 
 proc world(after: cloud.AfterStep) -> cloud.World {
-  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after:)
+  cloud.World(call: fake_google.call, pause:, uptime: fake_google.uptime, after:, admit: fake_google.admit)
 }
 
 proc schema() -> Result[Map[Any], Error] {
