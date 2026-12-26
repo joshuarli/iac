@@ -91,7 +91,7 @@ proc check_machine(remote: machines.Remote, machine: hardware.Hardware) {
 proc check_tools(remote: machines.Remote) {
   machines.check(remote, "it compiles and links with clang and mold", "printf 'int main(void) { return 0; }' >t.c; clang -fuse-ld=mold t.c -o t; ./t; grep -a -o 'mold [0-9.]*' t; rm t t.c")
   machines.check(remote, "the tools of a build", "git --version; make --version | head -n 1; rustup --version 2>/dev/null; python3 --version; cpu-slot status >/dev/null; jaq --version; tailscale set --help >/dev/null")
-  machines.check(remote, "a job runs with a budget, and the machine is busy for as long", "agent-admit --memory-max 200M -- sh -c 'cat /proc/self/cgroup; sleep 4' >job & sleep 2; test \"$(doas worker idle)\" = 0; wait; grep /experimental/agent/ job; rm job; sleep 2; idle=$(doas worker idle); [ \"$idle\" -ge 1 ] && [ \"$idle\" -lt 20 ]")
+  machines.check(remote, "a job runs with a budget, and the machine is busy for as long", "agent-admit --memory-max 200M -- sh -c 'cat /proc/self/cgroup; sleep 4' >job & sleep 2; test \"$(worker idle)\" = 0; wait; grep /experimental/agent/ job; rm job; sleep 2; idle=$(worker idle); [ \"$idle\" -ge 1 ] && [ \"$idle\" -lt 20 ]")
   machines.check(remote, "Alpine's kernel has Amazon's network driver, which QEMU cannot try", "/sbin/modinfo -F filename ena; doas cat /boot/initramfs-stable | gzip -dc | cpio -t 2>/dev/null | grep -c '/ena.ko'")
   machines.check(remote, "the internet is there over IPv6 only", "curl -sS -m 30 --retry 2 -o /dev/null -w '%{http_code} from %{remote_ip}' https://dl-cdn.alpinelinux.org/alpine/edge/main/; ! curl -4 -sS -m 5 -o /dev/null https://dl-cdn.alpinelinux.org/ 2>&1", limit: 120s)
   machines.check(remote, "no account has a password", "! doas grep -v -E '^[^:]+:[!*]' /etc/shadow")
@@ -129,13 +129,13 @@ proc good(setting: Setting) {
   if (service / "requests").read_text()?.split("GET /latest/user-data 200").len() != 2 { return Err(machines.failed("the user data was read more than once")) }
 
   let ends = time.now() / 1000 + EXTENDED
-  machines.check(remote, "a wrong end is refused", f"! doas worker renew {time.now() / 1000 - 5} 2>&1 && ! doas worker renew {ends + 700000} 2>&1 && ! doas worker renew soon 2>&1")
-  machines.check(remote, "the end is moved", f"doas worker renew {ends}")
+  machines.check(remote, "a wrong end is refused", f"! worker renew {time.now() / 1000 - 5} 2>&1 && ! worker renew {ends + 700000} 2>&1 && ! worker renew soon 2>&1")
+  machines.check(remote, "the end is moved", f"worker renew {ends}")
   machines.check(remote, "the clock is set back by an hour", f"doas date -s @$(($(date +%s) - 3600)) >/dev/null")
-  machines.check(remote, "a job starts that saves when it is told to end", "nohup agent-admit --memory-max 100M -- sh -c 'trap \"echo saved the job >/home/josh/saved; exit\" TERM; while :; do sleep 1; done' >/dev/null 2>&1 </dev/null & sleep 2; test \"$(doas worker idle)\" = 0")
+  machines.check(remote, "a job starts that saves when it is told to end", "nohup agent-admit --memory-max 100M -- sh -c 'trap \"echo saved the job >/home/josh/saved; exit\" TERM; while :; do sleep 1; done' >/dev/null 2>&1 </dev/null & sleep 2; test \"$(worker idle)\" = 0")
   let _ = said(test, "worker: draining for", EXTENDED - 110)?
   let _ = said(test, "pretended hook: ended", 10)?
-  machines.check(remote, "a draining machine told its job, and takes neither work nor time", f"sleep 3; cat saved; ! agent-admit --memory-max 100M -- true 2>/dev/null && ! doas worker renew {ends + 600} 2>&1")
+  machines.check(remote, "a draining machine told its job, and takes neither work nor time", f"sleep 3; cat saved; ! agent-admit --memory-max 100M -- true 2>/dev/null && ! worker renew {ends + 600} 2>&1")
   let at = ended(test, EXTENDED)?
   if !ends_near(at, ends * 1000) { return Err(machines.failed(f"it ended {at - ends * 1000} ms after its lease")) }
   passed(test.name, f"it switched itself off {at - ends * 1000} ms after the moved end, although the clock was set back")

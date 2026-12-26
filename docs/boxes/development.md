@@ -70,8 +70,8 @@ Others rely on these, over SSH as `josh`:
 
 | Command | Does |
 | --- | --- |
-| `doas worker renew ENDS` | Moves the end to `ENDS`, in seconds since 1970, and prints it. It fails if that has passed, is more than a week ahead, or the machine is already draining |
-| `doas worker idle` | Prints for how many seconds no job of `agent-admit` has run, and 0 while one does |
+| `worker renew ENDS` | Moves the end to `ENDS`, in seconds since 1970, and prints it. It fails if that has passed, is more than a week ahead, or the machine is already draining |
+| `worker idle` | Prints for how many seconds no job of `agent-admit` has run, and 0 while one does |
 
 **The end.** The machine is switched off at `ends` by the time of day or by the time since it started, whichever comes first, so setting the clock cannot prolong a lease. AWS deletes it then, if its instance-initiated shutdown behavior is `terminate`. A machine that is not ready 15 minutes after it started, for example because the network never came, switches itself off as well.
 

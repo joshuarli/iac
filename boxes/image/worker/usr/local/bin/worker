@@ -1,2 +1,3 @@
 #!/bin/sh
+[ "$(id -u)" -eq 0 ] || exec doas -n /usr/local/bin/worker "$@"
 exec /opt/worker/xsh /opt/worker/worker.xsh -- "$@"
