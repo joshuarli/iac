@@ -441,11 +441,57 @@ export proc place() -> Result[Path, Error] {
   Ok(Path(home) / ".local/state/iac/cloud/budget")
 }
 
-## The ledger in a directory, or an empty one.
+## The ledger in a directory. Missing state is not an empty account.
 export proc load(directory: Path) -> Result[Ledger, Error] {
   let source = directory / "ledger.json"
-  if !source.exists()? { return Ok(Ledger(leases: [], credits: [], reported: [])) }
+  match fs.stat(source) {
+    Ok(info) => { if info.kind != "file" { return Err(refused(f"{source}: budget ledger is not a regular file")) } }
+    Err(is NotFound) => { return Err(refused(f"{source}: budget ledger is missing; restore and reconcile it before spending")) }
+    Err(failure) => { return Err(failure) }
+  }
   read(source.read_text()?)
+}
+
+## Create the ledger only after the operator has established there are no prior commitments.
+export proc initialize(directory: Path) -> Result[Unit, Error] {
+  let _held = locked(directory)?
+  let empty = Ledger(leases: [], credits: [], reported: [])
+  write_new(directory / "ledger.json", bytes.from_text(json.encode(empty, pretty: true)? + "\n"))
+}
+
+## Restore a reconciled ledger into a vacant ledger directory.
+export proc restore(directory: Path, source: Path) -> Result[Unit, Error] {
+  let reconciled = read(source.read_text()?)?
+  let _held = locked(directory)?
+  write_new(directory / "ledger.json", bytes.from_text(json.encode(reconciled, pretty: true)? + "\n"))
+}
+
+proc write_new(target: Path, data: Bytes) -> Result[Unit, Error] {
+  let temporary = fs.tempdir_in(target.parent())?
+  defer { let _ = temporary.close() }
+  let staged = temporary.host_path()? / "data"
+  staged.write(data, mode: 0o600)?
+  fs.fsync(staged)?
+  fs.rename_noreplace(staged, target)?
+  fs.fsync(target.parent())?
+  Ok()
+}
+
+## Encrypt a locked ledger snapshot to a new file.
+export proc backup(directory: Path, target: Path, public_key: Str, rage: Path) -> Result[Unit, Error] {
+  let _held = locked(directory)?
+  let ledger = load(directory)?
+  let body = json.encode(ledger, pretty: true)? + "\n"
+  let sealed = run.bytes --timeout=60s $rage --encrypt --armor -r $public_key < (bytes.from_text(body))
+  write_new(target, sealed)
+}
+
+## Decrypt a copy to a new private file for reconciliation before restore.
+export proc open_backup(source: Path, target: Path, private_key: Path, rage: Path) -> Result[Unit, Error] {
+  let sealed = source.read_bytes()?
+  let opened = run.bytes --timeout=60s $rage --decrypt -i $private_key < (sealed)
+  let _ = read(opened.utf8()?)?
+  write_new(target, opened)
 }
 
 # A ledger as it was written. What names no provider is from the time when Google was the only one.
@@ -456,7 +502,26 @@ pure read(text: Str) -> Result[Ledger, Error] {
     for item in raw.get(name)?.require(List[Map[Any]])? { items += [if "provider" in item { item } else { item.set("provider", GOOGLE).set("campaign", "") }] }
     raw[name] = items
   }
-  raw.require(Ledger)
+  let ledger = raw.require(Ledger)?
+  for lease in ledger.leases {
+    if lease.provider == "" or lease.name == "" or lease.kind == "" or lease.list < 0 or lease.most < 0 or lease.since < 0 or lease.until < lease.since or (lease.released ?? lease.since) < lease.since {
+      return Err(refused("the budget ledger has an invalid lease"))
+    }
+    let worker = lease.worker
+    if worker != null and (worker.limit < 0 or worker.asked < 0 or worker.ends < lease.since or worker.offer.machine_hourly < 0 or worker.offer.most_hourly < 0 or worker.offer.other_hourly < 0) { return Err(refused("the budget ledger has an invalid worker")) }
+    let matching = [other for other in ledger.leases if other.released == null and other.provider == lease.provider and other.directory == lease.directory and other.project == lease.project and other.kind == lease.kind and other.location == lease.location and other.name == lease.name]
+    if lease.released == null and matching.len() != 1 { return Err(refused("the budget ledger has duplicate open leases")) }
+    if worker != null and lease.released == null and [other for other in ledger.leases if other.worker != null and other.released == null and other.name == lease.name].len() != 1 { return Err(refused("the budget ledger has duplicate workers")) }
+  }
+  for credit in ledger.credits {
+    if credit.provider == "" or credit.nanos < 0 or credit.recorded < 0 or credit.expires < 0 { return Err(refused("the budget ledger has invalid credit")) }
+    if credit.plan != null and [other for other in ledger.credits if other.provider == credit.provider and other.plan != null].len() != 1 { return Err(refused("the budget ledger has duplicate provider credit")) }
+  }
+  for report in ledger.reported {
+    if report.provider == "" or !is_month(report.month) or report.read < 0 or report.through < 0 or report.gross < 0 or report.free < 0 or report.credits < 0 or report.charged < 0 { return Err(refused("the budget ledger has an invalid report")) }
+    if [other for other in ledger.reported if other.provider == report.provider and other.month == report.month].len() != 1 { return Err(refused("the budget ledger has duplicate reports")) }
+  }
+  Ok(ledger)
 }
 
 ## Write the ledger down. Only who holds its lock may do that.

@@ -15,6 +15,10 @@ const USAGE = """usage: cloud.xsh plan DECLARATION STATE_DIRECTORY [DOLLARS HOUR
        cloud.xsh costs [--json] [--month YYYY-MM]
        cloud.xsh costs reconcile
        cloud.xsh budget status
+       cloud.xsh budget initialize --confirmed-no-prior-commitments
+       cloud.xsh budget restore FILE --confirmed-reconciled
+       cloud.xsh budget backup FILE PUBLIC_KEY
+       cloud.xsh budget open FILE KEY_FILE OUTPUT
        cloud.xsh budget credit WHO DOLLARS EXPIRES SOURCE
 
   plan    show what would change and what everything declared costs at list prices, save that plan in the state directory, and print
@@ -38,6 +42,14 @@ const USAGE = """usage: cloud.xsh plan DECLARATION STATE_DIRECTORY [DOLLARS HOUR
           if budget.toml names the export of billing data; changes nothing in Google Cloud
   budget status
           print how much may still be planned, and what is missing before anything can be made
+  budget initialize --confirmed-no-prior-commitments
+          create an empty ledger only after checking all accounts for prior commitments and charges
+  budget backup FILE PUBLIC_KEY
+          encrypt the current ledger to a new file with the pinned rage
+  budget open FILE KEY_FILE OUTPUT
+          decrypt a copy to a new private file for reconciliation
+  budget restore FILE --confirmed-reconciled
+          install the reviewed ledger only when no ledger exists
   budget credit
           record the credit that WHO sees in Google's console now, the day such as 2027-01-31 on which it EXPIRES, and
           where it was seen
@@ -163,6 +175,10 @@ proc read_reports(ledger: Path, table: Str) -> Result[Unit, Error] {
 proc money(words: List[Str]) -> Result[Unit, Error] {
   let root = process.script_path()?.resolve()?.parent().parent()
   let ledger = cloud_budget.place()?
+  if words == ["budget", "initialize", "--confirmed-no-prior-commitments"] { return cloud_budget.initialize(ledger) }
+  if words.len() == 4 and words[..2] == ["budget", "restore"] and words[3] == "--confirmed-reconciled" { return cloud_budget.restore(ledger, Path(words[2])) }
+  if words.len() == 4 and words[..2] == ["budget", "backup"] { return cloud_budget.backup(ledger, Path(words[2]), words[3], cloud_backup.rage(root / "bootstrap/rage.lock")?) }
+  if words.len() == 5 and words[..2] == ["budget", "open"] { return cloud_budget.open_backup(Path(words[2]), Path(words[4]), Path(words[3]), cloud_backup.rage(root / "bootstrap/rage.lock")?) }
   let now = stamp.now_seconds()
   if words[..2] == ["budget", "credit"] {
     let nanos = cloud_prices.limit(words[3], "1")?.nanos
@@ -182,6 +198,10 @@ proc money(words: List[Str]) -> Result[Unit, Error] {
 }
 
 pure is_about_money(words: List[Str]) -> Bool {
+  if words == ["budget", "initialize", "--confirmed-no-prior-commitments"] { return true }
+  if words.len() == 4 and words[..2] == ["budget", "restore"] and words[3] == "--confirmed-reconciled" { return true }
+  if words.len() == 4 and words[..2] == ["budget", "backup"] { return true }
+  if words.len() == 5 and words[..2] == ["budget", "open"] { return true }
   if words in [["costs"], ["costs", "--json"], ["costs", "reconcile"], ["budget", "status"]] { return true }
   if words.len() == 6 and words[..2] == ["budget", "credit"] { return true }
   words.len() in [3, 4] and cloud_budget.is_month(words[-1]) and words[..-1] in [["costs", "--month"], ["costs", "--json", "--month"]]

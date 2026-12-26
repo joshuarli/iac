@@ -205,9 +205,10 @@ test the_rules_of_this_repository_leave_room_for_one_worker { |ctx|
   assert policy.rate == 5000000, f"{policy.rate}"
   let dir = test.temp_dir(ctx)?
   let ledger = dir / "ledger"
+  cloud_budget.initialize(ledger)?
   let wanted = fixture("arm-worker.toml")?
   let due = [cloud.Billable(resource: item, why: cloud.Adds) for item in wanted.resources]
-  assert "nobody has recorded" in message(cloud_budget.reserve(root, ledger, dir / "one", wanted.project, due, 9, noon())) and !(ledger / "ledger.json").exists()?
+  assert "nobody has recorded" in message(cloud_budget.reserve(root, ledger, dir / "one", wanted.project, due, 9, noon()))
   cloud_budget.record_credit(ledger, credit(noon()))?
   cloud_budget.reserve(root, ledger, dir / "one", wanted.project, due, 9, noon())?
   # The firewall rule costs nothing.
@@ -221,8 +222,8 @@ test what_is_fixed_can_always_be_started_again { |ctx|
   let boxes = cloud.declared(schema()?, (root / "inventory/cloud/boxes.toml").read_text()?)?
   let dir = test.temp_dir(ctx)?
   let vm = [item for item in boxes.resources if item.kind == cloud.Instance][0]
+  cloud_budget.initialize(dir / "ledger")?
   for why in [cloud.Starts, cloud.Resumes] { cloud_budget.reserve(root, dir / "ledger", dir / "state", boxes.project, [cloud.Billable(resource: vm, why:)], null, noon() + 900 * DAY)? }
-  assert !(dir / "ledger/ledger.json").exists()?
   # Making it anew is not free of the rules, and a larger one is not what is fixed.
   assert "nobody has recorded" in message(cloud_budget.reserve(root, dir / "ledger", dir / "state", boxes.project, [cloud.Billable(resource: vm, why: cloud.Adds)], null, noon()))
   let larger = {...vm, fields: vm.fields.set("machineType", cloud.text(vm.fields.get("machineType")?).replace("e2-micro", with: "e2-standard-2"))}
@@ -237,6 +238,7 @@ test two_processes_at_once_cannot_exceed_the_budget { |ctx|
   let wanted = root / "tests/fixtures/cloud/arm-worker.toml"
   for round in range(4) {
     let ledger = dir / f"{round}"
+    cloud_budget.initialize(ledger)?
     cloud_budget.record_credit(ledger, credit(noon()))?
     let line = "for each in 1 2 3 4; do sh \"$1\" xsh \"$2\" -- \"$3\" \"$4\" \"$4/state$each\" \"$5\" 9 2>/dev/null && echo admitted & done; wait"
     let out = run.capture --text sh -c $line sh $runner $tool $wanted $ledger (f"{noon()}") ?
@@ -280,6 +282,7 @@ type Trial = {google: Path, ledger: Path, state: Path}
 proc trial(dir: Path) -> Result[Trial, Error] {
   let at = Trial(google: dir / "google", ledger: dir / "ledger", state: dir / "state")
   at.google.mkdir(parents: true)?
+  cloud_budget.initialize(at.ledger)?
   Ok(at)
 }
 
@@ -352,11 +355,12 @@ test settling_does_not_send_what_was_never_admitted { |ctx|
   cloud_budget.record_credit(at.ledger, credit(noon()))?
   assert apply(at, DISK, stop_at: "intended") is Err(_)
   (at.ledger / "ledger.json").remove()?
-  assert "the budget does not allow this" in message(settled(at)) and writes(at)? == 0
+  assert "budget ledger is missing" in message(settled(at)) and writes(at)? == 0
 }
 
 test an_archive_counts_until_it_is_removed { |ctx|
   let ledger = test.temp_dir(ctx)? / "ledger"
+  cloud_budget.initialize(ledger)?
   let wanted = fixture("arm-worker.toml")?
   assert "nobody has recorded" in message(cloud_budget.admit_archive(schema()?, fs.cwd()?, ledger, wanted, noon()))
   cloud_budget.record_credit(ledger, credit(noon()))?
@@ -512,6 +516,10 @@ proc told(home: Path, words: List[Str]) -> Result[Said, Error] {
 # These commands ask Google nothing, so no token is given. What is recorded is kept under HOME.
 test the_commands_about_money_work_without_google { |ctx|
   let home = test.temp_dir(ctx)?
+  assert !told(home, ["budget", "status"])?.ok
+  assert !told(home, ["budget", "initialize"])?.ok
+  assert told(home, ["budget", "initialize", "--confirmed-no-prior-commitments"])?.ok
+  assert !told(home, ["budget", "initialize", "--confirmed-no-prior-commitments"])?.ok
   assert "nobody has recorded how much credit is left" in told(home, ["budget", "status"])?.out
   let day = cloud_budget.month_after(cloud_budget.month_after(cloud_budget.month_of(stamp.now_seconds())))
   let kept = told(home, ["budget", "credit", "a person", "250.00", f"{day}-01", "the console"])?

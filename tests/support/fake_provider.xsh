@@ -64,6 +64,11 @@ proc read(at: Path) [fs, error] -> Result[State, Error] {
 
 ## Write everything down.
 export proc put(at: Path, all: State) [env, fs, error] -> Result[Unit, Error] {
+  if !(at / "state.json").exists()? {
+    let directory = at / "ledger"
+    directory.mkdir(parents: true)?
+    (directory / "ledger.json").write(json.encode(cloud_budget.Ledger(leases: [], credits: [], reported: []))?)?
+  }
   let next = at / "state.next"
   next.write(json.encode(all)?)
   next.rename(to: at / "state.json", overwrite: true)

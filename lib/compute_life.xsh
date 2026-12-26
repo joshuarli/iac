@@ -317,8 +317,30 @@ export proc renew(at: Place, world: World, providers: List[compute.Provider], na
   Ok(ends)
 }
 
+type EmergencyResources = {index: Int, machines: List[compute.Machine], leftovers: List[compute.Leftover]}
+
 ## End a machine, or let it finish its work for at most `drain` seconds. Returns whether it is known to be gone; if not, a sweep goes on with it.
 export proc release(at: Place, world: World, providers: List[compute.Provider], name: Str, drain: Int) -> Result[Bool, Error] {
+  if cloud_budget.load(at.ledger) is Err(_) {
+    if drain > 0 { return Err(LifeError.Refused("the ledger is unavailable; release without --drain to end the machine immediately")) }
+    if !compute_lease.NAME.matches(name) { return Err(LifeError.Refused(f"invalid lease name: {name}")) }
+    let found: List[EmergencyResources] = collect {
+      for index in range(providers.len()) {
+        let provider = providers[index]
+        let machines = [machine for machine in provider.machines()? if machine.lease == name and machine.stage != .Gone]
+        let leftovers = [item for item in provider.leftovers()? if item.lease == name]
+        if !machines.is_empty() or !leftovers.is_empty() { yield EmergencyResources(index:, machines:, leftovers:) }
+      }
+    }
+    if found.len() > 1 or (!found.is_empty() and found[0].machines.len() > 1) { return Err(LifeError.Refused(f"{name}: provider records are ambiguous; inspect them before ending anything")) }
+    if !found.is_empty() {
+      let resources = found[0]
+      let provider = providers[resources.index]
+      for machine in resources.machines { provider.end(machine) }
+      if resources.machines.is_empty() { for item in resources.leftovers { provider.remove(item) } }
+    }
+    return Err(LifeError.Unsure(f"{name}: provider records were checked and eligible matches were sent end or removal requests; the ledger is unavailable, so absence cannot be proved. Repeat release and reconcile provider records"))
+  }
   let provider = provider_of(at, providers, name)?
   let started = world.now()?
   let_go(at, name, "it was released", if drain > 0 { started + drain } else { null })

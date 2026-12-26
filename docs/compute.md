@@ -78,6 +78,34 @@ Without such a record nothing can be leased, nor can anything last beyond the da
 
 `boxes costs` shows what the month costs before credits, for an hour now, and by its end, for each machine and campaign, with the credit and what the provider has reported. These numbers come from the ledger. They leave out traffic and taxes. No report is read from AWS, so `reported` says nothing there.
 
+### Ledger first use and recovery
+
+The ledger is shared by Boxes and the Google cloud engine. A missing or unreadable ledger blocks spending and credit updates; a fresh credit does not establish what is already committed. On first use only, after checking every provider account and the Google engine state for existing or in-flight chargeable resources and current-period charges, create an empty ledger:
+
+```sh
+bootstrap/pinned xsh tools/cloud.xsh -- budget initialize --confirmed-no-prior-commitments
+```
+
+Keep encrypted copies of the ledger separately from the cloud engine's state copies. Generate a key with `tools/cloud_backup.xsh key KEY_FILE` as described in [cloud engine backups](cloud-engine.md#keeping-a-copy-of-the-state), and keep the private key elsewhere. Save a new snapshot after ledger changes, before it can be lost:
+
+```sh
+bootstrap/pinned xsh tools/cloud.xsh -- budget backup /path/to/ledger.age PUBLIC_KEY
+```
+
+The snapshot command refuses an existing destination; copies are not automatic. If the ledger is lost or corrupt, do not initialize an empty one. Stop spending commands, preserve the damaged file outside the ledger directory, and open a trusted copy to a new private file:
+
+```sh
+bootstrap/pinned xsh tools/cloud.xsh -- budget open /path/to/ledger.age KEY_FILE /path/to/reconciled-ledger.json
+```
+
+Compare it against every provider's machines, disks, other chargeable resources, pending requests and billing for each affected month, and the Google engine's state. Include every commitment since the copy, including requests whose outcome is unknown, before restoring it. If a complete account cannot be established, keep spending blocked. Once reconciled, with no `ledger.json` in the directory, restore the reviewed JSON with:
+
+```sh
+bootstrap/pinned xsh tools/cloud.xsh -- budget restore /path/to/reconciled-ledger.json --confirmed-reconciled
+```
+
+The confirmation is the operator's assertion; the command validates the file but cannot verify provider history or detect a plausible, incomplete copy. Restore refuses to overwrite an existing file. Then use `boxes gc` and `cloud.xsh costs reconcile` to check provider state, and refresh credit before spending. If a ledger is unavailable, `boxes release LEASE` without `--drain` still requests the end of matching tagged machines and removes matching leftovers once no machine is listed. It first lists every provider and refuses to act if a list fails or the name matches multiple providers or machines. Repeat it and inspect provider records: it cannot prove absence while an unknown request may still arrive, and it does not reopen spending. The cloud engine's `remove` still removes its archive.
+
 ## How a lease goes on
 
 | State | What it means |

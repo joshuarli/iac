@@ -1,4 +1,5 @@
 use cloud_budget
+use cloud_backup
 use compute
 use fake_provider
 
@@ -135,4 +136,83 @@ test the_rules_of_this_repository_are_read {
   assert [one.month / DOLLAR for one in found.policies] == [10, 100, 200] and [one.planned / (DOLLAR / 10) for one in found.policies] == [85, 900, 1800]
   for one in found.policies[1..] { assert one.pocket == 0 and one.reserve == 10 }
   assert found.month == 310 * DOLLAR and found.planned == 278 * DOLLAR + DOLLAR / 2
+}
+
+test missing_and_corrupt_ledger_cannot_be_replaced_by_credit { |ctx|
+  let directory = ctx.temp_root / "budget"
+  let told = compute.Credit(provider: "aws", plan: "free", nanos: 100, expires: null, read: 9)
+  assert cloud_budget.load(directory) is Err(_)
+  assert cloud_budget.confirm_credit(directory, told) is Err(_)
+  assert !(directory / "ledger.json").exists()?
+  cloud_budget.initialize(directory)?
+  cloud_budget.confirm_credit(directory, told)?
+  assert cloud_budget.load(directory)?.credits.len() == 1
+  assert cloud_budget.initialize(directory) is Err(_)
+  (directory / "ledger.json").write("not json")?
+  assert cloud_budget.load(directory) is Err(_)
+  assert cloud_budget.confirm_credit(directory, told) is Err(_)
+  assert cloud_budget.initialize(directory) is Err(_)
+}
+
+test restore_preserves_commitments_and_will_not_overwrite { |ctx|
+  let directory = ctx.temp_root / "budget"
+  let backup = ctx.temp_root / "backup.json"
+  let original = ledger([told("free", 100)], [lease("one", 10, 1)])
+  backup.write(json.encode(original)?)?
+  cloud_budget.restore(directory, backup)?
+  assert cloud_budget.load(directory)? == original
+  assert cloud_budget.restore(directory, backup) is Err(_)
+  (directory / "ledger.json").remove()?
+  backup.write("broken")?
+  assert cloud_budget.restore(directory, backup) is Err(_)
+  assert cloud_budget.load(directory) is Err(_)
+}
+
+test invalid_amounts_and_duplicate_commitments_are_refused { |ctx|
+  let directory = ctx.temp_root
+  let held = lease("one", 10, 1)
+  let valid = ledger([told("free", 100)], [held])
+  for damaged in [
+    {...valid, leases: [{...held, most: -1}]},
+    {...valid, leases: [held, held]},
+    {...valid, credits: [{...told("free", 100), nanos: -1}]},
+    {...valid, credits: [told("free", 100), told("free", 100)]},
+    {...valid, reported: [cloud_budget.Reported(provider: "aws", month: "2026-12", read: 1, through: 1, gross: 1, free: 0, credits: 0, charged: -1)]},
+  ] {
+    (directory / "ledger.json").write(json.encode(damaged)?)?
+    assert cloud_budget.load(directory) is Err(_)
+    assert cloud_budget.confirm_credit(directory, compute.Credit(provider: "aws", plan: "free", nanos: 100, expires: null, read: 9)) is Err(_)
+  }
+}
+
+test dangling_ledger_link_is_not_replaced { |ctx|
+  let directory = ctx.temp_root / "budget"
+  directory.mkdir()?
+  let link = directory / "ledger.json"
+  fs.symlink(p"absent", link)?
+  assert cloud_budget.load(directory) is Err(_)
+  assert cloud_budget.initialize(directory) is Err(_)
+  assert fs.stat(link)?.kind == "symlink"
+}
+
+test encrypted_copy_is_opened_for_review_without_overwriting { |ctx|
+  let root = ctx.temp_root
+  let directory = root / "budget"
+  let program = cloud_backup.rage(fs.cwd()? / "bootstrap/rage.lock")?
+  let key = root / "key"
+  let public_key = cloud_backup.new_key(program, key)?
+  let copy = root / "ledger.age"
+  let review = root / "review.json"
+  cloud_budget.initialize(directory)?
+  let held = ledger([told("free", 100)], [lease("one", 10, 1)])
+  cloud_budget.saved(directory, held)?
+  cloud_budget.backup(directory, copy, public_key, program)?
+  assert "one" not in copy.read_text()?
+  assert cloud_budget.backup(directory, copy, public_key, program) is Err(_)
+  cloud_budget.open_backup(copy, review, key, program)?
+  assert fs.stat(review)?.mode % 512 == 384
+  assert cloud_budget.open_backup(copy, review, key, program) is Err(_)
+  (directory / "ledger.json").remove()?
+  cloud_budget.restore(directory, review)?
+  assert cloud_budget.load(directory)? == held
 }

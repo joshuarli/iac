@@ -2,6 +2,7 @@ use cloud_budget
 use compute
 use compute_hosts
 use compute_lease
+use compute_life
 use fake_provider
 
 # The real commands, each in a process of its own, against a provider that can lose answers, be slow, full or out of reach, and take machines back.
@@ -76,6 +77,51 @@ proc nothing_is_left(dir: Path, what: Str) {
   }
   let after = seen(dir)?
   assert fake_provider.up(after) == [] and after.disks == [] and ledger(dir)? == [], f"{what}: something is left"
+}
+
+test release_with_an_unavailable_ledger_ends_tagged_resources_without_reopening_spending { |ctx|
+  for corrupt in [false, true] {
+    let dir = test.temp_dir(ctx)?
+    fake_provider.put(dir, plain())
+    let name = ok(dir, WISH)?
+    let path = dir / "ledger/ledger.json"
+    let backup = path.read_text()?
+    if corrupt { path.write("broken")? } else { path.remove()? }
+    assert (ran(dir, WISH)?).status != 0 and seen(dir)?.boxes.len() == 1
+    assert (ran(dir, f"release {name}")?).status != 0
+    assert fake_provider.up(seen(dir)?) == []
+    if corrupt {
+      assert path.read_text()? == "broken"
+      path.remove()?
+    } else { assert !path.exists()? }
+    let restored = dir / "backup.json"
+    restored.write(backup)?
+    cloud_budget.restore(dir / "ledger", restored)?
+    assert ledger(dir)?.len() == 1
+    let _ = ok(dir, "gc")?
+    assert ledger(dir)? == []
+  }
+}
+
+proc inaccessible_machines() [env, fs, net, time, error] -> Result[List[compute.Machine], Error] {
+  fail "provider unavailable"
+}
+
+test emergency_release_requires_unambiguous_complete_provider_lists { |ctx|
+  let dir = ctx.temp_root
+  fake_provider.put(dir, plain())
+  let name = ok(dir, WISH)?
+  (dir / "ledger/ledger.json").remove()?
+  env ({[fake_provider.VARIABLE]: dir.display()}) {
+    let setup = fake_provider.setup()?
+    let provider = setup.providers[0]
+    let inaccessible: compute.Provider = {...provider, name: "other", machines: inaccessible_machines}
+    let other: compute.Provider = {...provider, name: "other"}
+    for providers in [[inaccessible, provider], [provider, inaccessible], [provider, other]] {
+      assert compute_life.release(setup.at, setup.world, providers, name, 0) is Err(_)
+      assert fake_provider.up(fake_provider.state()?).len() == 1
+    }
+  }
 }
 
 test a_machine_is_leased_and_can_be_reached { |ctx|
@@ -256,8 +302,8 @@ test a_sweep_ends_what_nobody_knows { |ctx|
   let dir = ctx.temp_root
   fake_provider.put(dir, plain())
   let _ = ok(dir, WISH)?
-  # As if the ledger had been lost.
-  (dir / "ledger/ledger.json").remove()
+  let before = cloud_budget.load(dir / "ledger")?
+  cloud_budget.saved(dir / "ledger", {...before, leases: []})?
   assert "would end i-0" in ok(dir, "gc --dry-run")? and fake_provider.up(seen(dir)?).len() == 1
   assert at_once(dir, "gc", 3)? == [0, 0, 0]
   assert fake_provider.up(seen(dir)?) == [] and ledger(dir)? == []
