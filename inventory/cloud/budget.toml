@@ -1,4 +1,5 @@
-# How much Google Cloud may cost in a calendar month (UTC), for the whole billing account; see docs/cloud-engine.md, "The budget".
+# How much each provider may cost in a calendar month (UTC), and all of them together; see "The budget" in docs/cloud-engine.md and docs/compute.md.
+# What stands here first is Google Cloud, for the whole billing account.
 month = "10.00"
 # What may be planned. The rest is for what is only known afterwards: traffic, taxes, and Spot prices that rose.
 planned = "8.50"
@@ -17,3 +18,20 @@ pd-standard = 30
 price = 60
 spot = 7
 credit = 35
+
+[all]
+month = "110.00"
+planned = "98.50"
+
+[providers.aws]
+month = "100.00"
+planned = "90.00"
+# How much may be paid beyond the credit. On the free plan nothing is, whatever stands here.
+out_of_pocket = "0"
+# How much of the credit is never planned, in percent. AWS closes an account on the free plan when its credit is used up.
+reserve = 10
+# After how many hours AWS has taken what was used off the credit. Read on 2026-12-26, that costs are refreshed at least every 24 hours:
+# https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html
+late = 24
+# The credit's age is also that of what AWS says about its account's plan. All three are read from AWS before each request.
+days = {price = 1, spot = 1, credit = 1}

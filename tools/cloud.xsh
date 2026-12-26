@@ -124,7 +124,7 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
 # Ask Google about every lease that is open. One that cannot be asked about goes on counting, and does not keep the others from being asked about.
 proc reconciled(ledger: Path) -> Result[Bool, Error] {
   var whole = true
-  let open = [lease for lease in cloud_budget.load(ledger)?.leases if lease.released == null]
+  let open = [lease for lease in cloud_budget.load(ledger)?.leases if lease.released == null and lease.provider == cloud_budget.GOOGLE]
   if open.is_empty() { print "nothing is open" }
   var tokens: Map[Str] = {}
   for lease in open {
@@ -166,7 +166,7 @@ proc money(words: List[Str]) -> Result[Unit, Error] {
   let now = stamp.now_seconds()
   if words[..2] == ["budget", "credit"] {
     let nanos = cloud_prices.limit(words[3], "1")?.nanos
-    return cloud_budget.record_credit(ledger, cloud_budget.Credit(who: words[2], recorded: now, nanos:, expires: cloud_budget.end_of_day(words[4]), source: words[5]))
+    return cloud_budget.record_credit(ledger, cloud_budget.Credit(provider: cloud_budget.GOOGLE, plan: null, who: words[2], recorded: now, nanos:, expires: cloud_budget.end_of_day(words[4]), source: words[5]))
   }
   let policy = cloud_budget.policy_of(root, json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?)?
   if words == ["costs", "reconcile"] {

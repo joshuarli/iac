@@ -250,7 +250,7 @@ Threadripper is the tailnet's exit node, so an instance with only an IPv6 addres
 
 ### The budget
 
-`inventory/cloud/budget.toml` says how much Google Cloud may cost in a calendar month for the whole billing account, and how much of that may be planned: $8.50 of $10. Before `apply` or `upload` sends anything, everything that it would make, start or give an external IPv4 address has to fit, all of it together. `settle` sends nothing that was not admitted.
+`inventory/cloud/budget.toml` says how much Google Cloud may cost in a calendar month for the whole billing account, and how much of that may be planned: $8.50 of $10. The same file and ledger also hold what [leased machines](compute.md#the-budget) of other providers may cost, and one limit for all providers together, which counts here too. Before `apply` or `upload` sends anything, everything that it would make, start or give an external IPv4 address has to fit, all of it together. `settle` sends nothing that was not admitted.
 
 ```sh
 $X costs                    # this month; or --month 2027-01, and --json with amounts in billionths of a dollar
