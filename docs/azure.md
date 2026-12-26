@@ -2,9 +2,7 @@
 
 `lib/azure.xsh` exports `provider()`, which is Azure as a [`compute.Provider`](../lib/compute.xsh), as [AWS](aws.md) is another. It speaks to Azure's Resource Manager over HTTPS and needs neither Azure's CLI nor an SDK. Which machine is wanted, for how long and for how much money is decided by [whoever calls it](compute.md).
 
-**It is switched off:** `providers()` in `tools/compute.xsh` does not name it, because `boxes gc` would fail every five minutes without its secret. Add `azure.provider()` there once [the account is set up](#set-up-an-account).
-
-It has not yet been used with a real subscription. [What has to be seen there](#tests) is listed at the end.
+The account is [set up](#set-up-an-account) since 2026-12-26, but no machine has been started there yet: no image is named. A free trial may use 4 vCPUs in a region, all kinds together. [What has to be seen there](#tests) is listed at the end.
 
 ## Set up an account
 

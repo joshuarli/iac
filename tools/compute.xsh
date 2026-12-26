@@ -4,6 +4,7 @@
 
 use boxes.lib.options
 use lib.aws
+use lib.azure
 use lib.cloud_budget
 use lib.compute
 use lib.compute_command
@@ -62,7 +63,7 @@ proc extend(name: Str, ends: Int) [env, fs, process, time, error] {
 }
 
 pure providers() -> List[compute.Provider] {
-  [aws.provider()]
+  [aws.provider(), azure.provider()]
 }
 
 proc setup() -> Result[compute_command.Setup, Error] {
