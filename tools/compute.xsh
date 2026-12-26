@@ -3,6 +3,7 @@
 ##! The libraries that it needs are not part of boxes, which can also be on a host without this repository.
 
 use boxes.lib.options
+use lib.aws
 use lib.cloud_budget
 use lib.compute
 use lib.compute_command
@@ -60,9 +61,8 @@ proc extend(name: Str, ends: Int) [env, fs, process, time, error] {
   let _ = told(name, ["worker", "renew", f"{ends}"])?
 }
 
-# lib/aws.xsh belongs here: [aws.provider()].
 pure providers() -> List[compute.Provider] {
-  []
+  [aws.provider()]
 }
 
 proc setup() -> Result[compute_command.Setup, Error] {
