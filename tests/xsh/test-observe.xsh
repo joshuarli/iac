@@ -240,3 +240,59 @@ test observe_refuses_hosts_and_flags { |ctx|
   assert observe.misuse(args_of(["observe", "--check", "--obs", ""])) == null
   assert observe.misuse(args_of(["observe", "--verify"])) == "only --host, --out, --check and --json are valid with observe"
 }
+
+test duplicate_service_records_are_refused {
+  let first = records()
+  for row in ["V\tsshd\tdefault\tstarted", "V\tsshd\tdefault\tstopped"] {
+    let message = parse_refusal(first + "\n" + row)?
+    assert message == "alpha: service: duplicate service record", message
+  }
+  let snapshot = observe.parse("alpha", "ssh", first, OBSERVED_AT)?
+  let duplicated = {...snapshot, services: snapshot.services + snapshot.services}
+  assert "duplicate service" in validation_refusal(json.encode(duplicated)?, "snapshot")?
+}
+
+test duplicate_file_records_are_refused {
+  let first = records()
+  for row in [
+    f"F\t/etc/init.d/sshd\t755\troot\troot\t1024\t{DIGEST}",
+    f"F\t/etc/init.d/sshd\t644\troot\troot\t1025\t{DIGEST}",
+  ] {
+    let message = parse_refusal(first + "\n" + row)?
+    assert message == "alpha: file: duplicate file record", message
+  }
+  let snapshot = observe.parse("alpha", "ssh", first, OBSERVED_AT)?
+  let duplicated = {...snapshot, files: snapshot.files + snapshot.files}
+  assert "duplicate path" in validation_refusal(json.encode(duplicated)?, "snapshot")?
+}
+
+test duplicate_container_records_are_refused {
+  let first = records()
+  for row in [
+    f"C|/alpha|example/alpha:1|{IMAGE}|running|2026-11-29T23:00:00Z|",
+    f"C|alpha|example/alpha:1|{IMAGE}|exited|2026-11-29T23:00:00Z|canary-value",
+  ] {
+    let message = parse_refusal(first + "\n" + row)?
+    assert message == "alpha: container: duplicate container record", message
+    assert "canary-value" not in message
+  }
+  let snapshot = observe.parse("alpha", "ssh", first, OBSERVED_AT)?
+  let duplicated = {...snapshot, containers: snapshot.containers + snapshot.containers}
+  assert "duplicate container" in validation_refusal(json.encode(duplicated)?, "snapshot")?
+}
+
+test different_record_identities_still_parse {
+  let stdout = records() + "\n" + [
+    "V\tsshd\tboot\tstarted",
+    f"F\t/etc/init.d/other\t755\troot\troot\t1024\t{DIGEST}",
+    f"C|/other|example/alpha:1|{IMAGE}|running|2026-11-29T23:00:00Z|",
+    "M|/other|/srv/other|/data|true",
+    "N|/other|ALPHA_TOKEN",
+    "P|other|127.0.0.1:8081->8080/tcp",
+  ].join("\n")
+  let snapshot = observe.parse("alpha", "ssh", stdout, OBSERVED_AT)?
+  assert snapshot.services.len() == 2 and snapshot.files.len() == 2 and snapshot.containers.len() == 2
+  for entry in snapshot.containers {
+    assert entry.mounts.len() == 1 and entry.env_names == ["ALPHA_TOKEN"] and entry.ports.len() == 1
+  }
+}
