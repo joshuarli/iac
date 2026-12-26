@@ -7,10 +7,12 @@
 		"boxes":        "100.109.32.84"
 	},
 	"tagOwners": {
-		"tag:tim": ["autogroup:admin"]
+		"tag:tim": ["autogroup:admin"],
+		"tag:cloud-worker": ["autogroup:admin"]
 	},
 	"acls": [
-		{"action": "accept", "src": ["*"], "dst": ["*:*"]}
+		{"action": "accept", "src": ["*"], "dst": ["autogroup:member:*", "autogroup:tagged:*"]},
+		{"action": "accept", "src": ["boxes", "tag:cloud-worker"], "dst": ["autogroup:internet:*"]}
 	],
 	"ssh": [
 		{
