@@ -744,7 +744,9 @@ Non-goals: new scopes before one path is proven; a new configuration language; r
 
 ### Goal and state
 
-State: planned, immediate next work (2026-12-12). Make `iac` the sole authority and ordinary operator entry point for the deployment lifecycle of every managed workload, host/VM resource and shared infrastructure component, including those currently inventory-only. A successful migration must remove complexity from the fleet, not merely relocate a wrapper or add another ownership ledger.
+The owner closed LIFE with handoffs on 2026-12-13. See the [close report](report.md) for the outcome and remaining work. The plan below records the original 2026-12-12 scope and acceptance criteria.
+
+Make `iac` the sole authority and ordinary operator entry point for the deployment lifecycle of every managed workload, host/VM resource and shared infrastructure component, including those currently inventory-only. A successful migration must remove complexity from the fleet, not merely relocate a wrapper or add another ownership ledger.
 
 Tansu is the first complete native-service vertical slice, not the scope limit. Its Makefile hardcodes `josh@lisa` and Stats deployment inputs; `deploy/deploy.sh`, `deploy/install.sh` and `deploy/deploy-state.sh` total about 869 lines (baseline to refresh). It has two services with `scope = "inventory"`, `writer = "tansu:deploy"` and `apply = false`. The then-current [ownership.py](https://github.com/joshuarli/iac/blob/31b19d0e73e783273fff0db9242ac0a77519b499/tools/iac/ownership.py) was about 1,400 lines, but its deployment schema and execution were Discover-disposable-specific. The Stats receiver has a separately exercised production path. Reuse the proven mechanisms, generalize them, and retire these special cases rather than building another engine alongside them.
 
