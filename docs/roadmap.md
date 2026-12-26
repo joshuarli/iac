@@ -61,6 +61,23 @@ Read on 2026-12-26 and not yet seen in the account: a new account may run [5 vCP
 
 A1, A2 and A3 run at the same time. A4 follows A2 and A3, and A5 needs the account, the quota and a credit budget.
 
+### Azure
+
+Added by the owner on 2026-12-26. It is a second provider behind the same [`lib/compute.xsh`](../lib/compute.xsh), with the same commands, ledger, worker image and boot data. Vultr follows when the owner has an account there; Akamai/Linode is dropped.
+
+- **What a new account allows.** A free account has [$200 for 30 days and a spending limit](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/spending-limit) that stops everything when the credit is gone. It may run [few vCPUs and cannot ask for more](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits). Large machines need the change to pay-as-you-go, which [keeps the credit until day 30](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/upgrade-azure-subscription) but removes the spending limit for good. That is the owner's decision; nothing here does it.
+- **One resource group for each lease.** It holds the machine, its disk and its network interface, so deleting the group ends everything that costs money, and a group without a lease is a leftover. The network costs nothing and stays, in a group of its own for each region.
+- **Switched off is not free.** A machine that shuts itself down in Azure still costs its full price. The end at the provider is an [auto-shutdown schedule](https://learn.microsoft.com/en-us/azure/virtual-machines/auto-shutdown-vm), which releases the processor; `boxes gc` deletes the group. A Spot machine is deleted when Azure takes it back.
+- **A specialized image.** The disk is ours and complete, so Azure needs no agent in it and gives no user a password. The boot data comes from the metadata service as user data.
+
+| Lane | Result | Owns | Accepted when |
+| --- | --- | --- | --- |
+| Z1 Provider | `lib/azure*.xsh`: sign-in, the Resource Manager, sizes, prices, quotas, machines, the end schedule, images, a bootstrap; a pretended Azure | `lib/azure*.xsh`, `tests/support/fake_azure.xsh`, `tests/xsh/test-azure*.xsh` | Every request, long-running operation and error is tested without a network |
+| Z2 Worker | The worker image starts on Azure: Hyper-V, NVMe and MANA drivers, boot data and notices from Azure's metadata service | `boxes/image/` | The image starts in QEMU with a pretended Azure metadata service |
+| Z3 Real | One worker within the credit that the owner has allowed | | It joins, builds and is gone, and what it cost is recorded here |
+
+Z1 runs now. Z2 starts when A3 is merged, and Z3 needs the account.
+
 ### Not planned
 
 Spot Fleet, Auto Scaling, reserved capacity, savings plans, NAT gateways, load balancers, a scheduler of our own, a daemon, a benchmark suite of providers.
