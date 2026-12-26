@@ -43,7 +43,7 @@ pure offer(index: Int) -> compute.Offer {
 # Two steps long.
 pure wish() -> compute_offers.Wish {
   let want = compute.Want(arch: "amd64", vcpus: 2, memory_mib: 1, disk_gib: 1, spot: true, shared: false, regions: [], machines: [], most_hourly: 0, ipv4: false)
-  compute_offers.Wish(provider: "", want:, most_vcpus: 2, seconds: 2 * STEP, most: 100 * DOLLAR, campaign: "a", ipv4: "", idle: null)
+  compute_offers.Wish(want:, most_vcpus: 2, seconds: 2 * STEP, most: 100 * DOLLAR, campaign: "a", ipv4: "", idle: null)
 }
 
 pure rules() -> cloud_budget.Rules {

@@ -8,9 +8,9 @@ use cloud_budget
 use cloud_prices
 use compute
 
-## What somebody asked for. `provider` is empty for any. `most_vcpus` is the most vCPUs that it may have, `seconds` how long it is to last, `most` what
+## What somebody asked for. `most_vcpus` is the most vCPUs that it may have, `seconds` how long it is to last, `most` what
 ## all of that may cost, and `ipv4` why it needs an address that costs money, or empty. `idle` is after how many seconds without work it ends.
-export type Wish = {provider: Str, want: compute.Want, most_vcpus: Int, seconds: Int, most: Int, campaign: Str, ipv4: Str, idle: Int?}
+export type Wish = {want: compute.Want, most_vcpus: Int, seconds: Int, most: Int, campaign: Str, ipv4: Str, idle: Int?}
 
 ## An offer, what it can cost at most for as long as it is wanted, and why it is not taken. It is tried if there is no such reason.
 export type Choice = {offer: compute.Offer, cost: Int, problems: List[Str]}
@@ -30,13 +30,13 @@ export pure most_for(rate: Int, seconds: Int) -> Int {
   cloud_budget.cost(rate, 0, seconds + GRACE, 0, seconds + GRACE)
 }
 
-## How many physical cores an offer has. Where the provider does not say, two vCPUs are taken for one, as on most processors.
-export pure cores(offer: compute.Offer) -> Int {
+# How many physical cores an offer has. Where the provider does not say, two vCPUs are taken for one, as on most processors.
+pure cores(offer: compute.Offer) -> Int {
   offer.cores ?? (offer.vcpus + 1) / 2
 }
 
-## The price of a core for an hour.
-export pure per_core(offer: compute.Offer) -> Int {
+# The price of a core for an hour.
+pure per_core(offer: compute.Offer) -> Int {
   offer.machine_hourly / (if cores(offer) > 0 { cores(offer) } else { 1 })
 }
 
@@ -52,7 +52,6 @@ pure lacks(wish: Wish, days: cloud_budget.Days, images: Map[Str], offer: compute
   let allowed = if offer.spot { days.spot } else { days.price }
   let cost = hourly(offer) |> most_for(_, wish.seconds)
   let problems: List[Str] = collect {
-    yield f"it is not at {wish.provider}" when wish.provider not in ["", offer.provider]
     yield f"its processor is not {want.arch}" when offer.arch != want.arch
     if offer.vcpus < want.vcpus or offer.vcpus > wish.most_vcpus { yield f"it has {offer.vcpus} vCPUs" }
     yield f"it has {offer.memory_mib} MiB of memory" when offer.memory_mib < want.memory_mib

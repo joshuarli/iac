@@ -134,13 +134,13 @@ pure between(policy: Policy, ledger: Ledger, from: Int, to: Int, now: Int) -> In
   nanos
 }
 
-## The leases of a provider.
-export pure leases_of(policy: Policy, ledger: Ledger) -> List[Lease] {
+# The leases of a provider.
+pure leases_of(policy: Policy, ledger: Ledger) -> List[Lease] {
   [lease for lease in ledger.leases if lease.provider == policy.provider]
 }
 
-## What a provider has reported for a month.
-export pure reported_for(ledger: Ledger, provider: Str, month: Str) -> Reported? {
+# What a provider has reported for a month.
+pure reported_for(ledger: Ledger, provider: Str, month: Str) -> Reported? {
   for item in ledger.reported { return item when item.provider == provider and item.month == month }
   null
 }
@@ -239,8 +239,8 @@ pure is_free(told: Credit?) -> Bool {
   told != null and (told.plan ?? "").lower() == "free"
 }
 
-## The credit that counts: the last one that says when it expires, whoever recorded it, or on a free plan the one that the provider has confirmed.
-export pure credit_of(ledger: Ledger, provider: Str) -> Credit? {
+# The credit that counts: the last one that says when it expires, whoever recorded it, or on a free plan the one that the provider has confirmed.
+pure credit_of(ledger: Ledger, provider: Str) -> Credit? {
   let told = confirmed(ledger, provider)
   return told when is_free(told)
   let known = [credit for credit in ledger.credits if credit.provider == provider and credit.expires > 0]

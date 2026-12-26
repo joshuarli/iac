@@ -59,7 +59,7 @@ export pure wish_of(flags: Map[Str]) -> Result[compute_offers.Wish, cloud.CloudE
     arch: ARCHITECTURES[arch], vcpus: cpus.least, memory_mib:, disk_gib: (disk + 1023) / 1024, spot:, shared: "--shared" in flags, regions: listed(flags, "--region"), machines: listed(flags, "--machine"),
     most_hourly: most * HOUR / (seconds + compute_offers.GRACE), ipv4: ipv4 != "",
   )
-  Ok(compute_offers.Wish(provider: flags.get("--provider") ?? "", want:, most_vcpus: cpus.most, seconds:, most:, campaign:, ipv4:, idle:))
+  Ok(compute_offers.Wish(want:, most_vcpus: cpus.most, seconds:, most:, campaign:, ipv4:, idle:))
 }
 
 proc chosen(setup: Setup, flags: Map[Str]) -> Result[List[compute.Provider], Error] {
