@@ -39,6 +39,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `lib/cloud_backup.xsh`, `bootstrap/rage.lock`: encrypted copies of the engine's state, and the pinned program that encrypts them.
 - `lib/compute.xsh`, `lib/aws*.xsh`, `inventory/cloud/aws-access.json`, `tools/aws_image.xsh`: [machines from AWS](docs/aws.md) for a time, and all that they may do there. A request that needs a new permission also needs it in that file and in that document.
 - `lib/aws_bootstrap.xsh`, `tools/aws_bootstrap.xsh`: sets up the user and roles for that, with the owner's key. The provider must never use it.
+- `lib/azure*.xsh`, `inventory/cloud/azure-role.json`, `tools/azure_image.xsh`, `tools/azure_bootstrap.xsh`: the same for [Azure](docs/azure.md), with the same two rules.
 - `tools/cloud_compare.lock.toml`: the pinned OpenTofu, Terraform and Google providers that the engine's plans are compared with; `iac` never needs them to run.
 - `tests/xsh/`: native XSH tests (`xsht test`), with fake targets in `tests/support/`.
 - `tests/models/`: searches of every order of events that the cloud engine and leased machines can meet (`make models`).
