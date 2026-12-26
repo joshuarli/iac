@@ -51,7 +51,7 @@ A machine that `boxes acquire` gets from AWS starts from a disk of its own. The 
 
 `tools/aws_image.xsh upload DISK ARCH`, at the root of the repository, takes the `disk.raw`. The store in `~/alpine/store` must first hold smolrunners-launcher, whose release is private; usr's [Build a disk](https://github.com/joshuarli/usr/blob/main/host/alpine/README.md#build-a-disk) has the command. On an ARM64 machine the commands build the image for ARM64, from `image/packages-worker-aarch64.lock`, so run `make worker-lock` there once and commit it. No launcher is released for ARM64, so there jobs run without a budget and `worker idle` fails.
 
-On the disk is what every worker needs: Alpine edge with `linux-stable`, git, clang with lld and mold, make, rustup without a toolchain, Python, usr with `agent-admit` and `cpu-slot`, the pinned XSH and Tailscale. What one campaign needs, it fetches. There is no container engine, no cloud-init and no systemd, and no account has a password.
+On the disk is what every worker needs: Alpine edge with `linux-stable`, git, clang with lld and mold, make, rustup without a toolchain, Python, usr with `agent-admit` and `cpu-slot`, the pinned XSH and Tailscale. What one campaign needs, it fetches. There is no container engine, no cloud-init and no systemd, and no account has a password. The disk is 8 GiB, of which 1.4 GB are used: clang, LLVM and lld take 0.5 GB of that, the kernel with its drivers 0.16 GB, Tailscale, uv, Python and GCC's libraries 0.13 GB, and usr with XSH and its tools most of the rest.
 
 ### The program `worker`
 

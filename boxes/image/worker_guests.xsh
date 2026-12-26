@@ -33,9 +33,9 @@ proc orders(setting: Setting, ends: Int) -> Result[Map[Any], Error] {
 proc begin(setting: Setting, name: Str, place: Place, user_data: Str) -> Result[Test, Error] {
   let work = setting.work / name
   let service = work / "metadata"
-  service.mkdir()?
-  (service / "requests").write("")?
-  if user_data != "" { (service / "user-data").write(user_data)? }
+  service.mkdir()
+  (service / "requests").write("")
+  if user_data != "" { (service / "user-data").write(user_data) }
   let overlay = work / "boot.qcow2"
   run qemu-img create -q -f qcow2 -b (setting.base) -F qcow2 $overlay $SIZE
   var devices = ["-drive", f"file={vm.qemu_option_value(overlay.display())},format=qcow2,if=none,id=boot"] + setting.machine.attach
@@ -46,7 +46,8 @@ proc begin(setting: Setting, name: Str, place: Place, user_data: Str) -> Result[
   }
   let started = time.monotonic()?
   let port = 20000 + started / 1000 % 40000
-  if place.network {
+  # QEMU gives a machine for which no network is named one of its own.
+  if !place.network { devices += ["-nic", "none"] } else {
     let answers = vm.qemu_option_value(f"{setting.xsh} {setting.share}/metadata.xsh -- {service}")
     devices += [
       "-netdev", "user,id=internet,ipv4=off,ipv6=on,ipv6-net=2001:db8::/64", "-device", "virtio-net-pci,netdev=internet",
@@ -68,8 +69,8 @@ proc said(test: Test, words: Str, seconds: Int, after: Int = 0) -> Result[Int, E
 proc ended(test: Test, seconds: Int) -> Result[Int, Error] {
   let status = vm.wait_exit(test.booted.running, machines.seconds_from(time.monotonic()?, seconds))?
   let at = time.now()
-  if !status.ok { return Err(machines.failed(f"{test.name}: QEMU failed")) }
-  vm.stop(test.booted.running)?
+  return Err(machines.failed(f"{test.name}: QEMU failed")) unless status.ok
+  vm.stop(test.booted.running)
   let console = guest.console_text(test.booted.rig)?
   if KEY in console or "PRETENDED" in console { return Err(machines.failed(f"{test.name}: the tailnet key is on the console")) }
   Ok(at)
@@ -84,21 +85,22 @@ proc check_machine(remote: machines.Remote, machine: hardware.Hardware) {
   machines.check(remote, "no service crashed or is stopped", "! rc-status --all | grep -E 'crashed|stopped' | grep -v -E '^ *(savecache|killprocs|mount-ro) '")
   machines.check(remote, "the root filesystem fills its volume", f"set -- $(df -k / | awk 'NR == 2 {{ print $2 }}') $(cat /sys/class/block/{machine.disk}/size) $(cat /sys/class/block/{machine.root}/start); [ $(($1 * 2 + 250000)) -gt $(($2 - $3)) ]; echo $1 KiB")
   machines.check(remote, "the home directory is on both local disks, with reflinks", "awk '$2 == \"/home/josh\" { print $1, $3 }' /proc/mounts | grep xfs; grep -c 'raid0.*nvme.*nvme' /proc/mdstat; echo text >one; cp --reflink=always one two; rm one two; test -d usr/.git")
-  machines.check(remote, "jobs cannot read the user data", "! curl -s -m 5 http://169.254.169.254/; ! curl -s -m 5 'http://[fd00:ec2::254]/'; doas curl -s -m 5 -o /dev/null http://169.254.169.254/; doas curl -s -m 5 -o /dev/null 'http://[fd00:ec2::254]/'")
   machines.check(remote, "the metadata service is reached without the exit node", "ip rule show | grep -q '^5000:.*169.254.0.0/16 lookup main'; ip -6 rule show | grep -q '^5000:.*fd00:ec2::/32 lookup main'")
 }
 
 proc check_tools(remote: machines.Remote) {
-  machines.check(remote, "it compiles and links with clang and mold", "printf 'int main(void) { return 0; }' >t.c; clang -fuse-ld=mold t.c -o t; ./t; readelf -p .comment t | grep -o 'mold [0-9.]*'; rm t t.c")
+  machines.check(remote, "it compiles and links with clang and mold", "printf 'int main(void) { return 0; }' >t.c; clang -fuse-ld=mold t.c -o t; ./t; grep -a -o 'mold [0-9.]*' t; rm t t.c")
   machines.check(remote, "the tools of a build", "git --version; make --version | head -n 1; rustup --version 2>/dev/null; python3 --version; cpu-slot status >/dev/null; jaq --version; tailscale set --help >/dev/null")
   machines.check(remote, "a job runs with a budget, and the machine is busy for as long", "agent-admit --memory-max 200M -- sh -c 'cat /proc/self/cgroup; sleep 4' >job & sleep 2; test \"$(doas worker idle)\" = 0; wait; grep /experimental/agent/ job; rm job; sleep 2; idle=$(doas worker idle); [ \"$idle\" -ge 1 ] && [ \"$idle\" -lt 20 ]")
-  machines.check(remote, "Alpine's kernel has Amazon's network driver, which QEMU cannot try", "/sbin/modinfo -F filename ena; gzip -dc /boot/initramfs-stable | cpio -t 2>/dev/null | grep -c '/ena.ko'")
+  machines.check(remote, "Alpine's kernel has Amazon's network driver, which QEMU cannot try", "/sbin/modinfo -F filename ena; doas cat /boot/initramfs-stable | gzip -dc | cpio -t 2>/dev/null | grep -c '/ena.ko'")
   machines.check(remote, "the internet is there over IPv6 only", "curl -sS -m 30 --retry 2 -o /dev/null -w '%{http_code} from %{remote_ip}' https://dl-cdn.alpinelinux.org/alpine/edge/main/; ! curl -4 -sS -m 5 -o /dev/null https://dl-cdn.alpinelinux.org/ 2>&1", limit: 120s)
-  machines.check(remote, "usr's verify.sh server", f"report=$(doas env USER_NAME={machines.USER} sh usr/host/alpine/verify.sh server 2>&1) || {{ echo \"$report\" | grep -v '^ok'; exit 1; }}; echo \"$report\" | tail -n 1", limit: 300s)
+  machines.check(remote, "no account has a password", "! doas grep -v -E '^[^:]+:[!*]' /etc/shadow")
+  # It wants a user who can log in at a console.
+  machines.check(remote, "usr's verify.sh server", f"echo {machines.USER}:qualified | doas chpasswd; report=$(doas env USER_NAME={machines.USER} sh usr/host/alpine/verify.sh server 2>&1) || {{ echo \"$report\" | grep -v '^ok'; exit 1; }}; echo \"$report\" | tail -n 1", limit: 300s)
 }
 
 proc good(setting: Setting) {
-  let test = begin(setting, "good", Place(address: "169.254.169.254", disks: 2, network: true), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?
+  let test = begin(setting, "good", Place("169.254.169.254", 2, true), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?
   errdefer { let _ = vm.stop(test.booted.running) }
   let offset = said(test, f"worker: ready {LEASE}", 120)?
   passed(test.name, f"ready after {(time.monotonic()? - test.started) / 1000000} ms")
@@ -109,14 +111,15 @@ proc good(setting: Setting) {
   passed(test.name, "SSH shows the host key that the console names")
   if machines.ask({...remote, port: test.port + 1}, "true", limit: 15s) is Ok(_) { return Err(machines.failed("SSH answers outside the tailnet")) }
   passed(test.name, "SSH answers only over the tailnet")
+  machines.check(remote, "jobs cannot read the user data", "! curl -s -m 5 http://169.254.169.254/ && ! curl -s -m 5 'http://[fd00:ec2::254]/' && doas curl -s -m 5 -o /dev/null http://169.254.169.254/ && doas curl -s -m 5 -o /dev/null 'http://[fd00:ec2::254]/'")
   check_machine(remote, setting.machine)
   check_tools(remote)
   let digest = bytes.from_text(KEY).sha256().hex()
   machines.check(remote, "tailscale got the key once, through a file", f"grep -q '^{digest} ' /var/lib/pretend/key; grep -c '^up ' /var/lib/pretend/calls | grep -x 1; grep -q '^up --auth-key=file:/run/worker/key --hostname={LEASE} ' /var/lib/pretend/calls; tail -n 1 /var/lib/pretend/calls | grep -x 'set --exit-node=threadripper --exit-node-allow-lan-access'")
-  machines.check(remote, "the key is nowhere on the machine", f"! doas grep -r -l -F PRETENDED /etc /home /opt /root /run /tmp /var; ! doas dmesg | grep PRETENDED", limit: 120s)
+  machines.check(remote, "the key is nowhere on the machine", f"found=$(doas find /etc /home /opt /root /run /tmp /var -type f -exec grep -l -F PRETENDED {{}} + || :); echo \"$found\"; [ -z \"$found\" ]; ! doas dmesg | grep PRETENDED", limit: 120s)
 
   let service = test.work / "metadata"
-  (service / "silent").write("")?
+  (service / "silent").write("")
   let _ = machines.ask(remote, "touch kept; doas reboot")
   let _ = machines.answered_boot(remote, first)?
   let _ = said(test, f"worker: ready {LEASE}", 120, after: offset)?
@@ -126,13 +129,13 @@ proc good(setting: Setting) {
   if (service / "requests").read_text()?.split("GET /latest/user-data 200").len() != 2 { return Err(machines.failed("the user data was read more than once")) }
 
   let ends = time.now() / 1000 + EXTENDED
-  machines.check(remote, "a wrong end is refused", f"! doas worker renew {time.now() / 1000 - 5} 2>&1; ! doas worker renew {ends + 700000} 2>&1; ! doas worker renew soon 2>&1")
+  machines.check(remote, "a wrong end is refused", f"! doas worker renew {time.now() / 1000 - 5} 2>&1 && ! doas worker renew {ends + 700000} 2>&1 && ! doas worker renew soon 2>&1")
   machines.check(remote, "the end is moved", f"doas worker renew {ends}")
   machines.check(remote, "the clock is set back by an hour", f"doas date -s @$(($(date +%s) - 3600)) >/dev/null")
   machines.check(remote, "a job starts that saves when it is told to end", "nohup agent-admit --memory-max 100M -- sh -c 'trap \"echo saved the job >/home/josh/saved; exit\" TERM; while :; do sleep 1; done' >/dev/null 2>&1 </dev/null & sleep 2; test \"$(doas worker idle)\" = 0")
   let _ = said(test, "worker: draining for", EXTENDED - 110)?
   let _ = said(test, "pretended hook: ended", 10)?
-  machines.check(remote, "a draining machine told its job, and takes neither work nor time", f"sleep 3; cat saved; ! agent-admit --memory-max 100M -- true 2>/dev/null; ! doas worker renew {ends + 600} 2>&1")
+  machines.check(remote, "a draining machine told its job, and takes neither work nor time", f"sleep 3; cat saved; ! agent-admit --memory-max 100M -- true 2>/dev/null && ! doas worker renew {ends + 600} 2>&1")
   let at = ended(test, EXTENDED)?
   if !ends_near(at, ends * 1000) { return Err(machines.failed(f"it ended {at - ends * 1000} ms after its lease")) }
   passed(test.name, f"it switched itself off {at - ends * 1000} ms after the moved end, although the clock was set back")
@@ -143,7 +146,7 @@ proc taken_back(setting: Setting) {
   errdefer { for test in tests { let _ = vm.stop(test.booted.running) } }
   for name in ["spot", "rebalance"] {
     # Only the IPv6 address answers here.
-    tests += [begin(setting, name, Place(address: "169.254.169.251", disks: 0, network: true), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?]
+    tests += [begin(setting, name, Place("169.254.169.251", 0, true), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?]
   }
   for test in tests {
     let _ = said(test, f"worker: ready {LEASE}", 120)?
@@ -152,7 +155,7 @@ proc taken_back(setting: Setting) {
   let noticed = time.now()
   for test in tests {
     let text = if test.name == "spot" { "{\"action\": \"terminate\", \"time\": \"2027-01-01T00:00:00Z\"}" } else { "{\"noticeTime\": \"2027-01-01T00:00:00Z\"}" }
-    (test.work / "metadata" / test.name).write_atomic(text)?
+    (test.work / "metadata" / test.name).write_atomic(text)
   }
   for test in tests {
     let _ = said(test, "worker: draining for", 15)?
@@ -175,7 +178,7 @@ proc refused(setting: Setting) {
     {name: "late", text: json.encode(good.set("ends", time.now() / 1000 - 60))?, said: "the end of the lease has passed"},
   ]
   for wrong in cases {
-    let test = begin(setting, wrong.name, Place(address: "169.254.169.254", disks: 0, network: true), wrong.text)?
+    let test = begin(setting, wrong.name, Place("169.254.169.254", 0, true), wrong.text)?
     errdefer { let _ = vm.stop(test.booted.running) }
     let _ = said(test, wrong.said, 120)?
     let _ = said(test, "worker: switching off: this machine has no lease", 15)?
@@ -189,11 +192,11 @@ proc main() {
   run qemu-img create -q -f qcow2 -b (args[1]) -F raw (setting.base) $SIZE
   let booted = machines.boot_installer(setting.work, f"file={vm.qemu_option_value(setting.base.display())},format=qcow2", Path(args[2]), setting.share)?
   errdefer { let _ = vm.stop(booted.running) }
-  guest.must(booted.rig, f"mount {machines.ROOT} /mnt && sh /media/share/install.sh /mnt && umount /mnt")?
-  guest.poweroff(booted.rig, booted.running)?
+  guest.must(booted.rig, f"mount {machines.ROOT} /mnt && sh /media/share/install.sh /mnt && umount /mnt")
+  guest.poweroff(booted.rig, booted.running)
 
   # It waits for a quarter of an hour, so the others run meanwhile.
-  let dead = begin(setting, "dead", Place(address: "", disks: 0, network: false), "")?
+  let dead = begin(setting, "dead", Place("", 0, false), "")?
   errdefer { let _ = vm.stop(dead.booted.running) }
   refused(setting)
   taken_back(setting)

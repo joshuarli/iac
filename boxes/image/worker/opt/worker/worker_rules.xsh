@@ -33,7 +33,7 @@ export const DRAIN = 120
 const NOTICE = 110
 
 pure refused(message: Str) -> RuleError {
-  RuleError.Refused(message)
+  .Refused(message)
 }
 
 ## An end that a worker accepts: it lies ahead, by a week at most.
@@ -80,7 +80,7 @@ export pure drain_of(before: Drain?, until_end: Int, notice: Reason?, boot: Int)
     if found == null or found.off > off { found = Drain(reason:, off:) }
   }
   let end = boot + until_end
-  if until_end <= DRAIN * SECOND and found == null { found = Drain(reason: .Ended, off: end) }
-  if let drain = found { if drain.off > end { return {...drain, off: end} } }
+  if until_end <= DRAIN * SECOND and found == null { found = Drain(.Ended, end) }
+  if let drain = found { return {...drain, off: end} when drain.off > end }
   found
 }

@@ -35,7 +35,7 @@ export proc boot_installer(work: Path, drive: Str, iso: Path, share: Path) -> Re
   let _ = vm_qemu.prepare_vars_store(firmware, work)?
   run qemu-img create -q -f qcow2 (work / "disk.qcow2") 1M
   let linked = work / "share"
-  if !linked.exists()? { fs.symlink(share, linked)? }
+  if !linked.exists() { fs.symlink(share, linked) }
   let rig = guest.Rig(work:, arch: config.target.arch, config:, firmware:, mirror: "", root_password: "", user_password: "", nic: "none", devices: [
     "-device", "virtio-scsi-pci",
     "-drive", f"{drive},if=none,id=image",
@@ -46,9 +46,9 @@ export proc boot_installer(work: Path, drive: Str, iso: Path, share: Path) -> Re
   # QEMU's UEFI firmware sometimes hangs before it starts a boot loader when the machine is busy.
   let running = retry [1s] { guest.boot(rig)? }?
   errdefer { let _ = vm.stop(running) }
-  guest.login(rig)?
-  guest.mount_share(rig)?
-  guest.must(rig, "modprobe xfs")?
+  guest.login(rig)
+  guest.mount_share(rig)
+  guest.must(rig, "modprobe xfs")
   Ok(Booted(rig:, running:))
 }
 
@@ -66,7 +66,7 @@ export proc start(work: Path, memory: Int, devices: List[Str]) -> Result[Booted,
     "-drive", f"if=pflash,format=raw,unit=1,file={vm.qemu_option_value(vars.display())}",
     "-qmp", f"unix:{vm.qemu_option_value((work / "qmp.sock").display())},server=on,wait=off",
   ] + devices + vm.console_argv(work / "serial.sock", console_log)?
-  for name in ["serial.sock", "qmp.sock"] { (work / name).remove()? }
+  for name in ["serial.sock", "qmp.sock"] { (work / name).remove() }
   let running = vm.start(config.qemu, argv, console_log, work / "qemu.log")?
   let rig = guest.Rig(work:, arch: config.target.arch, config:, firmware:, mirror: "", root_password: "", user_password: "", nic: "", devices: [])
   Ok(Booted(rig:, running:))
@@ -76,7 +76,7 @@ export proc start(work: Path, memory: Int, devices: List[Str]) -> Result[Booted,
 export proc ask(remote: Remote, command: Str, limit: Duration = 60s) -> Result[Str, Error] {
   let {ssh, key, ..} = remote
   let out = run.capture --text --timeout=limit $ssh -F none -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o f"UserKnownHostsFile={remote.known}" -p f"{remote.port}" f"{USER}@127.0.0.1" $command
-  if !out.status.ok { return Err(failed(f"{command}\n{out.stdout}{out.stderr}")) }
+  return Err(failed(f"{command}\n{out.stdout}{out.stderr}")) unless out.status.ok
   Ok(out.stdout.trim())
 }
 
@@ -90,7 +90,7 @@ export proc answered_boot(remote: Remote, before: Str) -> Result[Str, Error] {
       Ok(_) => {}
       Err(failure) => { last = failure.message }
     }
-    time.sleep(500ms)?
+    time.sleep(500ms)
   }
   Err(failed(f"no login over SSH within 180 s: {last}"))
 }

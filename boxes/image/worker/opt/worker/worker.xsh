@@ -51,7 +51,7 @@ proc say(message: Str) {
 proc connect() -> Result[Service, Error] {
   for address in SERVICES {
     let asked = net.request({method: "PUT", url: f"{address}/latest/api/token", headers: [{name: "X-aws-ec2-metadata-token-ttl-seconds", value: "21600"}], timeout: 2s, max_body_bytes: 1024, redirects: 0})
-    if let Ok(reply) = asked { if reply.status == 200 { return Ok(Service(address:, token: reply.body.utf8()?)) } }
+    if let Ok(reply) = asked { return Ok(Service(address:, token: reply.body as Str)) when reply.status == 200 }
   }
   Err(failed("the metadata service does not answer"))
 }
@@ -60,7 +60,7 @@ proc connect() -> Result[Service, Error] {
 proc told(service: Service, path: Str) -> Result[Str?, Error] {
   let reply = net.request({method: "GET", url: f"{service.address}/latest/{path}", headers: [{name: "X-aws-ec2-metadata-token", value: service.token}], timeout: 2s, max_body_bytes: 65536, redirects: 0})?
   match reply.status {
-    200 => Ok(reply.body.utf8()?)
+    200 => Ok(reply.body as Str)
     404 => Ok(null)
     other => Err(failed(f"the metadata service answered {other}"))
   }
@@ -102,7 +102,7 @@ proc use_local_disks() {
   let array = p"/dev/md/worker"
   if disks.len() > 1 {
     let _ = run.capture --text mdadm --assemble --scan
-    if !array.exists()? { run mdadm --create $array --run --quiet --homehost=any --level=0 f"--raid-devices={disks.len()}" @disks }
+    if !array.exists() { run mdadm --create $array --run --quiet --homehost=any --level=0 f"--raid-devices={disks.len()}" @disks }
   }
   let device = if disks.len() > 1 { array.display() } else { disks[0] }
   if !(run.capture --text findfs f"LABEL={LABEL}").status.ok {
@@ -136,14 +136,14 @@ proc start() {
   # Without these rules every job could read the user data.
   run nft list table inet worker > /dev/null
   var boot: worker_rules.Boot? = null
-  if !KEPT.exists()? {
+  if !KEPT.exists() {
     let fresh = user_data()?
     SSH_KEYS.write_atomic([f"{key}\n" for key in fresh.ssh_keys].join(""))
     keep(worker_rules.Lease(lease: fresh.lease, ends: fresh.ends, campaign: fresh.campaign, exit_node: fresh.exit_node))
     boot = fresh
   }
   let lease = kept()?
-  if !(NOW / "end.json").exists()? { keep(lease) }
+  if !(NOW / "end.json").exists() { keep(lease) }
   name_machine(lease.lease)
   use_local_disks()
   let state = tailnet_state()?
@@ -175,8 +175,8 @@ proc off(why: Str) {
 
 # The processes that agent-admit started, or everything of the user but its connections where nothing keeps them apart.
 proc jobs() -> Result[List[Int], Error] {
-  if LAUNCHER.exists()? {
-    return Ok([line.parse_int()? for file in TREE.glob("**/cgroup.procs")? for line in file.read_text()?.lines()])
+  if LAUNCHER.exists() {
+    return Ok([line as Int for file in TREE.glob("**/cgroup.procs")? for line in file.read_text()?.lines()])
   }
   Ok([found.pid for found in process.list()? if found.user == USER and !found.command.starts_with("sshd")])
 }
@@ -185,7 +185,7 @@ proc begin_drain(drain: worker_rules.Drain) {
   let seconds = (drain.off - time.boottime()?) / SECOND
   say(f"draining for {seconds} s: {drain.reason}")
   # agent-admit starts nothing in a tree that takes no new cgroup.
-  if !TREE.exists()? { TREE.mkdir() }
+  if !TREE.exists() { TREE.mkdir() }
   (TREE / "cgroup.max.descendants").write("0")
   for pid in jobs()? { let _ = process.kill(pid, signal: "TERM") }
   let console = p"/dev/console"
@@ -216,7 +216,7 @@ proc watch() {
   var drain: worker_rules.Drain? = null
   loop {
     let ready = (NOW / "ready").exists()?
-    if !ready and time.boottime()? > PATIENCE { return off("nobody can reach this machine") }
+    return off("nobody can reach this machine") when !ready and time.boottime()? > PATIENCE
     if service == null { if let Ok(found) = connect() { service = found } }
     var said: worker_rules.Reason? = null
     if let known = service {
@@ -227,7 +227,7 @@ proc watch() {
     }
     let found = decide(drain, said)?
     if let now = found {
-      if now.off <= time.boottime()? { return off(f"{now.reason}") }
+      return off(f"{now.reason}") when now.off <= time.boottime()?
       if drain == null {
         if let Err(failure) = begin_drain(now) { complain(failure.message) }
       }
@@ -241,11 +241,11 @@ proc watch() {
     if let child = starting {
       if let done = process.wait_timeout([child], pause)? {
         starting = null
-        if done.status.exit_code() == Ok(REFUSED) { return off("this machine has no lease") }
+        return off("this machine has no lease") when done.status.exit_code() == Ok(REFUSED)
       }
     } else {
       time.sleep(pause)
-      if !(NOW / "ready").exists()? { starting = spawn run worker start ? }
+      if !(NOW / "ready").exists() { starting = spawn run worker start ? }
     }
   }
 }
@@ -253,16 +253,16 @@ proc watch() {
 # --- Commands --------------------------------------------------------------
 
 proc renew(word: Str) {
-  let ends = word.parse_int()?
+  let ends = word as Int
   let _held = fs.lock(NOW / "lock")?
-  return Err(failed("this machine is already draining")) when (NOW / "draining").exists()?
+  return Err(failed("this machine is already draining")) when (NOW / "draining").exists()
   keep({...kept()?, ends: worker_rules.accepted_end(ends, time.now() / 1000)?})
   print f"{ends}"
 }
 
 # For how many seconds agent-admit has had no job. It adds a line to its record when one ends.
 proc idle() {
-  return Err(failed("jobs on this machine have no budget, so nothing knows whether one runs")) when !LAUNCHER.exists()?
+  return Err(failed("jobs on this machine have no budget, so nothing knows whether one runs")) when !LAUNCHER.exists()
   if "populated 1" in (TREE / "cgroup.events").read_text()? { print 0; return }
   var last = (NOW / "ready").metadata()?.modified
   if let Ok(record) = (HOME / ".local/state/agent-admit/jobs.tsv").metadata() { if record.modified > last { last = record.modified } }
