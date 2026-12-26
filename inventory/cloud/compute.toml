@@ -3,3 +3,7 @@
 [providers.aws.images]
 x86_64 = "iac-x86_64-14e9f7d1ac15814a"
 # aarch64 = "NAME"
+
+[providers.azure.images]
+# x86_64 = "worker-x86_64/1.N.N"
+# aarch64 = "worker-aarch64/1.N.N"

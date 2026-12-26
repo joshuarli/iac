@@ -54,7 +54,7 @@ boxes costs
 
 ## Set up
 
-1. The provider: [AWS](aws.md) needs a key on Threadripper and an image. The image's name goes into `inventory/cloud/compute.toml`.
+1. The provider: [AWS](aws.md) needs a key on Threadripper and an image, and [Azure](azure.md) also needs its credit recorded. The image's name goes into `inventory/cloud/compute.toml`.
 2. The tailnet: an OAuth client with only the scope `auth_keys` and only `tag:cloud-worker`. Make it in Tailscale's admin console, under Settings, Trust credentials. Its secret goes into the vault: `vault set TS_WORKER_CLIENT_SECRET`. Threadripper has to be a [signer of the tailnet](https://tailscale.com/docs/features/tailnet-lock). Without the client, `acquire` stops before it reserves anything.
 3. ssh: `~/.ssh/config` needs this line before any `Host`: `Include ~/.local/state/iac/compute/ssh_config`
 4. cron: `*/5 * * * * $HOME/repos/iac/bin/boxes gc >/dev/null`. What went wrong goes to the error output. Do not skip this: the provider ends a machine on time by itself, but only `gc` removes what is left of it and gives its money back to the budget.
@@ -68,7 +68,13 @@ boxes costs
 - The provider has said within a day what plan the account has, and it is `free` or `paid`. On the free plan nothing is ever paid on top, and only credit that the provider itself confirms counts, because AWS closes the account when it is used up.
 - The price was read within a day.
 
-`acquire` and `renew` ask for the credit and the plan each time, and `gc` keeps them fresh. `boxes credits record` writes down credit that somebody has seen, for a provider that does not tell it.
+`acquire` and `renew` ask for the credit and the plan each time, and `gc` keeps them fresh. Where `budget.toml` says `by_hand`, as for Azure, no API tells the credit, and a person records what the provider's console says is left:
+
+```sh
+boxes credits record --provider azure --amount 200USD --expires 2027-01-25 --who NAME --source "where it was seen"
+```
+
+Without such a record nothing can be leased, nor can anything last beyond the day on which the credit expires. The amount is one total until then: what was used in December is missing in January. It counts from the moment of the record, so a later record has to say what is left by then, not the first amount. `boxes credits` and `boxes offers` say who recorded it and when.
 
 `boxes costs` shows what the month costs before credits, for an hour now, and by its end, for each machine and campaign, with the credit and what the provider has reported. These numbers come from the ledger. They leave out traffic and taxes. No report is read from AWS, so `reported` says nothing there.
 

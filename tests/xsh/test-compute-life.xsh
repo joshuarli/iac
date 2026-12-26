@@ -98,6 +98,24 @@ test a_machine_is_leased_and_can_be_reached { |ctx|
   assert (dir / "hosts/known_hosts").read_text()? == "" and fake_provider.up(seen(dir)?) == [] and ledger(dir)? == []
 }
 
+test credit_that_no_provider_tells_is_shown_as_recorded_by_hand { |ctx|
+  let dir = ctx.temp_root
+  fake_provider.put(dir, {...plain(), by_hand: true})
+  let refused = ran(dir, WISH)?
+  assert refused.status == 75 and "nobody has recorded how much credit is left" in refused.err and seen(dir)?.boxes == []
+  assert ran(dir, "credits record --provider aws --amount 90USD --who josh --source portal")?.status == 2
+  let _ = ok(dir, "credits record --provider aws --amount 90USD --expires 2026-01-25 --who josh --source portal")?
+  passes(dir, 2 * HOUR)
+  let says = "$90.00, recorded by hand by josh on 2025-12-26, 2 hours ago (portal); expires in 29 days"
+  let offers = WISH.replace("acquire", with: "offers").replace(" --campaign manganese", with: "")
+  assert says in ok(dir, "credits")? and says in ok(dir, offers)?
+  let machine_readable = ran(dir, f"{offers} --json")?
+  assert says in machine_readable.err and json.decode(machine_readable.out) is Ok(_)
+  fake_provider.put(dir, {...seen(dir)?, offers: [fake_provider.offer("first", 16, 1000, NOW + 2 * HOUR)]})
+  let name = ok(dir, WISH)?
+  assert ok(dir, f"renew {name} --ttl 3h")?.starts_with(name)
+}
+
 test a_command_that_is_killed_at_any_step_loses_nothing { |ctx|
   for step in ["reserved", "asked", "launched", "made", "reviewed"] {
     let dir = ctx.temp_root / step

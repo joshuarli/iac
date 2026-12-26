@@ -23,7 +23,7 @@ pure empty() -> cloud_budget.Ledger {
 
 # Ten dollars a month, 8.50 to plan, and something fixed for half a cent an hour.
 pure rules() -> cloud_budget.Policy {
-  cloud_budget.Policy(provider: cloud_budget.GOOGLE, reserve: 0, pocket: 0, late: 0, month: 10 * DOLLAR, planned: 8 * DOLLAR + DOLLAR / 2, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
+  cloud_budget.Policy(provider: cloud_budget.GOOGLE, by_hand: true, reserve: 0, pocket: 0, late: 0, month: 10 * DOLLAR, planned: 8 * DOLLAR + DOLLAR / 2, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
 }
 
 pure credit(at: Int) -> cloud_budget.Credit {
@@ -493,7 +493,7 @@ test the_three_amounts_stay_apart { |_ctx|
   for part in [
     "estimate:  $4.62 at the prices that were read, $3.72 of it", "committed: at most $5.97 of the $8.50", "  instance iac-trial-vm (n4a-standard-8, aarch64): $2.40 a day, at most $6.00; Google ends it within 8 more hours",
     "reported:  $3.00, less $1.00 free and $2.00 credits, is $0.00; read 60 minutes ago, with usage until 4 hours ago",
-    "credit:    $100.00, seen by a person 60 minutes ago (the console); expires in 299 days",
+    "credit:    $100.00, recorded by hand by a person on 2026-12-26, 60 minutes ago (the console); expires in 299 days",
   ] { assert part in text, text }
   assert "reported:  nothing" in cloud_budget.render(cloud_budget.costs(rules(), empty(), "2026-12", noon()), noon())
 }
@@ -516,7 +516,8 @@ test the_commands_about_money_work_without_google { |ctx|
   let day = cloud_budget.month_after(cloud_budget.month_after(cloud_budget.month_of(stamp.now_seconds())))
   let kept = told(home, ["budget", "credit", "a person", "250.00", f"{day}-01", "the console"])?
   assert kept.ok, kept.err
-  assert "$250.00, seen by a person 0 minutes ago (the console)" in told(home, ["budget", "status"])?.out
+  let status = told(home, ["budget", "status"])?.out
+  assert "$250.00, recorded by hand by a person on 20" in status and ", 0 minutes ago (the console)" in status
   assert "estimate:" in told(home, ["costs"])?.out and told(home, ["costs", "--month", "2027-02"])?.out.starts_with("2027-02")
   let found = json.decode(told(home, ["costs", "--json", "--month", "2027-02"])?.out)?.require(cloud_budget.Costs)?
   assert found.month == "2027-02" and found.committed == found.fixed and found.reported == null

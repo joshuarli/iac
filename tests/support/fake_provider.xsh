@@ -32,10 +32,10 @@ export type Box = {machine: compute.Machine, shown: Int, gone: Int?, hourly: Int
 ## Everything there is. `idle` is for how many seconds each machine has had no work. The rest goes wrong: `full`, `dear` and `refused` are types of
 ## machines that cannot be had, `lost` is how many of the next requests for a machine get no answer although they are carried out, `unsent` how many do
 ## not arrive, `slow` after how many seconds a new machine is listed, `down` whether the provider can be reached, `alone` whether machines never join,
-## `stays` whether a machine leaves its disk behind, and `keyless` whether no key can be made.
+## `stays` whether a machine leaves its disk behind, `keyless` whether no key can be made, and `by_hand` whether it cannot tell its credit.
 export type State = {
   now: Int, plan: Str, nanos: Int, expires: Int?, offers: List[compute.Offer], boxes: List[Box], disks: List[compute.Leftover], idle: Map[Int],
-  full: List[Str], dear: List[Str], refused: List[Str], lost: Int, unsent: Int, slow: Int, down: Bool, alone: Bool, stays: Bool, keyless: Bool,
+  full: List[Str], dear: List[Str], refused: List[Str], lost: Int, unsent: Int, slow: Int, down: Bool, alone: Bool, stays: Bool, keyless: Bool, by_hand: Bool,
 }
 
 ## An offer of a machine with as many cores as vCPUs, at a price in thousandths of a dollar.
@@ -50,7 +50,7 @@ export pure offer(machine: Str, vcpus: Int, thousandths: Int, now: Int, spot: Bo
 export pure working(now: Int, offers: List[compute.Offer]) -> State {
   State(
     now:, plan: "free", nanos: 100000000000, expires: now + 180 * 86400, offers:, boxes: [], disks: [], idle: {},
-    full: [], dear: [], refused: [], lost: 0, unsent: 0, slow: 0, down: false, alone: false, stays: false, keyless: false,
+    full: [], dear: [], refused: [], lost: 0, unsent: 0, slow: 0, down: false, alone: false, stays: false, keyless: false, by_hand: false,
   )
 }
 
@@ -124,6 +124,7 @@ proc offers(want: compute.Want) [env, fs, net, time, error] -> Result[List[compu
 
 proc credits() [env, fs, net, time, error] -> Result[compute.Credit, Error] {
   let found = reached(place()?)?
+  if found.by_hand { fail "no API tells the credit" }
   Ok(compute.Credit(provider: NAME, plan: found.plan, nanos: found.nanos, expires: found.expires, read: found.now))
 }
 
@@ -234,15 +235,15 @@ proc extend(name: Str, ends: Int) [env, fs, process, time, error] {
 }
 
 # A month may cost 100 dollars. What a test allows it sets as credit, of which a tenth stays in reserve.
-pure rules() -> cloud_budget.Rules {
+pure rules(by_hand: Bool) -> cloud_budget.Rules {
   let days = cloud_budget.Days(price: 1, spot: 1, credit: 1)
-  let policy = cloud_budget.Policy(provider: NAME, reserve: 10, pocket: 0, late: 0, month: 100000000000, planned: 100000000000, export: "", days:, fixed: [], rate: 0)
+  let policy = cloud_budget.Policy(provider: NAME, by_hand:, reserve: 10, pocket: 0, late: 0, month: 100000000000, planned: 100000000000, export: "", days:, fixed: [], rate: 0)
   cloud_budget.Rules(month: 100000000000, planned: 100000000000, policies: [policy])
 }
 
 ## What the commands work with, all of it in the directory.
-export proc setup() [env, error] -> Result[compute_command.Setup, Error] {
-  let at = compute_life.Place(ledger: place()? / "ledger", hosts: place()? / "hosts", rules: rules(), identity: place()? / "identity")
+export proc setup() [env, fs, error] -> Result[compute_command.Setup, Error] {
+  let at = compute_life.Place(ledger: place()? / "ledger", hosts: place()? / "hosts", rules: rules(read(place()?)?.by_hand), identity: place()? / "identity")
   let world = compute_life.World(now:, pause: sleep_for, after:, ready:, key:, nodes:, greet:, idle:, extend:)
   Ok(compute_command.Setup(at:, world:, providers: [provider()], images: {"aws x86_64": "worker", "aws aarch64": "worker-arm"}, ssh_keys: ["ssh-ed25519 mine"]))
 }

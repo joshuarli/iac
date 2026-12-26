@@ -13,7 +13,7 @@ pure noon() -> Int {
 }
 
 pure policy(name: Str, reserve: Int, pocket: Int) -> cloud_budget.Policy {
-  cloud_budget.Policy(provider: name, reserve:, pocket: pocket * DOLLAR, late: DAY, month: 100 * DOLLAR, planned: 90 * DOLLAR, export: "", days: cloud_budget.Days(price: 1, spot: 1, credit: 1), fixed: [], rate: 0)
+  cloud_budget.Policy(provider: name, by_hand: name == cloud_budget.GOOGLE, reserve:, pocket: pocket * DOLLAR, late: DAY, month: 100 * DOLLAR, planned: 90 * DOLLAR, export: "", days: cloud_budget.Days(price: 1, spot: 1, credit: 1), fixed: [], rate: 0)
 }
 
 pure rules(pocket: Int = 0) -> cloud_budget.Rules {
@@ -37,8 +37,8 @@ pure ledger(credits: List[cloud_budget.Credit], leases: List[cloud_budget.Lease]
 }
 
 # Why something is not allowed, or an empty text.
-pure refusal(limits: cloud_budget.Rules, before: cloud_budget.Ledger, wanted: cloud_budget.Lease) -> Str {
-  match cloud_budget.leased(limits, before, wanted, noon()) {
+pure refusal(limits: cloud_budget.Rules, before: cloud_budget.Ledger, wanted: cloud_budget.Lease, now: Int = noon()) -> Str {
+  match cloud_budget.leased(limits, before, wanted, now) {
     Ok(_) => ""
     Err(failure) => failure.message
   }
@@ -66,6 +66,46 @@ test what_is_not_known_allows_nothing {
   assert "no rules for other" in refusal(rules(), ledger([told("free", 50)]), {...small, provider: "other"})
 }
 
+proc of_this_repository() -> Result[cloud_budget.Rules, Error] {
+  let root = fs.cwd()?
+  cloud_budget.rules_of(root, json.decode((root / "lib/cloud_compute.json").read_text()?)?.require()?)
+}
+
+# Credit that a person has seen, of which no API tells anything.
+pure seen(dollars: Int, expires: Int) -> cloud_budget.Credit {
+  cloud_budget.Credit(provider: "azure", plan: null, who: "a person", recorded: noon(), nanos: dollars * DOLLAR, expires:, source: "the portal")
+}
+
+# A lease at Azure for one hour from another time on.
+pure later(name: Str, dollars: Int, since: Int) -> cloud_budget.Lease {
+  {...lease(name, dollars, 1, provider: "azure"), since: since, until: since + HOUR}
+}
+
+test credit_recorded_by_hand_is_one_amount_until_it_expires {
+  let limits = of_this_repository()?
+  let expires = cloud_budget.start_of("2027-01") + 24 * DAY
+  let january = cloud_budget.start_of("2027-01") + 2 * DAY
+  # A hundred dollars are used up in December, and leave eighty of the 180 that may be used, although nothing is planned in January yet.
+  let used = {...lease("used", 10, 10, provider: "azure"), released: noon() + 10 * HOUR}
+  let before = ledger([seen(200, expires)], leases: [used])
+  assert refusal(limits, before, later("next", 80, january), now: january) == ""
+  let says = refusal(limits, before, later("next", 81, january), now: january)
+  assert "$200.00 of credit were recorded, $20.00 of it stay in reserve, and up to $181.00" in says and "may be planned" not in says
+}
+
+test no_lease_ends_after_credit_that_was_recorded_by_hand {
+  let limits = of_this_repository()?
+  let wanted = lease("one", 1, 2, provider: "azure")
+  let end = wanted.until
+  assert refusal(limits, ledger([seen(200, end)]), wanted) == ""
+  assert "expires before this ends" in refusal(limits, ledger([seen(200, end - 1)]), wanted)
+  # Nor may one that runs be given more time than that.
+  let running = ledger([seen(200, end)], leases: [wanted])
+  assert "expires before this ends" in refusal(limits, running, {...wanted, until: end + 1})
+  # Without a day on which it expires it does not count, and without any record nothing does.
+  for credits in [[], [seen(200, 0)]] { assert "nobody has recorded how much credit is left" in refusal(limits, ledger(credits), wanted) }
+}
+
 test the_limits_hold_for_each_provider_and_for_all {
   let rich = ledger([told("free", 1000)])
   assert refusal(rules(), rich, lease("one", 90, 1)) == "" and "at most $90.00 of the budget" in refusal(rules(), rich, lease("one", 91, 1))
@@ -90,7 +130,9 @@ test a_ledger_from_before_there_were_leases_of_machines_is_read { |ctx|
 }
 
 test the_rules_of_this_repository_are_read {
-  let root = fs.cwd()?
-  let found = cloud_budget.rules_of(root, json.decode((root / "lib/cloud_compute.json").read_text()?)?.require()?)?
-  assert [one.provider for one in found.policies] == [cloud_budget.GOOGLE, "aws"] and found.policies[1].pocket == 0 and found.policies[1].reserve == 10
+  let found = of_this_repository()?
+  assert [one.provider for one in found.policies] == [cloud_budget.GOOGLE, "aws", "azure"] and [one.by_hand for one in found.policies] == [true, false, true]
+  assert [one.month / DOLLAR for one in found.policies] == [10, 100, 200] and [one.planned / (DOLLAR / 10) for one in found.policies] == [85, 900, 1800]
+  for one in found.policies[1..] { assert one.pocket == 0 and one.reserve == 10 }
+  assert found.month == 310 * DOLLAR and found.planned == 278 * DOLLAR + DOLLAR / 2
 }

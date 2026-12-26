@@ -19,15 +19,17 @@ price = 60
 spot = 7
 credit = 35
 
+# The sum of what each provider may cost.
 [all]
-month = "110.00"
-planned = "98.50"
+month = "310.00"
+planned = "278.50"
 
 [providers.aws]
 month = "100.00"
 planned = "90.00"
 # How much may be paid beyond the credit. On the free plan nothing is, whatever stands here.
 out_of_pocket = "0"
+by_hand = false
 # How much of the credit is never planned, in percent. AWS closes an account on the free plan when its credit is used up.
 reserve = 10
 # After how many hours AWS has taken what was used off the credit. Read on 2026-12-26, that costs are refreshed at least every 24 hours:
@@ -35,3 +37,14 @@ reserve = 10
 late = 24
 # The credit's age is also that of what AWS says about its account's plan. All three are read from AWS before each request.
 days = {price = 1, spot = 1, credit = 1}
+
+[providers.azure]
+month = "200.00"
+planned = "180.00"
+out_of_pocket = "0"
+# No API tells the credit of this kind of account, so a person records it: boxes credits record. It is one amount until it expires, not one for each month.
+by_hand = true
+reserve = 10
+# Read on 2026-12-26, that it can take up to 72 hours until usage is seen: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/understand-cost-mgt-data
+late = 72
+days = {price = 1, spot = 1, credit = 35}
