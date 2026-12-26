@@ -3,7 +3,8 @@
 
 use cloud
 
-## What one of something, or one GB of it, costs for an hour, in billionths of a US dollar, with the day and the page it was read.
+## What one of something, or one GB of it, costs for an hour, in billionths of a US dollar, with the day and the page it was read. What ends in " Spot"
+## can change every day, up to the price of the same without that word.
 export type Price = {what: Str, region: Str, nanos: Int, read: Str, page: Str}
 
 ## List prices for what the engine can make, without discounts. The pages show other regions too; only those that something is declared in are here.
@@ -12,6 +13,13 @@ export const PRICES: List[Price] = [
   # The drill makes one for some minutes.
   {what: "e2-small", region: "us-west1", nanos: 16752855, read: "2026-12-20", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
   {what: "e2-standard-2", region: "us-west1", nanos: 67011420, read: "2026-12-23", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
+  # Google shows prices for whole machines and for each vCPU and GB; these are for the machine.
+  {what: "n4a-standard-8", region: "us-west1", nanos: 308000000, read: "2026-12-26", page: "https://cloud.google.com/products/compute/pricing/general-purpose"},
+  {what: "n4a-standard-8 Spot", region: "us-west1", nanos: 110448000, read: "2026-12-26", page: "https://cloud.google.com/spot-vms/pricing"},
+  {what: "hyperdisk-balanced", region: "us-west1", nanos: 109589, read: "2026-12-26", page: "https://cloud.google.com/compute/disks-image-pricing"},
+  # For each beyond the 3,000 IOPS and 140 MBps that every volume has.
+  {what: "hyperdisk-balanced IOPS", region: "us-west1", nanos: 6849, read: "2026-12-26", page: "https://cloud.google.com/compute/disks-image-pricing"},
+  {what: "hyperdisk-balanced MBps", region: "us-west1", nanos: 54795, read: "2026-12-26", page: "https://cloud.google.com/compute/disks-image-pricing"},
   {what: "pd-standard", region: "us-west1", nanos: 54795, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
   {what: "pd-balanced", region: "us-west1", nanos: 136986, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},
   {what: "image storage", region: "us-west1", nanos: 68493, read: "2026-12-20", page: "https://cloud.google.com/compute/disks-image-pricing"},

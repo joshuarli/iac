@@ -278,11 +278,19 @@ export pure charges(schema: Map[Any], project: Str, item: Resource) -> Result[Ch
       let sort_of_disk = (disk.type ?? "").split("/")[-1]
       # Some images have a licence fee.
       let image = disk.sourceImage ?? ""
+      # Google charges for these beyond what every volume has, and gives a volume that does not declare them more of both the larger it is:
+      # https://docs.cloud.google.com/compute/docs/disks/hd-types/hyperdisk-balanced
+      let asked = [disk.provisionedIops ?? "", disk.provisionedThroughput ?? ""]
+      let tuned = sort_of_disk == "hyperdisk-balanced"
+      let beyond = if tuned { [(asked[0].parse_int() ?? 0) - 3000, (asked[1].parse_int() ?? 0) - 140] } else { [0, 0] }
+      let extra = [Charge(cost: f"{beyond[index]} more {unit} hyperdisk-balanced", what: f"hyperdisk-balanced {unit}", amount: beyond[index], region:) for index in range(2) for unit in [["IOPS", "MBps"][index]] if beyond[index] > 0]
       let owner = if "projects/" in image { image.split("projects/")[1].split("/")[0] } else { project }
       Ok(Charges(
-        found: [Charge(cost: f"{size} GB {sort_of_disk}", what: sort_of_disk, amount: size.parse_int() ?? 0, region:)]
+        found: [Charge(cost: f"{size} GB {sort_of_disk}", what: sort_of_disk, amount: size.parse_int() ?? 0, region:)] + extra
           + (if owner == project { [] } else { [Charge(cost: f"image of {owner}", what: f"image of {owner}", amount: 1, region:)] }),
-        problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] }),
+        problems: problems + (if size == "" or sort_of_disk == "" { ["type and sizeGb must be declared, because they decide the cost"] } else { [] })
+          + (if tuned and true in [value.parse_int() is Err(_) for value in asked] { ["provisionedIops and provisionedThroughput must be declared, because they decide the cost"] } else { [] })
+          + (if tuned { [] } else { [f"{field}: whether this costs something is not known here" for field in ["provisionedIops", "provisionedThroughput"] if field in item.fields] }),
       ))
     }
     Image => {
@@ -296,14 +304,19 @@ export pure charges(schema: Map[Any], project: Str, item: Resource) -> Result[Ch
     }
     Instance => {
       let machine = full.require(cloud_types.Instance)?
-      let model = (machine.machineType ?? "").split("/")[-1]
+      let rules = machine.scheduling
+      let given = if rules == null { null } else { rules.provisioningModel }
+      let terms = if given == null { "STANDARD" } else { f"{given}" }
+      let preemptible = rules != null and (rules.preemptible ?? false)
+      let model = (machine.machineType ?? "").split("/")[-1] + (if terms == "SPOT" { " Spot" } else { "" })
       let attached = machine.disks ?? []
       let made = [index for index in range(attached.len()) if (attached[index].source ?? "") == ""]
       let external = [address for wire in machine.networkInterfaces ?? [] for address in wire.accessConfigs ?? []]
       Ok(Charges(
         found: [Charge(cost: model, what: model, amount: 1, region:)]
           + [Charge(cost: "external IPv4 address", what: "external IPv4 address", amount: 1, region:) for _address in external],
-        problems: problems + [f"disks[{index}]: declare the disk as a resource and link to it" for index in made],
+        problems: problems + [f"disks[{index}]: declare the disk as a resource and link to it" for index in made]
+          + (if terms not in ["SPOT", "STANDARD"] or (preemptible and terms != "SPOT") { ["scheduling: the price is known only for provisioningModel SPOT and STANDARD, and preemptible only with SPOT"] } else { [] }),
       ))
     }
   }
