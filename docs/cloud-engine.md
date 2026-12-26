@@ -468,6 +468,7 @@ sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >
 
 ## Limits
 
+- If the ledger of the budget is lost, so are its leases, and the copies of the state do not have it. Then nothing is admitted until the credit is recorded again. Before that, look in Google's console whether anything is left that costs money, because the new ledger does not know it.
 - The budget knows only what this engine makes on this machine for this user. What others make, what `adopt` records, traffic and taxes are not in it, except in what Google reports. Months are in UTC there, while Google's bill goes by Pacific time.
 - The billing export has been read from written examples only, never from BigQuery.
 - Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that is overwritten if it is to the same field. If it is to another one, the next plan reports it.
