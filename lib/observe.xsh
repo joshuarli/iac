@@ -384,12 +384,19 @@ export proc parse(host_id: Str, transport_name: Str, stdout: Str, observed_at: S
       ServiceRow => {
         let named = if fields.len() > 1 { fields[1] } else { "?" }
         let found = record(source, fields, 4, f"service {named}")?
-        services[found[1] + "\t" + found[2]] = Service(name: found[1], runlevel: found[2], state: found[3])
+        let pair = found[1] + "\t" + found[2]
+        if let Ok(_) = services.get(pair) {
+          return Err(fail(source, "service", "duplicate service record"))
+        }
+        services[pair] = Service(name: found[1], runlevel: found[2], state: found[3])
       }
       FileRow => {
         let found = record(source, fields, 7, "file")?
         guard let length = found[5].parse_int() else {
           return Err(fail(source, "file", "invalid file size"))
+        }
+        if let Ok(_) = recorded.get(found[1]) {
+          return Err(fail(source, "file", "duplicate file record"))
         }
         recorded[found[1]] = FileRecord(
           path: found[1], sha256: found[6], mode: zero_fill(found[2]), owner: found[3], group: found[4], size: length,
@@ -412,6 +419,9 @@ export proc parse(host_id: Str, transport_name: Str, stdout: Str, observed_at: S
       ContainerRow => {
         let found = record(source, fields, 7, "container")?
         let name = bare_name(found[1])
+        if let Ok(_) = containers.get(name) {
+          return Err(fail(source, "container", "duplicate container record"))
+        }
         containers[name] = Container(
           name:, image: found[2], image_id: found[3], state: found[4], started_at: found[5], user: found[6], ports: [], mounts: [], env_names: [],
         )
