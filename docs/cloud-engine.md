@@ -240,6 +240,14 @@ networkInterfaces = [{ subnetwork = "@subnetwork/boxes-subnet", accessConfigs = 
 - **Google finds the entry by its name.** So just before the request the engine looks whether that name still means this address, whether no IPv6 entry has the same one, and whether the IPv6 address is still there. If not, it sends nothing.
 - **It opens nothing by itself.** What may come in is decided by the firewall rules of the network. Without one that allows it, Google [denies all incoming traffic](https://docs.cloud.google.com/firewall/docs/firewalls), also to an instance with an external address.
 
+### Reaching IPv4 without an address
+
+Threadripper is the tailnet's exit node, so an instance with only an IPv6 address can still reach GitHub and other places that have no IPv6. The [policy](../render/tailscale/policy.json) lets only `boxes` and machines with `tag:cloud-worker` use it; everyone else keeps reaching the machines of the tailnet and nothing beyond.
+
+- **On Threadripper:** [`exit-node.sysctl.conf`](../render/tailscale/exit-node.sysctl.conf) is `/etc/sysctl.d/91-exit-node.conf`, and `tailscale set --advertise-exit-node` was run once. The order in that file matters: with IPv6 forwarding on and `accept_ra` still 1, the host loses its own IPv6 route.
+- **In Tailscale:** the owner applies the policy, and then approves the exit node under the machine's route settings. In the other order, every machine of the tailnet could use it meanwhile.
+- **On an instance:** `tailscale set --exit-node=threadripper --exit-node-allow-lan-access`. All its traffic then goes through Threadripper, and stops while Threadripper is off, so `boxes` turns it on only for work that needs GitHub: Tailscale itself, Alpine's packages, Google's APIs and Docker Hub answer over IPv6. Check that the metadata server, 169.254.169.254, still answers.
+
 ### The budget
 
 `inventory/cloud/budget.toml` says how much Google Cloud may cost in a calendar month for the whole billing account, and how much of that may be planned: $8.50 of $10. Before `apply` or `upload` sends anything, everything that it would make, start or give an external IPv4 address has to fit, all of it together. `settle` sends nothing that was not admitted.
