@@ -19,6 +19,19 @@ rc-update --quiet add dhcpcd default
 sed -i -e 's/^pool pool\.ntp\.org iburst$/server fd00:ec2::123 prefer iburst minpoll 4 maxpoll 4\nserver 169.254.169.123 iburst minpoll 4 maxpoll 4/' /etc/chrony/chrony.conf
 grep -q '^server fd00:ec2::123 ' /etc/chrony/chrony.conf || fail 'chrony.conf names no pool to replace'
 
+# usr's settings turn GitHub's HTTPS addresses into SSH ones, and a worker holds no key. Git takes the first of two equal rules, and reads this one first.
+cat > /etc/gitconfig <<'GIT'
+[url "https://github.com/"]
+	insteadOf = https://github.com/
+GIT
+
+# Rust links procedural macros with -lgcc_s, and of Alpine's packages only gcc has the file by that name.
+[ -e /usr/lib/libgcc_s.so ] || ln -s libgcc_s.so.1 /usr/lib/libgcc_s.so
+# LLVM's own tools, by the names that the build scripts of C libraries look for.
+for tool in ar ranlib nm strip objcopy; do ln -sf "/usr/bin/llvm-$tool" "/usr/local/bin/$tool"; done
+ln -sf /usr/bin/clang /usr/local/bin/cc
+ln -sf /usr/bin/clang++ /usr/local/bin/c++
+
 # One worker builds for one campaign, so all of its memory but this is for jobs. Without the launcher nothing could enter
 # the tree, and agent-admit starts jobs without a budget only where there is none.
 if [ -x /usr/local/bin/smolrunners-launcher ]; then
