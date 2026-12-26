@@ -67,6 +67,12 @@ export proc pack(directory: Path, archive: Path) -> Result[Unit, Error] {
   Ok()
 }
 
+## Check an image that is kept as a disk.
+export proc checked_disk(image: Path, disk: Path) -> Result[Unit, Error] {
+  if hash.digest_file(disk, "sha256")?.hex() != json.read(image / MANIFEST)?.require(Manifest)?.disk_sha256 { return Err(invalid(f"{disk} does not match its manifest")) }
+  Ok()
+}
+
 ## Unpack the disk of the image in `image` into `directory` and return its path, after checking both digests.
 export proc unpack(image: Path, directory: Path) -> Result[Path, Error] {
   let manifest = json.read(image / MANIFEST)?.require(Manifest)?

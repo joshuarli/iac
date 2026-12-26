@@ -2,6 +2,7 @@ use bundle
 use disk_archive
 use hardware
 use support
+use worker_rules
 
 const PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake boxes"
 
@@ -18,9 +19,68 @@ test the_committed_lock_names_one_installer_image {
 }
 
 test an_image_is_built_only_for_a_known_architecture {
-  let names = [hardware.hardware(name)?.lock for name in ["x86_64", "aarch64", "arm64"]]
-  assert names == ["packages.lock", "packages-aarch64.lock", "packages-aarch64.lock"]
-  assert hardware.hardware("riscv64") is Err(_)
+  let names = [hardware.hardware(kind, name)?.lock for kind in [hardware.Host, hardware.Worker] for name in ["x86_64", "aarch64", "arm64"]]
+  assert names == ["packages.lock", "packages-aarch64.lock", "packages-aarch64.lock", "packages-worker.lock", "packages-worker-aarch64.lock", "packages-worker-aarch64.lock"]
+  assert hardware.hardware(.Host, "riscv64") is Err(_)
+}
+
+# The images share parts of the script, so a change that is meant for a leased machine can reach the control host too. After one that is meant for
+# the control host, build and qualify its image and take the digest from its manifest.
+test the_control_host_is_finished_as_when_it_was_qualified {
+  let parts = [(p"image/finish" / part).read_text()? for part in hardware.hardware(.Host, "x86_64")?.finish]
+  let script = disk_archive.finishing_script(parts.join(""), p"image/boxes.pub".read_text()?)?
+  assert bytes.from_text(script).sha256().hex() == "45dedd3647c2c3e34106aaacc0986fa4dadc746c789c5cea7911d186fa90f1a5"
+}
+
+const NOW = 1767225600
+const TAILNET_KEY = "tskey-auth-kABC-DEF--TLsig/nature="
+
+proc orders() -> Result[Map[Any], Error] {
+  Ok({schema: 1, lease: "w-7f3k2m", ends: NOW + 3600, campaign: "manganese", tailnet_key: TAILNET_KEY, exit_node: "threadripper", ssh_keys: [f"ssh-ed25519 {"A".repeat(68)?}"]})
+}
+
+test a_worker_accepts_its_orders {
+  let boot = worker_rules.accepted(json.encode(orders()?)?, NOW)?
+  assert boot.lease == "w-7f3k2m" and boot.ends == NOW + 3600 and boot.exit_node == "threadripper"
+  assert worker_rules.accepted(json.encode(orders()?.set("exit_node", null))?, NOW)?.exit_node == null
+}
+
+test a_worker_refuses_orders_that_are_wrong_and_never_repeats_them {
+  let good = orders()?
+  let key = f"ssh-ed25519 {"A".repeat(68)?}"
+  let wrong: List[Map[Any]] = [
+    good.set("schema", 2), good.set("lease", "w-7f3k2m\n"), good.set("lease", "w-7f3k2m; reboot"), good.set("campaign", "$(reboot)"),
+    good.set("tailnet_key", "tskey-client-kABC-DEF"), good.set("tailnet_key", f"{TAILNET_KEY} --ssh"), good.set("exit_node", "--ssh"),
+    good.set("ssh_keys", []), good.set("ssh_keys", [f"command=\"reboot\" {key}"]), good.set("ssh_keys", [f"{key}\n{key}"]),
+    good.set("ends", NOW), good.set("ends", NOW + 700000), good.set("ends", "soon"), good.set("run", "reboot"), good.remove("ends"),
+  ]
+  for text in [json.encode(orders)? for orders in wrong] + ["", "[]", "null", "#!/bin/sh"] {
+    match worker_rules.accepted(text, NOW) {
+      Ok(_) => fail f"accepted {text}"
+      Err(failure) => assert TAILNET_KEY not in failure.message and "reboot" not in failure.message
+    }
+  }
+}
+
+const SECOND = 1000000000
+
+test a_lease_ends_by_whichever_clock_says_so_first {
+  let boot = 50 * SECOND
+  let end = worker_rules.end_of(NOW + 600, NOW * 1000, boot)
+  assert worker_rules.left(end, NOW * 1000, boot) == 600 * SECOND
+  assert worker_rules.left(end, (NOW - 7200) * 1000, boot + 100 * SECOND) == 500 * SECOND
+  assert worker_rules.left(end, (NOW + 550) * 1000, boot + 100 * SECOND) == 50 * SECOND
+}
+
+test a_worker_drains_two_minutes_before_its_end_or_when_it_is_taken_back {
+  let boot = 1000 * SECOND
+  assert worker_rules.drain_of(null, 121 * SECOND, null, boot) == null
+  let ended = worker_rules.drain_of(null, 120 * SECOND, null, boot)
+  assert ended == worker_rules.Drain(reason: .Ended, off: 1120 * SECOND)
+  let spot = worker_rules.drain_of(null, 3600 * SECOND, .Spot, boot)
+  assert spot == worker_rules.Drain(reason: .Spot, off: 1110 * SECOND)
+  assert worker_rules.drain_of(spot, 3595 * SECOND, .Spot, boot + 5 * SECOND) == spot
+  assert worker_rules.drain_of(null, 30 * SECOND, .Rebalance, boot) == worker_rules.Drain(reason: .Rebalance, off: 1030 * SECOND)
 }
 
 # An image's directory, made the way the build makes it.
