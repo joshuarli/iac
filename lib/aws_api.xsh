@@ -27,6 +27,8 @@ export type Clock = proc() [env, fs, net, time, error] -> Result[Int, Error]
 export type World = {send: Send, pause: Pause, now: Clock}
 ## With what AWS is asked: a key, the account it belongs to, the regions that are used, and whether Spot instances may be offered.
 export type Access = {keys: aws_sign.Keys, account: Str, regions: List[Str], spot: Bool}
+## One region, and how it is asked.
+export type Place = {world: World, access: Access, region: Str}
 
 ## A request. `what` names it in messages. With `again` it is sent again if no answer comes: then doing it twice must be the same as once.
 export type Ask = {service: Service, region: Str, method: Str, path: Str, query: Map[Str], headers: Map[Str], body: Bytes, what: Str, again: Bool}
@@ -93,7 +95,7 @@ pure shown(message: Str, keys: aws_sign.Keys) -> Str {
 # Whether EC2 had no room. It answers this with a status that otherwise means that nobody knows:
 # https://docs.aws.amazon.com/ec2/latest/devguide/errors-overview.html#api-error-codes-table-server
 pure no_room(code: Str) -> Bool {
-  code.starts_with("Insufficient")
+  code.starts_with("Insufficient") or code == "UnfulfillableCapacity"
 }
 
 # What an answer means. `doubt` is whether an earlier try got none.
@@ -171,23 +173,36 @@ export proc query(world: World, keys: aws_sign.Keys, service: Service, region: S
 }
 
 ## Ask EC2.
-export proc ec2(world: World, access: Access, region: Str, action: Str, fields: Map[Any], again = true) -> Result[Any, Error] {
-  query(world, access.keys, .Ec2, region, action, fields, again:)
+export proc ec2(place: Place, action: Str, fields: Map[Any], again = true) -> Result[Any, Error] {
+  query(place.world, place.access.keys, .Ec2, place.region, action, fields, again:)
+}
+
+## Ask EC2 about something that was made a moment ago, which not all of EC2 may know yet:
+## https://docs.aws.amazon.com/ec2/latest/devguide/eventual-consistency.html
+export proc soon(place: Place, action: Str, fields: Map[Any]) -> Result[Any, Error] {
+  for ms in WAITS {
+    match ec2(place, action, fields) {
+      Ok(found) => return Ok(found)
+      Err(failure) => return Err(failure) unless code_of(failure).ends_with(".NotFound")
+    }
+    place.world.pause(ms)
+  }
+  ec2(place, action, fields)
 }
 
 ## Ask EC2 for every page of a list, which is called `set` in its answers.
-export proc pages(world: World, access: Access, region: Str, action: Str, fields: Map[Any], set: Str) -> Result[List[Any], Error] {
+export proc pages(place: Place, action: Str, fields: Map[Any], set: Str) -> Result[List[Any], Error] {
   var found = []
   var token = ""
   for _ in range(PAGES) {
-    let page = ec2(world, access, region, action, if token == "" { fields } else { fields.set("NextToken", token) })?
+    let page = ec2(place, action, if token == "" { fields } else { fields.set("NextToken", token) })?
     found += aws_xml.list_at(page, set)
     let next = aws_xml.text_at(page, "nextToken")
     return Ok(found) when next == ""
     break when next == token
     token = next
   }
-  Err(AwsError.Unsure(f"ec2 {action} in {region}: the list does not end"))
+  Err(AwsError.Unsure(f"ec2 {action} in {place.region}: the list does not end"))
 }
 
 pure decoded(what: Str, body: Bytes) -> Result[Map[Any], AwsError] {
@@ -195,18 +210,18 @@ pure decoded(what: Str, body: Bytes) -> Result[Map[Any], AwsError] {
 }
 
 ## Ask one of the services that take JSON. All that is asked of them only reads.
-export proc read(world: World, access: Access, service: Service, region: Str, action: Str, body: Map[Any]) -> Result[Map[Any], Error] {
+export proc read(place: Place, service: Service, action: Str, body: Map[Any]) -> Result[Map[Any], Error] {
   let what = f"{service} {action}"
   let headers: Map[Str] = {"content-type": if service == .FreeTier { "application/x-amz-json-1.0" } else { "application/x-amz-json-1.1" }, "x-amz-target": f"{TARGETS.get(f"{service}")?}.{action}"}
-  let reply = call(world, access.keys, Ask(service:, region:, method: "POST", path: "/", query: {}, headers:, body: bytes.from_text(json.encode(body)?), what:, again: true))?
+  let reply = call(place.world, place.access.keys, Ask(service:, region: place.region, method: "POST", path: "/", query: {}, headers:, body: bytes.from_text(json.encode(body)?), what:, again: true))?
   Ok(decoded(what, reply.body)?)
 }
 
 ## Ask one of the services whose requests are a method and a path.
-export proc rest(world: World, access: Access, service: Service, region: Str, what: Str, method: Str, path: Str, query: Map[Str], body: Map[Any]?) -> Result[Map[Any], Error] {
+export proc rest(place: Place, service: Service, what: Str, method: Str, path: Str, query: Map[Str], body: Map[Any]?) -> Result[Map[Any], Error] {
   let payload = if body == null { b"" } else { bytes.from_text(json.encode(body)?) }
   let headers: Map[Str] = {"content-type": "application/json"}
-  let reply = call(world, access.keys, Ask(service:, region:, method:, path:, query:, headers:, body: payload, what: f"{service} {what}", again: true))?
+  let reply = call(place.world, place.access.keys, Ask(service:, region: place.region, method:, path:, query:, headers:, body: payload, what: f"{service} {what}", again: true))?
   if reply.body.is_empty() { Ok({}) } else { Ok(decoded(f"{service} {what}", reply.body)?) }
 }
 

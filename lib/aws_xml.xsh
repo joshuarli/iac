@@ -1,6 +1,8 @@
 ##! Read the small part of XML that EC2, STS and IAM answer with: elements, text and the five named entities. Anything else is refused, so that an
 ##! answer which is not one of theirs is never half understood.
 
+use stamp
+
 ## What is not such an answer.
 export error XmlError = Malformed
 
@@ -113,6 +115,17 @@ export pure list_at(value: Any, path: Str) -> List[Any] {
 ## The whole number at a path, or zero.
 export pure number_at(value: Any, path: Str) -> Int {
   text_at(value, path).parse_int() ?? 0
+}
+
+## The time at a path, in seconds since 1970, or zero.
+export proc seconds_at(value: Any, path: Str) [time] -> Int {
+  stamp.parse(text_at(value, path).split(".")[0].replace("Z", with: "") + "Z") ?? 0
+}
+
+## The value of a resource's tag, or an empty text.
+export pure tag_at(value: Any, name: Str) -> Str {
+  for tag in list_at(value, "tagSet") { return text_at(tag, "value") when text_at(tag, "key") == name }
+  ""
 }
 
 ## Whether a path holds `true`.
