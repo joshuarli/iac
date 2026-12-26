@@ -12,7 +12,7 @@ contacts no host.
 Applications own their software, build, schemas, runtime contract and data
 migrations; a container application also owns the activator that `iac`
 invokes. `iac` owns hosts and VMs, placement, environment values, selected
-artifacts and the release lifecycle. One engine, `tools/iac/lifecycle.py`, installs, switches, restarts, probes,
+artifacts and the release lifecycle. One engine, `lib/lifecycle.xsh`, installs, switches, restarts, probes,
 retains and rolls back every managed workload. Operators use one surface:
 `iac deploy|status|rollback|backup|restore WORKLOAD[:ENV]`, and applications
 call `iac package` to turn a built tree into an artifact.
@@ -172,11 +172,11 @@ selections and declarative host preparation. Commits `27f6dfc..dd4aeba`:
   or loosely owned secret. `iac status` reports the same checks read-only. All
   ten declared environments report nothing outstanding.
 
-Incident: before its guard existed, `tests/test_inventory.py` ran the new
+Incident: before its guard existed, [historical test_inventory.py](https://github.com/joshuarli/iac/blob/1d09dc57420127d4974a912dc275febbd359459e/tests/test_inventory.py) ran the new
 `iac settle tansu --yes` help example against lisa twice during `make check`.
 The journal was already settled, so no lock was taken and no service changed.
 It did write Tansu's target state as `0644`; that was set to `0600`. The
-examples now run with settle mocked behind a transport that refuses any contact.
+Python test then ran examples with settle mocked behind a transport that refused contact.
 
 Backups stay on the controller by design (`docs/recovery.md`). Hosted CI does
 not start until the owner resolves GitHub's billing refusal (IAC-1).
