@@ -7,7 +7,7 @@ use tests.support.fake_aws
 
 const BLOCK = 524288
 
-# A disk of a little more than five blocks, of which two are zeros.
+# A disk of a little more than five blocks. Two are zeros, and have to be written all the same.
 proc begun(ctx: TestContext) -> Result[Path, Error] {
   let dir = test.temp_dir(ctx)?
   fake_aws.begin(dir)
@@ -34,7 +34,7 @@ proc right(dir: Path, name: Str, id: Str) {
   let snapshot = aws_xml.text_at(snapshots[0], "snapshotId")
   assert aws_xml.text_at(aws_xml.list_at(images[0], "blockDeviceMapping")[0], "ebs/snapshotId") == snapshot
   let kept = [file.name for file in fs.files(dir / snapshot)] |> sort
-  assert f"{name}: {kept.join(" ")}" == f"{name}: 0 2 4 5"
+  assert f"{name}: {kept.join(" ")}" == f"{name}: 0 1 2 3 4 5"
   for index in kept {
     let offset = index as Int * BLOCK
     let length = if index == "5" { 3 } else { BLOCK }

@@ -51,7 +51,7 @@ export proc credit(place: aws_api.Place) -> Result[compute.Credit, Error] {
   ))
 }
 
-pure kind_of(item: Any, want: compute.Want, wanted: Str) -> Kind {
+pure kind_of(item: Any, want: compute.Want, wanted: Str, free: Bool) -> Kind {
   let name = aws_xml.text_at(item, "instanceType")
   let can = aws_xml.list_at(item, "processorInfo/supportedArchitectures")
   let arch = if "arm64" in can { "aarch64" } else if "x86_64" in can { "x86_64" } else { "" }
@@ -72,6 +72,7 @@ pure kind_of(item: Any, want: compute.Want, wanted: Str) -> Kind {
     {is: aws_xml.text_at(item, "hypervisor") != "nitro" and !aws_xml.flag_at(item, "bareMetal"), why: "it is not on Nitro"},
     {is: !aws_xml.flag_at(item, "networkInfo/ipv6Supported"), why: "it has no IPv6"},
     {is: "uefi" not in aws_xml.list_at(item, "supportedBootModes"), why: "it does not start with UEFI"},
+    {is: free and !aws_xml.flag_at(item, "freeTierEligible"), why: "the free plan does not start it; see docs/aws.md"},
   ]
   Kind(
     name:, arch:, vcpus:, cores: if cores == 0 { null } else { cores },
@@ -80,8 +81,9 @@ pure kind_of(item: Any, want: compute.Want, wanted: Str) -> Kind {
   )
 }
 
-# The types that a wish names, whatever they are, or else those that fit it and do not have more than twice the vCPUs.
-proc kinds(place: aws_api.Place, want: compute.Want) -> Result[List[Kind], Error] {
+# The types that a wish names, whatever they are, or else those that fit it and do not have more than twice the vCPUs. `free` is whether the account
+# has the free plan, with which RunInstances takes nothing but the types of the Free Tier.
+proc kinds(place: aws_api.Place, want: compute.Want, free: Bool) -> Result[List[Kind], Error] {
   let wanted = architecture(want.arch)?
   let filters = if want.machines.is_empty() {
     let sizes = [f"{count}" for count in range(want.vcpus, want.vcpus + (if want.vcpus < VALUES_AT_ONCE { want.vcpus + 1 } else { VALUES_AT_ONCE }))]
@@ -89,7 +91,7 @@ proc kinds(place: aws_api.Place, want: compute.Want) -> Result[List[Kind], Error
   } else {
     [filter("instance-type", want.machines)]
   }
-  let found = [kind_of(item, want, wanted) for item in aws_api.pages(place, "DescribeInstanceTypes", {Filter: filters, MaxResults: 100}, "instanceTypeSet")?]
+  let found = [kind_of(item, want, wanted, free) for item in aws_api.pages(place, "DescribeInstanceTypes", {Filter: filters, MaxResults: 100}, "instanceTypeSet")?]
   Ok([kind for kind in found if !want.machines.is_empty() or (kind.memory_mib >= want.memory_mib and (want.shared or !kind.shared))])
 }
 
@@ -149,8 +151,8 @@ pure ceiling(price: Int, other: Int, want: compute.Want) -> Int {
 }
 
 # What one region has. `account` is what speaks against everything.
-proc in_region(place: aws_api.Place, want: compute.Want, account: List[Str], read: Int) -> Result[List[compute.Offer], Error] {
-  let found = kinds(place, want)?
+proc in_region(place: aws_api.Place, want: compute.Want, account: List[Str], plan: compute.Credit) -> Result[List[compute.Offer], Error] {
+  let found = kinds(place, want, plan.plan == "free")?
   return Ok([]) when found.is_empty()
   let names = [kind.name for kind in found]
   let there = sold(place, names)?
@@ -183,7 +185,7 @@ proc in_region(place: aws_api.Place, want: compute.Want, account: List[Str], rea
         yield compute.Offer(
           provider: NAME, region: place.region, zone:, machine: kind.name, arch: kind.arch, vcpus: kind.vcpus, cores: kind.cores, processor: kind.processor,
           shared: kind.shared, memory_mib: kind.memory_mib, local_disk_gib: kind.local_disk_gib, spot: want.spot, machine_hourly: price, most_hourly: most,
-          other_hourly: other, read:, rejected: [@account, @kind.problems, @[one.why for one in wrong if one.is]],
+          other_hourly: other, read: plan.read, rejected: [@account, @kind.problems, @[one.why for one in wrong if one.is]],
         )
       }
     }
@@ -200,6 +202,6 @@ export proc offers(world: aws_api.World, access: aws_api.Access, want: compute.W
     {is: want.spot and !access.spot, why: "this account may not start Spot instances; see docs/aws.md"},
   ]
   Ok(collect {
-    for region in regions { yield @in_region(aws_api.Place(world:, access:, region:), want, [one.why for one in wrong if one.is], plan.read)? }
+    for region in regions { yield @in_region(aws_api.Place(world:, access:, region:), want, [one.why for one in wrong if one.is], plan)? }
   })
 }
