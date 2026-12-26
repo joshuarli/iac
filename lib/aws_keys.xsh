@@ -13,7 +13,7 @@ export const ROLE = "iac-compute"
 const FILE = "compute.json"
 const ACCOUNT = rx"^[0-9]{12}$"
 
-## The directory for the key and for what may be remembered of prices and machines.
+## The directory for the key and for locks.
 export proc place() [env, error] -> Result[Path, Error] {
   let home = env.get_or("HOME", "")?
   return Err(aws_api.AwsError.Invalid("HOME is not set")) unless home.starts_with("/")

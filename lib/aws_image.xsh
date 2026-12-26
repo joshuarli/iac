@@ -64,7 +64,7 @@ proc filled(place: aws_api.Place, snapshot: Str, disk: Path, size: Int) {
     let now = aws_xml.list_at(aws_api.soon(place, "DescribeSnapshots", {SnapshotId: [snapshot]})?, "snapshotSet")
     let state = if now.is_empty() { "" } else { aws_xml.text_at(now[0], "status") }
     return when state == "completed"
-    return Err(aws_api.AwsError.Invalid(f"the snapshot {snapshot} failed: {aws_xml.text_at(now[0], "statusMessage")}")) when state == "error"
+    return Err(aws_api.AwsError.Refused(f"the snapshot {snapshot} failed: {aws_xml.text_at(now[0], "statusMessage")}", code: state, doubt: false)) when state == "error"
     place.world.pause(5000)
   }
   Err(aws_api.AwsError.Unsure(f"the snapshot {snapshot} is still not complete"))

@@ -199,6 +199,14 @@ test an_error_in_json_has_its_code { |ctx|
   }
 }
 
+test a_block_that_did_not_arrive_whole_is_sent_again { |ctx|
+  let dir = test.temp_dir(ctx)?
+  let broken = told(400, """{"Message": "Failed to read block data"}""", kind: "ValidationException")
+  (dir / "answers").write(json.encode([broken, told(200, "{}")])?)
+  env ({IAC_FAKE_ANSWERS: dir}) { let _ = aws_api.rest(place(), .Ebs, "PutSnapshotBlock", "PUT", "/snapshots/snap-1/blocks/0", {}, null)? }
+  assert sent(dir)?.len() == 2
+}
+
 test only_a_region_can_be_part_of_an_address { |_|
   for name in ["us-east-2", "ap-southeast-4", "us-gov-west-1", "ap-southeast-10"] { assert aws_api.is_region(name) }
   for name in ["", "us-east-2.evil.example", "us-east-2/", "US-EAST-2", "useast2"] { assert !aws_api.is_region(name) }

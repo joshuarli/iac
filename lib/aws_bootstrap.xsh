@@ -16,6 +16,9 @@ export type Wanted = {user: KeyUser, roles: List[Role]}
 ## One request that changes something, and what it is for.
 export type Step = {what: Str, action: Str, fields: Map[Any]}
 
+# The two of IAM that are made here, as its requests call them.
+enum Kind: Str { ForUser = "User", ForRole = "Role" }
+
 ## What is missing. `key` is whether the user needs a key for this computer, `settings` whether the regions or Spot change in its file,
 ## and `others` the IDs of the keys that the user has and this computer does not.
 export type Plan = {steps: List[Step], key: Bool, settings: Bool, others: List[Str]}
@@ -52,10 +55,10 @@ pure same(answer: Any, path: Str, policy: Map[Any]) -> Result[Bool, Error] {
 }
 
 # What gives it more than its one policy.
-proc more(setup: Setup, kind: Str, who: Map[Any]) -> Result[List[Str], Error] {
+proc more(setup: Setup, kind: Kind, who: Map[Any]) -> Result[List[Str], Error] {
   let inline = found(setup, f"List{kind}Policies", who)?
   let attached = found(setup, f"ListAttached{kind}Policies", who)?
-  let groups = if kind == "User" { found(setup, "ListGroupsForUser", who)? } else { null }
+  let groups = if kind == .ForUser { found(setup, "ListGroupsForUser", who)? } else { null }
   let names = [name.require(Str)? for name in aws_xml.list_at(inline, "PolicyNames")]
   Ok([
     @[name for name in names if name != POLICY], @[aws_xml.text_at(one, "PolicyName") for one in aws_xml.list_at(attached, "AttachedPolicies")],
@@ -64,10 +67,10 @@ proc more(setup: Setup, kind: Str, who: Map[Any]) -> Result[List[Str], Error] {
 }
 
 # What a user or role still needs. `trust` is null for a user.
-proc steps(setup: Setup, kind: Str, name: Str, trust: Map[Any]?, policy: Map[Any]) -> Result[List[Step], Error] {
+proc steps(setup: Setup, kind: Kind, name: Str, trust: Map[Any]?, policy: Map[Any]) -> Result[List[Step], Error] {
   let who: Map[Any] = {[f"{kind}Name"]: name}
   let trusted: Map[Any] = if trust == null { {} } else { {AssumeRolePolicyDocument: json.encode(trust)?} }
-  let whom = f"the {kind.lower()} {name}"
+  let whom = f"the {f"{kind}".lower()} {name}"
   let permit = Step(what: f"set what {whom} may do", action: f"Put{kind}Policy", fields: {...who, PolicyName: POLICY, PolicyDocument: json.encode(policy)?})
   let there = found(setup, f"Get{kind}", who)?
   return Ok([Step(what: f"make {whom}", action: f"Create{kind}", fields: {...who, ...trusted}), permit]) when there == null
@@ -93,8 +96,8 @@ export proc prepared(world: aws_api.World, owner: aws_sign.Keys, text: Str, regi
 ## Find out what is missing. Changes nothing.
 export proc missing(setup: Setup) -> Result[Plan, Error] {
   let user = setup.wanted.user
-  var todo = steps(setup, "User", user.name, null, user.policy)?
-  for role in setup.wanted.roles { todo += steps(setup, "Role", role.name, role.trust, role.policy)? }
+  var todo = steps(setup, .ForUser, user.name, null, user.policy)?
+  for role in setup.wanted.roles { todo += steps(setup, .ForRole, role.name, role.trust, role.policy)? }
   # Spot instances cannot be started without it: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/service-linked-roles-spot-instance-requests.html
   if setup.spot and found(setup, "GetRole", {RoleName: SPOT_ROLE})? == null {
     todo += [Step(what: "make EC2's own role for Spot instances", action: "CreateServiceLinkedRole", fields: {AWSServiceName: "spot.amazonaws.com"})]
