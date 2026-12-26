@@ -9,7 +9,7 @@ kind = "native"
 root = "/home/josh/.local/share/boss"
 services = ["boss"]
 retain = 3
-artifact = { release = "6ae57995f435", sha256 = "d24f3adc12d6fa078d9865fbd4a50c3b5ba58b342c96947b64c75b26f8191a49", descriptor = "f6706ea58c030a69fdac1c86baef2f2cf6ffc7fc223377161d60f3512f9354e5" }
+artifact = { release = "68268575d157", sha256 = "ba18f3717d9519be3be9cfbb3191e0cbea5c0246b6879fd9d6bb75bd81054ce0", descriptor = "d53a77e8173e5838b6ae9d4405e52f6299f79bc881d2da553596bfd321bda159" }
 
 [[environments.config]]
 path = "/etc/init.d/boss"
