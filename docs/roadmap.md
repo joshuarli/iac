@@ -47,7 +47,25 @@ This is the single plan for this repository: all current and future work, and th
 
 ### What a new account allows
 
-Read on 2026-12-26 and not yet seen in the account: a new account may run [5 vCPUs of Spot instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html) in a region (`L-34B43A08`), so asking for more comes first. It gets $100 of credit and can earn $100 more. The free plan does not charge anyone, but [ends after six months or with the credit](https://aws.amazon.com/blogs/aws/aws-free-tier-update-new-customers-can-get-started-and-explore-aws-with-up-to-200-in-credits), and may allow only small types. Changing to the paid plan is the owner's decision; nothing here does it.
+Seen in the account on 2026-12-26: it is on the free plan, which charges nobody and [ends after six months or with the credit](https://aws.amazon.com/blogs/aws/aws-free-tier-update-new-customers-can-get-started-and-explore-aws-with-up-to-200-in-credits). AWS denies it Spot instances, and it starts only types of the Free Tier, of which the largest have 2 vCPUs. So a machine of 16 vCPUs needs the paid plan. That is the owner's decision; nothing here does it.
+
+### The first machine
+
+An `m7i-flex.large` (2 vCPUs, 8 GiB, $0.10671 an hour with its disk) ran for 38 minutes on 2026-12-26 and built XSH at `d3eddeef`, in the debug profile with two jobs:
+
+| Step | Time |
+| --- | --- |
+| From the request until it joined the tailnet | 48 s |
+| Clone XSH, then the first install of the toolchain | 5 s and 30 s |
+| Clean build | 225 s |
+| Incremental build after a change to one file | 15 s |
+| Test shard `core/tests/test-a`, 327 tests, all passed | 285 s |
+
+- **It cost** at most $0.17 of credit with everything that was tried before it.
+- **It had** an encrypted disk grown to its full size, no public IPv4 address, GitHub over IPv4 through Threadripper, and an end that `boxes renew` moved in the ledger, at AWS and in the machine.
+- **Nothing was left** after `boxes release`, by AWS's own lists: no machine, disk, address, interface or schedule. The image stays.
+- **8 GiB is too little** for XSH's optimized profiles, where one `rustc` needs 5.6 GiB. The build was killed for memory, and the machine lived on.
+- **A larger shard** was stopped after 12 minutes. By then 1,336 of its tests had passed and 5 had failed; nobody has looked at why.
 
 ### Lanes
 

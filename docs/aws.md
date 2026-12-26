@@ -59,7 +59,7 @@ EBS takes the disk in blocks of 512 KiB, 16 at a time, each with its SHA-256. Bl
 - **Only the standard families** (C, M, R and others in the quota's name) are offered. Those with a quota of their own, such as G and P, are rejected.
 - **The free plan starts only types of the Free Tier**, which `DescribeInstanceTypes` marks with `freeTierEligible`. For x86-64 the largest in December 2026 are `m7i-flex.large` (2 vCPUs, 8 GiB) and `c7i-flex.large` (2 vCPUs, 4 GiB). All others are rejected offers. Larger machines need the paid plan, and only the owner may choose that.
 - **Snapshots are priced by their full size**, which is the most that they can cost.
-- **AWS's lists lag** behind by some seconds. A machine may be missing from `machines` right after its launch.
+- **AWS's lists lag** behind by some seconds. A machine may be missing from `machines` right after its launch, and an ended one's network interface stays listed for about three minutes. `release` waits for that.
 
 ## Permissions
 
