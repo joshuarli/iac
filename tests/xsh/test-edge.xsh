@@ -10,7 +10,7 @@ use transport
 const LIVE = {
   "/etc/init.d/stats-edge": "f69028d61c4564be3863eb4fed90958640ca0344e78e5d7665b3b5ac34fad580",
   "/etc/init.d/stats-edge-identity": "d931d9d39a341bc6bb38dd91bb787ba3af2fd409f2657fc4daba5f8c9bf949ab",
-  "/etc/stuff-native/edge/Caddyfile": "5e3c935b5f7aee6ea22cf817c551ec7a598fdb46db3541e53cd9f05e46b2cbb8",
+  "/etc/stuff-native/edge/Caddyfile": "ec710006c510ba0cec8eb75994fc849c256111c56259825b4e7be5d03389632c",
 }
 
 type Rendered = {loaded: inventory.Inventory, files: List[adapters.RenderedFile]}
@@ -80,7 +80,7 @@ pure blocks(text: Str) -> List[Block] {
 test every_site_logs_requests_to_the_bounded_file {
   let shared = p"render/edge/Caddyfile".read_text()?
   let sites = [block for block in blocks(shared) if !block.head.starts_with("(") and block.head != "http://:18480 {"]
-  assert sites.len() == 12
+  assert sites.len() == 13
   for site in sites {
     assert "\timport access_log\n" in site.body, site.head
   }

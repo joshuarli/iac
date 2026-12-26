@@ -1,0 +1,13 @@
+schema = 1
+scope = "inventory"
+
+[[resources]]
+id = "inventory/threadripper-boss"
+kind = "service"
+host = "threadripper"
+name = "boss"
+owner = "boss"
+writer = "iac"
+state = "active"
+apply = false
+evidence = "obs:threadripper:service:boss"
