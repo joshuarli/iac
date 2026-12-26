@@ -1,5 +1,5 @@
 # What leased machines start from, for each provider and architecture; see docs/compute.md.
 # An image is named as it is in every region that is used. An architecture without one cannot be leased.
 [providers.aws.images]
-# x86_64 = "NAME"
+x86_64 = "iac-x86_64-14e9f7d1ac15814a"
 # aarch64 = "NAME"
