@@ -285,7 +285,7 @@ export const COMMANDS: List[Subcommand] = [
   ),
   Subcommand(
     name: "credits record", operands: [], trailing: false,
-    summary: "Write down credit that you have seen, for a provider that does not tell it. On a free plan only what the provider says counts.",
+    summary: "Write down credit that you have seen, for a provider that does not tell it. Where a provider tells it, only what it says counts on a free plan.",
     flags: [
       Flag(name: "--provider", value: "PROVIDER", required: true, help: "whose credit it is"),
       Flag(name: "--amount", value: "AMOUNT", required: true, help: "how much is left, such as 100USD"),
@@ -298,7 +298,7 @@ export const COMMANDS: List[Subcommand] = [
   ),
   Subcommand(
     name: "credits", operands: [], trailing: false,
-    summary: "Ask the providers how much credit is left and what plan the account has, and write it down for the budget.",
+    summary: "Ask the providers how much credit is left and what plan the account has, and write it down for the budget. Where only a person can say it, show what was recorded by hand, by whom and when.",
     flags: [PROVIDER, JSON],
     environment: [],
     example: "boxes credits",

@@ -48,7 +48,7 @@ pure wish() -> compute_offers.Wish {
 
 pure rules() -> cloud_budget.Rules {
   let most = compute_offers.most_for(2 * DOLLAR, 2 * STEP)
-  let policy = cloud_budget.Policy(provider: PROVIDER, reserve: 0, pocket: 0, late: 0, month: most, planned: most, export: "", days: cloud_budget.Days(price: 9, spot: 9, credit: 9), fixed: [], rate: 0)
+  let policy = cloud_budget.Policy(provider: PROVIDER, by_hand: false, reserve: 0, pocket: 0, late: 0, month: most, planned: most, export: "", days: cloud_budget.Days(price: 9, spot: 9, credit: 9), fixed: [], rate: 0)
   cloud_budget.Rules(month: most, planned: most, policies: [policy])
 }
 

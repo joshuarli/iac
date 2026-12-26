@@ -40,15 +40,15 @@ export type Ledger = {leases: List[Lease], credits: List[Credit], reported: List
 export type Days = {price: Int, spot: Int, credit: Int}
 type Limits = {month: Str, planned: Str}
 type Both = {month: Int, planned: Int}
-type Other = {month: Str, planned: Str, out_of_pocket: Str, reserve: Int, late: Int, days: Days}
+type Other = {month: Str, planned: Str, out_of_pocket: Str, by_hand: Bool, reserve: Int, late: Int, days: Days}
 type Written = {month: Str, planned: Str, fixed: List[Str], export: Str, free: Map[Int], days: Days, all: Limits, providers: Map[Other]}
 ## Something about to cost money. `lasts` is after how many seconds Google ends it, and zero if it does not. `problems` are why its cost is not known well enough.
 export type Item = {kind: Str, location: Str, name: Str, machine: Str, list: Int, most: Int, lasts: Int, why: cloud.Billing, problems: List[Str]}
 type Place = {project: Str, item: Item}
 ## The rules for a provider: how much a month may cost and how much of it may be planned, and what exists all the time, with what that costs for an hour.
 ## `reserve` is the part of the credit in percent that is never planned, `pocket` how much may be paid on top of the credit, and `late` after how many
-## seconds the provider takes what was used off the credit.
-export type Policy = {provider: Str, reserve: Int, pocket: Int, late: Int, month: Int, planned: Int, export: Str, days: Days, fixed: List[Place], rate: Int}
+## seconds the provider takes what was used off the credit. `by_hand` is whether only a person can say how much credit there is, because no API does.
+export type Policy = {provider: Str, by_hand: Bool, reserve: Int, pocket: Int, late: Int, month: Int, planned: Int, export: Str, days: Days, fixed: List[Place], rate: Int}
 ## The rules for each provider, and how much all of them together may cost in a month, and be planned.
 export type Rules = {month: Int, planned: Int, policies: List[Policy]}
 
@@ -95,15 +95,25 @@ export pure month_after(month: Str) -> Str {
   month_of(start_of(month) + 32 * DAY)
 }
 
-## The month that a time is in.
-export pure month_of(seconds: Int) -> Str {
+pure two_digits(value: Int) -> Str {
+  if value < 10 { f"0{value}" } else { f"{value}" }
+}
+
+# The day that a time is in, such as 2026-12-26.
+pure day_of(seconds: Int) -> Str {
   let days = seconds / DAY + 719468
   let of_era = days % 146097
   let year = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
-  let shifted = (5 * (of_era - (365 * year + year / 4 - year / 100)) + 2) / 153
+  let of_year = of_era - (365 * year + year / 4 - year / 100)
+  let shifted = (5 * of_year + 2) / 153
   let month = if shifted < 10 { shifted + 3 } else { shifted - 9 }
   let full = days / 146097 * 400 + year + (if month <= 2 { 1 } else { 0 })
-  f"{full}-{if month < 10 { "0" } else { "" }}{month}"
+  f"{full}-{two_digits(month)}-{two_digits(of_year - (153 * shifted + 2) / 5 + 1)}"
+}
+
+## The month that a time is in.
+export pure month_of(seconds: Int) -> Str {
+  day_of(seconds).byte_slice(0, length: 7)
 }
 
 pure larger(one: Int, other: Int) -> Int {
@@ -251,9 +261,9 @@ pure is_old(policy: Policy, recorded: Int, now: Int) -> Bool {
   now - recorded > policy.days.credit * DAY or now < recorded
 }
 
-# Why it is not known well enough what kind of account pays. Google cannot be asked for that.
+# Why it is not known well enough what kind of account pays. Who does not tell the credit is not asked for that.
 pure unknown_plan(policy: Policy, ledger: Ledger, now: Int) -> List[Str] {
-  return [] when policy.provider == GOOGLE
+  return [] when policy.by_hand
   let told = confirmed(ledger, policy.provider)
   if told == null { return [f"{policy.provider} has not said what plan and credit its account has; ask with: boxes credits"] }
   let plan = told.plan ?? ""
@@ -263,7 +273,7 @@ pure unknown_plan(policy: Policy, ledger: Ledger, now: Int) -> List[Str] {
 
 # What is wrong with the record of the credit.
 pure doubts(policy: Policy, ledger: Ledger, final: Int, now: Int) -> List[Str] {
-  let again = if policy.provider == GOOGLE { "look at the credit in Google's console, and record it: cloud.xsh budget credit WHO DOLLARS EXPIRES SOURCE" } else { "ask with: boxes credits, or record it with: boxes credits record" }
+  let again = if policy.provider == GOOGLE { "look at the credit in Google's console, and record it: cloud.xsh budget credit WHO DOLLARS EXPIRES SOURCE" } else if policy.by_hand { "record what the provider's console says is left: boxes credits record" } else { "ask with: boxes credits, or record it with: boxes credits record" }
   let unclear = unknown_plan(policy, ledger, now)
   let last = credit_of(ledger, policy.provider)
   if last == null { return [@unclear, f"nobody has recorded how much credit is left; {again}"] }
@@ -414,11 +424,11 @@ export proc rules_of(root: Path, schema: Map[Any]) -> Result[Rules, Error] {
       left -= part
     }
   }
-  var policies = [Policy(provider: GOOGLE, reserve: 0, pocket: 0, late: 0, month:, planned:, export: written.export, days: written.days, fixed:, rate:)]
+  var policies = [Policy(provider: GOOGLE, by_hand: true, reserve: 0, pocket: 0, late: 0, month:, planned:, export: written.export, days: written.days, fixed:, rate:)]
   for {key: provider, value: other} in written.providers {
     let own = limits(other.month, other.planned)?
     if other.reserve < 0 or other.reserve > 100 or other.late < 0 { return Err(cloud.CloudError.Invalid(f"{provider}: the reserve is a part of the credit in percent, and what is late a number of hours")) }
-    policies += [Policy(provider:, reserve: other.reserve, pocket: cloud_prices.limit(other.out_of_pocket, "1")?.nanos, late: other.late * HOUR, ...own, export: "", days: other.days, fixed: [], rate: 0)]
+    policies += [Policy(provider:, by_hand: other.by_hand, reserve: other.reserve, pocket: cloud_prices.limit(other.out_of_pocket, "1")?.nanos, late: other.late * HOUR, ...own, export: "", days: other.days, fixed: [], rate: 0)]
   }
   let all = limits(written.all.month, written.all.planned)?
   Ok(Rules(...all, policies:))
@@ -653,7 +663,7 @@ export pure render(found: Costs, now: Int) -> Str {
 export pure credited(credit: Credit?, now: Int) -> Str {
   if credit == null { return "credit:    nobody has recorded any" }
   let plan = credit.plan
-  let who = if plan == null { f"seen by {credit.who} {age(credit.recorded, now)} ({credit.source})" } else { f"confirmed by {credit.who} {age(credit.recorded, now)}, on the plan {plan}" }
+  let who = if plan == null { f"recorded by hand by {credit.who} on {day_of(credit.recorded)}, {age(credit.recorded, now)} ({credit.source})" } else { f"confirmed by {credit.who} {age(credit.recorded, now)}, on the plan {plan}" }
   f"credit:    {cloud_prices.dollars(credit.nanos)}, {who}; {if credit.expires == 0 { "nothing says when it expires" } else if credit.expires <= now { "expired" } else { f"expires in {(credit.expires - now) / DAY} days" }}"
 }
 
