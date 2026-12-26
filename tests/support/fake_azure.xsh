@@ -748,6 +748,7 @@ export proc send(method: Str, url: Str, headers: List[azure_api.Header], body: B
   let before = memory()?
   let rules = json.decode(p"tests/fixtures/azure/requests.json".read_text()?)?.require(Rules)?
   let given = {[header.name]: header.value for header in headers}
+  if method == "POST" and body.is_empty() and (given.get("content-length") ?? "") != "0" { return Ok(azure_api.Reply(411, {}, b"")) }
   let token = (given.get("authorization") ?? "").replace("Bearer ", with: "")
   let to_manager = url.starts_with(azure_api.MANAGER)
   guard let asked = if to_manager { managed(rules, method, url, token, body) } else { elsewhere(method, url, body) } else { |failure|

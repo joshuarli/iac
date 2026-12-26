@@ -204,7 +204,8 @@ export pure decoded(what: Str, body: Bytes) -> Result[Any, AzureError] {
 
 ## Send JSON, or nothing, to a whole address with a token.
 export proc send_json(world: World, token: Str, what: Str, method: Str, url: Str, body: Map[Any] = {}, headers: Map[Str] = {}, again = true) -> Result[Reply, Error] {
-  let kind: Map[Str] = if body.is_empty() { {} } else { {"content-type": "application/json"} }
+  # Azure answers 411 to a POST that does not say that it has no body.
+  let kind: Map[Str] = if !body.is_empty() { {"content-type": "application/json"} } else if method == "POST" { {"content-length": "0"} } else { {} }
   let payload = if body.is_empty() { b"" } else { bytes.from_text(json.encode(body)?) }
   call(world, Ask(method:, url:, headers: {...kind, ...headers, authorization: f"Bearer {token}"}, body: payload, what:, again:, secrets: [token]))
 }
