@@ -38,12 +38,14 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `lib/cloud_backup.xsh`, `bootstrap/rage.lock`: encrypted copies of the engine's state, and the pinned program that encrypts them.
 - `tools/cloud_compare.lock.toml`: the pinned OpenTofu, Terraform and Google providers that the engine's plans are compared with; `iac` never needs them to run.
 - `tests/xsh/`: native XSH tests (`xsht test`), with fake targets in `tests/support/`.
+- `tests/models/`: searches of every order of events that the cloud engine can meet (`make models`).
 - `tests/delegation/`: sibling delegation tests (`make delegation`); `tests/drills/`: the `make accept-life` drill; `tests/fixtures/`: fixtures.
 
 ## Commands
 
 - `make test` (or `make check`): check prerequisites, run `make xsh-check` and validate the committed inventory; never contacts a host.
 - `make xsh-check`: `xsht check` and the native XSH tests (part of `make check`).
+- `make models`: search every order of events for the cloud engine. It takes minutes of CPU time and is not part of `make check`; run it after a change to `lib/cloud*.xsh`, `lib/cloud_compute.json`, `tests/models/` or what these tests use from `tests/support/`. CI runs it on every pull request.
 - `make cloud-compare`: compare the cloud engine's plans with those of OpenTofu and Terraform against a pretended Google; downloads 145 MB the first time, and is not part of `make check`.
 - `make check-prereqs`: report the pinned XSH runtime and check for a supported `jaq` (3.0 or newer; pinned 3.2.0).
 - `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
