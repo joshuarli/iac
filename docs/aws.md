@@ -31,7 +31,7 @@ sh bootstrap/pinned xsh tools/aws_image.xsh -- upload disk.raw x86_64      # or 
 
 It prints the image's ID and its name, `iac-ARCH-DIGEST`. Either can be ordered; the name is the same in every region. The disk must start with UEFI, and have drivers for NVMe and ENA. An instance made from the image needs IMDSv2.
 
-EBS takes the disk in blocks of 512 KiB, 16 at a time, each with its SHA-256. Blocks of zeros are not sent. The same disk is not uploaded twice. An upload that fails deletes its snapshot, and one that was killed is deleted by the next upload of the same disk. AWS gives up a snapshot that gets no block for an hour.
+EBS takes the disk in blocks of 512 KiB, 16 at a time, each with its SHA-256. Blocks of zeros are sent too: the disk of a machine is encrypted and the snapshot is not, and what was never written is then not zero. An image without them did not start on 2026-12-26, because XFS found no end of its log. The same disk is not uploaded twice. An upload that fails deletes its snapshot, and one that was killed is deleted by the next upload of the same disk. AWS gives up a snapshot that gets no block for an hour.
 
 ## What happens
 
@@ -57,7 +57,7 @@ EBS takes the disk in blocks of 512 KiB, 16 at a time, each with its SHA-256. Bl
 - **One gap is left in the end.** If this program is killed between `RunInstances` and `CreateSchedule`, the machine runs without a schedule. Its own timer still ends it, as its user data has the time. `machines` shows it with `until` as null, so whoever cleans up can end it, and launching with the same order gives it its schedule.
 - **A quota of zero or a small one** shows as a rejected offer. This does not ask AWS for more.
 - **Only the standard families** (C, M, R and others in the quota's name) are offered. Those with a quota of their own, such as G and P, are rejected.
-- **The free plan** may refuse larger types only at the launch; AWS has no request that tells. Such a refusal is `Refused` with AWS's words.
+- **The free plan starts only types of the Free Tier**, which `DescribeInstanceTypes` marks with `freeTierEligible`. For x86-64 the largest in December 2026 are `m7i-flex.large` (2 vCPUs, 8 GiB) and `c7i-flex.large` (2 vCPUs, 4 GiB). All others are rejected offers. Larger machines need the paid plan, and only the owner may choose that.
 - **Snapshots are priced by their full size**, which is the most that they can cost.
 - **AWS's lists lag** behind by some seconds. A machine may be missing from `machines` right after its launch.
 
@@ -96,10 +96,9 @@ One part is wider than it should be. AWS does not say which `ec2:CreateAction` a
 
 `tests/support/fake_aws.xsh` is a pretended AWS that keeps its state in a directory. It checks each request's signature, and its parameters against AWS's service models in `tests/fixtures/aws/requests.json`. It can lose requests and answers, throttle, run out of capacity, take a Spot instance back and lag behind. The tests lose every answer of a launch, a set-up and an upload in turn, and cut each launch and upload off after every request. Signatures are checked with AWS's published examples.
 
-It was written from AWS's documentation, not from recorded answers. These have to be seen at AWS itself:
+It was written from AWS's documentation, not from recorded answers. On 2026-12-26 AWS itself was tried, and three things were different: the Scheduler refuses a change without a `ClientToken`, the free plan refuses most types, and blocks that were not uploaded are not zero on an encrypted disk. The pretended AWS now does the first two as well. The upload, a launch, joining the tailnet, the end by `release`, and the encrypted disk worked.
 
-- that the policies allow each request, above all `ec2:CreateTags` with `StartSnapshot`;
+These are still to be seen at AWS:
+
 - that a snapshot can be deleted while it is still being written;
-- that the schedule ends a machine, and that a machine that switches itself off is gone;
-- that an encrypted disk can be made from the unencrypted snapshot of an image;
-- which types the free plan lets start.
+- that the schedule alone ends a machine, and that a machine that switches itself off is gone.

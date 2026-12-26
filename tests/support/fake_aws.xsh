@@ -100,11 +100,16 @@ export proc know(next: Known) [env, fs, error] -> Result[Unit, Error] {
   partial.rename(to: directory() / "known.json", overwrite: true)
 }
 
-## A new account in a directory, with the free plan, room for 16 vCPUs on demand and 32 of Spot, and no network yet.
+## What AWS says of an account with the free plan.
+export pure free_plan() -> Map[Any] {
+  {accountPlanType: "FREE", accountPlanStatus: "ACTIVE", accountPlanRemainingCredits: {amount: 99.5, unit: "USD"}, accountPlanExpirationDate: "2027-06-26T00:00:00Z"}
+}
+
+## A new account in a directory, with the paid plan, room for 16 vCPUs on demand and 32 of Spot, and no network yet.
 export proc begin(place: Path) [env, fs, error] -> Result[Unit, Error] {
   let each = {[f"{kind} {zone}"]: "0.301200" for kind in ["c8a.4xlarge", "c7i.4xlarge", "c8g.4xlarge", "c6id.4xlarge", "g5.4xlarge"] for zone in ZONES}
   let fresh = Known(
-    clock: START, next: 1, lag: 0, plan: {accountPlanType: "FREE", accountPlanStatus: "ACTIVE", accountPlanRemainingCredits: {amount: 99.5, unit: "USD"}, accountPlanExpirationDate: "2027-06-26T00:00:00Z"},
+    clock: START, next: 1, lag: 0, plan: {accountPlanType: "PAID", accountPlanStatus: "ACTIVE"},
     spot_denied: false, orphans: false, full: [], unsold: [], spot_prices: each, quotas: {"L-34B43A08": 32, "L-1216C47A": 16}, roles: ["iac-compute", "iac-compute-end"],
     faults: [], made: {}, tokens: {}, schedules: {}, identities: {}, asked: [], forms: {}, wrong: [],
   )
@@ -244,6 +249,8 @@ proc run_instances(known: Known, form: Map[Str], types: List[Map[Any]]) -> Outco
   let kind = form.get("InstanceType") ?? ""
   let type_info = instance_type(types, kind)
   return no(known, "InvalidParameterValue", f"Invalid value '{kind}' for InstanceType.") when type_info.is_empty()
+  let barred = aws_xml.text_at(known.plan, "accountPlanType") == "FREE" and !aws_xml.flag_at(type_info, "freeTierEligible")
+  return no(known, "InvalidParameterCombination", "The specified instance type is not eligible for Free Tier.") when barred
   return no(known, "Unsupported", f"Your requested instance type ({kind}) is not supported in your requested Availability Zone ({zone}).") when f"{kind} {zone}" in known.unsold
   let vcpus = aws_xml.number_at(type_info, "vCpuInfo/defaultVCpus")
   let quota = known.quotas.get(if spot { "L-34B43A08" } else { "L-1216C47A" }) ?? 0
@@ -468,6 +475,10 @@ proc scheduler(known: Known, asked: Asked) -> Result[Outcome, Error] {
   let form = asked.form
   let name = form.get("/Name") ?? ""
   let there = name in known.schedules
+  # The published description does not require it. AWS does, as was seen on 2026-12-26.
+  if asked.action in ["CreateSchedule", "UpdateSchedule"] and (form.get("ClientToken") ?? "") == "" {
+    return Ok(no(known, "ValidationException", "ClientToken cannot be empty."))
+  }
   match asked.action {
     "CreateSchedule" | "UpdateSchedule" => {
       let making = asked.action == "CreateSchedule"

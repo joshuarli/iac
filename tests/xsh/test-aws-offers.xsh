@@ -98,6 +98,17 @@ test zones_quotas_and_the_plan_can_be_against_it { |ctx|
   }
 }
 
+test the_free_plan_offers_only_types_of_the_free_tier { |ctx|
+  let dir = begun(ctx)?
+  env ({IAC_FAKE_AWS: dir}) {
+    fake_aws.know({...fake_aws.memory()?, plan: fake_aws.free_plan()})
+    let found = offers({...WANT, vcpus: 2, memory_mib: 4096, spot: false, shared: true, machines: ["c7i-flex.large", "c8a.4xlarge"]})?
+    assert offer_in(found, "c8a.4xlarge", "us-east-2a")?.rejected == ["the free plan does not start it; see docs/aws.md"]
+    let small = offer_in(found, "c7i-flex.large", "us-east-2a")?.rejected
+    assert "the free plan does not start it; see docs/aws.md" not in small
+  }
+}
+
 test spot_is_not_offered_where_the_account_may_not_start_it { |ctx|
   let dir = begun(ctx)?
   env ({IAC_FAKE_AWS: dir}) {
@@ -121,6 +132,7 @@ test credit_is_what_aws_says { |ctx|
   let dir = begun(ctx)?
   env ({IAC_FAKE_AWS: dir}) {
     let place = aws_api.Place(world: fake_aws.world(), access: fake_aws.ACCESS, region: "us-east-2")
+    fake_aws.know({...fake_aws.memory()?, plan: fake_aws.free_plan()})
     assert aws_offers.credit(place)? == compute.Credit(provider: "aws", plan: "free", nanos: 99500000000, expires: 1813968000, read: 1798761600)
     fake_aws.know({...fake_aws.memory()?, plan: {accountPlanType: "PAID", accountPlanStatus: "ACTIVE"}})
     let paid = aws_offers.credit(place)?

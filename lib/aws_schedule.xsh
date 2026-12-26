@@ -17,13 +17,18 @@ pure address(lease: Str) -> Str {
   f"/schedules/{PREFIX}{lease}"
 }
 
+# The scheduler refuses a change without one of these, although its reference calls it optional.
+proc token() -> Result[Str, Error] {
+  Ok(random.bytes(16)?.hex())
+}
+
 pure input(id: Str) -> Str {
   json.encode({InstanceIds: [id]}) ?? ""
 }
 
 proc sent(place: aws_api.Place, what: Str, method: Str, lease: Str, id: Str, ends: Int) {
   let body: Map[Any] = {
-    GroupName: GROUP, ScheduleExpression: f"at({time.format_ms(ends * 1000, "%Y-%m-%dT%H:%M:%S", utc: true)?})", ScheduleExpressionTimezone: "UTC",
+    ClientToken: token()?, GroupName: GROUP, ScheduleExpression: f"at({time.format_ms(ends * 1000, "%Y-%m-%dT%H:%M:%S", utc: true)?})", ScheduleExpressionTimezone: "UTC",
     FlexibleTimeWindow: {Mode: "OFF"}, ActionAfterCompletion: "DELETE", State: "ENABLED",
     Target: {
       Arn: TARGET, RoleArn: f"arn:aws:iam::{place.access.account}:role/{ROLE}", Input: input(id), RetryPolicy: {MaximumRetryAttempts: 185, MaximumEventAgeInSeconds: 86400},
@@ -51,7 +56,7 @@ export proc move(place: aws_api.Place, lease: Str, id: Str, ends: Int) -> Result
 
 ## Delete the schedule of a lease, if there is one.
 export proc drop(place: aws_api.Place, lease: Str) -> Result[Unit, Error] {
-  match aws_api.rest(place, .Scheduler, "DeleteSchedule", "DELETE", address(lease), {groupName: GROUP}, null) {
+  match aws_api.rest(place, .Scheduler, "DeleteSchedule", "DELETE", address(lease), {clientToken: token()?, groupName: GROUP}, null) {
     Ok(_) => Ok()
     Err(failure) => if aws_api.code_of(failure) == "ResourceNotFoundException" { Ok() } else { Err(failure) }
   }

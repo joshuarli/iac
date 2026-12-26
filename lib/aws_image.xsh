@@ -37,24 +37,23 @@ proc image(place: aws_api.Place, name: Str) -> Result[Str, Error] {
   Ok(if found.is_empty() { "" } else { aws_xml.text_at(found[0], "imageId") })
 }
 
-# Write one block, unless it is all zeros, as what was not written is. Returns how many blocks were written.
-proc written(place: aws_api.Place, snapshot: Str, disk: Path, size: Int, index: Int, nothing: Str) -> Result[Int, Error] {
+# Write one block, also if it is all zeros: in an encrypted disk, what was not written can be anything, and XFS then finds no end of its log.
+# https://github.com/awslabs/coldsnap says the same of its --omit-zero-blocks.
+proc written(place: aws_api.Place, snapshot: Str, disk: Path, size: Int, index: Int) {
   let offset = index * BLOCK
   let length = if size - offset < BLOCK { size - offset } else { BLOCK }
   let data = bytes.concat([bytes.read_at(disk, offset, length)?, bytes.zero(BLOCK - length)?])
   let sum = hash.sha256(data).base64()
-  return Ok(0) when sum == nothing
   # The checksum is signed, so the body need not be.
   let headers: Map[Str] = {
     "content-type": "application/octet-stream", "x-amz-content-sha256": "UNSIGNED-PAYLOAD", "x-amz-data-length": f"{BLOCK}", "x-amz-checksum": sum, "x-amz-checksum-algorithm": "SHA256",
   }
   let _ = ebs(place, "PutSnapshotBlock", "PUT", f"/snapshots/{snapshot}/blocks/{index}", headers, data)?
-  Ok(1)
 }
 
 proc filled(place: aws_api.Place, snapshot: Str, disk: Path, size: Int) {
-  let nothing = hash.sha256(bytes.zero(BLOCK)?).base64()
-  let blocks = range((size + BLOCK - 1) / BLOCK) |> par-map(jobs: AT_ONCE) { |index| written(place, snapshot, disk, size, index, nothing)? } |> fold(0) { |total, one| total + one }
+  let blocks = (size + BLOCK - 1) / BLOCK
+  let _ = range(blocks) |> par-map(jobs: AT_ONCE) { |index| written(place, snapshot, disk, size, index)?; index } |> collect()
   if let Err(failure) = ebs(place, "CompleteSnapshot", "POST", f"/snapshots/completion/{snapshot}", {"x-amz-changedblockscount": f"{blocks}"}, b"") {
     # An earlier try, of which nobody heard, may have done it. Then it will be complete.
     let doubted = if let aws_api.AwsError.Refused {doubt} = failure { doubt } else { false }
