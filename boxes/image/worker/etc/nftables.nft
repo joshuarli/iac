@@ -1,0 +1,28 @@
+#!/usr/sbin/nft -f
+# Nothing gets in but over the tailnet, and only root reads the user data, which holds a key.
+flush ruleset
+
+table inet worker {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname { lo, tailscale0 } accept
+		ct state established,related accept
+		meta l4proto { icmp, ipv6-icmp } accept
+		udp dport { bootpc, dhcpv6-client } accept
+		# Tailscale's direct connections: https://tailscale.com/docs/reference/faq/firewall-ports
+		udp dport 41641 accept
+	}
+
+	# Before any address is translated, so that no other rule can hide where a packet goes.
+	chain output {
+		type filter hook output priority raw; policy accept;
+		meta skuid != root ip daddr 169.254.169.254 reject
+		meta skuid != root ip6 daddr fd00:ec2::254 reject
+	}
+
+	chain forward {
+		type filter hook prerouting priority raw; policy accept;
+		iifname != lo ip daddr 169.254.169.254 drop
+		iifname != lo ip6 daddr fd00:ec2::254 drop
+	}
+}

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Pretends to be Tailscale's command. It keeps what it was called with, and only a digest of the key.
+set -eu
+state=/var/lib/pretend
+case "$1" in
+	status) printf '{"BackendState": "%s"}\n' "$(cat "$state/tailscale" 2>/dev/null || echo NeedsLogin)" ;;
+	up)
+		for word in "$@"; do
+			case "$word" in
+				--auth-key=file:*) sha256sum <"${word#--auth-key=file:}" >"$state/key" ;;
+			esac
+		done
+		echo Running >"$state/tailscale"
+		;;
+esac
+[ "$1" = status ] || printf '%s\n' "$*" >>"$state/calls"
