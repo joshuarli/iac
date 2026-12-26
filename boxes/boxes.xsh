@@ -328,6 +328,14 @@ proc run_forward(selected: options.ForwardOptions) -> Result[Int, Error] {
   Ok(start(remote.tunnel(pinned_ssh()?, invocation.host, selected.local_port, found.address, selected.remote_port)))
 }
 
+# lib/ of the repository is no part of boxes, so this is another program.
+proc run_lease() -> Result[Int, Error] {
+  let root = tools_root()?.parent()
+  let tool = root / "tools/compute.xsh"
+  if !tool.exists() { return Err(engine.LifecycleError.Refused("this host has only boxes; machines are leased from a checkout of the whole repository, so choose its host with --host")) }
+  Ok(start([(tools_root()? / ".tools/bin/xsh").display(), tool.display(), "--", @invocation.words]))
+}
+
 proc relay(answer: remote.Answer) -> Int {
   io.write_stdout(answer.stdout)
   io.write_stderr(answer.stderr)
@@ -438,6 +446,7 @@ match invocation.request {
   options.SnapshotRemove(name) => { exit finish(run_snapshot_remove(name), 1)? }
   options.Forward(selected) => { exit finish(run_forward(selected), 1)? }
   options.ReceiptsList(as_json) => { exit finish(run_receipts_list(as_json), 1)? }
+  options.Lease(_) => { exit finish(run_lease(), 1)? }
   options.ReceiptsSend => { exit finish(run_receipts_send(), 1)? }
   options.Doctor(as_json) => { exit finish(run_doctor(as_json), 1)? }
 }

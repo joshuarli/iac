@@ -41,6 +41,9 @@ export type LogsOptions = {name: Str, job: Int, follow: Bool}
 ## The arguments of `rm`.
 export type RemoveOptions = {name: Str, discard: Bool}
 
+## A command that leases machines, which tools/compute.xsh in the checkout carries out. A switch has an empty value.
+export type LeaseOptions = {name: Str, operands: List[Str], flags: Map[Str]}
+
 ## What an invocation asks for.
 export enum Request {
   Help, CommandHelp(Str), Version, Misuse(Str),
@@ -48,7 +51,7 @@ export enum Request {
   JobsList(InspectOptions), JobsLogs(LogsOptions), JobsWait(JobOptions), JobsKill(JobOptions),
   Connect(Str), Stop(Str), Start(Str), Remove(RemoveOptions),
   Fork(ForkOptions), SnapshotSave(SaveOptions), SnapshotList(Bool), SnapshotRemove(Str), Doctor(Bool),
-  Forward(ForwardOptions), ReceiptsList(Bool), ReceiptsSend,
+  Forward(ForwardOptions), ReceiptsList(Bool), ReceiptsSend, Lease(LeaseOptions),
 }
 
 ## What a command line asks for, and where. An empty `host` is this machine. `operation` is empty unless given.
@@ -70,6 +73,22 @@ const FULL_COPY = Flag(name: "--full-copy", value: "", required: false, help: "c
 const TIMEOUT = Flag(name: "--timeout", value: "SECONDS", required: false, help: "end the command, and everything it started, after this many seconds, and exit 124")
 const MAX_OUTPUT = Flag(name: "--max-output", value: "BYTES", required: false, help: "pass on at most this many bytes of its output and of its errors each, and end the command, and everything it started, once it writes more; exit 123")
 const DATA = Variable(name: "BOXES_DATA", help: "data directory, which must already hold a .boxes-data file (default: ~/.local/share/boxes, made on first use)")
+
+const LEASED = Operand(name: "HOST", help: "a leased machine that boxes hosts lists")
+const PROVIDER = Flag(name: "--provider", value: "PROVIDER", required: false, help: "only this one, which boxes providers lists")
+const JSON = Flag(name: "--json", value: "", required: false, help: "print JSON, with amounts in billionths of a dollar and times in seconds since 1970; docs/compute.md describes it")
+const TTL = Flag(name: "--ttl", value: "TIME", required: true, help: "how long it is needed, such as 30m, 8h or 2d, and at most 7d; the provider ends it then, whatever else happens")
+const MAX_COST = Flag(name: "--max-cost", value: "AMOUNT", required: true, help: "the most that all of it may cost, such as 5USD")
+const ARCH = Flag(name: "--arch", value: "ARCH", required: true, help: "amd64 or arm64")
+const CPUS = Flag(name: "--cpus", value: "N", required: true, help: "vCPUs: 32 is 32 or more, but fewer than 64, and 16-32 is anything between")
+const RAM = Flag(name: "--ram", value: "SIZE", required: false, help: "at least this much memory, such as 64GiB")
+const DISK = Flag(name: "--disk", value: "SIZE", required: false, help: "the size of its disk (default: 100GiB)")
+const SPOT = Flag(name: "--spot", value: "", required: false, help: "a machine that the provider can take back at any time, for less money; one of this and --on-demand is needed, and neither ever becomes the other")
+const ON_DEMAND = Flag(name: "--on-demand", value: "", required: false, help: "a machine that the provider does not take back")
+const SHARED = Flag(name: "--shared", value: "", required: false, help: "also machines whose processors others use too")
+const REGION = Flag(name: "--region", value: "REGION", required: false, help: "only there; several are separated by commas (default: the provider's regions that are used here)")
+const MACHINE = Flag(name: "--machine", value: "TYPE", required: false, help: "only this type, such as c8a.8xlarge; several are separated by commas")
+const IPV4 = Flag(name: "--ipv4", value: "REASON", required: false, help: "give it an IPv4 address of its own, which costs money; without one it reaches IPv4 through Threadripper")
 
 ## Every command, in help order.
 export const COMMANDS: List[Subcommand] = [
@@ -201,6 +220,90 @@ export const COMMANDS: List[Subcommand] = [
     example: "boxes --host threadripper forward xsh 8080:3000",
   ),
   Subcommand(
+    name: "providers", operands: [], trailing: false,
+    summary: "Show who can lease machines to this one, and whether the budget allows any now. Asks no provider, and changes nothing.",
+    flags: [JSON],
+    environment: [],
+    example: "boxes providers",
+  ),
+  Subcommand(
+    name: "offers", operands: [], trailing: false,
+    summary: "Show which machines would be tried for a wish, in what order, and why each other one is not. Changes nothing. A core is a physical one.",
+    flags: [ARCH, CPUS, RAM, DISK, SPOT, ON_DEMAND, SHARED, PROVIDER, REGION, MACHINE, IPV4, TTL, MAX_COST, JSON],
+    environment: [],
+    example: "boxes offers --spot --arch amd64 --cpus 16-32 --ttl 4h --max-cost 5USD",
+  ),
+  Subcommand(
+    name: "acquire", operands: [], trailing: false,
+    summary: "Lease the best machine that is to be had, wait until it is in the tailnet, and print its name. Exits 75 if the budget has no room for it or no provider has one.",
+    flags: [
+      ARCH, CPUS, RAM, DISK, SPOT, ON_DEMAND, SHARED, PROVIDER, REGION, MACHINE, IPV4, TTL, MAX_COST,
+      Flag(name: "--campaign", value: "NAME", required: true, help: "what it is for; boxes costs adds up what each campaign costs"),
+      Flag(name: "--idle", value: "TIME", required: false, help: "end it once it has had no work for this long"),
+      JSON,
+    ],
+    environment: [],
+    example: "boxes acquire --spot --arch amd64 --cpus 16-32 --ttl 4h --max-cost 5USD --campaign manganese",
+  ),
+  Subcommand(
+    name: "hosts", operands: [], trailing: false,
+    summary: "List the leased machines, also those that are not ready yet or that end. Asks no provider, and changes nothing. boxes ls lists environments.",
+    flags: [JSON],
+    environment: [],
+    example: "boxes hosts --json",
+  ),
+  Subcommand(
+    name: "renew", operands: [LEASED], trailing: false,
+    summary: "Give a leased machine more time, if the budget allows it. Repeat it after an interruption.",
+    flags: [
+      Flag(name: "--ttl", value: "TIME", required: true, help: "how long it is needed from now on, such as 4h, and at most 7d"),
+      Flag(name: "--max-cost", value: "AMOUNT", required: false, help: "the most that all of it may cost since it was leased (default: what was said before)"),
+    ],
+    environment: [],
+    example: "boxes renew w-7f3k2m --ttl 4h",
+  ),
+  Subcommand(
+    name: "release", operands: [LEASED], trailing: false,
+    summary: "End a leased machine, with everything on it, and wait until it is gone.",
+    flags: [Flag(name: "--drain", value: "TIME", required: false, help: "give it no new work, and end it when it has none any more, but after this time at the latest")],
+    environment: [],
+    example: "boxes release w-7f3k2m",
+  ),
+  Subcommand(
+    name: "gc", operands: [], trailing: false,
+    summary: "Compare the leases with what the providers have, end what is over or belongs to nobody, and remove what is left of it. For cron: it can run at any time, also twice at once. Exits 1 if something has to be done again.",
+    flags: [Flag(name: "--dry-run", value: "", required: false, help: "only print what it would do"), JSON],
+    environment: [],
+    example: "boxes gc --dry-run",
+  ),
+  Subcommand(
+    name: "costs", operands: [], trailing: false,
+    summary: "Show what a month costs so far, what it costs for an hour now, and what it will cost, for each machine and campaign, with the credit and how old each number is. Asks no provider, and changes nothing.",
+    flags: [Flag(name: "--month", value: "MONTH", required: false, help: "such as 2026-12 (default: this one, in UTC)"), JSON],
+    environment: [],
+    example: "boxes costs",
+  ),
+  Subcommand(
+    name: "credits record", operands: [], trailing: false,
+    summary: "Write down credit that you have seen, for a provider that does not tell it. On a free plan only what the provider says counts.",
+    flags: [
+      Flag(name: "--provider", value: "PROVIDER", required: true, help: "whose credit it is"),
+      Flag(name: "--amount", value: "AMOUNT", required: true, help: "how much is left, such as 100USD"),
+      Flag(name: "--expires", value: "DAY", required: true, help: "the day on which it expires, such as 2027-01-31"),
+      Flag(name: "--who", value: "WHO", required: true, help: "who saw it"),
+      Flag(name: "--source", value: "WHERE", required: true, help: "where it was seen"),
+    ],
+    environment: [],
+    example: "boxes credits record --provider aws --amount 100USD --expires 2027-01-31 --who josh --source console",
+  ),
+  Subcommand(
+    name: "credits", operands: [], trailing: false,
+    summary: "Ask the providers how much credit is left and what plan the account has, and write it down for the budget.",
+    flags: [PROVIDER, JSON],
+    environment: [],
+    example: "boxes credits",
+  ),
+  Subcommand(
     name: "receipts ls", operands: [], trailing: false,
     summary: "Count the receipts of finished changes and jobs by state: pending, acknowledged by Stats, rejected by it, or expired unsent. Changes nothing. There are none unless the data directory has a stats.json.",
     flags: [Flag(name: "--json", value: "", required: false, help: "print one JSON object: {schema, configured, problem, receipts: [{state, answer, receipts}]}; answer says why, and problem what is wrong with stats.json; both can be empty")],
@@ -272,7 +375,7 @@ export pure reference() -> Str {
   ]
   for command in COMMANDS { lines += command_lines(command) }
   lines += ["", "Exit status: 0 success, 1 failure, 2 usage error, 130 after Ctrl-C. exec returns the command's own status.",
-    "75 means that this host's shared memory budget has no room for a container now, and nothing was started.", "Ctrl-C undoes what new, fork and snapshot save were making. Repeat an interrupted rm, stop or snapshot rm to finish it.",
+    "75 means that this host's shared memory budget has no room for a container now, or that no machine can be leased now, and nothing was started.", "Ctrl-C undoes what new, fork and snapshot save were making. Repeat an interrupted rm, stop or snapshot rm to finish it.",
     "With --host, a command whose connection is lost is repeated safely, except exec, connect and jobs logs. Ctrl-C then ends only the waiting:",
     "the host may still finish. exec without a terminal goes on running there too. Status 255 can mean a lost connection,", "and 125 that the host has no boxes or another version.", "", FOOTER]
   lines.join("\n")
@@ -435,6 +538,7 @@ pure request(command: Subcommand, words: Words) -> Request {
     "forward" => forward_request(command, words)
     "receipts ls" => ReceiptsList(json)
     "receipts send" => ReceiptsSend
+    "providers" | "offers" | "acquire" | "hosts" | "renew" | "release" | "gc" | "costs" | "credits record" | "credits" => Lease(LeaseOptions(command.name, words.operands, words.flags))
     else => misuse(command, "is declared but not implemented")
   }
 }
@@ -466,7 +570,7 @@ export pure parse_request(words: List[Str]) -> Request {
 export pure transport(request: Request) -> Transport {
   match request {
     Help | CommandHelp(_) | Version | Misuse(_) | Doctor(_) | Forward(_) => Stays
-    Exec(_) | Connect(_) | JobsLogs(_) => Attached
+    Exec(_) | Connect(_) | JobsLogs(_) | Lease(_) => Attached
     List(_) | Inspect(_) | SnapshotList(_) | JobsList(_) | JobsWait(_) | JobsKill(_) | Start(_) | ReceiptsList(_) | ReceiptsSend => Repeatable
     New(_) | Fork(_) | SnapshotSave(_) | SnapshotRemove(_) | Remove(_) | Stop(_) | Detach(_) => Recorded
   }

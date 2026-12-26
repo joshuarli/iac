@@ -19,7 +19,7 @@ xsh-check:
 
 models:
 	mkdir -p "$(TMPDIR)"
-	$(XSHT) test tests/models/
+	$(XSHT) test --timeout 10m tests/models/
 
 test: check
 

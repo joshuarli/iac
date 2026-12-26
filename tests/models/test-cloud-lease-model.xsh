@@ -25,7 +25,7 @@ pure clock(now: State) -> Int {
 }
 
 pure rules() -> cloud_budget.Policy {
-  cloud_budget.Policy(month: 10000000000, planned: 8500000000, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
+  cloud_budget.Policy(provider: cloud_budget.GOOGLE, reserve: 0, pocket: 0, late: 0, month: 10000000000, planned: 8500000000, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
 }
 
 pure items() -> List[cloud_budget.Item] {
@@ -124,7 +124,7 @@ proc look(setting: Any, state: Any) [error] -> Result[explore.Look, Error] {
 
 proc search(flaw: Str) [error] -> Result[explore.Search, Error] {
   let worker = Worker(stage: "new", coming: [], did: [], disk: false, vm: "")
-  let credit = cloud_budget.Credit(who: "a person", recorded: start(), nanos: 100000000000, expires: start() + 300 * 24 * HOUR, source: "the console")
+  let credit = cloud_budget.Credit(provider: cloud_budget.GOOGLE, plan: null, who: "a person", recorded: start(), nanos: 100000000000, expires: start() + 300 * 24 * HOUR, source: "the console")
   explore.explore([State(workers: [worker, worker], ledger: cloud_budget.Ledger(leases: [], credits: [credit], reported: []), late: false)], look, flaw)
 }
 

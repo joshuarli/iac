@@ -23,11 +23,11 @@ pure empty() -> cloud_budget.Ledger {
 
 # Ten dollars a month, 8.50 to plan, and something fixed for half a cent an hour.
 pure rules() -> cloud_budget.Policy {
-  cloud_budget.Policy(month: 10 * DOLLAR, planned: 8 * DOLLAR + DOLLAR / 2, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
+  cloud_budget.Policy(provider: cloud_budget.GOOGLE, reserve: 0, pocket: 0, late: 0, month: 10 * DOLLAR, planned: 8 * DOLLAR + DOLLAR / 2, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
 }
 
 pure credit(at: Int) -> cloud_budget.Credit {
-  cloud_budget.Credit(who: "a person", recorded: at, nanos: 100 * DOLLAR, expires: at + 300 * DAY, source: "the console")
+  cloud_budget.Credit(provider: cloud_budget.GOOGLE, plan: null, who: "a person", recorded: at, nanos: 100 * DOLLAR, expires: at + 300 * DAY, source: "the console")
 }
 
 pure ready() -> cloud_budget.Ledger {
@@ -120,7 +120,7 @@ test a_new_month_does_not_clear_what_is_still_open { |_ctx|
 }
 
 pure report(charged: Int, through: Int) -> cloud_budget.Reported {
-  cloud_budget.Reported(month: "2026-12", read: noon(), through:, gross: charged, free: 0, credits: 0, charged:)
+  cloud_budget.Reported(provider: cloud_budget.GOOGLE, month: "2026-12", read: noon(), through:, gross: charged, free: 0, credits: 0, charged:)
 }
 
 test a_report_only_reduces_what_is_left_and_nothing_counts_twice { |_ctx|
@@ -463,7 +463,7 @@ test the_billing_export_is_read_for_one_month { |_ctx|
   assert cloud_budget.question(TABLE, "202612") is Err(_)
   let through = noon() - DAY
   let found = cloud_budget.answered("2026-12", reply(row(["7500000000", "-3000000000", "-4000000000", f"{through}", "USD"])), noon())?
-  assert found == cloud_budget.Reported(month: "2026-12", read: noon(), through:, gross: 7500000000, free: 3000000000, credits: 4000000000, charged: 4500000000)
+  assert found == cloud_budget.Reported(provider: cloud_budget.GOOGLE, month: "2026-12", read: noon(), through:, gross: 7500000000, free: 3000000000, credits: 4000000000, charged: 4500000000)
   assert cloud_budget.answered("2026-12", reply(row(["0", "0", "0", null, ""])), noon())? == null
 }
 
@@ -488,7 +488,7 @@ test an_answer_that_is_not_whole_is_not_taken_for_a_report { |_ctx|
 
 test the_three_amounts_stay_apart { |_ctx|
   let held = asked(ready(), [machine()])?
-  let report = cloud_budget.Reported(month: "2026-12", read: noon(), through: noon() - 3 * HOUR, gross: 3 * DOLLAR, free: DOLLAR, credits: 2 * DOLLAR, charged: 2 * DOLLAR)
+  let report = cloud_budget.Reported(provider: cloud_budget.GOOGLE, month: "2026-12", read: noon(), through: noon() - 3 * HOUR, gross: 3 * DOLLAR, free: DOLLAR, credits: 2 * DOLLAR, charged: 2 * DOLLAR)
   let text = cloud_budget.render(cloud_budget.costs(rules(), cloud_budget.with_report(held, report), "2026-12", noon() + HOUR), noon() + HOUR)
   for part in [
     "estimate:  $4.62 at the prices that were read, $3.72 of it", "committed: at most $5.97 of the $8.50", "  instance iac-trial-vm (n4a-standard-8, aarch64): $2.40 a day, at most $6.00; Google ends it within 8 more hours",
