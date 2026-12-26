@@ -56,6 +56,9 @@ jobs:
       - name: make check
         run: make check
 
+      - name: make models
+        run: make models
+
       - name: make accept-engine
         run: make accept-engine
 

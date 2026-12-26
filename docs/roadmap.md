@@ -27,7 +27,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Boxes
 
-The `boxes` command, its host image and their documents live here since 2026-12-23, with their history from `joshuarli/boxes`. Read the [charter](boxes/charter.md) before design decisions. Tickets keep their `BOX-` numbers in [TODO.md](../TODO.md).
+The `boxes` command, its host image and their documents live here since 2026-12-23, with their history from `joshuarli/boxes`. Read the [charter](boxes/charter.md) before design decisions. Tickets keep their `BOX-` numbers in [TODO-boxes.md](../TODO-boxes.md).
 
 - Threadripper runs the full suites and builds. What the control host is good for is in [What the control host can do](boxes/architecture.md#what-the-control-host-can-do).
 - The state that OpenTofu last had is kept in `~/backups/boxes-opentofu/` on Threadripper.
