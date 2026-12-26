@@ -74,7 +74,9 @@ Environments live in `~/.local/share/boxes` on the machine that runs them. Set `
 
 Boxes can report what it did to [Stats](https://github.com/joshuarli/stats): which kinds of changes and jobs ended, how and after how long, but never a name, a path, a command or output. It does so only if the data directory holds a `stats.json`. `bin/boxes receipts ls` counts what was reported, and `bin/boxes receipts send` sends what is left. The [design](../docs/boxes/rfc/BOX-5-lifecycle.md#receipts-for-stats) has the details.
 
-`bin/boxes -h` prints every command. Commands that report something take `--json`. Exit status is 0 on success, 1 on failure, 2 on a usage error, 75 when the host has no room for a container now and 130 after Ctrl-C. `exec` returns the command's own status, or 125 if boxes failed first, 126 if the command could not be run and 127 if it was not found.
+On Threadripper, `boxes` also leases large machines from a cloud for some hours: `offers`, `acquire`, `hosts`, `renew`, `release`, `gc`, `costs`, `credits` and `providers`. They need a checkout of the whole repository; see [leasing machines](../docs/compute.md).
+
+`bin/boxes -h` prints every command. Commands that report something take `--json`. Exit status is 0 on success, 1 on failure, 2 on a usage error, 75 when the host has no room for a container now, or no budget or provider has room for a machine, and 130 after Ctrl-C. `exec` returns the command's own status, or 125 if boxes failed first, 126 if the command could not be run and 127 if it was not found.
 
 ## Read more
 
