@@ -25,7 +25,7 @@ pure clock(now: State) -> Int {
 }
 
 pure rules() -> cloud_budget.Policy {
-  cloud_budget.Policy(provider: cloud_budget.GOOGLE, reserve: 0, pocket: 0, late: 0, month: 10000000000, planned: 8500000000, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
+  cloud_budget.Policy(provider: cloud_budget.GOOGLE, by_hand: true, reserve: 0, pocket: 0, late: 0, month: 10000000000, planned: 8500000000, export: "", days: cloud_budget.Days(price: 60, spot: 7, credit: 35), fixed: [], rate: 5000000)
 }
 
 pure items() -> List[cloud_budget.Item] {

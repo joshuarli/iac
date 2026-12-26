@@ -68,7 +68,13 @@ boxes costs
 - The provider has said within a day what plan the account has, and it is `free` or `paid`. On the free plan nothing is ever paid on top, and only credit that the provider itself confirms counts, because AWS closes the account when it is used up.
 - The price was read within a day.
 
-`acquire` and `renew` ask for the credit and the plan each time, and `gc` keeps them fresh. `boxes credits record` writes down credit that somebody has seen, for a provider that does not tell it.
+`acquire` and `renew` ask for the credit and the plan each time, and `gc` keeps them fresh. Where `budget.toml` says `by_hand`, as for Azure, no API tells the credit, and a person records what the provider's console says is left:
+
+```sh
+boxes credits record --provider azure --amount 200USD --expires 2027-01-25 --who NAME --source "where it was seen"
+```
+
+Without such a record nothing can be leased, nor can anything last beyond the day on which the credit expires. The amount is one total until then: what was used in December is missing in January. It counts from the moment of the record, so a later record has to say what is left by then, not the first amount. `boxes credits` and `boxes offers` say who recorded it and when.
 
 `boxes costs` shows what the month costs before credits, for an hour now, and by its end, for each machine and campaign, with the credit and what the provider has reported. These numbers come from the ledger. They leave out traffic and taxes. No report is read from AWS, so `reported` says nothing there.
 

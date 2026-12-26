@@ -199,11 +199,10 @@ export proc sweep(at: Place, world: World, provider: compute.Provider, dry = fal
   Ok(Swept(provider: provider.name, notes:, problems:))
 }
 
-## Ask a provider about its credit and plan, and write that down.
-export proc refresh_credit(at: Place, provider: compute.Provider) -> Result[compute.Credit, Error] {
-  let told = provider.credits()?
-  cloud_budget.confirm_credit(at.ledger, told)
-  Ok(told)
+## Ask a provider about its credit and plan, and write that down. Where only a person can say it, what was recorded stays.
+export proc refresh_credit(at: Place, provider: compute.Provider) -> Result[Unit, Error] {
+  return when true in [policy.by_hand for policy in at.rules.policies if policy.provider == provider.name]
+  cloud_budget.confirm_credit(at.ledger, provider.credits()?)
 }
 
 ## What a machine reads when it starts.
@@ -271,7 +270,7 @@ proc joined(at: Place, world: World, provider: compute.Provider, name: Str) {
 ## before anything is reserved.
 export proc acquire(at: Place, world: World, provider: compute.Provider, wish: compute_offers.Wish, offers: List[compute.Offer], images: Map[Str], ssh_keys: List[Str]) -> Result[Str, Error] {
   world.ready()
-  let _ = refresh_credit(at, provider)?
+  refresh_credit(at, provider)
   let name = new_name()?
   let now = world.now()?
   let covered = match reserve(at, name, wish, offers, now) {
@@ -302,7 +301,7 @@ proc provider_of(at: Place, providers: List[compute.Provider], name: Str) -> Res
 ## provider, and the machine ends at its earlier time unless this is repeated.
 export proc renew(at: Place, world: World, providers: List[compute.Provider], name: Str, seconds: Int, limit: Int?) -> Result[Int, Error] {
   let provider = provider_of(at, providers, name)?
-  let _ = refresh_credit(at, provider)?
+  refresh_credit(at, provider)
   let now = world.now()?
   let ends = now + seconds
   match extend(at, name, ends, limit, now) {

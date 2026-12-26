@@ -87,6 +87,18 @@ proc choices(setup: Setup, wish: compute_offers.Wish, flags: Map[Str]) -> Result
   Ok(compute_offers.ranked(wish, days, setup.images, offers, setup.world.now()?))
 }
 
+# What is known of the credit where only a person can say it, so that nobody takes it for the provider's own word.
+proc by_hand(setup: Setup, flags: Map[Str]) -> Result[List[Str], Error] {
+  let names = [provider.name for provider in chosen(setup, flags)?]
+  let ledger = cloud_budget.load(setup.at.ledger)?
+  let now = setup.world.now()?
+  Ok([
+    f"{policy.provider}: {cloud_budget.credited(cloud_budget.costs(policy, ledger, cloud_budget.month_of(now), now).credit, now)}"
+    for policy in setup.at.rules.policies
+    if policy.by_hand and policy.provider in names
+  ])
+}
+
 proc show(as_json: Bool, value: Any, text: Str) {
   print (if as_json { json.encode(value, pretty: true)? } else { text })
 }
@@ -161,7 +173,7 @@ proc gc(setup: Setup, dry: Bool, as_json: Bool) -> Result[Bool, Error] {
 }
 
 proc credits(setup: Setup, flags: Map[Str]) {
-  for provider in chosen(setup, flags)? { let _ = compute_life.refresh_credit(setup.at, provider)? }
+  for provider in chosen(setup, flags)? { compute_life.refresh_credit(setup.at, provider) }
   let found = providers(setup)?
   let now = setup.world.now()?
   show("--json" in flags, found, [provider_text(item, now) for item in found].join("\n\n"))
@@ -194,7 +206,9 @@ proc perform(setup: Setup, called: Called, wish: compute_offers.Wish?) -> Result
     }
     "offers" => if wish != null {
       let found = choices(setup, wish, flags)?
-      show(as_json, found, compute_offers.render(found))
+      let notes = by_hand(setup, flags)?
+      if as_json { for note in notes { eprint $note } }
+      show(as_json, found, [compute_offers.render(found), @notes].join("\n"))
     }
     "acquire" => if wish != null { acquire(setup, wish, flags) }
     "hosts" => {
