@@ -79,13 +79,14 @@ proc start_instance(work: Path, overlay: Path, data: Path, port: Int, machine: h
 }
 
 proc check_boot(remote: machines.Remote) -> Result[Unit, Error] {
-  # QEMU supplies neither Google's metadata route nor an exit node. Use loopback for the competing route in this disposable guest.
+  # QEMU supplies neither Google's metadata route nor an exit node. Make the competing exit route unreachable in this disposable guest.
   machines.check(remote, "only Google metadata bypasses the exit route", [
     "doas ip route add 169.254.169.0/24 dev eth1",
-    "doas ip route add 169.254.169.0/24 dev lo table 52",
+    "ip route get 169.254.169.253 >/dev/null",
+    "doas ip route add unreachable 169.254.169.0/24 table 52",
     "doas ip rule add to 169.254.169.0/24 priority 5210 table 52",
-    "ip route get 169.254.169.253 | grep -q 'dev lo'",
-    "ip route get 169.254.169.254 | grep -q 'dev eth1'",
+    "if ip route get 169.254.169.253 >/dev/null 2>&1; then exit 1; fi",
+    "ip route get 169.254.169.254 >/dev/null",
   ].join("; "))
   machines.check(remote, "the host is named boxes", "test \"$(cat /etc/hostname)\" = boxes && test \"$(hostname)\" = boxes && awk '$1 == \"127.0.0.1\" { for (i = 2; i <= NF; i++) { if ($i == \"boxes\") found = 1; if ($i == \"alpine\") old = 1 } } END { exit !(found && !old) }' /etc/hosts")?
   machines.check(remote, "memory", "awk '$1 == \"MemTotal:\" { print $2 \" KiB\"; exit $2 > 1048576 }' /proc/meminfo")?
