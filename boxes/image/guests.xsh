@@ -79,6 +79,7 @@ proc start_instance(work: Path, overlay: Path, data: Path, port: Int, machine: h
 }
 
 proc check_boot(remote: machines.Remote) -> Result[Unit, Error] {
+  machines.check(remote, "Google metadata stays on the local network", "ip -4 rule show | grep -Eq '^5000:.*to 169[.]254[.]169[.]254(/32)? lookup main' && ip -4 route get 169.254.169.254 | grep -q 'dev eth'")?
   machines.check(remote, "the host is named boxes", "test \"$(cat /etc/hostname)\" = boxes && test \"$(hostname)\" = boxes && awk '$1 == \"127.0.0.1\" { for (i = 2; i <= NF; i++) { if ($i == \"boxes\") found = 1; if ($i == \"alpine\") old = 1 } } END { exit !(found && !old) }' /etc/hosts")?
   machines.check(remote, "memory", "awk '$1 == \"MemTotal:\" { print $2 \" KiB\"; exit $2 > 1048576 }' /proc/meminfo")?
   machines.check(remote, "no service crashed or is stopped", "! rc-status --all | grep -E 'crashed|stopped' | grep -v -E '^ *(savecache|killprocs|mount-ro) '")?

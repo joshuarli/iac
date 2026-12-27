@@ -1,4 +1,10 @@
-printf 'auto lo\niface lo inet loopback\niface lo inet6 loopback\n' > /etc/network/interfaces
+# Keep Compute Engine metadata and time on the local network ahead of Tailscale's exit-node rules.
+cat > /etc/network/interfaces <<'INTERFACES'
+auto lo
+iface lo inet loopback
+    up ip rule add to 169.254.169.254/32 priority 5000 table main
+iface lo inet6 loopback
+INTERFACES
 # Compute Engine hands out a /128 by DHCPv6 and only the route by router advertisement, so an address is asked for
 # whatever the advertisement's flags say.
 printf '\nallowinterfaces eth*\nnoipv4ll\nia_na\n' >> /etc/dhcpcd.conf
