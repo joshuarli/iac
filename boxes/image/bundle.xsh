@@ -71,6 +71,6 @@ export proc pack(root: Path, directory: Path) -> Result[Str, Error] {
     script.path.write(script.text)?
     script.path.chmod(0o755)?
   }
-  run $tar --owner=0 --group=0 --numeric-owner --mode=go-w -C $tree -cf (directory / BUNDLE) $HOME $LAUNCHER $HOURLY
+  run $tar --owner=0 --group=0 --numeric-owner "--mode=u=rwX,go=rX" -C $tree -cf (directory / BUNDLE) $HOME $LAUNCHER $HOURLY
   Ok(commit)
 }

@@ -136,9 +136,13 @@ test the_bundle_holds_a_boxes_that_runs_elsewhere {
     assert commit.count_chars() == 40
     let elsewhere = dir / "root"
     elsewhere.mkdir()?
-    run tar -x -f (dir / bundle.BUNDLE) -C $elsewhere
+    run tar -xp -f (dir / bundle.BUNDLE) -C $elsewhere
     let data = support.data_directory(dir)?
     let home = elsewhere / "opt/boxes"
+    for entry in [home, home / "bin", home / "bin/boxes", home / "boxes/.tools/bin/xsh"] {
+      assert entry.metadata()?.mode % 512 == 0o755, entry.display()
+    }
+    assert (home / "boxes/boxes.xsh").metadata()?.mode % 512 == 0o644
     let made = support.boxes_of(home, data, ["new", "box", "--template", "native"])?
     assert made.code == 0
     assert "git version" in support.boxes_of(home, data, ["exec", "box", "--", (home / "boxes/.tools/bin/git").display(), "--version"])?.stdout
