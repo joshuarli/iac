@@ -43,7 +43,7 @@ On 2026-12-27 `make image-qualify` on the M1 Max booted the sealed archive, grew
 
 On reboot the data disk can take the boot disk's NVMe number. Both image checks look up the mounted root in `/proc/self/mountinfo` and use its device number in `/sys/dev/block` to check partition 3 against its parent disk.
 
-A separate trial installed the static ARM64 launcher from Niceforge `6b29cf1f` and usr's `experimental-cgroup` service on a disposable overlay. With 448 MiB reserved for the guest, a job ran as the operator with limits of 64 MiB and 32 tasks. A 2 GiB request exited 75 before starting the command. The sealed archive contains neither this trial build nor an ARM64 release pin.
+A separate trial installed the static ARM64 launcher from [Niceforge’s private prerelease](https://github.com/joshuarli/niceforge/releases/tag/smolrunners-launcher-3d497a93c52768f58f3dffdd384e69d0e712a496) and usr's `experimental-cgroup` service on a disposable overlay. With 448 MiB reserved for the guest, a job ran as the operator with limits of 64 MiB and 32 tasks. A 2 GiB request exited 75 before starting the command. The sealed archive omits the launcher until usr pins it for ARM64.
 
 QEMU has no gVNIC, Google's network card. The build only checks that Alpine's kernel has its driver, `gve`; that it works shows only in Google Cloud. On 2026-12-26 QEMU on Threadripper, which has to emulate ARM64, started Alpine's installer image with the disks that qualification attaches: the console was `ttyAMA0`, `grow-root`'s code grew an XFS root on `nvme0n1p3`, and a second NVMe disk that was attached while it ran could be formatted. Alpine's `linux-stable` 7.3.10 for ARM64 has the drivers `nvme` and `gve`.
 
