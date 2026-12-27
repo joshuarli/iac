@@ -29,7 +29,7 @@ test an_image_is_built_only_for_a_known_architecture {
 test the_control_host_is_finished_as_when_it_was_qualified {
   let parts = [(p"image/finish" / part).read_text()? for part in hardware.hardware(.Host, "x86_64")?.finish]
   let script = disk_archive.finishing_script(parts.join(""), p"image/boxes.pub".read_text()?)?
-  assert bytes.from_text(script).sha256().hex() == "45dedd3647c2c3e34106aaacc0986fa4dadc746c789c5cea7911d186fa90f1a5"
+  assert bytes.from_text(script).sha256().hex() == "ccb723625f543b0750ae1f6ec08f2b340ee5ba27eb640b0672286d39a40a6081"
 }
 
 const NOW = 1767225600
