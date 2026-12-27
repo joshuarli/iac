@@ -15,7 +15,7 @@ The `boxes-lint` and `boxes-test` workflows run the same commands, for changes t
 
 ## The control host's image
 
-These commands need Linux with KVM, QEMU 10 or later with its UEFI firmware, and GNU tar. They change nothing in Google Cloud.
+Use Linux with KVM or an Apple silicon Mac with QEMU 10 or later and UEFI firmware. Put GNU tar on PATH as `tar` for the Google Cloud archive. These commands change nothing in Google Cloud.
 
 | Command | Does |
 | --- | --- |
@@ -35,7 +35,11 @@ The disk starts by UEFI only. The Google Cloud image made from it needs the gues
 
 ### An image for ARM64
 
-The same commands build an image for the architecture of the machine that they run on, because usr's builder makes no other. **None has been built for ARM64 yet.** On an ARM64 machine, with Linux and KVM or an Apple silicon Mac, run `make image-lock` once to write `image/packages-aarch64.lock`, commit that, and then run `make image image-qualify`. The image for Google Cloud's [ARM worker](../cloud-engine.md#the-arm-worker) has the console `ttyAMA0` and has to start from an NVMe disk. `image/hardware.xsh` lists what differs. Its declaration needs the guest OS features `UEFI_COMPATIBLE` and `GVNIC`.
+Build on the target architecture. On the M1 Max, run `make setup` for the Mac tools and the Linux guest tools. The builder needs the installer ISO in `~/alpine/store` under the SHA-256 in `image/packages-aarch64.lock`. Keep that store with the lock. If tracked inputs are unavailable, regenerate the lock in an isolated checkout with `make image-lock`, review the package changes and run `make image image-qualify`. The qualification boots the exported Linux bundle, which cannot run directly on macOS.
+
+The image for Google Cloud's [ARM worker](../cloud-engine.md#the-arm-worker) has the console `ttyAMA0` and has to start from an NVMe disk. `image/hardware.xsh` lists what differs. Its declaration needs the guest OS features `UEFI_COMPATIBLE` and `GVNIC`.
+
+On 2026-12-27 `make image-qualify` on the M1 Max booted the sealed archive, grew the root filesystem, refused to run Boxes without its data disk, attached the disk, rebooted, ran a job and removed its environment. It skipped the internet tests because the host lacked IPv6 connectivity. The private launcher and its cgroup are operator-installed and excluded from this check.
 
 QEMU has no gVNIC, Google's network card. The build only checks that Alpine's kernel has its driver, `gve`; that it works shows only in Google Cloud. On 2026-12-26 QEMU on Threadripper, which has to emulate ARM64, started Alpine's installer image with the disks that qualification attaches: the console was `ttyAMA0`, `grow-root`'s code grew an XFS root on `nvme0n1p3`, and a second NVMe disk that was attached while it ran could be formatted. Alpine's `linux-stable` 7.3.10 for ARM64 has the drivers `nvme` and `gve`.
 
