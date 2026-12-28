@@ -4,6 +4,7 @@
 ##! read them, and the state leaves this machine only encrypted.
 
 use cloud
+use cloud_budget
 use files
 use stamp
 use transport
@@ -18,7 +19,7 @@ const PATHS = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 const HOST = rx"^[A-Za-z0-9][A-Za-z0-9@._-]*$"
 # Such a path needs no quotes in a shell.
 const DIRECTORY = rx"^[A-Za-z0-9._/][A-Za-z0-9._/-]*$"
-const NAME = rx"^state-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}[.][0-9]{2}[.][0-9]{2}Z-[0-9a-f]{64}[.]age$"
+const NAME = rx"^(state|ledger)-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}[.][0-9]{2}[.][0-9]{2}Z-[0-9a-f]{64}[.]age$"
 const PUBLIC_KEY = rx"^age1[02-9ac-hj-np-z]{58}$"
 const DIGEST = rx"^[0-9a-f]{64}$"
 
@@ -135,13 +136,35 @@ proc taken(directory: Path) -> Result[Taken, Error] {
 }
 
 ## Encrypt the state for a public key, put the copy at the destination, read it back, and only then give it its name, which is returned.
-##
-## The name says when the state last changed, not when the copy was made: a late copy of an old state is an old one.
+## Names record when the state changed, so late copies of old state retain their original order.
 export proc save(rage: Path, directory: Path, place: Destination, public_key: Str) -> Result[Str, Error] {
+  seal(rage, place, public_key, .State, directory)
+}
+
+enum Kind { State, Ledger }
+
+pure prefix(kind: Kind) -> Str {
+  if kind == .State { "state" } else { "ledger" }
+}
+
+proc budget(directory: Path) -> Result[Taken, Error] {
+  let _held = cloud_budget.locked(directory)?
+  let source = directory / "ledger.json"
+  if !source.exists()? { return Err(BackupError.Invalid(f"there is no ledger in {directory}")) }
+  let ledger = cloud_budget.load(directory)?
+  Ok(Taken(body: json.encode(ledger, pretty: true)? + "\n", at: stamp.format(fs.stat(source)?.mtime_ns)?))
+}
+
+## Copy the shared budget under its writer lock. Release it before contacting the backup host.
+export proc save_ledger(rage: Path, directory: Path, place: Destination, public_key: Str) -> Result[Str, Error] {
+  seal(rage, place, public_key, .Ledger, directory)
+}
+
+proc seal(rage: Path, place: Destination, public_key: Str, kind: Kind, directory: Path) -> Result[Str, Error] {
   if !PUBLIC_KEY.matches(public_key) { return Err(BackupError.Invalid(f"not a public key of age: {public_key}")) }
-  let state = taken(directory)?
+  let state = if kind == .State { taken(directory)? } else { budget(directory)? }
   let sealed = run.bytes --timeout=60s $rage --encrypt --armor -r $public_key < (bytes.from_text(state.body))
-  let name = f"state-{state.at.replace(":", with: ".")}-{hash.sha256(sealed).hex()}.age"
+  let name = f"{prefix(kind)}-{state.at.replace(":", with: ".")}-{hash.sha256(sealed).hex()}.age"
   let partial = f"{place.directory}/.{name}.partial"
   if there(place, f"mkdir -p {place.directory} && cat >{partial} && chmod 400 {partial} && sync {partial} && cat {partial}", sealed)? != sealed {
     return Err(BackupError.Damaged(f"what arrived at {shown(place)} is not what was sent; it was left as .{name}.partial"))
@@ -152,7 +175,7 @@ export proc save(rage: Path, directory: Path, place: Destination, public_key: St
 
 ## The names of the copies at a destination, that of the oldest state first.
 export proc list(place: Destination) -> Result[List[Str], Error] {
-  Ok([name for name in there(place, f"cd {place.directory} && printf '%s\\n' state-*.age", b"")?.utf8()?.lines() if NAME.matches(name)] |> sort)
+  Ok([name for name in there(place, f"cd {place.directory} && printf '%s\\n' state-*.age ledger-*.age", b"")?.utf8()?.lines() if NAME.matches(name)] |> sort)
 }
 
 proc fetched(place: Destination, name: Str) -> Result[Bytes, Error] {
@@ -176,15 +199,30 @@ export proc damaged(place: Destination, names: List[Str]) -> Result[List[Str], E
   Ok(out)
 }
 
+proc opened_copy(rage: Path, place: Destination, name: Str, private_key: Path, kind: Kind) -> Result[Str, Error] {
+  if NAME.matches(name) and !name.starts_with(f"{prefix(kind)}-") { return Err(BackupError.Invalid(f"expected a {prefix(kind)} copy")) }
+  let sealed = fetched(place, name)?
+  let opened = run.capture --text --timeout=60s $rage --decrypt -i $private_key < (sealed)
+  if !opened.status.ok { return Err(BackupError.Refused(f"{private_key} does not open {name}: {last(bytes.from_text(opened.stderr))}")) }
+  Ok(opened.stdout)
+}
+
+## Restore only to an empty recovery location. Replacing a live budget could forget open leases.
+export proc restore_ledger(rage: Path, place: Destination, name: Str, directory: Path, private_key: Path) -> Result[Unit, Error] {
+  let text = opened_copy(rage, place, name, private_key, .Ledger)?
+  let ledger = json.decode(text)?.require(cloud_budget.Ledger)?
+  let _held = cloud_budget.locked(directory)?
+  if (directory / "ledger.json").exists()? { return Err(BackupError.Refused(f"{directory} already holds a ledger")) }
+  cloud_budget.saved(directory, ledger)
+}
+
 ## A state that was brought back, and the file that now holds the one it replaced.
 export type Restored = {state: cloud.State, kept: Path?}
 
 ## Bring a copy back. Refuses if the directory has a state that is not certainly an older one of the same resources, and keeps what it replaces.
 export proc restore(rage: Path, place: Destination, name: Str, directory: Path, private_key: Path) -> Result[Restored, Error] {
-  let sealed = fetched(place, name)?
-  let opened = run.capture --text --timeout=60s $rage --decrypt -i $private_key < (sealed)
-  if !opened.status.ok { return Err(BackupError.Refused(f"{private_key} does not open {name}: {last(bytes.from_text(opened.stderr))}")) }
-  let state = cloud.state_of(opened.stdout)?
+  let text = opened_copy(rage, place, name, private_key, .State)?
+  let state = cloud.state_of(text)?
   let _held = cloud.locked(directory)?
   let before = state_in(directory)?
   if before == state { return Ok(Restored(state:, kept: null)) }
@@ -196,7 +234,7 @@ export proc restore(rage: Path, place: Destination, name: Str, directory: Path, 
     let there_now = (directory / "state.json").read_text()?
     kept = files.write_atomic(directory, f"replaced-{changed(directory)?.replace(":", with: ".")}-{hash.sha256(bytes.from_text(there_now)).hex()}.json", there_now)?
   }
-  let written = files.write_atomic(directory, "state.json", opened.stdout)?
+  let written = files.write_atomic(directory, "state.json", text)?
   # Otherwise a copy of it would pass for a newer state.
   fs.set_times(written, mtime_ns: time_of(name))?
   Ok(Restored(state:, kept:))
