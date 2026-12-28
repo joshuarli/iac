@@ -2,6 +2,7 @@ use cloud
 use cloud_backup
 use cloud_budget
 use fake_google
+use stamp
 
 const TRIAL = """
 project = "trial-project"
@@ -110,6 +111,51 @@ proc changed_at(directory: Path) -> Result[Int, Error] {
 
 proc aged(directory: Path) -> Result[Unit, Error] {
   fs.set_times(directory / "state.json", mtime_ns: changed_at(directory)? - DAY_NS)
+}
+
+test credit_changes_keep_encrypted_copies_and_failed_delivery_is_retryable { |ctx|
+  let all = prepared(ctx)?
+  let home = all.key.parent()
+  let cache = env.get_or("XDG_CACHE_HOME", f"{env.get("HOME")?}/.cache")?
+  let backup = ["sh", "bootstrap/pinned", "xsh", "tools/cloud_backup.xsh", "--"]
+  let cloud = ["sh", "bootstrap/pinned", "xsh", "tools/cloud.xsh", "--"]
+  let day = cloud_budget.month_after(cloud_budget.month_of(stamp.now_seconds()))
+  env ({HOME: home, XDG_CACHE_HOME: cache, GOOGLE_OAUTH_ACCESS_TOKEN: "none"}) {
+    let enabled = run.capture --text @backup enable-ledger $all.copies $all.public
+    assert enabled.status.ok, enabled.stderr
+    let first = run.capture --text @cloud budget credit tester 250.00 f"{day}-01" fixture
+    assert first.status.ok, first.stderr
+    let place = here(all.copies)
+    let names = cloud_backup.list(place)?
+    assert names.len() == 1
+    let recovered = home / "first"
+    cloud_backup.restore_ledger(rage()?, place, names[0], recovered, all.key)?
+    assert cloud_budget.load(recovered)? == cloud_budget.load(cloud_budget.place()?)?
+    let status = run.capture --text @cloud budget status
+    assert status.status.ok and cloud_backup.list(place)? == names
+    let moved = home / "moved"
+    all.copies.rename(to: moved)?
+    all.copies.write("blocked")?
+    let second = run.capture --text @cloud budget credit tester 240.00 f"{day}-01" fixture
+    assert !second.status.ok and "save-ledger" in second.stderr, second.stderr
+    all.copies.rename(to: home / "blocker")?
+    moved.rename(to: all.copies)?
+    let copied = run.capture --text @backup save-ledger
+    assert copied.status.ok, copied.stderr
+    let latest = home / "second"
+    cloud_backup.restore_ledger(rage()?, place, copied.stdout.trim(), latest, all.key)?
+    assert cloud_budget.load(latest)? == cloud_budget.load(cloud_budget.place()?)?
+    assert cloud_budget.load(latest)? != cloud_budget.load(recovered)?
+    let recorded = run.capture --text sh bootstrap/pinned xsh tools/compute.xsh -- credits record --provider aws --amount 90USD --expires f"{day}-01" --who tester --source fixture
+    assert recorded.status.ok, recorded.stderr
+    assert cloud_backup.list(place)?.len() == 3
+    assert cloud_backup.finish_ledger(fs.cwd()? / "bootstrap/rage.lock", cloud_budget.place()?, "", 7)? == 7
+    assert cloud_backup.list(place)?.len() == 4
+    let enabled_again = run.capture --text @backup enable-ledger $all.copies $all.public
+    assert enabled_again.status.ok, enabled_again.stderr
+    assert enabled_again.stdout.trim() in cloud_backup.list(place)?
+    assert cloud_backup.list(place)?.len() == 5
+  }?
 }
 
 test ledger_recovery_preserves_open_leases_and_refuses_overwrites { |ctx|

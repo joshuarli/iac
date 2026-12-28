@@ -5,6 +5,7 @@
 use boxes.lib.options
 use lib.aws
 use lib.azure
+use lib.cloud_backup
 use lib.cloud_budget
 use lib.compute
 use lib.compute_command
@@ -83,7 +84,17 @@ proc setup() -> Result[compute_command.Setup, Error] {
 match options.parse_request(args) {
   options.Lease(called) => {
     match setup() {
-      Ok(found) => { exit compute_command.run_command(found, compute_command.Called(called.name, called.operands, called.flags))? }
+      Ok(found) => {
+        let request = compute_command.Called(called.name, called.operands, called.flags)
+        if called.name not in ["acquire", "renew", "release", "gc", "credits record"] {
+          exit compute_command.run_command(found, request)?
+        }
+        let before = cloud_backup.digest(found.at.ledger, ledger: true)?
+        let result = compute_command.run_command(found, request)
+        if let Err(failure) = result { eprint f"boxes: {failure.message}" }
+        let lock = process.script_path()?.resolve()?.parent().parent() / "bootstrap/rage.lock"
+        exit cloud_backup.finish_ledger(lock, found.at.ledger, before, result ?? 1)?
+      }
       Err(failure) => {
         eprint f"boxes: {failure.message}"
         exit 1

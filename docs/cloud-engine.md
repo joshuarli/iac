@@ -273,12 +273,14 @@ The engine refuses if a price is missing, there is more than one, or it was read
 
 **The ledger** is `~/.local/state/iac/cloud/budget/ledger.json`, the same for all state directories. What is admitted is written there as a lease before the request is sent, under a lock, so two commands at once cannot both use the same money. A lease ends only when `costs reconcile` gets a 404 from Google, or `remove` has deleted the archive. A crash leaves it open. While a change is interrupted, `costs reconcile` leaves its leases alone; settle it first. Run it after a worker has ended, or the worker's disk goes on counting.
 
-**Back up the shared budget separately.** The state backup setting covers individual deployments. After credit, lease or billing changes, use the same pinned tool and a trusted backup destination. The ledger snapshot takes the budget writer lock only while reading. The encrypted copy includes open leases, credits and reported charges.
+**Enable shared budget backups separately on the controller.** Choose a trusted destination for the ledger and keep the recovery key elsewhere. Enabling saves an existing ledger immediately. If there is no ledger yet, the first change creates the first copy. The encrypted copy includes open leases, credits and reported charges.
 
 ```sh
-sh bootstrap/pinned xsh tools/cloud_backup.xsh -- save-ledger "$destination" "$public_key"
+sh bootstrap/pinned xsh tools/cloud_backup.xsh -- enable-ledger "$destination" "$public_key"
 sh bootstrap/pinned xsh tools/cloud_backup.xsh -- check "$destination"
 ```
+
+The cloud and Boxes commands check for a changed ledger on return, even after a command error. They hold the writer lock only to read the snapshot. A missing setting produces a warning on change. A failed configured backup makes the command fail even if the financial change succeeded. Inspect the ledger before taking further action. Retry only the copy with `sh bootstrap/pinned xsh tools/cloud_backup.xsh -- save-ledger`. Use the same command after an interruption since a killed process can miss the check. Supplying a destination and public key to `save-ledger` still makes a single copy without changing the setting.
 
 To rehearse recovery, select a verified `ledger-*.age` name from `list` and use a fresh private directory.
 

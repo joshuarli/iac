@@ -6,12 +6,14 @@ use lib.cloud_budget
 const USAGE = """usage: cloud_backup.xsh key KEY_FILE
        cloud_backup.xsh enable STATE_DIRECTORY DESTINATION PUBLIC_KEY
        cloud_backup.xsh save STATE_DIRECTORY [DESTINATION PUBLIC_KEY]
-       cloud_backup.xsh save-ledger DESTINATION PUBLIC_KEY
+       cloud_backup.xsh enable-ledger DESTINATION PUBLIC_KEY
+       cloud_backup.xsh save-ledger [DESTINATION PUBLIC_KEY]
        cloud_backup.xsh restore-ledger DESTINATION NAME RECOVERY_DIRECTORY KEY_FILE
        cloud_backup.xsh list DESTINATION
        cloud_backup.xsh check DESTINATION
        cloud_backup.xsh restore DESTINATION NAME STATE_DIRECTORY KEY_FILE
 
+  enable-ledger   save the shared budget now if present and after commands that change it
   save-ledger     encrypt the shared budget ledger and verify the saved copy
   restore-ledger  recover a ledger into a directory without a ledger, for offline reconciliation
   key      make a key pair: write the private key to the new file KEY_FILE, and print the public one
@@ -46,8 +48,18 @@ proc perform(words: List[Str]) -> Result[Bool, Error] {
       if wanted == null { return Err(cloud_backup.BackupError.Invalid(f"nothing says where copies of {directory} go; use enable, or give DESTINATION and PUBLIC_KEY")) }
       print (cloud_backup.save(cloud_backup.rage(lock)?, directory, cloud_backup.destination(wanted.destination)?, wanted.public_key)?)
     }
-    "save-ledger" => {
-      print (cloud_backup.save_ledger(cloud_backup.rage(lock)?, cloud_budget.place()?, cloud_backup.destination(words[1])?, words[2])?)
+    "enable-ledger" | "save-ledger" => {
+      let directory = cloud_budget.place()?
+      let wanted = if words.len() == 3 { cloud_backup.Setting(destination: words[1], public_key: words[2]) } else { cloud_backup.setting(directory)? }
+      if wanted == null { fail "use enable-ledger or supply DESTINATION and PUBLIC_KEY" }
+      if words[0] == "enable-ledger" {
+        cloud_backup.enable(directory, wanted.destination, wanted.public_key)?
+        if cloud_backup.digest(directory, ledger: true)? == "" {
+          print "there is no ledger yet; the first change saves a copy"
+          return Ok(true)
+        }
+      }
+      print (cloud_backup.save_ledger(cloud_backup.rage(lock)?, directory, cloud_backup.destination(wanted.destination)?, wanted.public_key)?)
     }
     "restore-ledger" => {
       cloud_backup.restore_ledger(cloud_backup.rage(lock)?, cloud_backup.destination(words[1])?, words[2], Path(words[3]), Path(words[4]))?
@@ -71,7 +83,7 @@ proc perform(words: List[Str]) -> Result[Bool, Error] {
   Ok(true)
 }
 
-let counts: Map[List[Int]] = {key: [2], enable: [4], save: [2, 4], list: [2], check: [2], restore: [5], "save-ledger": [3], "restore-ledger": [5]}
+let counts: Map[List[Int]] = {key: [2], enable: [4], save: [2, 4], list: [2], check: [2], restore: [5], "enable-ledger": [3], "save-ledger": [1, 3], "restore-ledger": [5]}
 if args.is_empty() or args[0] not in counts or args.len() not in counts.get(args[0])? {
   eprint (USAGE)
   exit 2
