@@ -160,16 +160,18 @@ proc read_reports(ledger: Path, table: Str) -> Result[Unit, Error] {
   Ok()
 }
 
-proc money(words: List[Str]) -> Result[Unit, Error] {
+enum CloudCommand { Credit, Reconcile, Report, Resource, BillableResource }
+
+proc money(command: CloudCommand, words: List[Str]) -> Result[Unit, Error] {
   let root = process.script_path()?.resolve()?.parent().parent()
   let ledger = cloud_budget.place()?
   let now = stamp.now_seconds()
-  if words[..2] == ["budget", "credit"] {
+  if command == .Credit {
     let nanos = cloud_prices.limit(words[3], "1")?.nanos
     return cloud_budget.record_credit(ledger, cloud_budget.Credit(provider: cloud_budget.GOOGLE, plan: null, who: words[2], recorded: now, nanos:, expires: cloud_budget.end_of_day(words[4]), source: words[5]))
   }
   let policy = cloud_budget.policy_of(root, json.decode((root / "lib/cloud_compute.json").read_text()?)?.require(Map[Any])?)?
-  if words == ["costs", "reconcile"] {
+  if command == .Reconcile {
     let whole = reconciled(ledger)?
     if policy.export != "" { read_reports(ledger, policy.export)? }
     if !whole { fail "not everything could be asked about; what could not still counts" }
@@ -181,20 +183,20 @@ proc money(words: List[Str]) -> Result[Unit, Error] {
   Ok()
 }
 
-pure is_about_money(words: List[Str]) -> Bool {
-  if words in [["costs"], ["costs", "--json"], ["costs", "reconcile"], ["budget", "status"]] { return true }
-  if words.len() == 6 and words[..2] == ["budget", "credit"] { return true }
-  words.len() in [3, 4] and cloud_budget.is_month(words[-1]) and words[..-1] in [["costs", "--month"], ["costs", "--json", "--month"]]
+pure parse(words: List[Str]) -> CloudCommand? {
+  if words == ["costs", "reconcile"] { return .Reconcile }
+  if words.len() == 6 and words[..2] == ["budget", "credit"] { return .Credit }
+  if words in [["costs"], ["costs", "--json"], ["budget", "status"]] { return .Report }
+  if words.len() in [3, 4] and cloud_budget.is_month(words[-1]) and words[..-1] in [["costs", "--month"], ["costs", "--json", "--month"]] { return .Report }
+  if words.len() == 4 and words[0] == "apply" { return .BillableResource }
+  if words.len() == 3 and words[0] in ["settle", "upload", "remove"] { return .BillableResource }
+  if words.len() in [3, 5] and words[0] == "plan" { return .Resource }
+  if words.len() == 3 and words[0] in ["abandon", "adopt", "show"] { return .Resource }
+  null
 }
 
-if is_about_money(args) {
-  if let Err(failure) = money(args) {
-    eprint f"cloud: {failure.message}"
-    exit 1
-  }
-  exit 0
-}
-if args.is_empty() or args[0] not in ["plan", "apply", "settle", "abandon", "adopt", "show", "upload", "remove"] or args.len() not in (if args[0] == "apply" { [4] } else if args[0] == "plan" { [3, 5] } else { [3] }) {
+let command = parse(args)
+if command == null {
   eprint (USAGE)
   exit 2
 }
@@ -229,7 +231,17 @@ proc with_access() -> Result[Unit, Error] {
   outcome
 }
 
-if let Err(failure) = with_access() {
-  eprint f"cloud: {failure.message}"
-  exit 1
+let changes_budget = command in [Credit, Reconcile, BillableResource]
+let budget = if changes_budget { cloud_budget.place()? } else { null }
+let initial = if budget == null { "" } else { cloud_backup.digest(budget, ledger: true)? }
+let result = match command {
+  Credit | Reconcile | Report => money(command, args)
+  Resource | BillableResource => with_access()
 }
+if let Err(failure) = result {
+  eprint f"cloud: {failure.message}"
+}
+let status = if result is Ok(_) { 0 } else { 1 }
+if budget == null { exit status }
+let lock = process.script_path()?.resolve()?.parent().parent() / "bootstrap/rage.lock"
+exit cloud_backup.finish_ledger(lock, budget, initial, status)?

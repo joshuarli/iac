@@ -271,8 +271,8 @@ export proc setting(directory: Path) -> Result[Setting?, Error] {
 }
 
 ## The digest of the state in `directory`, or "" if it has none, so that a command can tell afterwards whether it changed the state.
-export proc digest(directory: Path) -> Result[Str, Error] {
-  let source = directory / "state.json"
+export proc digest(directory: Path, ledger = false) -> Result[Str, Error] {
+  let source = directory / (if ledger { "ledger.json" } else { "state.json" })
   if !source.exists()? { return Ok("") }
   Ok(hash.sha256(source)?.hex())
 }
@@ -282,9 +282,24 @@ export type AfterCommand = {changed: Bool, name: Str?}
 
 ## Save a copy where the setting says, if the state is no longer the one whose digest was `before`. The `rage` that `lock` pins is
 ## fetched only then.
-export proc kept(lock: Path, directory: Path, before: Str) -> Result[AfterCommand, Error] {
-  if digest(directory)? == before { return Ok(AfterCommand(changed: false, name: null)) }
+export proc kept(lock: Path, directory: Path, before: Str, ledger = false) -> Result[AfterCommand, Error] {
+  if digest(directory, ledger: ledger)? == before { return Ok(AfterCommand(changed: false, name: null)) }
   let wanted = setting(directory)?
   if wanted == null { return Ok(AfterCommand(changed: true, name: null)) }
-  Ok(AfterCommand(changed: true, name: save(rage(lock)?, directory, destination(wanted.destination)?, wanted.public_key)?))
+  let kind: Kind = if ledger { .Ledger } else { .State }
+  Ok(AfterCommand(changed: true, name: seal(rage(lock)?, destination(wanted.destination)?, wanted.public_key, kind, directory)?))
+}
+
+## Check the committed ledger even after a failed command. Keep stdout available for machine-readable results.
+export proc finish_ledger(lock: Path, directory: Path, before: Str, status: Int) -> Result[Int, Error] {
+  match kept(lock, directory, before, ledger: true) {
+    Ok(copy) => {
+      if copy.changed and copy.name == null { eprint "budget changed without a backup destination; see tools/cloud_backup.xsh enable-ledger" }
+    }
+    Err(failure) => {
+      eprint f"budget backup failed: {failure.message}. The ledger may already have changed. Retry tools/cloud_backup.xsh save-ledger, not the financial command."
+      if status == 0 { return Ok(1) }
+    }
+  }
+  Ok(status)
 }
