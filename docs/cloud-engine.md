@@ -273,6 +273,21 @@ The engine refuses if a price is missing, there is more than one, or it was read
 
 **The ledger** is `~/.local/state/iac/cloud/budget/ledger.json`, the same for all state directories. What is admitted is written there as a lease before the request is sent, under a lock, so two commands at once cannot both use the same money. A lease ends only when `costs reconcile` gets a 404 from Google, or `remove` has deleted the archive. A crash leaves it open. While a change is interrupted, `costs reconcile` leaves its leases alone; settle it first. Run it after a worker has ended, or the worker's disk goes on counting.
 
+**Back up the shared budget separately.** The state backup setting covers individual deployments. After credit, lease or billing changes, use the same pinned tool and a trusted backup destination. The ledger snapshot takes the budget writer lock only while reading. The encrypted copy includes open leases, credits and reported charges.
+
+```sh
+sh bootstrap/pinned xsh tools/cloud_backup.xsh -- save-ledger "$destination" "$public_key"
+sh bootstrap/pinned xsh tools/cloud_backup.xsh -- check "$destination"
+```
+
+To rehearse recovery, select a verified `ledger-*.age` name from `list` and use a fresh private directory.
+
+```sh
+sh bootstrap/pinned xsh tools/cloud_backup.xsh -- restore-ledger "$destination" "$name" "$recovery_directory" "$private_key"
+```
+
+Restore refuses to replace an existing ledger. Keep admission stopped during a real recovery. Compare the copy with current provider resources and billing before using it. Newer leases and charges can be missing even from the latest copy.
+
 **What Google reports** can be read from the standard [export of billing data to BigQuery](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables/standard-usage). This is off. To use it, turn the export on in the console, write the table's name into `export`, and let whoever runs `costs reconcile` read the table and run queries in its project (`roles/bigquery.dataViewer` on the dataset, `roles/bigquery.jobUser`, and the scope `bigquery.readonly` or `cloud-platform`); the engine's own roles do not have that. Up to the time that a report covers, the larger of the report and the ledger counts, so nothing counts twice. A report that comes late never leaves more to plan than there was.
 
 ### An instance that Google ends
@@ -480,7 +495,7 @@ sh bootstrap/pinned xsh tools/cloud_schema.xsh -- types tools/cloud_types.json >
 
 ## Limits
 
-- If the ledger of the budget is lost, so are its leases, and the copies of the state do not have it. Then nothing is admitted until the credit is recorded again. Before that, look in Google's console whether anything is left that costs money, because the new ledger does not know it.
+- State copies omit the shared budget. If its [separate backup](#the-budget) is unavailable, inventory all billable resources and outstanding obligations across providers before recording credit again.
 - The budget knows only what this engine makes on this machine for this user. What others make, what `adopt` records, traffic and taxes are not in it, except in what Google reports. Months are in UTC there, while Google's bill goes by Pacific time.
 - The billing export has been read from written examples only, never from BigQuery.
 - Google has no fingerprint to check for networks, firewall rules, or whether a disk is deleted with its instance, and none for any deletion. The values that a change replaces are compared with the plan just before the request. Someone else's change in the instant after that is overwritten if it is to the same field. If it is to another one, the next plan reports it.

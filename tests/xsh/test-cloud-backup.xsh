@@ -1,5 +1,6 @@
 use cloud
 use cloud_backup
+use cloud_budget
 use fake_google
 
 const TRIAL = """
@@ -109,6 +110,34 @@ proc changed_at(directory: Path) -> Result[Int, Error] {
 
 proc aged(directory: Path) -> Result[Unit, Error] {
   fs.set_times(directory / "state.json", mtime_ns: changed_at(directory)? - DAY_NS)
+}
+
+test ledger_recovery_preserves_open_leases_and_refuses_overwrites { |ctx|
+  let all = prepared(ctx)?
+  let place = here(all.copies)
+  let source = all.key.parent() / "budget"
+  let target = all.key.parent() / "recovered"
+  assert cloud_backup.save_ledger(rage()?, source, place, all.public) is Err(_)
+  let lease = cloud_budget.Lease(provider: cloud_budget.GOOGLE, campaign: "build", worker: null,
+    directory: "trial", project: "trial-project", kind: "instance", location: "zones/us-west1-b",
+    name: "worker", machine: "n4a-standard-8", architecture: "aarch64", list: 31, most: 31,
+    since: 100, until: 200, ends: true, released: null)
+  let credit = cloud_budget.Credit(provider: cloud_budget.GOOGLE, plan: null, who: "trial", recorded: 100, nanos: 120, expires: 300, source: "fixture")
+  let report = cloud_budget.Reported(provider: cloud_budget.GOOGLE, month: "2026-12", read: 110, through: 107, gross: 20, free: 1, credits: 3, charged: 16)
+  let original = cloud_budget.Ledger(leases: [lease], credits: [credit], reported: [report])
+  cloud_budget.saved(source, original)?
+  let name = cloud_backup.save_ledger(rage()?, source, place, all.public)?
+  let state = saved(all)?
+  let names = cloud_backup.list(place)?
+  assert names.len() == 2 and name in names and state in names and cloud_backup.damaged(place, names)? == []
+  assert restored(all, name, target) is Err(_)
+  assert cloud_backup.restore_ledger(rage()?, place, state, target, all.key) is Err(_)
+  cloud_backup.restore_ledger(rage()?, place, name, target, all.key)?
+  assert cloud_budget.load(target)? == original
+  let active = cloud_budget.Ledger(leases: [lease], credits: [], reported: [])
+  cloud_budget.saved(target, active)?
+  assert cloud_backup.restore_ledger(rage()?, place, name, target, all.key) is Err(_)
+  assert cloud_budget.load(target)? == active
 }
 
 test a_lost_state_is_restored_and_nothing_is_left_to_change { |ctx|
