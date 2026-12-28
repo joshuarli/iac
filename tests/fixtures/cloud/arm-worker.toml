@@ -9,7 +9,7 @@ bucket = "iac-trial-arm-default-512823"
 location = "US-WEST1"
 costs = ["1 GB Cloud Storage in US-WEST1"]
 
-# No image for ARM64 has been built yet, so these zeros stand for none, and the engine refuses to make this. cloud.xsh upload prints the real lines.
+# The engine refuses these placeholders until cloud.xsh upload returns the stored archive's identity.
 [[resources]]
 kind = "image"
 location = "global"

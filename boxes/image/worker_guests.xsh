@@ -80,10 +80,10 @@ pure ends_near(at: Int, wanted: Int) -> Bool {
   at > wanted - 2000 and at < wanted + 12000
 }
 
-proc check_machine(remote: machines.Remote, machine: hardware.Hardware) {
+proc check_machine(remote: machines.Remote) {
   machines.check(remote, "it is named after its lease", f"test \"$(hostname)\" = {LEASE}; test \"$(cat /etc/hostname)\" = {LEASE}; grep -q ' {LEASE}$' /etc/hosts")
   machines.check(remote, "no service crashed or is stopped", "! rc-status --all | grep -E 'crashed|stopped' | grep -v -E '^ *(savecache|killprocs|mount-ro) '")
-  machines.check(remote, "the root filesystem fills its volume", f"set -- $(df -k / | awk 'NR == 2 {{ print $2 }}') $(cat /sys/class/block/{machine.disk}/size) $(cat /sys/class/block/{machine.root}/start); [ $(($1 * 2 + 250000)) -gt $(($2 - $3)) ]; echo $1 KiB")
+  machines.check_root(remote)
   machines.check(remote, "the home directory is on both local disks, with reflinks", "awk '$2 == \"/home/josh\" { print $1, $3 }' /proc/mounts | grep xfs; grep -c 'raid0.*nvme.*nvme' /proc/mdstat; echo text >one; cp --reflink=always one two; rm one two; test -d usr/.git")
   machines.check(remote, "the metadata service is reached without the exit node", "ip rule show | grep -q '^5000:.*169.254.0.0/16 lookup main'; ip -6 rule show | grep -q '^5000:.*fd00:ec2::/32 lookup main'")
 }
@@ -112,7 +112,7 @@ proc good(setting: Setting) {
   if machines.ask({...remote, port: test.port + 1}, "true", limit: 15s) is Ok(_) { return Err(machines.failed("SSH answers outside the tailnet")) }
   passed(test.name, "SSH answers only over the tailnet")
   machines.check(remote, "jobs cannot read the user data", "! curl -s -m 5 http://169.254.169.254/ && ! curl -s -m 5 'http://[fd00:ec2::254]/' && doas curl -s -m 5 -o /dev/null http://169.254.169.254/ && doas curl -s -m 5 -o /dev/null 'http://[fd00:ec2::254]/'")
-  check_machine(remote, setting.machine)
+  check_machine(remote)
   check_tools(remote)
   let digest = bytes.from_text(KEY).sha256().hex()
   machines.check(remote, "tailscale got the key once, through a file", f"grep -q '^{digest} ' /var/lib/pretend/key; grep -c '^up ' /var/lib/pretend/calls | grep -x 1; grep -q '^up --auth-key=file:/run/worker/key --hostname={LEASE} ' /var/lib/pretend/calls; tail -n 1 /var/lib/pretend/calls | grep -x 'set --exit-node=threadripper --exit-node-allow-lan-access'")
@@ -125,7 +125,7 @@ proc good(setting: Setting) {
   let _ = machines.answered_boot(remote, first)?
   let _ = said(test, f"worker: ready {LEASE}", 120, after: offset)?
   passed(test.name, "a second start needs no metadata service and no key")
-  check_machine(remote, setting.machine)
+  check_machine(remote)
   machines.check(remote, "the home directory is the same", "rm kept; grep -c '^up ' /var/lib/pretend/calls | grep -x 1")
   if (service / "requests").read_text()?.split("GET /latest/user-data 200").len() != 2 { return Err(machines.failed("the user data was read more than once")) }
 

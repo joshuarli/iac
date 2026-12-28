@@ -95,6 +95,20 @@ export proc answered_boot(remote: Remote, before: Str) -> Result[Str, Error] {
   Err(failed(f"no login over SSH within 180 s: {last}"))
 }
 
+## Device numbers can change when the guest reboots with its data disk attached.
+export proc check_root(remote: Remote) -> Result[Unit, Error] {
+  check(remote, "the root filesystem fills the disk", r"""
+part=/sys/dev/block/$(awk '$5 == "/" {print $3}' /proc/self/mountinfo)
+test "$(cat "$part/partition")" = 3
+sectors=$(cat "$part/../size")
+start=$(cat "$part/start")
+kib=$(df -kP / | awk 'NR == 2 {print $2}')
+test "$kib" -gt 0
+test "$((kib * 2 + 250000))" -gt "$((sectors - start))"
+echo "$(readlink -f "$part") $kib KiB"
+""")
+}
+
 ## A check of the qualification, which prints its result.
 export proc check(remote: Remote, what: Str, command: Str, limit: Duration = 60s) -> Result[Unit, Error] {
   match ask(remote, f"set -eu; {command}", limit:) {

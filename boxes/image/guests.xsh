@@ -78,12 +78,21 @@ proc start_instance(work: Path, overlay: Path, data: Path, port: Int, machine: h
   ] + machine.attach)
 }
 
-proc check_boot(remote: machines.Remote, machine: hardware.Hardware) -> Result[Unit, Error] {
+proc check_boot(remote: machines.Remote) -> Result[Unit, Error] {
+  # QEMU supplies neither Google's metadata route nor an exit node. Make the competing exit route unreachable in this disposable guest.
+  machines.check(remote, "only Google metadata bypasses the exit route", [
+    "doas ip route add 169.254.169.0/24 dev eth1",
+    "ip route get 169.254.169.253 >/dev/null",
+    "doas ip route add unreachable 169.254.169.0/24 table 52",
+    "doas ip rule add to 169.254.169.0/24 priority 5210 table 52",
+    "if ip route get 169.254.169.253 >/dev/null 2>&1; then exit 1; fi",
+    "ip route get 169.254.169.254 >/dev/null",
+  ].join("; "))
   machines.check(remote, "the host is named boxes", "test \"$(cat /etc/hostname)\" = boxes && test \"$(hostname)\" = boxes && awk '$1 == \"127.0.0.1\" { for (i = 2; i <= NF; i++) { if ($i == \"boxes\") found = 1; if ($i == \"alpine\") old = 1 } } END { exit !(found && !old) }' /etc/hosts")?
   machines.check(remote, "memory", "awk '$1 == \"MemTotal:\" { print $2 \" KiB\"; exit $2 > 1048576 }' /proc/meminfo")?
   machines.check(remote, "no service crashed or is stopped", "! rc-status --all | grep -E 'crashed|stopped' | grep -v -E '^ *(savecache|killprocs|mount-ro) '")?
   machines.check(remote, "no filesystem was repaired", "log=$(doas dmesg); ! echo \"$log\" | grep -i -E 'xfs.*(recovery|corrupt|error)'")?
-  machines.check(remote, "the root filesystem fills the disk", f"set -- $(df -k / | awk 'NR == 2 {{ print $2 }}') $(cat /sys/class/block/{machine.disk}/size) $(cat /sys/class/block/{machine.root}/start); [ $(($1 * 2 + 250000)) -gt $(($2 - $3)) ]; echo $1 KiB")?
+  machines.check_root(remote)?
   machines.check(remote, "an IPv6 address", "ip -6 address show dev eth0 scope global | awk '$1 == \"inet6\" { print $2; found = 1 } END { exit !found }'")?
   # On the running host the operator installs the private launcher, and the cgroup with it (usr's docs/host-admission.md).
   machines.check(remote, "usr's verify.sh control-plane, but for the launcher and its cgroup", f"report=$(doas env USER_NAME={machines.USER} sh usr/host/alpine/verify.sh control-plane 2>&1) || {{ later=$(echo \"$report\" | awk '$1 == \"failed\" && ($2 == \"launcher\" || $2 == \"experimental-cgroup\") {{ n++ }} END {{ print n + 0 }}'); echo \"$report\" | tail -n 1 | grep -q \" $later failed · [0-9]* up to date\" || {{ echo \"$report\"; exit 1; }}; }}; echo \"$report\" | tail -n 1", limit: 300s)
@@ -119,7 +128,7 @@ proc qualify(work: Path, disk: Path, iso: Path, share: Path, ssh: Path, key: Pat
   let remote = machines.Remote(ssh:, key:, known: work / "known_hosts", port:)
   let first = machines.answered_boot(remote, "")?
   print --flush f"ok    login over SSH by key after {(time.monotonic()? - started) / 1000000} ms"
-  check_boot(remote, machine)?
+  check_boot(remote)?
   machines.check(remote, "the boot without a data disk leaves its mount point unwritable", f"! mountpoint -q {DATA} && ! doas touch {DATA}/file 2>/dev/null")?
   machines.check(remote, "boxes refuses to run without its data disk", "if answer=$(boxes ls 2>&1); then exit 1; fi; echo \"$answer\" | grep -o 'its disk may not be mounted' || { echo \"$answer\" | head; exit 1; }")?
   check_internet(remote)?
@@ -132,7 +141,7 @@ proc qualify(work: Path, disk: Path, iso: Path, share: Path, ssh: Path, key: Pat
   let _ = machines.ask(remote, "doas reboot")
   let _ = machines.answered_boot(remote, first)?
   print --flush f"ok    the second boot answers with the same host key after {(time.monotonic()? - rebooted) / 1000000} ms"
-  check_boot(remote, machine)?
+  check_boot(remote)?
   machines.check(remote, "the second boot mounts the data disk", f"mountpoint -q {DATA}; doas chown {machines.USER}:{machines.USER} {DATA}; touch {DATA}/.boxes-data")?
   machines.check(remote, "boxes makes an environment, runs a job in it and removes it", "boxes new qualify --template native; boxes exec --detach qualify -- sh -c 'echo made by a job'; boxes jobs wait qualify 1; boxes jobs logs qualify 1; boxes exec qualify -- git --version; boxes rm qualify; [ -z \"$(boxes ls)\" ]", limit: 120s)?
 
