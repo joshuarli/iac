@@ -13,9 +13,9 @@ The control host is a Google Cloud `e2-micro`: 1 GiB of memory, a fraction of a 
 
 ## The host's internet access
 
-Since 2026-12-23 the host has an external IPv4 address beside its IPv6 one. It is for outbound use: GitHub, its release downloads and `ghcr.io` publish no IPv6 addresses. It costs about $3.72 a month, paid from credits. Nothing is let in from the internet. The host has no GitHub login, so it can only download what is public.
+The host has an external IPv6 address and no external IPv4 one. GitHub, its release downloads and `ghcr.io` publish no IPv6 addresses, so it reaches them [through Threadripper](../cloud-engine.md#reaching-ipv4-without-an-address), and only while that exit node is turned on. Nothing is let in from the internet. The host has no GitHub login, so it can only download what is public.
 
-The host still runs an [image built elsewhere](rfc/BOX-1-alpine-image.md) with its tools already installed, rather than provisioning itself after boot. That design dates from when it had only IPv6, and `make image-qualify` still tests the image without IPv4.
+The host still runs an [image built elsewhere](rfc/BOX-1-alpine-image.md) with its tools already installed, rather than provisioning itself after boot. `make image-qualify` tests the image without IPv4.
 
 ## Owners
 
@@ -48,13 +48,13 @@ Measured on 2026-12-22 on the `e2-micro` (2 shared vCPUs, 963 MB of memory), wit
 
 CPU is the limit, not memory or disk. Short bursts run at full speed, then Google throttles the instance. So the host takes one lightweight lane: editing, affected tests, commits, and jobs that mostly wait. Full suites and builds run on Threadripper. A second lane that needs CPU is not justified; one that mostly waits would fit in memory.
 
-When this was measured, the host could not reach GitHub, so repositories and pinned tools were pushed to it from Threadripper and fetched back from there. It can download from GitHub since 2026-12-23, but has no login there, so commits still leave it that way. `/dev/shm` is mounted `noexec`, so tests need `TMPDIR` on disk.
+When this was measured, the host could not reach GitHub, so repositories and pinned tools were pushed to it from Threadripper and fetched back from there. With the exit node on it can download from GitHub, but it has no login there, so commits still leave it that way. `/dev/shm` is mounted `noexec`, so tests need `TMPDIR` on disk.
 
 ## Budgets
 
 | Budget | Target | Measured |
 | --- | --- | --- |
-| Fixed hosting cost | $0 a month | About $3.72 for the external IPv4 address, from credits; the rest is within Google's free allowance |
+| Fixed hosting cost | $0 a month | $0 while within Google's free allowance |
 | Idle memory used by boxes on the host | 20 MiB or less | |
 | Idle CPU used by boxes on the host | 0.1% or less | |
 | Idle outbound traffic | 100 MB a month or less | |
