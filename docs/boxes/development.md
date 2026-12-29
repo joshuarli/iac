@@ -11,6 +11,29 @@ Run these commands in `boxes/`, or as `make -C boxes TARGET` from the root of th
 
 Only the `image` commands and the first `make setup` use the network. The tests keep their temporary files in `~/.s/boxes`, because tmux needs short socket paths.
 
+To check a locally loaded candidate development container image on Linux with
+ctrs, run from `boxes/`:
+
+```sh
+timeout -s TERM -k 5 180 agent-admit --name boxes-image-check --memory-max 128M -- \
+  env XSH_MODULE_PATH=lib .tools/bin/xsh tools/container-qualify.xsh -- sha256:IMAGE_ID
+```
+
+It starts disposable Boxes containers with the committed template budget,
+clones a local Git fixture, builds and runs a C program through CMake and Make,
+imports Python modules, and checks timeout and output limits. It needs room in
+the host's agent budget. It does not pull an image or contact the network for
+the checkout. HTTPS trust, representative builds, and lifecycle and recovery
+qualification remain separate checks.
+
+The check prints its scratch path and both container names before starting the
+engine. If the outer timeout fires, cleanup is not guaranteed: a stalled engine
+request may finish later. Before retrying, wait for the engine to settle and
+inspect both printed names with `.tools/bin/ctrs client --host unix:///run/ctrs/docker.sock
+ps --all --filter name=NAME`; also check the matching admission leaf under
+`/sys/fs/cgroup/experimental/agent/`. Remove only the containers and scratch
+directory named by that run after confirming no request is still in flight.
+
 The `boxes-lint` and `boxes-test` workflows run the same commands, for changes to boxes only. IaC's `check` and `ci` workflows skip those changes. Record a local `make check` in the pull request, on Linux as well as macOS.
 
 ## The control host's image

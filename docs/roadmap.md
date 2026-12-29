@@ -108,6 +108,21 @@ The `boxes` command, its host image and their documents live here since 2026-12-
 - The state that OpenTofu last had is kept in `~/backups/boxes-opentofu/` on Threadripper.
 - First command: `cd ~/repos/iac && git pull && make -C boxes setup check`.
 
+### Development container without Alpine
+
+The `container` template still selects the Alpine musl toolchain image. A
+local x86-64 root passed the same [development smoke test](boxes/development.md)
+as the incumbent image with the normal container budget. A production
+replacement needs a release containing the shell fix in
+[ish #132](https://github.com/joshuarli/ish/pull/132), a published non-copyleft
+Make implementation that preserves the existing workload, and qualified
+portable trust acquisition and updates. Rebuild it from published pins and
+qualify HTTPS checkout,
+representative fleet builds, lifecycle, budgets, Git safety and recovery on each
+target. The local x86-64 trial did not prove those gates or ARM64. Existing
+environments retain their stored template. The control host and leased-machine
+Alpine provisioner stay separate; no desktop is required.
+
 The lanes run in parallel. Lanes B, C and D do not wait for the control host or touch live infrastructure.
 
 | Lane | Goal | Now | Then |

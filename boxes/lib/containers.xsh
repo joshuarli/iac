@@ -42,14 +42,15 @@ const TERMINAL = ["--interactive", "--tty", "--detach-keys", "ctrl-@,ctrl-],ctrl
 
 # The kernel lets a group share its limits among groups below it only while no process is in it directly, so the first
 # process of the budget's container moves into a group of its own.
-const HOLD_BUDGET = r"""exec 2>&1; mkdir /sys/fs/cgroup/budget && echo 0 >/sys/fs/cgroup/budget/cgroup.procs && echo ready && exec sleep infinity"""
+# Writing 0 moves the writer, which can be a short-lived child of the shell.
+const HOLD_BUDGET = r"""exec 2>&1; mkdir /sys/fs/cgroup/budget && echo "$$" >/sys/fs/cgroup/budget/cgroup.procs && echo ready && exec sleep infinity"""
 
 # Starts a container below the job's group that agent-admit made, or in another one if it was told to admit nothing. This
 # process makes room for the container by leaving the group for one of its own, and keeps the place until the container has it.
 const ADMITTED = r"""leaf=$0 parent=$1 client=$2 engine=$3
 shift 3
 if [ -d "$leaf" ]; then
-  mkdir "$leaf/start" && echo 0 >"$leaf/start/cgroup.procs" || exit 125
+  mkdir "$leaf/start" && echo "$$" >"$leaf/start/cgroup.procs" || exit 125
   parent=${leaf#/sys/fs/cgroup}
 fi
 exec "$client" client --host "$engine" run --detach --name "${leaf##*/}" --cgroup-parent "$parent" "$@"
