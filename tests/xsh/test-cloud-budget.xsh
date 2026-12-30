@@ -197,12 +197,12 @@ test a_price_that_is_missing_old_or_not_the_only_one_is_refused { |_ctx|
   assert "is not known here" in problem(asked(ready(), [priced(vm, [], noon())?]))
 }
 
-test the_rules_of_this_repository_leave_room_for_one_worker { |ctx|
+test the_rules_of_this_repository_leave_room_for_two_workers { |ctx|
   let root = fs.cwd()?
   let policy = cloud_budget.policy_of(root, schema()?)?
   assert policy.month == 10 * DOLLAR and policy.planned == 8 * DOLLAR + DOLLAR / 2 and policy.export == ""
-  # The free allowance covers the instance of boxes and its disk, and not its address.
-  assert policy.rate == 5000000, f"{policy.rate}"
+  # The free allowance covers the instance of boxes and its disk, and it has no external IPv4 address.
+  assert policy.rate == 0, f"{policy.rate}"
   let dir = test.temp_dir(ctx)?
   let ledger = dir / "ledger"
   let wanted = fixture("arm-worker.toml")?
@@ -213,7 +213,8 @@ test the_rules_of_this_repository_leave_room_for_one_worker { |ctx|
   # The firewall rule costs nothing.
   assert [lease.kind for lease in cloud_budget.load(ledger)?.leases] == ["image", "disk", "instance"]
   assert [lease.architecture for lease in cloud_budget.load(ledger)?.leases] == ["", "", "aarch64"]
-  assert "2026-12 could then cost" in message(cloud_budget.reserve(root, ledger, dir / "two", wanted.project, due, 9, noon())) and cloud_budget.load(ledger)?.leases.len() == 3
+  cloud_budget.reserve(root, ledger, dir / "two", wanted.project, due, 9, noon())?
+  assert "2026-12 could then cost" in message(cloud_budget.reserve(root, ledger, dir / "three", wanted.project, due, 9, noon())) and cloud_budget.load(ledger)?.leases.len() == 6
 }
 
 test what_is_fixed_can_always_be_started_again { |ctx|
@@ -229,7 +230,7 @@ test what_is_fixed_can_always_be_started_again { |ctx|
   assert "has no end" in message(cloud_budget.reserve(root, dir / "ledger", dir / "state", boxes.project, [cloud.Billable(resource: larger, why: cloud.Starts)], null, noon()))
 }
 
-test two_processes_at_once_cannot_exceed_the_budget { |ctx|
+test processes_at_once_cannot_exceed_the_budget { |ctx|
   let dir = test.temp_dir(ctx)?
   let root = fs.cwd()?
   let runner = root / "bootstrap/pinned"
@@ -240,8 +241,8 @@ test two_processes_at_once_cannot_exceed_the_budget { |ctx|
     cloud_budget.record_credit(ledger, credit(noon()))?
     let line = "for each in 1 2 3 4; do sh \"$1\" xsh \"$2\" -- \"$3\" \"$4\" \"$4/state$each\" \"$5\" 9 2>/dev/null && echo admitted & done; wait"
     let out = run.capture --text sh -c $line sh $runner $tool $wanted $ledger (f"{noon()}") ?
-    assert out.stdout == "admitted\n", out.stdout + out.stderr
-    assert cloud_budget.load(ledger)?.leases.len() == 3
+    assert out.stdout == "admitted\nadmitted\n", out.stdout + out.stderr
+    assert cloud_budget.load(ledger)?.leases.len() == 6
   }
 }
 
