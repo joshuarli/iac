@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-1"
+  },
+  "title": "Authenticate private sibling checkout in CI",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The hosted workflow sets `IAC_HOSTED_PUBLIC_ONLY=1` and skips the private Discover checkout, so hosted CI does not currently prove the full four-sibling delegation comparison. Local `make accept-delegation` still requires the pinned Discover revision and an authenticated checkout. Hosted jobs now run; passing the public-only gate does not prove the private comparison.",
+  "recommendation": "Choose and provision the owning read credential or make a policy decision to change discover's visibility, then wire the sibling fetch to that decision without exposing the secret. Until then do not merge pull requests whose CI evidence depends on the delegation sibling checkout.",
+  "scope": [
+    ".github/workflows/check.yml",
+    "lib/workflow.xsh",
+    "tests/fixtures/delegation/integration.toml"
+  ],
+  "decision_ids": [
+    "IAC-1/sibling-access"
+  ]
+}

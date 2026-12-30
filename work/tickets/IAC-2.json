@@ -1,0 +1,17 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-2"
+  },
+  "title": "Move the Stuff native instances onto the engine",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The publisher and both readers on stuff-primary retain their legacy release writer. The shared edge now uses Threadripper's Caddy and identity services. Where: inventory/workloads/stuff.toml; inventory/workloads/edge.toml; inventory/services/{stuff,edge}.toml; lib/adapters/{stuff,edge}.xsh.",
+  "recommendation": "After STUF-147, add the native workload with reader drain and the existing restart budget. Verify the live release before dropping the three legacy records.",
+  "scope": [
+    "inventory/workloads/stuff.toml",
+    "inventory/workloads/edge.toml"
+  ]
+}

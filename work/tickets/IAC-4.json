@@ -1,0 +1,17 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-4"
+  },
+  "title": "Provider configuration stays read-only",
+  "priority": "P4",
+  "state": "open",
+  "problem": "On 2026-12-13 the owner decided that iac keeps verifying the Cloudflare zone, tunnel, DNS records and publication host read-only and does not own them. This ticket records the boundary so a later campaign does not treat it as unfinished.",
+  "recommendation": "Revisit only with an explicit owner grant and a token supplied as a file reference.",
+  "scope": [
+    "inventory/shared/cloudflare.toml",
+    "lib/adapters/stuff.xsh"
+  ]
+}

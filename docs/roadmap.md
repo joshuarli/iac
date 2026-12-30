@@ -102,7 +102,7 @@ Spot Fleet, Auto Scaling, reserved capacity, savings plans, NAT gateways, load b
 
 ## Boxes
 
-The `boxes` command, its host image and their documents live here since 2026-12-23, with their history from `joshuarli/boxes`. Read the [charter](boxes/charter.md) before design decisions. Tickets keep their `BOX-` numbers in [TODO-boxes.md](../TODO-boxes.md).
+The `boxes` command, its host image and their documents live here since 2026-12-23, with their history from `joshuarli/boxes`. Read the [charter](boxes/charter.md) before design decisions. Tickets keep their `BOX-` numbers in [work/tickets](../work/tickets).
 
 - Threadripper runs the full suites and builds. What the control host is good for is in [What the control host can do](boxes/architecture.md#what-the-control-host-can-do).
 - The state that OpenTofu last had is kept in `~/backups/boxes-opentofu/` on Threadripper.
@@ -279,7 +279,7 @@ The XSH port passed 428 tests and inventory validation. `make accept-engine`, `m
 
 LIFE (closed):
 
-2026-12-13: LIFE is closed. The owner closed it with handoffs: the remaining work is ticketed in `TODO.md` (IAC-2 Stuff native and edge Caddy/identity after STUF-147, IAC-3 the smolrunners deploy after the owner's GitHub App, IAC-4 provider configuration stays read-only). The close report is `docs/report.md`.
+2026-12-13: LIFE is closed. The owner closed it with handoffs: the remaining work is ticketed in `work/tickets/` (IAC-2 Stuff native and edge Caddy/identity after STUF-147, IAC-3 the smolrunners deploy after the owner's GitHub App, IAC-4 provider configuration stays read-only). The close report is `docs/report.md`.
 
 Reliability follow-up (2026-12-13, after an external review), pushed to `master`:
 - `27f6dfc`: every run holds an `flock` claim under the controller's state directory; settle proves the owning process is gone (same host) or needs `iac settle --takeover RUN` (another controller). Two-process race proven in `make accept-life`.
@@ -361,7 +361,7 @@ Immediate work is the [fewer and faster](#campaign-fewer-and-faster) campaign; L
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance |
 | --- | --- | --- | --- | --- |
-| IAC-1 | IAC | `AGENTS.md`, `README.md`, `TODO.md`, `Makefile`, `.gitignore`, `bin/iac`, `tools/iac/`, `inventory/hosts.toml`, `inventory/scopes.toml`, `tests/` | None | `make check` exits 0; each malformed fixture is rejected with a located diagnostic; `iac inventory` lists the six host records and every scope |
+| IAC-1 | IAC | `AGENTS.md`, `README.md`, `work/tickets/`, `Makefile`, `.gitignore`, `bin/iac`, `tools/iac/`, `inventory/hosts.toml`, `inventory/scopes.toml`, `tests/` | None | `make check` exits 0; each malformed fixture is rejected with a located diagnostic; `iac inventory` lists the six host records and every scope |
 | IAC-2 | IAC | [historical Python observe and transport modules](https://github.com/joshuarli/iac/tree/1d09dc57420127d4974a912dc275febbd359459e/tools/iac), [historical test_observe.py](https://github.com/joshuarli/iac/blob/1d09dc57420127d4974a912dc275febbd359459e/tests/test_observe.py), `tests/fixtures/obs/` | IAC-1 | `make accept-observe` snapshots lisa, threadripper, stuff-primary and stats-recovery-vm read-only and validates each snapshot; no write outside `.work/` |
 | IAC-3 | IAC | `inventory/` service and shared entries, [historical status.py](https://github.com/joshuarli/iac/blob/1d09dc57420127d4974a912dc275febbd359459e/tools/iac/status.py), [historical test_status.py](https://github.com/joshuarli/iac/blob/1d09dc57420127d4974a912dc275febbd359459e/tests/test_status.py) | IAC-2 | `make accept-ledger` creates the minimal entry for every live resource with one writer and one state, lists each legacy writer with its removal item, and later scope items enrich those entries |
 | IAC-4 | IAC | `inventory/artifacts/`, [historical artifacts.py](https://github.com/joshuarli/iac/blob/1d09dc57420127d4974a912dc275febbd359459e/tools/iac/artifacts.py), [historical test_artifacts.py](https://github.com/joshuarli/iac/blob/1d09dc57420127d4974a912dc275febbd359459e/tests/test_artifacts.py) | IAC-1 | `make accept-artifacts` verifies the observed stats, stuff and discover identities, rejects a wrong digest and a selected artifact with no digest, and keeps an unknown revision `unverified` |
