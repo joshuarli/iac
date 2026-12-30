@@ -3,13 +3,20 @@ name: check
 on:
   push:
     branches: [master]
-    paths-ignore: &boxes
+    paths-ignore:
       - boxes/**
       - docs/boxes/**
       - bin/boxes
       - .github/workflows/boxes-*.yml
   pull_request:
-    paths-ignore: *boxes
+    paths-ignore:
+      - boxes/**
+      - docs/boxes/**
+      - bin/boxes
+      - .github/workflows/boxes-*.yml
+      - .github/workflows/fleet-policy.yml
+      - docs/roadmap.md
+      - work/**
   workflow_dispatch:
 
 permissions:
