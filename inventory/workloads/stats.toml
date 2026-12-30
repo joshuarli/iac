@@ -143,10 +143,15 @@ pidfile="/run/${RC_SVCNAME}.pid"
 output_log="/var/log/stats.log"
 error_log="/var/log/stats.log"
 
+# Agents of every local user read resource warnings from this socket.
+export STATS_AWARENESS_SOCKET="/run/stats/awareness-v1.sock"
+
 # The block-latency probe reads tracepoint ids below tracefs; keep it readable
 # by the stats group only. Best effort: the agent omits the block group otherwise.
 start_pre() {
 	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	checkpath -d -m 0755 -o stats:stats "${STATS_AWARENESS_SOCKET%/*}" ||
+		ewarn "stats: no socket directory; local resource warnings will be unavailable"
 	case "$("$command" --help 2>&1)" in
 		*--bounding-set*)
 			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
@@ -165,6 +170,13 @@ depend() {
 	need net
 	after firewall
 }
+'''
+
+[[environments.config]]
+path = "/usr/local/bin/stats"
+mode = "0755"
+content = '''#!/bin/sh
+exec /opt/stats-agent/current/stats "$@"
 '''
 
 [environments.account]
@@ -229,10 +241,15 @@ pidfile="/run/${RC_SVCNAME}.pid"
 output_log="/var/log/stats.log"
 error_log="/var/log/stats.log"
 
+# Agents of every local user read resource warnings from this socket.
+export STATS_AWARENESS_SOCKET="/run/stats/awareness-v1.sock"
+
 # The block-latency probe reads tracepoint ids below tracefs; keep it readable
 # by the stats group only. Best effort: the agent omits the block group otherwise.
 start_pre() {
 	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	checkpath -d -m 0755 -o stats:stats "${STATS_AWARENESS_SOCKET%/*}" ||
+		ewarn "stats: no socket directory; local resource warnings will be unavailable"
 	case "$("$command" --help 2>&1)" in
 		*--bounding-set*)
 			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
@@ -251,6 +268,13 @@ depend() {
 	need net
 	after firewall
 }
+'''
+
+[[environments.config]]
+path = "/usr/local/bin/stats"
+mode = "0755"
+content = '''#!/bin/sh
+exec /opt/stats-agent/current/stats "$@"
 '''
 
 [environments.account]
@@ -315,10 +339,15 @@ pidfile="/run/${RC_SVCNAME}.pid"
 output_log="/var/log/stats.log"
 error_log="/var/log/stats.log"
 
+# Agents of every local user read resource warnings from this socket.
+export STATS_AWARENESS_SOCKET="/run/stats/awareness-v1.sock"
+
 # The block-latency probe reads tracepoint ids below tracefs; keep it readable
 # by the stats group only. Best effort: the agent omits the block group otherwise.
 start_pre() {
 	test -x /opt/stats-agent/current/stats || { eerror "no current stats agent release"; return 1; }
+	checkpath -d -m 0755 -o stats:stats "${STATS_AWARENESS_SOCKET%/*}" ||
+		ewarn "stats: no socket directory; local resource warnings will be unavailable"
 	case "$("$command" --help 2>&1)" in
 		*--bounding-set*)
 			command_args="--bounding-set=-all,+bpf,+perfmon --inh-caps=+bpf,+perfmon --ambient-caps=+bpf,+perfmon --reuid=stats --regid=stats --clear-groups $agent_args"
@@ -337,6 +366,13 @@ depend() {
 	need net
 	after firewall
 }
+'''
+
+[[environments.config]]
+path = "/usr/local/bin/stats"
+mode = "0755"
+content = '''#!/bin/sh
+exec /opt/stats-agent/current/stats "$@"
 '''
 
 [environments.account]
