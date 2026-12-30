@@ -1,4 +1,4 @@
-##! Qualify a leased machine's image: start it as AWS would, with a pretended metadata service and a pretended Tailscale, and watch it work and end.
+##! Qualify a leased machine's image: start it as AWS or Google would, with a pretended metadata service and a pretended Tailscale, and watch it work and end.
 ##! usr's host/alpine/vm/module.sh runs this like guests.xsh. Usage: worker_guests.xsh WORK DISK ISO SHARE SSH KEY XSH
 
 use vmlib.vm
@@ -16,7 +16,7 @@ const EXTENDED = 150
 const SECOND = 1000000000
 
 # `address` is where the metadata service is over IPv4. The other one, which the machine reaches over IPv6, is always there with a network.
-type Place = {address: Str, disks: Int, network: Bool}
+type Place = {address: Str, disks: Int, network: Bool, google: Bool}
 type Test = {name: Str, work: Path, started: Int, port: Int, booted: machines.Booted}
 type Setting = {work: Path, base: Path, share: Path, ssh: Path, key: Path, xsh: Path, machine: hardware.Hardware}
 
@@ -35,6 +35,7 @@ proc begin(setting: Setting, name: Str, place: Place, user_data: Str) -> Result[
   let service = work / "metadata"
   service.mkdir()
   (service / "requests").write("")
+  if place.google { (service / "google").write("") }
   if user_data != "" { (service / "user-data").write(user_data) }
   let overlay = work / "boot.qcow2"
   run qemu-img create -q -f qcow2 -b (setting.base) -F qcow2 $overlay $SIZE
@@ -100,7 +101,7 @@ proc check_tools(remote: machines.Remote) {
 }
 
 proc good(setting: Setting) {
-  let test = begin(setting, "good", Place("169.254.169.254", 2, true), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?
+  let test = begin(setting, "good", Place("169.254.169.254", 2, network: true, google: false), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?
   errdefer { let _ = vm.stop(test.booted.running) }
   let offset = said(test, f"worker: ready {LEASE}", 120)?
   passed(test.name, f"ready after {(time.monotonic()? - test.started) / 1000000} ms")
@@ -145,13 +146,14 @@ proc good(setting: Setting) {
 proc taken_back(setting: Setting) {
   var tests: List[Test] = []
   errdefer { for test in tests { let _ = vm.stop(test.booted.running) } }
-  for name in ["spot", "rebalance"] {
-    # Only the IPv6 address answers here.
-    tests += [begin(setting, name, Place("169.254.169.251", 0, true), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?]
+  for name in ["spot", "rebalance", "preempted"] {
+    # At AWS only the IPv6 address answers here, and Google has none.
+    let google = name == "preempted"
+    tests += [begin(setting, name, Place(if google { "169.254.169.254" } else { "169.254.169.251" }, 0, network: true, google: google), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?]
   }
   for test in tests {
     let _ = said(test, f"worker: ready {LEASE}", 120)?
-    passed(test.name, "ready with a metadata service that has only its IPv6 address, and without local disks")
+    passed(test.name, f"ready with a metadata service {if test.name == "preempted" { "of Google" } else { "that has only its IPv6 address" }}, and without local disks")
   }
   let noticed = time.now()
   for test in tests {
@@ -160,12 +162,14 @@ proc taken_back(setting: Setting) {
   }
   for test in tests {
     let _ = said(test, "worker: draining for", 15)?
-    let _ = said(test, f"pretended hook: {test.name}", 15)?
+    let _ = said(test, f"pretended hook: {if test.name == "preempted" { "spot" } else { test.name }}", 15)?
     passed(test.name, f"it drains {time.now() - noticed} ms after the notice")
   }
   for test in tests {
-    let at = ended(test, 130)?
-    if at - noticed > 125000 or at - noticed < 100000 { return Err(machines.failed(f"{test.name}: it ended {at - noticed} ms after the notice")) }
+    # Google deletes a machine by itself, so there it switches itself off a minute later.
+    let later = if test.name == "preempted" { 60000 } else { 0 }
+    let at = ended(test, 190)?
+    if at - noticed - later > 125000 or at - noticed - later < 100000 { return Err(machines.failed(f"{test.name}: it ended {at - noticed} ms after the notice")) }
     passed(test.name, f"it switched itself off {at - noticed} ms after the notice")
   }
 }
@@ -179,7 +183,7 @@ proc refused(setting: Setting) {
     {name: "late", text: json.encode(good.set("ends", time.now() / 1000 - 60))?, said: "the end of the lease has passed"},
   ]
   for wrong in cases {
-    let test = begin(setting, wrong.name, Place("169.254.169.254", 0, true), wrong.text)?
+    let test = begin(setting, wrong.name, Place("169.254.169.254", 0, network: true, google: false), wrong.text)?
     errdefer { let _ = vm.stop(test.booted.running) }
     let _ = said(test, wrong.said, 120)?
     let _ = said(test, "worker: switching off: this machine has no lease", 15)?
@@ -197,7 +201,7 @@ proc main() {
   guest.poweroff(booted.rig, booted.running)
 
   # It waits for a quarter of an hour, so the others run meanwhile.
-  let dead = begin(setting, "dead", Place("", 0, false), "")?
+  let dead = begin(setting, "dead", Place("", 0, network: false, google: false), "")?
   errdefer { let _ = vm.stop(dead.booted.running) }
   refused(setting)
   taken_back(setting)

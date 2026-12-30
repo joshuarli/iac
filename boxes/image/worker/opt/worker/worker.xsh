@@ -16,12 +16,15 @@ const USER = "josh"
 const HOME = p"/home/josh"
 const LABEL = "worker-home"
 # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html
-const SERVICES = ["http://169.254.169.254", "http://[fd00:ec2::254]"]
-const USER_DATA = "user-data"
+const AMAZON = ["http://169.254.169.254", "http://[fd00:ec2::254]"]
+# https://docs.cloud.google.com/compute/docs/metadata/querying-metadata
+const GOOGLE = "http://169.254.169.254/computeMetadata/v1"
 # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html
 const SPOT = "meta-data/spot/instance-action"
 # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/rebalance-recommendations.html
 const REBALANCE = "meta-data/events/recommendations/rebalance"
+# https://docs.cloud.google.com/compute/docs/instances/create-use-spot
+const PREEMPTED = "instance/preempted"
 # Only a disk that AWS calls this is erased. A volume that keeps something is an "Amazon Elastic Block Store".
 const LOCAL_DISK = "Amazon EC2 NVMe Instance Storage"
 const SECOND = 1000000000
@@ -29,10 +32,14 @@ const LOOK = 5s
 # A machine that nobody can reach by then is of no use.
 const PATIENCE = 900 * SECOND
 const REFUSED = 2
+# Google deletes a machine up to 30 seconds after its end, but keeps one that switched itself off, with a disk that costs something:
+# https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime
+const DELETED = 60s
 
 error WorkerError = Failed(message: Str)
 
-type Service = {address: Str, token: Str}
+enum Owner: Str { Amazon = "amazon", Google = "google" }
+type Service = {owner: Owner, address: Str, token: Str}
 type Tailnet = {BackendState: Str}
 
 pure failed(message: Str) -> Error {
@@ -49,16 +56,21 @@ proc say(message: Str) {
 # --- The metadata service --------------------------------------------------
 
 proc connect() -> Result[Service, Error] {
-  for address in SERVICES {
+  for address in AMAZON {
     let asked = net.request({method: "PUT", url: f"{address}/latest/api/token", headers: [{name: "X-aws-ec2-metadata-token-ttl-seconds", value: "21600"}], timeout: 2s, max_body_bytes: 1024, redirects: 0})
-    if let Ok(reply) = asked { return Ok(Service(address:, token: reply.body as Str)) when reply.status == 200 }
+    if let Ok(reply) = asked { return Ok(Service(owner: .Amazon, address:, token: reply.body as Str)) when reply.status == 200 }
   }
+  let google = Service(owner: .Google, address: GOOGLE, token: "")
+  if let Ok(found) = told(google, "instance/id") { return Ok(google) when found != null }
   Err(failed("the metadata service does not answer"))
 }
 
 # What is at PATH, or null if there is nothing.
 proc told(service: Service, path: Str) -> Result[Str?, Error] {
-  let reply = net.request({method: "GET", url: f"{service.address}/latest/{path}", headers: [{name: "X-aws-ec2-metadata-token", value: service.token}], timeout: 2s, max_body_bytes: 65536, redirects: 0})?
+  let google = service.owner == .Google
+  let url = if google { f"{service.address}/{path}" } else { f"{service.address}/latest/{path}" }
+  let header = if google { {name: "Metadata-Flavor", value: "Google"} } else { {name: "X-aws-ec2-metadata-token", value: service.token} }
+  let reply = net.request({method: "GET", url: url, headers: [header], timeout: 2s, max_body_bytes: 65536, redirects: 0})?
   match reply.status {
     200 => Ok(reply.body as Str)
     404 => Ok(null)
@@ -67,13 +79,15 @@ proc told(service: Service, path: Str) -> Result[Str?, Error] {
 }
 
 proc notice(service: Service) -> Result[worker_rules.Reason?, Error] {
+  if service.owner == .Google { return Ok(if told(service, PREEMPTED)? == "TRUE" { .Spot } else { null }) }
   return Ok(.Spot) when told(service, SPOT)? != null
   return Ok(.Rebalance) when told(service, REBALANCE)? != null
   Ok(null)
 }
 
 proc user_data() -> Result[worker_rules.Boot, Error] {
-  guard let text = told(connect()?, USER_DATA)? else { return Err(worker_rules.RuleError.Refused("there is no user data")) }
+  let service = connect()?
+  guard let text = told(service, if service.owner == .Google { "instance/attributes/user-data" } else { "user-data" })? else { return Err(worker_rules.RuleError.Refused("there is no user data")) }
   worker_rules.accepted(text, time.now() / 1000)
 }
 
@@ -165,10 +179,11 @@ proc complain(message: Str) {
 
 # --- The end ---------------------------------------------------------------
 
-proc off(why: Str) {
+proc off(why: Str, owner: Owner? = null) {
   say(f"switching off: {why}")
   # An ephemeral node that logs out leaves the tailnet at once.
   let _ = run.capture --text --timeout=5s tailscale logout
+  if owner == .Google { time.sleep(DELETED) }
   let _ = linux.poweroff()
   p"/proc/sysrq-trigger".write("o")
 }
@@ -213,11 +228,12 @@ proc watch() {
   p"/proc/self/oom_score_adj".write("-1000")
   var starting: ProcessHandle? = null
   var service: Service? = null
+  var owner: Owner? = null
   var drain: worker_rules.Drain? = null
   loop {
     let ready = (NOW / "ready").exists()?
     return off("nobody can reach this machine") when !ready and time.boottime()? > PATIENCE
-    if service == null { if let Ok(found) = connect() { service = found } }
+    if service == null { if let Ok(found) = connect() { service = found; owner = found.owner } }
     var said: worker_rules.Reason? = null
     if let known = service {
       match notice(known) {
@@ -227,7 +243,7 @@ proc watch() {
     }
     let found = decide(drain, said)?
     if let now = found {
-      return off(f"{now.reason}") when now.off <= time.boottime()?
+      return off(f"{now.reason}", owner) when now.off <= time.boottime()?
       if drain == null {
         if let Err(failure) = begin_drain(now) { complain(failure.message) }
       }
