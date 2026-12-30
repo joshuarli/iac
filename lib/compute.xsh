@@ -55,5 +55,5 @@ export type Leftovers = proc() [env, fs, net, time, error] -> Result[List[Leftov
 export type Remove = proc(leftover: Leftover) [env, fs, net, time, error] -> Result[Unit, Error]
 
 ## A provider. `machines` and `leftovers` list only what carries this fleet's tag, in every region that is used. `end` and `remove` may be repeated,
-## and return once the provider has accepted them, not when the thing is gone.
-export type Provider = {name: Str, offers: Offers, credits: Credits, launch: Launch, machines: Machines, prolong: Prolong, end: End, leftovers: Leftovers, remove: Remove}
+## and return once the provider has accepted them, not when the thing is gone. `prolong` is null if the provider cannot move the end of a machine that runs.
+export type Provider = {name: Str, offers: Offers, credits: Credits, launch: Launch, machines: Machines, prolong: Prolong?, end: End, leftovers: Leftovers, remove: Remove}

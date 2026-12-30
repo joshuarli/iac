@@ -121,10 +121,10 @@ proc perform(action: Str, schema: Map[Any], wanted: cloud.Declaration, directory
   Ok()
 }
 
-# Ask Google about every lease that is open. One that cannot be asked about goes on counting, and does not keep the others from being asked about.
+# Ask Google about every lease that is open, except those of leased machines, which `boxes gc` looks after. One that cannot be asked about goes on counting, and does not keep the others from being asked about.
 proc reconciled(ledger: Path) -> Result[Bool, Error] {
   var whole = true
-  let open = [lease for lease in cloud_budget.load(ledger)?.leases if lease.released == null and lease.provider == cloud_budget.GOOGLE]
+  let open = [lease for lease in cloud_budget.load(ledger)?.leases if lease.released == null and lease.provider == cloud_budget.GOOGLE and lease.worker == null]
   if open.is_empty() { print "nothing is open" }
   var tokens: Map[Str] = {}
   for lease in open {

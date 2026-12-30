@@ -64,7 +64,9 @@ test simultaneous_repetitions_act_once {
     assert jobs == ["1\n" for _i in range(6)]
     let removals = range(6) |> par-map(jobs: 6) { |_i| support.boxes(data, ["--operation", "b000000000000003", "rm", "box-1"])?.code }
     assert removals == [0 for _i in range(6)]
-    assert support.names(data / "environments")?.len() == 2 and support.names(data / "locks")? == []
+    # A command that finds the record busy at its end leaves its lock for the next change to delete.
+    let _ = support.succeed(data, ["rm", "box-2"])?
+    assert support.names(data / "environments")?.len() == 1 and support.names(data / "locks")? == []
   }
 }
 
