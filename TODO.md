@@ -1,9 +1,20 @@
 Prefix: IAC
-Next: 7
+Next: 8
 
 # TODO
 
 See the [roadmap](docs/roadmap.md) to resume work. [Boxes tickets](TODO-boxes.md) keep their original IDs. Run `todo --file TODO-boxes.md check` to validate them.
+
+### IAC-7 · P1 · Remove the control host's external IPv4 address
+
+- **Area:** Boxes / budget
+- **Where:** inventory/cloud/boxes.toml; boxes/runbook/README.md
+- **Problem:** The address costs about $3.72 a month from credits. January's allowance is charged from the first of the month.
+- **Recommendation:** Follow the steps in [the prepared change](https://github.com/joshuarli/iac/pull/83), and merge it only after the plan is applied.
+- **Blocked by:** owner: decision:IAC-7/ipv4
+- **Acceptance:** A fresh plan shows no change, and the host answers over the tailnet after one restart.
+- **Fix with:** none
+- **Effort:** S
 
 ### IAC-1 · P2 · Authenticate private sibling checkout in CI
 
