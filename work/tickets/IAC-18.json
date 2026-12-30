@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-18"
+  },
+  "title": "boxes acquire cannot lease a machine from Google",
+  "priority": "P2",
+  "state": "open",
+  "problem": "`boxes acquire` knows AWS and Azure. The Axion trial of 2026-12-27 used the cloud engine directly, so its worker had no lease, did not join the tailnet and took no fleet work. Three things are missing. The worker image reads its boot data and its notices only from AWS's metadata service (`SERVICES` in boxes/image/worker/opt/worker/worker.xsh), and worker-host.sh sets AWS's time servers. The ARM64 image has no launcher until usr pins one, so `worker idle` fails and jobs run without a budget. And `providers()` in tools/compute.xsh has no Google. Google also differs in one way that `compute.Provider` does not allow for: it changes the end of an instance only while that is stopped (https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime). `boxes renew` writes the later end into the ledger before it asks the provider, so at Google the ledger would be wrong and every `boxes gc` would ask again.",
+  "recommendation": "In this order. First let the worker read Google's metadata service, for its boot data, the notice that a Spot instance is taken back and the time server, and show it in QEMU with a pretended service as for AWS. Then add the provider: let a provider say that it cannot prolong, and have `renew` refuse before it changes the ledger; make each instance with `scheduling.terminationTime` set to the end of its lease, the termination action DELETE and a boot disk that is deleted with it; name it `iac-trial-` and the lease, which the engine's role already allows; take prices from lib/cloud_prices.xsh, whose Spot prices are too old after 7 days; and send a request ID, so that asking twice makes one machine. `cloud.xsh costs reconcile` must leave out leases with a `worker`, because it knows no resource of that kind. Test all of it against tests/support/fake_google.xsh. Last, lease one n4a-standard-8 for 15 minutes. That needs the launcher for ARM64, and the control host's IPv4 address gone (IAC-7), or there is little room in the month's budget.",
+  "scope": [
+    "boxes/image/worker",
+    "lib/compute.xsh",
+    "lib/compute_life.xsh",
+    "lib/cloud_prices.xsh",
+    "tools/cloud.xsh",
+    "tools/compute.xsh"
+  ]
+}
