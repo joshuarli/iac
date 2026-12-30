@@ -5,6 +5,17 @@ Next: 8
 
 See the [roadmap](docs/roadmap.md) to resume work. [Boxes tickets](TODO-boxes.md) keep their original IDs. Run `todo --file TODO-boxes.md check` to validate them.
 
+### IAC-7 · P1 · Remove the control host's external IPv4 address
+
+- **Area:** Boxes / budget
+- **Where:** inventory/cloud/boxes.toml; boxes/runbook/README.md
+- **Problem:** The address costs about $3.72 a month from credits. January's allowance is charged from the first of the month.
+- **Recommendation:** Follow the steps in [the prepared change](https://github.com/joshuarli/iac/pull/83), and merge it only after the plan is applied.
+- **Blocked by:** owner: decision:IAC-7/ipv4
+- **Acceptance:** A fresh plan shows no change, and the host answers over the tailnet after one restart.
+- **Fix with:** none
+- **Effort:** S
+
 ### IAC-1 · P2 · Authenticate private sibling checkout in CI
 
 - **Area:** CI / delegation acceptance
@@ -48,16 +59,5 @@ See the [roadmap](docs/roadmap.md) to resume work. [Boxes tickets](TODO-boxes.md
 - **Where:** lib/observe.xsh; inventory/services/
 - **Problem:** `agent-admit` runs its command at `oom_score_adj` 500 and children inherit it, so a service restarted from such a leaf is the first the host kills. That kept the Stats observer down on 2026-12-22. iac clears the score before it starts or restarts a service, but a restart typed by hand in a leaf still raises it and nothing reports it.
 - **Recommendation:** Report a managed service whose main process has a raised score, where the observer already reads the service. Drop this ticket if hand restarts stop.
-- **Fix with:** none
-- **Effort:** S
-
-### IAC-7 · P1 · Remove the control host's external IPv4 address
-
-- **Area:** Boxes / budget
-- **Where:** inventory/cloud/boxes.toml; boxes/runbook/README.md
-- **Problem:** The address costs about $3.72 a month from credits. January's allowance is charged from the first of the month.
-- **Recommendation:** Follow the steps in [the prepared change](https://github.com/joshuarli/iac/pull/83), and merge it only after the plan is applied.
-- **Blocked by:** owner: decision:IAC-7/ipv4
-- **Acceptance:** A fresh plan shows no change, and the host answers over the tailnet after one restart.
 - **Fix with:** none
 - **Effort:** S
