@@ -84,11 +84,9 @@ test hosts_say_what_usr_keeps_current {
   assert check.optional(document, "schema") == 1
   let hosts = check.optional(document, "hosts").require(List[inventory.Standing])?
   let current = [host.name for host in hosts if "checkouts" in host.reconcile]
-  assert current == ["sentry", "threadripper"], current.join(" ")
+  assert current == ["m1-max", "sentry", "threadripper"], current.join(" ")
   let lisa = [host for host in hosts if host.name == "lisa"][0]
   assert lisa.retiring and lisa.reconcile.is_empty()
-  let m1 = [host for host in hosts if host.name == "m1-max"][0]
-  assert m1.retiring and m1.reconcile.is_empty()
   let boxes = [host for host in hosts if host.name == "boxes"][0]
   assert boxes.tailnet == "100.109.32.84" and boxes.reconcile.is_empty()
 }
