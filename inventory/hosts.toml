@@ -46,7 +46,8 @@ provisioner = { profile = "server", revision = "2137ac89ba0a3c4478c0b3c20f03c809
 
 [hosts.m1-max]
 lifecycle = "static"
-reconcile = ["usr", "checkouts"]
+retiring = true
+reconcile = []
 kind = "workstation"
 managed = false
 transport = "unknown"
