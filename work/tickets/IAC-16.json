@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-16"
+  },
+  "title": "Decide whether to keep the adoption commands",
+  "priority": "P4",
+  "state": "open",
+  "problem": "plan, apply, accept, render, observe and their adapters are up to 6,798 lines. No script or Makefile in the ten repositories searched calls them, and apply accepts only an empty plan. They are also the only proof that production matches the records.",
+  "recommendation": "Keep them.",
+  "done_when": [
+    "docs/roadmap.md records the choice. If they go, their acceptance targets and docs go with them."
+  ],
+  "scope": [
+    "docs/roadmap.md"
+  ],
+  "decision_ids": [
+    "IAC-16/adoption-commands"
+  ]
+}
