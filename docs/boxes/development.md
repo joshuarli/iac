@@ -88,7 +88,7 @@ On the disk is what every worker needs: Alpine edge with `linux-stable`, git, cl
 
 `image/worker` holds the files as they are on the disk. The OpenRC service `worker` runs `worker run`, which does everything that must not fail: it looks at the end of the lease every five seconds and switches the machine off. All else is `worker start`, a child that it starts again until it succeeds:
 
-1. It reads the user data from the metadata service, at 169.254.169.254 or fd00:ec2::254, with a token.
+1. It reads the user data from the metadata service: at AWS from 169.254.169.254 or fd00:ec2::254, with a token, and at Google the attribute `user-data` from 169.254.169.254.
 2. It checks every field, and keeps the lease in `/var/lib/worker/lease.json` without the tailnet key. A machine whose user data is missing or wrong says why on the console, without repeating a value, and switches itself off.
 3. It names the machine after its lease and puts the SSH keys into `/etc/ssh/worker_keys`.
 4. If there are NVMe disks that AWS calls "Amazon EC2 NVMe Instance Storage", it joins them into one, as RAID 0, and moves the home directory there, on XFS with reflinks. Swap stays on the partition that usr makes.
@@ -104,14 +104,14 @@ Others rely on these, over SSH as `josh`:
 | `worker renew ENDS` | Moves the end to `ENDS`, in seconds since 1970, and prints it. It fails if that has passed, is more than a week ahead, or the machine is already draining |
 | `worker idle` | Prints for how many seconds no job of `agent-admit` has run, and 0 while one does |
 
-**The end.** The machine is switched off at `ends` by the time of day or by the time since it started, whichever comes first, so setting the clock cannot prolong a lease. AWS deletes it then, if its instance-initiated shutdown behavior is `terminate`. A machine that is not ready 15 minutes after it started, for example because the network never came, switches itself off as well.
+**The end.** The machine is switched off at `ends` by the time of day or by the time since it started, whichever comes first, so setting the clock cannot prolong a lease. AWS deletes it then, if its instance-initiated shutdown behavior is `terminate`. Google deletes a machine at the end that it was made with, but keeps the disk of one that switched itself off before. So there the machine waits a minute to be deleted, and switches itself off only if that does not happen. A machine that is not ready 15 minutes after it started, for example because the network never came, switches itself off as well.
 
-**Draining** begins 120 seconds before the end, or when the metadata service has a Spot interruption notice or a rebalance recommendation; then 110 seconds are left. `agent-admit` starts nothing more, every job gets SIGTERM, and each program in `/etc/worker/drain.d` is started as root with `WORKER_REASON` (`ended`, `spot` or `rebalance`) and `WORKER_SECONDS`. Nothing waits for them beyond that.
+**Draining** begins 120 seconds before the end, or when the metadata service has a Spot interruption notice or a rebalance recommendation, or at Google says `preempted`; then 110 seconds are left. `agent-admit` starts nothing more, every job gets SIGTERM, and each program in `/etc/worker/drain.d` is started as root with `WORKER_REASON` (`ended`, `spot` or `rebalance`) and `WORKER_SECONDS`. Nothing waits for them beyond that.
 
 **What gets in.** `/etc/nftables.nft` drops everything that does not come over the tailnet, and rejects connections to the metadata service from every user but root. `josh` may use `doas`, so this keeps a job from reading the user data by accident, not on purpose; the key in it has been used by then, and works once.
 
 ### What the qualification shows
 
-`image/pretend` holds a pretended metadata service and a pretended `tailscale`, which `make worker-qualify` puts on a copy of the disk. The machines have NVMe disks that call themselves what AWS calls them, internet over IPv6 only, and a metadata service at a link-local address. It checks a good start, a second one without the metadata service, a moved end with the clock set back, a Spot notice and a rebalance recommendation with only the IPv6 address, missing and wrong user data, and a machine without a network.
+`image/pretend` holds a pretended metadata service and a pretended `tailscale`, which `make worker-qualify` puts on a copy of the disk. The machines have NVMe disks that call themselves what AWS calls them, internet over IPv6 only, and a metadata service at a link-local address. It checks a good start, a second one without the metadata service, a moved end with the clock set back, a Spot notice and a rebalance recommendation with only the IPv6 address, missing and wrong user data, a machine that Google takes back, and a machine without a network.
 
-It cannot show Amazon's network card, ENA, which QEMU does not have: the build only checks that its driver is in the initramfs. Nor does it show DHCPv6, an exit node, Tailnet Lock, or the console of Graviton. Those need a machine at AWS, with the boot mode `uefi`, ENA support, tokens required and the metadata service's IPv6 endpoint enabled.
+It cannot show Amazon's network card, ENA, or Google's, gVNIC, which QEMU does not have: the build only checks that Alpine has their drivers. Nor does it show DHCPv6, an exit node, Tailnet Lock, or the console of Graviton. Those need a machine at AWS, with the boot mode `uefi`, ENA support, tokens required and the metadata service's IPv6 endpoint enabled.

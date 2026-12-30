@@ -4,6 +4,8 @@ use cloud_role
 use cloud_upload
 use fake_google
 use fake_storage
+use google_machines
+use compute
 
 const PROJECT = "trial-project"
 const ASKED = "IAC_ASKED"
@@ -166,6 +168,23 @@ proc entries(log: Path) -> Result[List[Str], Error] {
   Ok(found)
 }
 
+# A machine from its lease to its end, and a disk that stayed.
+proc leased() {
+  let place = google_machines.Place(project: PROJECT, zone: "us-west1-b", subnet: "boxes-subnet", call:, pause:)
+  let want = compute.Want(arch: "aarch64", vcpus: 8, memory_mib: 1024, disk_gib: 10, spot: true, shared: false, regions: [], machines: [], most_hourly: 0, ipv4: false)
+  let image = "iac-trial-worker"
+  let before = fake_google.known()?
+  fake_google.know({...before, resources: {[f"projects/{PROJECT}/global/images/{image}"]: {name: image, status: "READY", architecture: "ARM64"}}})?
+  let order = compute.Order(lease: "w-1", offer: google_machines.offers(place, want)?[0], image:, disk_gib: 10, ipv4: false, until: 3600, campaign: "c", boot: b"{}")
+  let made = google_machines.launch(place, order, 0)?
+  assert google_machines.machines(place)? == [made]
+  google_machines.end(place, made)?
+  let left = google_machines.leftovers(place)?
+  assert left == []
+  google_machines.remove(place, compute.Leftover(provider: "google", region: made.region, kind: "disk", id: made.id, lease: "w-1", hourly: 0, since: 0))?
+  fake_google.know({...fake_google.known()?, resources: {}})?
+}
+
 test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
   let dir = test.temp_dir(ctx)?
   let google = dir / "google"
@@ -191,6 +210,7 @@ test every_request_has_its_permissions_and_nothing_else_is_asked_for { |ctx|
       env ({IAC_ASKED: dir / "changed"}) { cloud.apply(world, schema, wanted, dir / "state", plan)? }?
     }
     assert fake_google.known()?.resources.is_empty()
+    env ({IAC_ASKED: dir / "changed"}) { leased()? }?
     let source = dir / "image.tar.gz"
     source.write(b"a disk image")?
     let archive = cloud_upload.measured(source, go_on)?

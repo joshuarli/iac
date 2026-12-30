@@ -254,7 +254,7 @@ export const COMMANDS: List[Subcommand] = [
   ),
   Subcommand(
     name: "renew", operands: [LEASED], trailing: false,
-    summary: "Give a leased machine more time, if the budget allows it. Repeat it after an interruption.",
+    summary: "Give a leased machine more time, if the budget allows it. A machine from Google cannot get more. Repeat it after an interruption.",
     flags: [
       Flag(name: "--ttl", value: "TIME", required: true, help: "how long it is needed from now on, such as 4h, and at most 7d"),
       Flag(name: "--max-cost", value: "AMOUNT", required: false, help: "the most that all of it may cost since it was leased (default: what was said before)"),

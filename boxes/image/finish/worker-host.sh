@@ -1,4 +1,4 @@
-# The metadata, name and time services of AWS stay on the machine's own network when everything else goes through an exit node.
+# The metadata, name and time services of AWS and Google stay on the machine's own network when everything else goes through an exit node.
 # Tailscale's own rules begin at 5210.
 cat > /etc/network/interfaces <<'INTERFACES'
 auto lo
@@ -8,15 +8,19 @@ iface lo inet6 loopback
     up ip -6 rule add to fd00:ec2::/32 priority 5000 table main
 INTERFACES
 printf '\nallowinterfaces eth*\nia_na\n' >> /etc/dhcpcd.conf
-# Nearly everything that a worker talks to is behind the internet gateway, which takes no larger packets:
-# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/network_mtu.html
+# Nearly everything that a worker talks to is behind AWS's internet gateway, which takes no packets above 1500 bytes. Google's network takes no
+# larger ones than it says by DHCP, and dhcpcd applies that to IPv4 routes alone:
+# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/network_mtu.html and https://docs.cloud.google.com/vpc/docs/mtu
 cat > /etc/dhcpcd.exit-hook <<'HOOK'
-ip link set dev "$interface" mtu 1500
+mtu=${new_interface_mtu:-$(cat "/sys/class/net/$interface/mtu")}
+[ "$mtu" -le 1500 ] || mtu=1500
+ip link set dev "$interface" mtu "$mtu"
 HOOK
 rc-update --quiet add dhcpcd default
 
-# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-ec2-ntp.html
-sed -i -e 's/^pool pool\.ntp\.org iburst$/server fd00:ec2::123 prefer iburst minpoll 4 maxpoll 4\nserver 169.254.169.123 iburst minpoll 4 maxpoll 4/' /etc/chrony/chrony.conf
+# Only the provider's own server answers, and all of them smear leap seconds alike:
+# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-ec2-ntp.html and https://developers.google.com/time/smear
+sed -i -e 's/^pool pool\.ntp\.org iburst$/server fd00:ec2::123 prefer iburst minpoll 4 maxpoll 4\nserver 169.254.169.123 iburst minpoll 4 maxpoll 4\nserver 169.254.169.254 iburst/' /etc/chrony/chrony.conf
 grep -q '^server fd00:ec2::123 ' /etc/chrony/chrony.conf || fail 'chrony.conf names no pool to replace'
 
 # usr's settings turn GitHub's HTTPS addresses into SSH ones, and a worker holds no key. Git takes the first of two equal rules, and reads this one first.

@@ -50,11 +50,12 @@ boxes costs
 - **The order** is: dedicated before shared, then the price of a physical core, then the name. vCPUs are not compared, because on some machines two of them are one core. If one is full or too dear, the next is asked for.
 - **`--cpus 32`** allows 32 up to 63, so that nobody gets 192 by accident. A range such as `16-32` says it exactly.
 - **`--max-cost`** is for the whole lease at the highest price that the request allows, with the disk and a quarter of an hour in which the machine is still ending. `--ttl` is at most seven days.
+- **`renew` works at AWS and Azure.** Google cannot move the end of a machine that runs, so ask it for enough time at once.
 - **`--ipv4 REASON`** gives the machine an IPv4 address of its own, which costs money. Without it, IPv4 goes through Threadripper.
 
 ## Set up
 
-1. The provider: [AWS](aws.md) needs a key on Threadripper and an image, and [Azure](azure.md) also needs its credit recorded. The image's name goes into `inventory/cloud/compute.toml`.
+1. The provider: [AWS](aws.md) needs a key on Threadripper and an image, and [Azure](azure.md) and [Google](google.md) also need their credit recorded. The image's name goes into `inventory/cloud/compute.toml`.
 2. The tailnet: an OAuth client with only the scope `auth_keys` and only `tag:cloud-worker`. Make it in Tailscale's admin console, under Settings, Trust credentials. Its secret goes into the vault: `vault set TS_WORKER_CLIENT_SECRET`. Threadripper has to be a [signer of the tailnet](https://tailscale.com/docs/features/tailnet-lock). Without the client, `acquire` stops before it reserves anything.
 3. ssh: `~/.ssh/config` needs this line before any `Host`: `Include ~/.local/state/iac/compute/ssh_config`
 4. cron: `*/5 * * * * $HOME/repos/iac/bin/boxes gc >/dev/null`. What went wrong goes to the error output. Do not skip this: the provider ends a machine on time by itself, but only `gc` removes what is left of it and gives its money back to the budget.
