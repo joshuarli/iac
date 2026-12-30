@@ -1,0 +1,17 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "BOX-10"
+  },
+  "title": "Turn Secure Boot back on",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The control host's Alpine image runs with Secure Boot off, because its boot loader is not signed by a key Google's firmware trusts.",
+  "recommendation": "Sign the boot loader and kernel with our own key, enroll that key when the Google Cloud image is created, and qualify a roll with Secure Boot on.",
+  "scope": [
+    "inventory/cloud/boxes.toml",
+    "docs/boxes/rfc/BOX-1-alpine-image.md"
+  ]
+}

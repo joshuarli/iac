@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-6"
+  },
+  "title": "The identity log on Threadripper grows without a limit",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The log is not rotated. On 2026-12-24 it held 339 MB. Caddy rolls its own logs by size under `/var/lib/stats-edge/data/logs`. Where: units/stats/stats-edge-identity.openrc; /var/log/stats-edge/identity.log.",
+  "recommendation": "Give the identity service a bounded log.",
+  "scope": [
+    "units/stats/stats-edge-identity.openrc"
+  ]
+}

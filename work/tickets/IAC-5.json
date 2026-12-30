@@ -1,0 +1,17 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-5"
+  },
+  "title": "Nothing reports a service that was restarted by hand from an admitted leaf",
+  "priority": "P4",
+  "state": "open",
+  "problem": "`agent-admit` runs its command at `oom_score_adj` 500 and children inherit it, so a service restarted from such a leaf is the first the host kills. That kept the Stats observer down on 2026-12-22. iac clears the score before it starts or restarts a service, but a restart typed by hand in a leaf still raises it and nothing reports it. Where: lib/observe.xsh; inventory/services/.",
+  "recommendation": "Report a managed service whose main process has a raised score, where the observer already reads the service. Drop this ticket if hand restarts stop.",
+  "scope": [
+    "lib/observe.xsh",
+    "inventory/services"
+  ]
+}
