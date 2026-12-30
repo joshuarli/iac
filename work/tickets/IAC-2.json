@@ -13,5 +13,11 @@
   "scope": [
     "inventory/workloads/stuff.toml",
     "inventory/workloads/edge.toml"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/stuff",
+      "id": "STUF-147"
+    }
   ]
 }
