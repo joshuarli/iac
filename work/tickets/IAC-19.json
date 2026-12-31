@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-19"
+  },
+  "title": "Let the Mac runner build the macOS files of XSH releases again",
+  "priority": "P1",
+  "state": "open",
+  "problem": "XSH releases since 2026-12-30 have no macOS files, so Laputa cannot pin one. Two things stop the job. The macOS part of the release moved to .github/workflows/release-darwin.yml, and the xsh lane trusts only release.yml. The Mac worker also fails its VM check since about 23:00 UTC that day (operationalz: \"worker canary failed before verified teardown\"), which stops every lane.",
+  "recommendation": "Apply the lane change while no Mac job is running, because it restarts the coordinator. Recover the Mac worker as the smolrunners operations guide describes for a failed canary.",
+  "done_when": [
+    "http://127.0.0.1:8787/operationalz answers 200 on the control host.",
+    "The Release Darwin run for XSH 086ec50a9bb82feea909bd6fce8f08732afc6029 has added its files to that release."
+  ],
+  "scope": [
+    "inventory/workloads/smolrunners.toml"
+  ],
+  "decision_ids": [
+    "IAC-19/darwin-lane"
+  ]
+}

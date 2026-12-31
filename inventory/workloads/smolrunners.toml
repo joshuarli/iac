@@ -181,7 +181,7 @@ name = "xsh"
 github_config = "/etc/smolrunners/github-xsh.json"
 trusted_repositories = ["laputa-systems/xsh"]
 trusted_events = ["workflow_run", "workflow_dispatch"]
-trusted_workflows = [".github/workflows/release.yml"]
+trusted_workflows = [".github/workflows/release.yml", ".github/workflows/release-darwin.yml"]
 trusted_refs = ["refs/heads/master"]
 
 [[lanes]]
