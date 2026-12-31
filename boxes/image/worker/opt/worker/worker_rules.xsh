@@ -12,6 +12,8 @@ export type End = {ends: Int, boot: Int}
 
 ## Why a worker stops working.
 export enum Reason: Str { Ended = "ended", Spot = "spot", Rebalance = "rebalance" }
+## What the provider has said, and for how many seconds the machine can still be used.
+export type Notice = {reason: Reason, seconds: Int}
 ## `off` is when the machine is switched off, in nanoseconds since it started.
 export type Drain = {reason: Reason, off: Int}
 
@@ -28,9 +30,14 @@ const SECOND = 1000000000
 
 ## For how long a worker drains before its lease ends.
 export const DRAIN = 120
-# A Spot instance has two minutes from its notice, which is seen up to a few seconds later:
-# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html
-const NOTICE = 110
+## A Spot instance has two minutes from its notice, which is seen up to a few seconds later:
+## https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html
+export const NOTICE = 110
+# Azure gives a Spot machine only 30 seconds: https://learn.microsoft.com/en-us/azure/virtual-machines/linux/scheduled-events#event-scheduling
+const AZURE_NOTICE = 20
+
+type AzureEvent = {EventType: Str}
+type AzureEvents = {Events: List[AzureEvent]}
 
 pure refused(message: Str) -> RuleError {
   .Refused(message)
@@ -59,6 +66,19 @@ export pure accepted(text: Str, now: Int) -> Result[Boot, RuleError] {
   Ok(boot)
 }
 
+## What Azure keeps in Base64.
+export pure decoded(text: Str) -> Result[Str, RuleError] {
+  guard let plain = text.trim().base64_decode() else { return Err(refused("the user data is not Base64")) }
+  guard let words = plain.utf8() else { return Err(refused("the user data is not text")) }
+  Ok(words)
+}
+
+## Azure lists every event, also those that a machine outlives, such as a pause of a few seconds.
+export pure azure_notice(text: Str) -> Result[Notice?, Error] {
+  let events = json.decode(text)?.require(AzureEvents)?.Events
+  Ok(if "Preempt" in [event.EventType for event in events] { Notice(reason: .Spot, seconds: AZURE_NOTICE) } else { null })
+}
+
 ## The end of a lease, once `now` in milliseconds since 1970 and `boot` in nanoseconds since the start are known.
 export pure end_of(ends: Int, now: Int, boot: Int) -> End {
   End(ends:, boot: boot + ends * SECOND - now * 1000000)
@@ -73,11 +93,11 @@ export pure left(end: End, now: Int, boot: Int) -> Int {
 
 ## Whether a worker drains now, for which reason, and when it is switched off. `before` is what was decided earlier, `until_end` is from `left`,
 ## and `notice` is what the provider has said. A drain never ends later than was decided first.
-export pure drain_of(before: Drain?, until_end: Int, notice: Reason?, boot: Int) -> Drain? {
+export pure drain_of(before: Drain?, until_end: Int, notice: Notice?, boot: Int) -> Drain? {
   var found = before
-  if let reason = notice {
-    let off = boot + NOTICE * SECOND
-    if found == null or found.off > off { found = Drain(reason:, off:) }
+  if let said = notice {
+    let off = boot + said.seconds * SECOND
+    if found == null or found.off > off { found = Drain(reason: said.reason, off:) }
   }
   let end = boot + until_end
   if until_end <= DRAIN * SECOND and found == null { found = Drain(.Ended, end) }

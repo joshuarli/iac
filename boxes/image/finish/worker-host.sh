@@ -1,9 +1,10 @@
-# The metadata, name and time services of AWS and Google stay on the machine's own network when everything else goes through an exit node.
+# The metadata, name, address and time services of the providers stay on the machine's own network when everything else goes through an exit node.
 # Tailscale's own rules begin at 5210.
 cat > /etc/network/interfaces <<'INTERFACES'
 auto lo
 iface lo inet loopback
     up ip rule add to 169.254.0.0/16 priority 5000 table main
+    up ip rule add to 168.63.129.16/32 priority 5000 table main
 iface lo inet6 loopback
     up ip -6 rule add to fd00:ec2::/32 priority 5000 table main
 INTERFACES
@@ -22,6 +23,13 @@ rc-update --quiet add dhcpcd default
 # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-ec2-ntp.html and https://developers.google.com/time/smear
 sed -i -e 's/^pool pool\.ntp\.org iburst$/server fd00:ec2::123 prefer iburst minpoll 4 maxpoll 4\nserver 169.254.169.123 iburst minpoll 4 maxpoll 4\nserver 169.254.169.254 iburst/' /etc/chrony/chrony.conf
 grep -q '^server fd00:ec2::123 ' /etc/chrony/chrony.conf || fail 'chrony.conf names no pool to replace'
+
+# `worker device` writes there which clock Azure's host has. mdev reads the first rules first, and goes on after those with a dash.
+printf 'confdir /run/chrony-host\n' >> /etc/chrony/chrony.conf
+# Alpine's chronyd filters its own system calls, and the filter kills it when it reads such a clock. Another machine keeps the filter.
+printf '%s\n' '[ ! -e /run/chrony-host/clock.conf ] || command_args="-F 0"' >> /etc/conf.d/chronyd
+printf '%s\n' '-SUBSYSTEM=net;.* root:root 600 @/usr/local/bin/worker device' '-ptp[0-9]+ root:root 600 @/usr/local/bin/worker device' | cat - /etc/mdev.conf > /etc/mdev.conf.new
+mv /etc/mdev.conf.new /etc/mdev.conf
 
 # usr's settings turn GitHub's HTTPS addresses into SSH ones, and a worker holds no key. Git takes the first of two equal rules, and reads this one first.
 cat > /etc/gitconfig <<'GIT'

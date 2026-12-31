@@ -3,7 +3,7 @@
 
 use worker_rules
 
-const USAGE = "usage: worker run | start | renew ENDS | idle"
+const USAGE = "usage: worker run | start | renew ENDS | idle | device"
 const KEPT = p"/var/lib/worker/lease.json"
 # Files that are gone after a restart. Only root can read them.
 const NOW = p"/run/worker"
@@ -25,8 +25,22 @@ const SPOT = "meta-data/spot/instance-action"
 const REBALANCE = "meta-data/events/recommendations/rebalance"
 # https://docs.cloud.google.com/compute/docs/instances/create-use-spot
 const PREEMPTED = "instance/preempted"
-# Only a disk that AWS calls this is erased. A volume that keeps something is an "Amazon Elastic Block Store".
-const LOCAL_DISK = "Amazon EC2 NVMe Instance Storage"
+# https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service
+const AZURE = "http://169.254.169.254/metadata"
+const AZURE_MACHINE = "instance/compute/vmId?api-version=2021-01-01&format=text"
+const AZURE_USER_DATA = "instance/compute/userData?api-version=2021-01-01&format=text"
+# https://learn.microsoft.com/en-us/azure/virtual-machines/linux/scheduled-events
+const AZURE_EVENTS = "scheduledevents?api-version=2020-07-01"
+# Only a disk whose name begins like this is erased. A volume that keeps something is an "Amazon Elastic Block Store" or an "MSFT NVMe Accelerator":
+# https://learn.microsoft.com/en-us/azure/virtual-machines/enable-nvme-temp-faqs
+const LOCAL_DISK = rx"^(Amazon EC2 NVMe Instance Storage|Microsoft NVMe Direct Disk)"
+# The drivers of the card that Azure passes through beside its own:
+# https://learn.microsoft.com/en-us/azure/virtual-network/accelerated-networking-how-it-works
+const PASSED = rx"^(mana|mlx.*)$"
+# Azure has no time server but the clock of the host: https://learn.microsoft.com/en-us/azure/virtual-machines/linux/time-sync
+const HOST_CLOCK = "hyperv"
+# chronyd reads what is here.
+const CLOCKS = p"/run/chrony-host"
 const SECOND = 1000000000
 const LOOK = 5s
 # A machine that nobody can reach by then is of no use.
@@ -38,7 +52,7 @@ const DELETED = 60s
 
 error WorkerError = Failed(message: Str)
 
-enum Owner: Str { Amazon = "amazon", Google = "google" }
+enum Owner: Str { Amazon = "amazon", Google = "google", Azure = "azure" }
 type Service = {owner: Owner, address: Str, token: Str}
 type Tailnet = {BackendState: Str}
 
@@ -62,14 +76,19 @@ proc connect() -> Result[Service, Error] {
   }
   let google = Service(owner: .Google, address: GOOGLE, token: "")
   if let Ok(found) = told(google, "instance/id") { return Ok(google) when found != null }
+  let azure = Service(owner: .Azure, address: AZURE, token: "")
+  if let Ok(found) = told(azure, AZURE_MACHINE) { return Ok(azure) when found != null }
   Err(failed("the metadata service does not answer"))
 }
 
 # What is at PATH, or null if there is nothing.
 proc told(service: Service, path: Str) -> Result[Str?, Error] {
-  let google = service.owner == .Google
-  let url = if google { f"{service.address}/{path}" } else { f"{service.address}/latest/{path}" }
-  let header = if google { {name: "Metadata-Flavor", value: "Google"} } else { {name: "X-aws-ec2-metadata-token", value: service.token} }
+  let url = if service.owner == .Amazon { f"{service.address}/latest/{path}" } else { f"{service.address}/{path}" }
+  let header = match service.owner {
+    Amazon => {name: "X-aws-ec2-metadata-token", value: service.token}
+    Google => {name: "Metadata-Flavor", value: "Google"}
+    Azure => {name: "Metadata", value: "true"}
+  }
   let reply = net.request({method: "GET", url: url, headers: [header], timeout: 2s, max_body_bytes: 65536, redirects: 0})?
   match reply.status {
     200 => Ok(reply.body as Str)
@@ -78,16 +97,28 @@ proc told(service: Service, path: Str) -> Result[Str?, Error] {
   }
 }
 
-proc notice(service: Service) -> Result[worker_rules.Reason?, Error] {
-  if service.owner == .Google { return Ok(if told(service, PREEMPTED)? == "TRUE" { .Spot } else { null }) }
-  return Ok(.Spot) when told(service, SPOT)? != null
-  return Ok(.Rebalance) when told(service, REBALANCE)? != null
-  Ok(null)
+proc notice(service: Service) -> Result[worker_rules.Notice?, Error] {
+  match service.owner {
+    Amazon => {
+      return Ok(worker_rules.Notice(reason: .Spot, seconds: worker_rules.NOTICE)) when told(service, SPOT)? != null
+      return Ok(worker_rules.Notice(reason: .Rebalance, seconds: worker_rules.NOTICE)) when told(service, REBALANCE)? != null
+      Ok(null)
+    }
+    Google => Ok(if told(service, PREEMPTED)? == "TRUE" { worker_rules.Notice(reason: .Spot, seconds: worker_rules.NOTICE) } else { null })
+    Azure => worker_rules.azure_notice(told(service, AZURE_EVENTS)? ?? "")
+  }
 }
 
 proc user_data() -> Result[worker_rules.Boot, Error] {
   let service = connect()?
-  guard let text = told(service, if service.owner == .Google { "instance/attributes/user-data" } else { "user-data" })? else { return Err(worker_rules.RuleError.Refused("there is no user data")) }
+  let path = match service.owner {
+    Amazon => "user-data"
+    Google => "instance/attributes/user-data"
+    Azure => AZURE_USER_DATA
+  }
+  let found = told(service, path)? ?? ""
+  return Err(worker_rules.RuleError.Refused("there is no user data")) when found == ""
+  let text = if service.owner == .Azure { worker_rules.decoded(found)? } else { found }
   worker_rules.accepted(text, time.now() / 1000)
 }
 
@@ -111,7 +142,7 @@ proc name_machine(name: Str) {
 # Builds are done below the home directory, so that is what the machine's own fast disks hold. The label comes last: a disk that has it is whole.
 proc use_local_disks() {
   return when fs.mount_for(HOME)?.mounted_on == HOME
-  let disks = [f"/dev/{entry.path.name()}" for entry in fs.children(p"/sys/class/block")? if rx"^nvme[0-9]+n1$".matches(entry.path.name()) and (entry.path / "device/model").read_text()?.trim() == LOCAL_DISK] |> sort
+  let disks = [f"/dev/{entry.path.name()}" for entry in fs.children(p"/sys/class/block")? if rx"^nvme[0-9]+n[0-9]+$".matches(entry.path.name()) and LOCAL_DISK.matches((entry.path / "device/model").read_text()?)] |> sort
   return when disks.is_empty()
   let array = p"/dev/md/worker"
   if disks.len() > 1 {
@@ -211,7 +242,7 @@ proc begin_drain(drain: worker_rules.Drain) {
 }
 
 # Under the lock that `renew` takes too, so that a lease is not renewed while it ends.
-proc decide(before: worker_rules.Drain?, said: worker_rules.Reason?) -> Result[worker_rules.Drain?, Error] {
+proc decide(before: worker_rules.Drain?, said: worker_rules.Notice?) -> Result[worker_rules.Drain?, Error] {
   let _held = fs.lock(NOW / "lock")?
   guard let text = (NOW / "end.json").read_text() else { return Ok(before) }
   let end = json.decode(text)?.require(worker_rules.End)?
@@ -234,7 +265,7 @@ proc watch() {
     let ready = (NOW / "ready").exists()?
     return off("nobody can reach this machine") when !ready and time.boottime()? > PATIENCE
     if service == null { if let Ok(found) = connect() { service = found; owner = found.owner } }
-    var said: worker_rules.Reason? = null
+    var said: worker_rules.Notice? = null
     if let known = service {
       match notice(known) {
         Ok(found) => { said = found }
@@ -266,6 +297,27 @@ proc watch() {
   }
 }
 
+# --- Devices ---------------------------------------------------------------
+
+# mdev runs this for each network card and clock that appears.
+proc device() {
+  let name = env.get("MDEV")?
+  match env.get("SUBSYSTEM")? {
+    "net" => {
+      # The second card belongs to the first one and may not get an address of its own. dhcpcd looks only after eth*.
+      let driver = fp"/sys/class/net/{name}/device/driver"
+      return unless driver.exists()? and PASSED.matches(driver.readlink()?.name())
+      run ip link set $name name (f"vf{env.get("IFINDEX")?}") ?
+    }
+    "ptp" => {
+      return unless fp"/sys/class/ptp/{name}/clock_name".read_text()?.trim() == HOST_CLOCK
+      CLOCKS.mkdir()
+      (CLOCKS / "clock.conf").write(f"refclock PHC /dev/{name} poll 3 dpoll -2 offset 0 stratum 2\n")
+    }
+    else => ()
+  }
+}
+
 # --- Commands --------------------------------------------------------------
 
 proc renew(word: Str) {
@@ -292,6 +344,7 @@ proc main() {
     ["start"] => start()
     ["renew", ends] => renew(ends)
     ["idle"] => idle()
+    ["device"] => device()
     else => Err(failed(USAGE))
   }
 }

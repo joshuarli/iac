@@ -1,4 +1,4 @@
-##! Qualify a leased machine's image: start it as AWS or Google would, with a pretended metadata service and a pretended Tailscale, and watch it work and end.
+##! Qualify a leased machine's image: start it as AWS, Google or Azure would, with a pretended metadata service and a pretended Tailscale, and watch it work and end.
 ##! usr's host/alpine/vm/module.sh runs this like guests.xsh. Usage: worker_guests.xsh WORK DISK ISO SHARE SSH KEY XSH
 
 use vmlib.vm
@@ -8,15 +8,15 @@ use machines
 
 const SIZE = "12G"
 const MEMORY = 1536
-const LOCAL_DISK = "Amazon EC2 NVMe Instance Storage"
 # Its parts are joined only here, so that no scanner takes it for a real one.
 const KEY = "tskey-" + "auth-kPRETENDED1CNTRL-0123456789abcdefPRETENDED--TLpretended/signature="
 const LEASE = "w-7f3k2m"
 const EXTENDED = 150
 const SECOND = 1000000000
 
+enum Owner: Str { Amazon = "amazon", Google = "google", Azure = "azure" }
 # `address` is where the metadata service is over IPv4. The other one, which the machine reaches over IPv6, is always there with a network.
-type Place = {address: Str, disks: Int, network: Bool, google: Bool}
+type Place = {address: Str, disks: Int, network: Bool, owner: Owner}
 type Test = {name: Str, work: Path, started: Int, port: Int, booted: machines.Booted}
 type Setting = {work: Path, base: Path, share: Path, ssh: Path, key: Path, xsh: Path, machine: hardware.Hardware}
 
@@ -29,21 +29,28 @@ proc orders(setting: Setting, ends: Int) -> Result[Map[Any], Error] {
   Ok({schema: 1, lease: LEASE, ends: ends, campaign: "qualification", tailnet_key: KEY, exit_node: "threadripper", ssh_keys: [public]})
 }
 
+# What Azure says of its plans.
+pure events(kinds: List[Str]) -> Result[Str, Error] {
+  json.encode({DocumentIncarnation: kinds.len(), Events: [{EventId: "C7061BAC-AFDC-4513-B24B-AA5F13A16123", EventStatus: "Scheduled", EventType: kind, ResourceType: "VirtualMachine", Resources: [LEASE], NotBefore: "Mon, 19 Sep 2016 18:29:47 GMT", EventSource: "Platform", DurationInSeconds: -1} for kind in kinds]})
+}
+
 # Start a machine of its own. The metadata service holds `user_data`, or nothing if that is empty.
 proc begin(setting: Setting, name: Str, place: Place, user_data: Str) -> Result[Test, Error] {
   let work = setting.work / name
   let service = work / "metadata"
   service.mkdir()
   (service / "requests").write("")
-  if place.google { (service / "google").write("") }
+  if place.owner != .Amazon { (service / f"{place.owner}").write("") }
+  if place.owner == .Azure { (service / "events").write(events(["Freeze"])?) }
   if user_data != "" { (service / "user-data").write(user_data) }
   let overlay = work / "boot.qcow2"
   run qemu-img create -q -f qcow2 -b (setting.base) -F qcow2 $overlay $SIZE
   var devices = ["-drive", f"file={vm.qemu_option_value(overlay.display())},format=qcow2,if=none,id=boot"] + setting.machine.attach
+  let model = if place.owner == .Azure { "Microsoft NVMe Direct Disk v2" } else { "Amazon EC2 NVMe Instance Storage" }
   for index in range(place.disks) {
     let disk = work / f"local{index}.qcow2"
     run qemu-img create -q -f qcow2 $disk 3G
-    devices += ["-drive", f"file={vm.qemu_option_value(disk.display())},format=qcow2,if=none,id=local{index}", "-device", f"nvme,serial=local{index},model={LOCAL_DISK},drive=local{index}"]
+    devices += ["-drive", f"file={vm.qemu_option_value(disk.display())},format=qcow2,if=none,id=local{index}", "-device", f"nvme,serial=local{index},model={model},drive=local{index}"]
   }
   let started = time.monotonic()?
   let port = 20000 + started / 1000 % 40000
@@ -53,8 +60,9 @@ proc begin(setting: Setting, name: Str, place: Place, user_data: Str) -> Result[
     devices += [
       "-netdev", "user,id=internet,ipv4=off,ipv6=on,ipv6-net=2001:db8::/64", "-device", "virtio-net-pci,netdev=internet",
       "-netdev", f"user,id=link,ipv6=off,restrict=on,net=169.254.0.0/16,host=169.254.0.2,dns=169.254.0.3,dhcpstart=169.254.9.15,guestfwd=tcp:{place.address}:80-cmd:{answers},guestfwd=tcp:169.254.169.250:80-cmd:{answers},hostfwd=tcp:127.0.0.1:{port + 1}-:22", "-device", "virtio-net-pci,netdev=link",
-      "-netdev", f"user,id=tailnet,ipv6=off,restrict=on,net=10.0.9.0/24,hostfwd=tcp:127.0.0.1:{port}-10.0.9.15:22", "-device", "virtio-net-pci,netdev=tailnet",
+      "-netdev", f"user,id=tailnet,ipv6=off,restrict=on,net=10.0.9.0/24,hostfwd=tcp:127.0.0.1:{port}-10.0.9.15:22", "-device", "virtio-net-pci,netdev=tailnet,mac=52:54:00:00:09:15",
     ]
+    if place.owner == .Azure { devices += ["-netdev", "user,id=passed,net=10.0.8.0/24", "-device", "e1000e,netdev=passed"] }
   }
   Ok(Test(name:, work:, started:, port:, booted: machines.start(work, MEMORY, devices)?))
 }
@@ -101,7 +109,7 @@ proc check_tools(remote: machines.Remote) {
 }
 
 proc good(setting: Setting) {
-  let test = begin(setting, "good", Place("169.254.169.254", 2, network: true, google: false), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?
+  let test = begin(setting, "good", Place("169.254.169.254", 2, network: true, owner: .Amazon), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?
   errdefer { let _ = vm.stop(test.booted.running) }
   let offset = said(test, f"worker: ready {LEASE}", 120)?
   passed(test.name, f"ready after {(time.monotonic()? - test.started) / 1000000} ms")
@@ -143,29 +151,58 @@ proc good(setting: Setting) {
   passed(test.name, f"it switched itself off {at - ends * 1000} ms after the moved end, although the clock was set back")
 }
 
+# What differs at Azure, as far as QEMU can resemble it.
+proc check_azure(remote: machines.Remote) {
+  machines.check(remote, "the home directory is on Azure's local disk", "awk '$2 == \"/home/josh\" { print $1, $3 }' /proc/mounts | grep '^/dev/nvme.* xfs'")
+  machines.check(remote, "a card that is passed through gets no address", "ls -d /sys/class/net/vf*; ! ip address show dev \"$(basename /sys/class/net/vf*)\" | grep 'inet '; ! ip address | grep 'inet 10.0.8.'")
+  machines.check(remote, "the time comes from the host's clock", "grep -x 'refclock PHC /dev/ptp[0-9]* poll 3 dpoll -2 offset 0 stratum 2' /run/chrony-host/clock.conf; for turn in 1 2 3 4 5 6; do ! doas chronyc -n sources | grep '^#[*] PHC0' || exit 0; sleep 10; done; doas chronyc -n sources; exit 1", limit: 90s)
+  machines.check(remote, "Alpine's kernel has the drivers for Azure, which QEMU cannot try", "/sbin/modinfo -F filename hv_netvsc mana mlx5_core hv_utils; for driver in hv_vmbus pci-hyperv hv_storvsc; do doas cat /boot/initramfs-stable | gzip -dc | cpio -t 2>/dev/null | grep \"/$driver.ko\"; done")
+  machines.check(remote, "jobs reach nothing but names at Azure's address", "ip rule show | grep '^5000:.*168.63.129.16 lookup main'; curl -s -m 5 http://168.63.129.16/ || [ $? -eq 7 ]")
+}
+
 proc taken_back(setting: Setting) {
   var tests: List[Test] = []
   errdefer { for test in tests { let _ = vm.stop(test.booted.running) } }
-  for name in ["spot", "rebalance", "preempted"] {
-    # At AWS only the IPv6 address answers here, and Google has none.
-    let google = name == "preempted"
-    tests += [begin(setting, name, Place(if google { "169.254.169.254" } else { "169.254.169.251" }, 0, network: true, google: google), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?]
+  for name in ["spot", "rebalance", "preempted", "evicted"] {
+    # At AWS only the IPv6 address answers here, and the others have none.
+    let owner: Owner = if name == "preempted" { .Google } else if name == "evicted" { .Azure } else { .Amazon }
+    tests += [begin(setting, name, Place(if owner == .Amazon { "169.254.169.251" } else { "169.254.169.254" }, if owner == .Azure { 1 } else { 0 }, network: true, owner:), json.encode(orders(setting, time.now() / 1000 + 1800)?)?)?]
   }
   for test in tests {
     let _ = said(test, f"worker: ready {LEASE}", 120)?
-    passed(test.name, f"ready with a metadata service {if test.name == "preempted" { "of Google" } else { "that has only its IPv6 address" }}, and without local disks")
+    let service = match test.name {
+      "preempted" => "of Google, and without local disks"
+      "evicted" => "of Azure, which plans a pause"
+      else => "that has only its IPv6 address, and without local disks"
+    }
+    passed(test.name, f"ready with a metadata service {service}")
+    if test.name == "evicted" {
+      let remote = machines.Remote(ssh: setting.ssh, key: setting.key, known: test.work / "known_hosts", port: test.port)
+      let _ = machines.answered_boot(remote, "")?
+      check_azure(remote)
+    }
   }
   let noticed = time.now()
   for test in tests {
+    if test.name == "evicted" {
+      (test.work / "metadata/events").write_atomic(events(["Freeze", "Preempt"])?)
+      continue
+    }
     let text = if test.name == "spot" { "{\"action\": \"terminate\", \"time\": \"2027-01-01T00:00:00Z\"}" } else { "{\"noticeTime\": \"2027-01-01T00:00:00Z\"}" }
     (test.work / "metadata" / test.name).write_atomic(text)
   }
   for test in tests {
     let _ = said(test, "worker: draining for", 15)?
-    let _ = said(test, f"pretended hook: {if test.name == "preempted" { "spot" } else { test.name }}", 15)?
+    let _ = said(test, f"pretended hook: {if test.name in ["preempted", "evicted"] { "spot" } else { test.name }}", 15)?
     passed(test.name, f"it drains {time.now() - noticed} ms after the notice")
   }
-  for test in tests {
+  # Azure gives less time than the others, so its machine is the first to end.
+  for test in [test for test in tests if test.name == "evicted"] {
+    let at = ended(test, 40)?
+    if at - noticed > 35000 or at - noticed < 15000 { return Err(machines.failed(f"{test.name}: it ended {at - noticed} ms after the notice")) }
+    passed(test.name, f"it switched itself off {at - noticed} ms after the notice")
+  }
+  for test in [test for test in tests if test.name != "evicted"] {
     # Google deletes a machine by itself, so there it switches itself off a minute later.
     let later = if test.name == "preempted" { 60000 } else { 0 }
     let at = ended(test, 190)?
@@ -183,7 +220,7 @@ proc refused(setting: Setting) {
     {name: "late", text: json.encode(good.set("ends", time.now() / 1000 - 60))?, said: "the end of the lease has passed"},
   ]
   for wrong in cases {
-    let test = begin(setting, wrong.name, Place("169.254.169.254", 0, network: true, google: false), wrong.text)?
+    let test = begin(setting, wrong.name, Place("169.254.169.254", 0, network: true, owner: .Amazon), wrong.text)?
     errdefer { let _ = vm.stop(test.booted.running) }
     let _ = said(test, wrong.said, 120)?
     let _ = said(test, "worker: switching off: this machine has no lease", 15)?
@@ -201,7 +238,7 @@ proc main() {
   guest.poweroff(booted.rig, booted.running)
 
   # It waits for a quarter of an hour, so the others run meanwhile.
-  let dead = begin(setting, "dead", Place("", 0, network: false, google: false), "")?
+  let dead = begin(setting, "dead", Place("", 0, network: false, owner: .Amazon), "")?
   errdefer { let _ = vm.stop(dead.booted.running) }
   refused(setting)
   taken_back(setting)

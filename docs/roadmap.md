@@ -94,7 +94,7 @@ Added by the owner on 2026-12-26. It is a second provider behind the same [`lib/
 | Z2 Worker | The worker image starts on Azure: Hyper-V, NVMe and MANA drivers, boot data and notices from Azure's metadata service | `boxes/image/` | The image starts in QEMU with a pretended Azure metadata service |
 | Z3 Real | One worker within the credit that the owner has allowed | | It joins, builds and is gone, and what it cost is recorded here |
 
-Z1 runs now. Z2 starts when A3 is merged, and Z3 needs the account.
+Z1 is merged. Z2 passed its qualification in QEMU on 2026-12-31, together with the checks for AWS and Google. It found that Alpine's clock service dies on a machine that takes its time from the host, as every one at Azure does, which is [solved in the image](boxes/development.md#what-the-qualification-shows). Z3 is next: it needs the image at Azure and a budget that the owner allows. The first credit ends on 2027-01-25.
 
 ### Not planned
 
