@@ -20,11 +20,14 @@ table inet worker {
 		ip daddr 169.254.169.254 udp dport ntp accept
 		meta skuid != root ip daddr 169.254.169.254 reject
 		meta skuid != root ip6 daddr fd00:ec2::254 reject
+		# Azure's name server also has the settings of the machine: https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16
+		meta skuid != root ip daddr 168.63.129.16 tcp dport != domain reject
 	}
 
 	chain forward {
 		type filter hook prerouting priority raw; policy accept;
 		iifname != lo ip daddr 169.254.169.254 drop
 		iifname != lo ip6 daddr fd00:ec2::254 drop
+		iifname != lo ip daddr 168.63.129.16 drop
 	}
 }

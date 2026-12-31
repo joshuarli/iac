@@ -77,10 +77,21 @@ test a_worker_drains_two_minutes_before_its_end_or_when_it_is_taken_back {
   assert worker_rules.drain_of(null, 121 * SECOND, null, boot) == null
   let ended = worker_rules.drain_of(null, 120 * SECOND, null, boot)
   assert ended == worker_rules.Drain(reason: .Ended, off: 1120 * SECOND)
-  let spot = worker_rules.drain_of(null, 3600 * SECOND, .Spot, boot)
+  let notice = worker_rules.Notice(reason: .Spot, seconds: worker_rules.NOTICE)
+  let spot = worker_rules.drain_of(null, 3600 * SECOND, notice, boot)
   assert spot == worker_rules.Drain(reason: .Spot, off: 1110 * SECOND)
-  assert worker_rules.drain_of(spot, 3595 * SECOND, .Spot, boot + 5 * SECOND) == spot
-  assert worker_rules.drain_of(null, 30 * SECOND, .Rebalance, boot) == worker_rules.Drain(reason: .Rebalance, off: 1030 * SECOND)
+  assert worker_rules.drain_of(spot, 3595 * SECOND, notice, boot + 5 * SECOND) == spot
+  assert worker_rules.drain_of(null, 30 * SECOND, worker_rules.Notice(reason: .Rebalance, seconds: worker_rules.NOTICE), boot) == worker_rules.Drain(reason: .Rebalance, off: 1030 * SECOND)
+}
+
+test a_worker_understands_azure {
+  assert worker_rules.decoded("e30=\n") == Ok("{}")
+  for wrong in ["{}", "/w=="] { assert worker_rules.decoded(wrong) is Err(_) }
+  assert worker_rules.azure_notice("{\"DocumentIncarnation\": 1, \"Events\": []}") == Ok(null)
+  assert worker_rules.azure_notice("{\"Events\": [{\"EventType\": \"Freeze\"}, {\"EventType\": \"Reboot\"}]}") == Ok(null)
+  let notice = worker_rules.azure_notice("{\"Events\": [{\"EventType\": \"Freeze\"}, {\"EventType\": \"Preempt\", \"EventStatus\": \"Started\"}]}")?
+  assert worker_rules.drain_of(null, 3600 * SECOND, notice, 0) == worker_rules.Drain(reason: .Spot, off: 20 * SECOND)
+  assert worker_rules.azure_notice("") is Err(_)
 }
 
 # An image's directory, made the way the build makes it.

@@ -1,4 +1,4 @@
-##! Pretends to be the metadata service of AWS, or of Google if there is a file `google`, for one connection, which is its standard input and output. Usage: metadata.xsh DIRECTORY
+##! Pretends to be the metadata service of AWS, or of Google or Azure if there is a file `google` or `azure`, for one connection, which is its standard input and output. Usage: metadata.xsh DIRECTORY
 ##! What the service holds are files in DIRECTORY, which a test changes while the machine runs, and each request is added to its file `requests`.
 ##! While there is a file `silent`, nothing answers.
 
@@ -25,8 +25,19 @@ proc google(directory: Path, target: Str, headers: Map[Str]) -> Result[Answer, E
   }
 }
 
+proc azure(directory: Path, target: Str, headers: Map[Str]) -> Result[Answer, Error] {
+  return Ok(Answer(status: 400, body: "")) when headers.get("metadata") != Ok("true")
+  match target {
+    "/metadata/instance/compute/vmId?api-version=2021-01-01&format=text" => Ok(Answer(status: 200, body: "5c08b38e-4d57-4c23-ac45-aca61037f084"))
+    "/metadata/instance/compute/userData?api-version=2021-01-01&format=text" => Ok(Answer(status: 200, body: bytes.from_text((directory / "user-data").read_text()?).base64()))
+    "/metadata/scheduledevents?api-version=2020-07-01" => held(directory / "events")
+    else => Ok(Answer(status: 404, body: ""))
+  }
+}
+
 proc answer(directory: Path, method: Str, target: Str, headers: Map[Str]) -> Result[Answer, Error] {
   return google(directory, target, headers) when (directory / "google").exists()?
+  return azure(directory, target, headers) when (directory / "azure").exists()?
   if method == "PUT" and target == "/latest/api/token" {
     return Ok(if "x-aws-ec2-metadata-token-ttl-seconds" in headers { Answer(status: 200, body: TOKEN) } else { Answer(status: 400, body: "") })
   }
