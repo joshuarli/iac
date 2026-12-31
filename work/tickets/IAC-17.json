@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-17"
+  },
+  "title": "Decide whether to keep the hosted check setup",
+  "priority": "P4",
+  "state": "open",
+  "problem": "lib/workflow.xsh and tools/workflow.xsh prepare the hosted checks. They are 507 lines with 22 tests, about 9% of test time. No hosted check has started since GitHub refused billing (IAC-1).",
+  "recommendation": "Keep them until hosted checks are paid for or given up.",
+  "done_when": [
+    "docs/roadmap.md records the choice. If they go, check.yml goes with them."
+  ],
+  "scope": [
+    "docs/roadmap.md"
+  ],
+  "decision_ids": [
+    "IAC-17/hosted-checks"
+  ]
+}

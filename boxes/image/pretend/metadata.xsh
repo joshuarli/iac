@@ -1,4 +1,4 @@
-##! Pretends to be the metadata service of AWS for one connection, which is its standard input and output. Usage: metadata.xsh DIRECTORY
+##! Pretends to be the metadata service of AWS, or of Google or Azure if there is a file `google` or `azure`, for one connection, which is its standard input and output. Usage: metadata.xsh DIRECTORY
 ##! What the service holds are files in DIRECTORY, which a test changes while the machine runs, and each request is added to its file `requests`.
 ##! While there is a file `silent`, nothing answers.
 
@@ -11,13 +11,38 @@ const FILES: Map[Str] = {
 
 type Answer = {status: Int, body: Str}
 
+proc held(path: Path) -> Result[Answer, Error] {
+  Ok(if path.exists()? { Answer(status: 200, body: path.read_text()?) } else { Answer(status: 404, body: "") })
+}
+
+proc google(directory: Path, target: Str, headers: Map[Str]) -> Result[Answer, Error] {
+  return Ok(Answer(status: 403, body: "")) when headers.get("metadata-flavor") != Ok("Google")
+  match target {
+    "/computeMetadata/v1/instance/id" => Ok(Answer(status: 200, body: "1234567890"))
+    "/computeMetadata/v1/instance/preempted" => Ok(Answer(status: 200, body: if (directory / "preempted").exists()? { "TRUE" } else { "FALSE" }))
+    "/computeMetadata/v1/instance/attributes/user-data" => held(directory / "user-data")
+    else => Ok(Answer(status: 404, body: ""))
+  }
+}
+
+proc azure(directory: Path, target: Str, headers: Map[Str]) -> Result[Answer, Error] {
+  return Ok(Answer(status: 400, body: "")) when headers.get("metadata") != Ok("true")
+  match target {
+    "/metadata/instance/compute/vmId?api-version=2021-01-01&format=text" => Ok(Answer(status: 200, body: "5c08b38e-4d57-4c23-ac45-aca61037f084"))
+    "/metadata/instance/compute/userData?api-version=2021-01-01&format=text" => Ok(Answer(status: 200, body: bytes.from_text((directory / "user-data").read_text()?).base64()))
+    "/metadata/scheduledevents?api-version=2020-07-01" => held(directory / "events")
+    else => Ok(Answer(status: 404, body: ""))
+  }
+}
+
 proc answer(directory: Path, method: Str, target: Str, headers: Map[Str]) -> Result[Answer, Error] {
+  return google(directory, target, headers) when (directory / "google").exists()?
+  return azure(directory, target, headers) when (directory / "azure").exists()?
   if method == "PUT" and target == "/latest/api/token" {
     return Ok(if "x-aws-ec2-metadata-token-ttl-seconds" in headers { Answer(status: 200, body: TOKEN) } else { Answer(status: 400, body: "") })
   }
   return Ok(Answer(status: 401, body: "")) when headers.get("x-aws-ec2-metadata-token") != Ok(TOKEN)
-  let held = directory / (FILES.get(target) ?? "none")
-  Ok(if held.exists()? { Answer(status: 200, body: held.read_text()?) } else { Answer(status: 404, body: "") })
+  held(directory / (FILES.get(target) ?? "none"))
 }
 
 proc main() {

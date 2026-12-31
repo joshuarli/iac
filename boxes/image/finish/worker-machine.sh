@@ -1,5 +1,5 @@
 #!/bin/sh
-# What only a leased machine at AWS needs, run as root in the finished server guest by usr's disk builder.
+# What only a leased machine at AWS, Azure or Google needs, run as root in the finished server guest by usr's disk builder.
 set -eu
 
 fail() { printf 'finish: %s\n' "$*" >&2; exit 1; }
@@ -11,9 +11,18 @@ apk add --quiet dhcpcd partx sfdisk xfsprogs-extra nftables mdadm linux-firmware
 # shellcheck disable=SC2086 # one word for each package
 [ -z "$firmware" ] || apk del --quiet $firmware
 
-# AWS has the console on ttyS0 for both architectures. QEMU's ARM64 board has another, which is used where there is no ttyS0.
+# Google's network card for ARM64, which boot.sh does not look for in this image.
+grep -q '/gve\.ko' "/lib/modules/$(uname -r)/modules.dep" || fail 'there is no driver gve'
+
+# Azure's cards: its own, and those that it passes through.
+for driver in hv_netvsc mana mlx5_core hv_utils; do
+    grep -q "/$driver\.ko" "/lib/modules/$(uname -r)/modules.dep" || fail "there is no driver $driver"
+done
+printf 'kernel/drivers/%s\n' 'hv/hv_vmbus.ko*' 'pci/controller/pci-hyperv.ko*' 'net/hyperv/hv_netvsc.ko*' > /etc/mkinitfs/features.d/hyperv.modules
+
+# AWS has the console on ttyS0 for both architectures. Azure, Google and QEMU have another for ARM64, which is used where there is no ttyS0.
 kernel=$(uname -r)
-features='nvme ena' early='nvme ena' network=ena
+features='nvme ena hyperv' early='nvme ena hv_vmbus pci-hyperv hv_storvsc hv_netvsc sd_mod' network=ena
 case "$(uname -m)" in
     aarch64) console=ttyAMA0 ;;
     *) console=ttyS0 ;;

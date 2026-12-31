@@ -7,12 +7,14 @@ depend() {
 	after sysfs modules
 }
 
-# The third network card stands for the tailnet. The metadata service's IPv6 address leads to the program that has the IPv4 one.
+# The network card with this address stands for the tailnet. The metadata service's IPv6 address leads to the program that has the IPv4 one.
 start() {
 	ebegin "Pretending"
 	ip link set lo up
-	if [ -e /sys/class/net/eth2 ]; then
-		ip link set eth2 name tailscale0
+	modprobe -q ptp_kvm
+	card=$(grep -l 52:54:00:00:09:15 /sys/class/net/eth*/address)
+	if [ -n "$card" ]; then
+		ip link set "$(basename "$(dirname "$card")")" name tailscale0
 		ip address add 10.0.9.15/24 dev tailscale0
 		ip link set tailscale0 up
 	fi

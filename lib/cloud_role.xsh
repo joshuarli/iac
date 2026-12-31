@@ -35,8 +35,12 @@ export const REQUESTS: Map[List[Str]] = {
   "DELETE projects/*/global/images/*": ["compute.images.delete"],
   # https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances
   "GET projects/*/zones/*/instances/*": ["compute.instances.get"],
+  "GET projects/*/zones/*/instances": ["compute.instances.list"],
+  # https://docs.cloud.google.com/compute/docs/reference/rest/v1/disks/list
+  "GET projects/*/zones/*/disks": ["compute.disks.list"],
+  # A leased machine gets its disk in the same request.
   "POST projects/*/zones/*/instances": [
-    "compute.disks.use", "compute.instances.create", "compute.instances.setDeletionProtection", "compute.instances.setLabels",
+    "compute.disks.create", "compute.disks.setLabels", "compute.disks.use", "compute.images.useReadOnly", "compute.instances.create", "compute.instances.setDeletionProtection", "compute.instances.setLabels",
     "compute.instances.setMetadata", "compute.instances.setServiceAccount", "compute.instances.setTags", "compute.networks.use",
     "compute.networks.useExternalIp", "compute.subnetworks.use", "compute.subnetworks.useExternalIp", "iam.serviceAccounts.actAs",
   ],

@@ -58,6 +58,7 @@ proc installer(here: Places) -> Result[Path, Error] {
   if !here.lock.exists()? { return Err(failed(f"{here.lock} does not exist; make a lock first")) }
   let sha256 = disk_archive.installer_digest(here.lock.read_text()?)?
   let iso = here.store / sha256
+  if !iso.exists()? { return Err(failed(f"the installer {sha256} is not in {here.store}; download the ISO that {here.lock} names")) }
   if hash.digest_file(iso, "sha256")?.hex() != sha256 { return Err(failed(f"{iso} does not match its name")) }
   Ok(iso)
 }

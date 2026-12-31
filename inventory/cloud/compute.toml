@@ -7,3 +7,6 @@ x86_64 = "iac-x86_64-4657ee3da2917e93"
 [providers.azure.images]
 # x86_64 = "worker-x86_64/1.N.N"
 # aarch64 = "worker-aarch64/1.N.N"
+
+[providers.google.images]
+# aarch64 = "iac-trial-worker-NAME"

@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-7"
+  },
+  "title": "Remove the control host's external IPv4 address",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The address costs about $3.72 a month from credits. January's allowance is charged from the first of the month.",
+  "recommendation": "Follow the steps in [the prepared change](https://github.com/joshuarli/iac/pull/83), and merge it only after the plan is applied.",
+  "done_when": [
+    "A fresh plan shows no change, and the host answers over the tailnet after one restart."
+  ],
+  "scope": [
+    "inventory/cloud/boxes.toml",
+    "boxes/runbook/README.md"
+  ],
+  "decision_ids": [
+    "IAC-7/ipv4"
+  ]
+}

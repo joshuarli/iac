@@ -11,6 +11,7 @@ use lib.compute
 use lib.compute_command
 use lib.compute_hosts
 use lib.compute_life
+use lib.google
 use lib.tailnet_key
 
 type Images = {images: Map[Str]}
@@ -64,7 +65,7 @@ proc extend(name: Str, ends: Int) [env, fs, process, time, error] {
 }
 
 pure providers() -> List[compute.Provider] {
-  [aws.provider(), azure.provider()]
+  [aws.provider(), azure.provider(), google.provider()]
 }
 
 proc setup() -> Result[compute_command.Setup, Error] {

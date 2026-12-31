@@ -159,7 +159,8 @@ proc carried_out(provider: compute.Provider, deed: compute_lease.Deed) -> Result
       Ok(f"removed {leftover.kind} {leftover.id}")
     }
     compute_lease.Prolong(longer) => {
-      provider.prolong(longer.machine, longer.ends)
+      guard let prolong = provider.prolong else { return Err(LifeError.Refused(f"{provider.name} cannot move the end of {longer.machine.id}")) }
+      prolong(longer.machine, longer.ends)
       Ok(f"{longer.machine.id} was told to end at another time")
     }
   }
@@ -301,6 +302,7 @@ proc provider_of(at: Place, providers: List[compute.Provider], name: Str) -> Res
 ## provider, and the machine ends at its earlier time unless this is repeated.
 export proc renew(at: Place, world: World, providers: List[compute.Provider], name: Str, seconds: Int, limit: Int?) -> Result[Int, Error] {
   let provider = provider_of(at, providers, name)?
+  guard let prolong = provider.prolong else { return Err(LifeError.Refused(f"{provider.name} cannot move the end of a machine that runs, so {name} keeps its end; lease another one")) }
   refresh_credit(at, provider)
   let now = world.now()?
   let ends = now + seconds
@@ -311,7 +313,7 @@ export proc renew(at: Place, world: World, providers: List[compute.Provider], na
   world.after("renewed")
   let machines = [machine for machine in provider.machines()? if machine.lease == name and machine.stage != .Gone]
   if machines.is_empty() { return Err(LifeError.Refused(f"{provider.name} does not have {name} any more")) }
-  provider.prolong(machines[0], ends)
+  prolong(machines[0], ends)
   world.after("prolonged")
   if let Err(failure) = world.extend(name, ends) { return Err(LifeError.Unsure(f"{provider.name} ends {name} later now, but {name} itself could not be told and may end at its earlier time; repeat this command: {failure.message}")) }
   Ok(ends)

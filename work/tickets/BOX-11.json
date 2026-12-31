@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "BOX-11"
+  },
+  "title": "Move the toolchain installer into Buildlib",
+  "priority": "P3",
+  "state": "open",
+  "problem": "boxes/tools/setup.xsh fetches locked upstream archives, extracts them into a digest-named cache and links programs atomically. None of that is specific to boxes. Where: boxes/tools/setup.xsh; ~/repos/laputa-systems/buildlib src/buildlib/xsh.",
+  "recommendation": "Find a second consumer, since Buildlib adds an abstraction only when two need it. Then move fetch, extract and link into a Buildlib module and leave only the tool list here.",
+  "scope": [
+    "boxes/tools/setup.xsh"
+  ]
+}

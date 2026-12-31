@@ -32,10 +32,12 @@ export type Box = {machine: compute.Machine, shown: Int, gone: Int?, hourly: Int
 ## Everything there is. `idle` is for how many seconds each machine has had no work. The rest goes wrong: `full`, `dear` and `refused` are types of
 ## machines that cannot be had, `lost` is how many of the next requests for a machine get no answer although they are carried out, `unsent` how many do
 ## not arrive, `slow` after how many seconds a new machine is listed, `down` whether the provider can be reached, `alone` whether machines never join,
-## `stays` whether a machine leaves its disk behind, `keyless` whether no key can be made, and `by_hand` whether it cannot tell its credit.
+## `stays` whether a machine leaves its disk behind, `keyless` whether no key can be made, `by_hand` whether it cannot
+## tell its credit, and `firm` whether it cannot move the end of a machine.
 export type State = {
   now: Int, plan: Str, nanos: Int, expires: Int?, offers: List[compute.Offer], boxes: List[Box], disks: List[compute.Leftover], idle: Map[Int],
   full: List[Str], dear: List[Str], refused: List[Str], lost: Int, unsent: Int, slow: Int, down: Bool, alone: Bool, stays: Bool, keyless: Bool, by_hand: Bool,
+  firm: Bool,
 }
 
 ## An offer of a machine with as many cores as vCPUs, at a price in thousandths of a dollar.
@@ -50,7 +52,7 @@ export pure offer(machine: Str, vcpus: Int, thousandths: Int, now: Int, spot: Bo
 export pure working(now: Int, offers: List[compute.Offer]) -> State {
   State(
     now:, plan: "free", nanos: 100000000000, expires: now + 180 * 86400, offers:, boxes: [], disks: [], idle: {},
-    full: [], dear: [], refused: [], lost: 0, unsent: 0, slow: 0, down: false, alone: false, stays: false, keyless: false, by_hand: false,
+    full: [], dear: [], refused: [], lost: 0, unsent: 0, slow: 0, down: false, alone: false, stays: false, keyless: false, by_hand: false, firm: false,
   )
 }
 
@@ -200,8 +202,12 @@ proc remove(leftover: compute.Leftover) [env, fs, net, time, error] {
 }
 
 ## The provider.
-export pure provider() -> compute.Provider {
-  compute.Provider(name: NAME, offers:, credits:, launch:, machines:, prolong:, end:, leftovers:, remove:)
+export pure provider(firm: Bool = false) -> compute.Provider {
+  if firm {
+    compute.Provider(name: NAME, offers:, credits:, launch:, machines:, prolong: null, end:, leftovers:, remove:)
+  } else {
+    compute.Provider(name: NAME, offers:, credits:, launch:, machines:, prolong:, end:, leftovers:, remove:)
+  }
 }
 
 proc ready() [env, fs, net, process, time, error] {
@@ -245,5 +251,5 @@ pure rules(by_hand: Bool) -> cloud_budget.Rules {
 export proc setup() [env, fs, error] -> Result[compute_command.Setup, Error] {
   let at = compute_life.Place(ledger: place()? / "ledger", hosts: place()? / "hosts", rules: rules(read(place()?)?.by_hand), identity: place()? / "identity")
   let world = compute_life.World(now:, pause: sleep_for, after:, ready:, key:, nodes:, greet:, idle:, extend:)
-  Ok(compute_command.Setup(at:, world:, providers: [provider()], images: {"aws x86_64": "worker", "aws aarch64": "worker-arm"}, ssh_keys: ["ssh-ed25519 mine"]))
+  Ok(compute_command.Setup(at:, world:, providers: [provider(firm: read(place()?)?.firm)], images: {"aws x86_64": "worker", "aws aarch64": "worker-arm"}, ssh_keys: ["ssh-ed25519 mine"]))
 }

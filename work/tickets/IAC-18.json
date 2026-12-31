@@ -1,0 +1,18 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/iac",
+    "id": "IAC-18"
+  },
+  "title": "No machine has been leased from Google yet",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The provider for Google is done and tested against tests/support/fake_google.xsh, and an x86_64 worker image is qualified in QEMU against a pretended metadata service. No lease has run at Google. inventory/cloud/compute.toml names no image for it. An ARM64 worker image does not exist: its package lock (packages-worker-aarch64.lock) must be made on an ARM64 machine, and the image build has not taken the ARM64 launcher that usr pins in tools/sync/launcher.pin.json. `boxes providers` and `boxes gc` were not tried while Google was not signed in.",
+  "recommendation": "Make the package lock and the ARM64 image on an ARM64 machine, with the launcher from usr's pin, and qualify it as the x86_64 image was. Upload it and name it in inventory/cloud/compute.toml. Refresh the Spot prices, which are too old after 7 days. Then lease one n4a-standard-8 for 15 minutes. That costs money, so the owner gives an amount first, and the control host's IPv4 address must be gone (IAC-7), or there is little room in the month's budget.",
+  "scope": [
+    "boxes/image/worker",
+    "inventory/cloud/compute.toml",
+    "lib/cloud_prices.xsh"
+  ]
+}

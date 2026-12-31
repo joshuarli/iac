@@ -1,6 +1,7 @@
 ##! A pretended Compute API, and what IAM says of service accounts. It keeps everything in the directory IAC_FAKE_GOOGLE names, and fails as `fault` there says.
 
 use cloud
+use stamp
 
 ## The variable naming the pretended API's directory.
 export const VARIABLE = "IAC_FAKE_GOOGLE"
@@ -268,6 +269,30 @@ pure attached(disks: List[Any]) -> List[Any] {
   out
 }
 
+# An instance can be asked for together with a new disk made of an image: https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/insert
+type Furnished = {body: Map[Any], disks: Map[Map[Any]], problem: Str}
+
+pure furnished(zone: Str, body: Map[Any], resources: Map[Map[Any]]) -> Furnished {
+  var disks: List[Any] = []
+  var new: Map[Map[Any]] = {}
+  for item in items_of(body.get("disks") ?? null) {
+    let entry = object(item)
+    let wish = object(entry.get("initializeParams") ?? null)
+    if wish.is_empty() {
+      disks += [item]
+      continue
+    }
+    let image = text(wish.get("sourceImage") ?? null)
+    if image not in resources { return Furnished(body:, disks: {}, problem: f"The resource '{image}' was not found") }
+    let name = text(body.get("name") ?? null)
+    let target = f"{zone}/disks/{name}"
+    if target in resources { return Furnished(body:, disks: {}, problem: f"The resource '{target}' already exists") }
+    new = new.set(target, {name: name, sizeGb: wish.get("diskSizeGb") ?? null, type: wish.get("diskType") ?? null, labels: wish.get("labels") ?? null, sourceImage: image, status: "READY"})
+    disks += [entry.remove("initializeParams").set("source", f"{LINK}{target}")]
+  }
+  Furnished(body: if new.is_empty() { body } else { body.set("disks", disks) }, disks: new, problem: "")
+}
+
 # The names of the addresses that someone has reserved, which a test writes to the file `reserved`.
 proc reserved() [env, fs, error] -> Result[Map[Str], Error] {
   let source = directory() / "reserved"
@@ -296,8 +321,14 @@ proc archived(body: Map[Any]) [env, fs, error] -> Result[Bool, Error] {
   Ok(there == null or text(object(body.get("rawDisk") ?? null).get("source") ?? null) in there)
 }
 
-proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, error] -> Result[cloud.Response, Error] {
-  let before = known()?
+proc change(method: Str, path: Str, query: Map[Str], asked: Map[Any]) [env, fs, time, error] -> Result[cloud.Response, Error] {
+  let found = known()?
+  let {body, disks: added, problem: missing} = if method == "POST" and path.ends_with("/instances") { furnished(path.split("/")[..4].join("/"), asked, found.resources) } else { Furnished(body: asked, disks: {}, problem: "") }
+  if missing != "" { return Ok(refusal(404, missing)) }
+  let made_at = stamp.format(clock()? * 1000000)?
+  var all = found.resources
+  for {key: target, value: disk} in added { all = all.set(target, disk.set("creationTimestamp", made_at)) }
+  let before = {...found, resources: all}
   # Labels of an image are the one change without an ID.
   let request = query.get("requestId") ?? ""
   if request != "" and request in before.seen {
@@ -377,7 +408,7 @@ proc change(method: Str, path: Str, query: Map[Str], body: Map[Any]) [env, fs, e
     return Ok(answer(200, operation))
   }
   if method == "DELETE" { for gone in doomed { resources = resources.remove(gone) } } else if making {
-    resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: "now"}))
+    resources = resources.set(target, reported({...defaults, ...full, id: id, selfLink: f"{LINK}{target}", creationTimestamp: made_at}))
   } else { resources = resources.set(target, if verb in cloud.SWAP + ["updateShieldedInstanceConfig"] { after } else { reported(changed(target, verb, now, body, query.set("address", f"192.0.2.{before.next}"))) }) }
   know(Known(resources:, operations: before.operations + [finished], seen: before.seen.set(request, f"operation-{before.next}"), next: before.next + 1))?
   Ok(answer(200, operation))
@@ -402,7 +433,8 @@ proc slow() [env, fs, error] -> Result[List[Map[Any]], Error] {
 }
 
 # Time passes with each request: an instance that is stopping comes closer to being stopped or gone.
-proc advance() [env, fs, error] -> Result[Unit, Error] {
+proc advance() [env, fs, time, error] -> Result[Unit, Error] {
+  expired()?
   let pending = slow()?
   if pending.is_empty() { return Ok() }
   let before = known()?
@@ -424,6 +456,20 @@ proc advance() [env, fs, error] -> Result[Unit, Error] {
   know({...before, resources: resources, operations: operations})
 }
 
+# Google deletes an instance at its termination time, with the disks that go with it, unless it has stopped before.
+proc expired() [env, fs, time, error] -> Result[Unit, Error] {
+  let before = known()?
+  var resources = before.resources
+  for {key: target, value: fields} in before.resources {
+    let ends = stamp.parse(text(object(fields.get("scheduling") ?? null).get("terminationTime") ?? null))
+    if ends == null or ends * 1000 > clock()? or fields.get("status") != Ok("RUNNING") { continue }
+    resources = resources.remove(target)
+    for item in items_of(fields.get("disks") ?? null) { if object(item).get("autoDelete") == Ok(true) { resources = resources.remove(text(object(item).get("source") ?? null).split("compute/v1/")[1]) } }
+  }
+  if resources != before.resources { know({...before, resources: resources})? }
+  Ok()
+}
+
 # What IAM answers. The file `accounts` holds its service accounts, by their addresses. The file `access` holds the reason for which it
 # refuses every request, in the form that https://docs.cloud.google.com/apis/design/errors#error_info describes.
 proc account(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, Error] {
@@ -441,7 +487,7 @@ proc account(method: Str, url: Str) [env, fs, error] -> Result[cloud.Response, E
   }
 }
 
-proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Result[cloud.Response, Error] {
+proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, time, error] -> Result[cloud.Response, Error] {
   if url.starts_with("https://iam.googleapis.com/v1/projects/") { return account(method, url) }
   if url.starts_with("https://storage.googleapis.com/storage/v1/b/") { return stored(method, url) }
   let parts = url.split("compute/v1/")[1].split("?")
@@ -464,9 +510,9 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     if spoiled == "refusal" { return Ok(refusal(403, "Required permission is missing")) }
     if spoiled == "request" { return Err(cloud.CloudError.Unfinished("connection reset")) }
     # Google accepts the request, and fails later.
-    if spoiled == "operation" {
+    if spoiled in ["operation", "stockout"] {
       let before = known()?
-      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId") ?? "", targetId: "0", place: "", error: {errors: [{code: "QUOTA_EXCEEDED"}]}}
+      let operation: Map[Any] = {name: f"operation-{before.next}", status: "DONE", clientOperationId: query.get("requestId") ?? "", targetId: "0", place: "", error: {errors: [{code: if spoiled == "stockout" { "ZONE_RESOURCE_POOL_EXHAUSTED" } else { "QUOTA_EXCEEDED" }}]}}
       know({...before, operations: before.operations + [operation], next: before.next + 1})?
       return Ok(answer(200, {...operation, status: "RUNNING"}))
     }
@@ -488,9 +534,18 @@ proc respond(method: Str, url: Str, body: Map[Any]?) [env, fs, net, error] -> Re
     for operation in now.operations { if operation.get("name")? == parts[0].split("/")[-1] and operation.get("place")? in [place, ""] { return Ok(answer(200, operation)) } }
     return Ok(refusal(404, "no such operation"))
   }
-  if parts[0] in now.resources {
-    let users = [f"{LINK}{other}" for {key: other, value: fields} in now.resources if f"{LINK}{parts[0]}" in [text(object(disk).get("source") ?? null) for disk in items_of(fields.get("disks") ?? null)]]
-    let found = shown(parts[0], now.resources.get(parts[0])?)
-    Ok(answer(200, if users.is_empty() { found } else { found.set("users", users) }))
-  } else { Ok(refusal(404, "not found")) }
+  if parts[0].ends_with("/instances") or parts[0].ends_with("/disks") {
+    let wanted = rx"^labels[.]([a-z-]+)%3A%2A$".captures(query.get("filter") ?? "")
+    if wanted.is_empty() { fail f"this filter is not understood: {url}" }
+    let label = wanted[1]
+    return Ok(answer(200, {items: [used(now, target) for target in now.resources.keys() if target.starts_with(f"{parts[0]}/") and label in object(now.resources.get(target)?.get("labels") ?? null)]}))
+  }
+  Ok(if parts[0] in now.resources { answer(200, used(now, parts[0])) } else { refusal(404, "not found") })
+}
+
+# What Google shows of a resource, with those that use it.
+pure used(now: Known, target: Str) -> Map[Any] {
+  let users = [f"{LINK}{other}" for {key: other, value: fields} in now.resources if f"{LINK}{target}" in [text(object(disk).get("source") ?? null) for disk in items_of(fields.get("disks") ?? null)]]
+  let found = shown(target, now.resources.get(target) ?? {})
+  if users.is_empty() { found } else { found.set("users", users) }
 }

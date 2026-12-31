@@ -115,5 +115,6 @@ It was written from Azure's documentation, not from recorded answers. These have
 - that the role allows each request, above all those that a deployment sends in its name;
 - that a scheduled action works in the chosen region, for a Spot machine, and for a second time with the same machine;
 - that the auto-shutdown happens if it is made 45 minutes before it is due;
-- that a machine starts from the image with NVMe and with the user data;
+- that a machine starts from the image with NVMe and with the user data, that its second network card is renamed, and that `chronyc sources` shows the host's clock;
+- that the first question for scheduled events, which can take [two minutes](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/scheduled-events#enabling-and-disabling-scheduled-events), is answered although the machine waits only two seconds each time;
 - that Graph makes the application and the service principal as its documentation says.

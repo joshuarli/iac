@@ -219,6 +219,16 @@ test a_lease_gets_more_time { |ctx|
   assert last >= NOW + 10 * HOUR and ledger(dir)?[0].worker.ends == last
 }
 
+test a_lease_keeps_its_end_where_the_provider_cannot_move_it { |ctx|
+  let dir = ctx.temp_root
+  fake_provider.put(dir, {...plain(), firm: true})
+  let name = ok(dir, WISH)?
+  let before = ledger(dir)?
+  let refused = ran(dir, f"renew {name} --ttl 8h --max-cost 90USD")?
+  assert refused.status == 1 and "cannot move the end" in refused.err and ledger(dir)? == before
+  assert ran(dir, "gc")?.status == 0 and ledger(dir)?[0].worker.ends == before[0].worker.ends
+}
+
 test a_machine_can_finish_its_work { |ctx|
   let dir = ctx.temp_root
   fake_provider.put(dir, {...plain(), stays: true})
