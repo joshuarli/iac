@@ -72,7 +72,7 @@ QEMU has no gVNIC, Google's network card. The build only checks that Alpine's ke
 
 ## The leased machine's image
 
-A machine that `boxes acquire` gets from AWS starts from a disk of its own. The same code builds it, from usr's `server` mode instead of its `control-plane` mode.
+A machine that `boxes acquire` gets from AWS, Azure or Google starts from a disk of its own. The same code builds it, from usr's `server` mode instead of its `control-plane` mode.
 
 | Command | Does |
 | --- | --- |
@@ -80,7 +80,7 @@ A machine that `boxes acquire` gets from AWS starts from a disk of its own. The 
 | `make worker-qualify` | Starts the newest one in QEMU and watches it work and end. It takes about 17 minutes |
 | `make worker-lock` | Resolves Alpine edge as it is now, rewrites the lock and prints what changed |
 
-`tools/aws_image.xsh upload DISK ARCH`, at the root of the repository, takes the `disk.raw`. The store in `~/alpine/store` must first hold smolrunners-launcher, whose release is private; usr's [Build a disk](https://github.com/joshuarli/usr/blob/main/host/alpine/README.md#build-a-disk) has the command. On an ARM64 machine the commands build the image for ARM64, from `image/packages-worker-aarch64.lock`, so run `make worker-lock` there once and commit it. No launcher is released for ARM64, so there jobs run without a budget and `worker idle` fails.
+`tools/aws_image.xsh upload DISK ARCH`, at the root of the repository, takes the `disk.raw`, and `tools/azure_image.xsh` the same one. The store in `~/alpine/store` must first hold smolrunners-launcher, whose release is private; usr's [Build a disk](https://github.com/joshuarli/usr/blob/main/host/alpine/README.md#build-a-disk) has the command. On an ARM64 machine the commands build the image for ARM64, from `image/packages-worker-aarch64.lock`, so run `make worker-lock` there once and commit it. No launcher is released for ARM64, so there jobs run without a budget and `worker idle` fails.
 
 On the disk is what every worker needs: Alpine edge with `linux-stable`, git, clang with lld and mold, make, rustup without a toolchain, Python, usr with `agent-admit` and `cpu-slot`, the pinned XSH and Tailscale. What one campaign needs, it fetches. There is no container engine, no cloud-init and no systemd, and no account has a password. The disk is 8 GiB, of which 1.4 GB are used: clang, LLVM and lld take 0.5 GB of that, the kernel with its drivers 0.16 GB, Tailscale, uv, Python and GCC's libraries 0.13 GB, and usr with XSH and its tools most of the rest.
 
@@ -88,11 +88,11 @@ On the disk is what every worker needs: Alpine edge with `linux-stable`, git, cl
 
 `image/worker` holds the files as they are on the disk. The OpenRC service `worker` runs `worker run`, which does everything that must not fail: it looks at the end of the lease every five seconds and switches the machine off. All else is `worker start`, a child that it starts again until it succeeds:
 
-1. It reads the user data from the metadata service: at AWS from 169.254.169.254 or fd00:ec2::254, with a token, and at Google the attribute `user-data` from 169.254.169.254.
+1. It reads the user data from the metadata service: at AWS from 169.254.169.254 or fd00:ec2::254, with a token, at Google the attribute `user-data` from 169.254.169.254, and at Azure `userData` from there, which is in Base64.
 2. It checks every field, and keeps the lease in `/var/lib/worker/lease.json` without the tailnet key. A machine whose user data is missing or wrong says why on the console, without repeating a value, and switches itself off.
 3. It names the machine after its lease and puts the SSH keys into `/etc/ssh/worker_keys`.
-4. If there are NVMe disks that AWS calls "Amazon EC2 NVMe Instance Storage", it joins them into one, as RAID 0, and moves the home directory there, on XFS with reflinks. Swap stays on the partition that usr makes.
-5. It joins the tailnet and sets the exit node. The metadata, name and time services stay on the machine's own network.
+4. If there are NVMe disks that AWS calls "Amazon EC2 NVMe Instance Storage" or Azure "Microsoft NVMe Direct Disk", it joins them into one, as RAID 0, and moves the home directory there, on XFS with reflinks. Swap stays on the partition that usr makes.
+5. It joins the tailnet and sets the exit node. The metadata, name, address and time services stay on the machine's own network.
 6. It writes `worker: host key ssh-ed25519 ...` and `worker: ready LEASE` to the console.
 
 After a restart the same happens, from the lease that it kept.
@@ -104,14 +104,16 @@ Others rely on these, over SSH as `josh`:
 | `worker renew ENDS` | Moves the end to `ENDS`, in seconds since 1970, and prints it. It fails if that has passed, is more than a week ahead, or the machine is already draining |
 | `worker idle` | Prints for how many seconds no job of `agent-admit` has run, and 0 while one does |
 
-**The end.** The machine is switched off at `ends` by the time of day or by the time since it started, whichever comes first, so setting the clock cannot prolong a lease. AWS deletes it then, if its instance-initiated shutdown behavior is `terminate`. Google deletes a machine at the end that it was made with, but keeps the disk of one that switched itself off before. So there the machine waits a minute to be deleted, and switches itself off only if that does not happen. A machine that is not ready 15 minutes after it started, for example because the network never came, switches itself off as well.
+**The end.** The machine is switched off at `ends` by the time of day or by the time since it started, whichever comes first, so setting the clock cannot prolong a lease. AWS deletes it then, if its instance-initiated shutdown behavior is `terminate`. Google deletes a machine at the end that it was made with, but keeps the disk of one that switched itself off before. So there the machine waits a minute to be deleted, and switches itself off only if that does not happen. Azure ends the machine at the same time by itself, because [one that is only switched off](../azure.md#what-happens) still costs its full price. A machine that is not ready 15 minutes after it started, for example because the network never came, switches itself off as well.
 
-**Draining** begins 120 seconds before the end, or when the metadata service has a Spot interruption notice or a rebalance recommendation, or at Google says `preempted`; then 110 seconds are left. `agent-admit` starts nothing more, every job gets SIGTERM, and each program in `/etc/worker/drain.d` is started as root with `WORKER_REASON` (`ended`, `spot` or `rebalance`) and `WORKER_SECONDS`. Nothing waits for them beyond that.
+**Draining** begins 120 seconds before the end, or when the metadata service has a Spot interruption notice or a rebalance recommendation, or at Google says `preempted`; then 110 seconds are left. At Azure it begins when the scheduled events have a `Preempt`, and then 20 seconds are left, because Azure gives only 30. Pauses, restarts and moves to another host do not end a lease. `agent-admit` starts nothing more, every job gets SIGTERM, and each program in `/etc/worker/drain.d` is started as root with `WORKER_REASON` (`ended`, `spot` or `rebalance`) and `WORKER_SECONDS`. Nothing waits for them beyond that.
 
-**What gets in.** `/etc/nftables.nft` drops everything that does not come over the tailnet, and rejects connections to the metadata service from every user but root. `josh` may use `doas`, so this keeps a job from reading the user data by accident, not on purpose; the key in it has been used by then, and works once.
+**What gets in.** `/etc/nftables.nft` drops everything that does not come over the tailnet, and rejects connections to the metadata service, and to all but the name server at Azure's 168.63.129.16, from every user but root. `josh` may use `doas`, so this keeps a job from reading the user data by accident, not on purpose; the key in it has been used by then, and works once.
 
 ### What the qualification shows
 
-`image/pretend` holds a pretended metadata service and a pretended `tailscale`, which `make worker-qualify` puts on a copy of the disk. The machines have NVMe disks that call themselves what AWS calls them, internet over IPv6 only, and a metadata service at a link-local address. It checks a good start, a second one without the metadata service, a moved end with the clock set back, a Spot notice and a rebalance recommendation with only the IPv6 address, missing and wrong user data, a machine that Google takes back, and a machine without a network.
+`image/pretend` holds a pretended metadata service and a pretended `tailscale`, which `make worker-qualify` puts on a copy of the disk. The machines have NVMe disks that call themselves what AWS calls them, internet over IPv6 only, and a metadata service at a link-local address. It checks a good start, a second one without the metadata service, a moved end with the clock set back, a Spot notice and a rebalance recommendation with only the IPv6 address, missing and wrong user data, a machine that Google takes back, one that Azure pauses and then takes back, and a machine without a network.
 
-It cannot show Amazon's network card, ENA, or Google's, gVNIC, which QEMU does not have: the build only checks that Alpine has their drivers. Nor does it show DHCPv6, an exit node, Tailnet Lock, or the console of Graviton. Those need a machine at AWS, with the boot mode `uefi`, ENA support, tokens required and the metadata service's IPv6 endpoint enabled.
+At Azure a [second network card](https://learn.microsoft.com/en-us/azure/virtual-network/accelerated-networking-how-it-works) belongs to the first one and may have no address of its own, and the only source of time is [the host's clock](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/time-sync). mdev runs `/opt/worker/device` for both. Alpine's chronyd is killed by its own system call filter when it reads such a clock, so there it runs without the filter. QEMU has neither, so a card of Intel and QEMU's own clock stand for them.
+
+It cannot show Amazon's network card, ENA, Google's, gVNIC, or Azure's, MANA and Mellanox, nor the disks and cards of Hyper-V, which QEMU does not have: the build only checks that Alpine has their drivers. Nor does it show DHCPv6, an exit node, Tailnet Lock, or the console of Graviton. Those need a machine at AWS, with the boot mode `uefi`, ENA support, tokens required and the metadata service's IPv6 endpoint enabled.
