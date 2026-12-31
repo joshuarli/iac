@@ -26,6 +26,8 @@ grep -q '^server fd00:ec2::123 ' /etc/chrony/chrony.conf || fail 'chrony.conf na
 
 # /opt/worker/device writes there which clock Azure's host has. mdev reads the first rules first, and goes on after those with a dash.
 printf 'confdir /run/chrony-host\n' >> /etc/chrony/chrony.conf
+# Alpine's chronyd filters its own system calls, and the filter kills it when it reads such a clock. Another machine keeps the filter.
+printf '%s\n' '[ ! -e /run/chrony-host/clock.conf ] || command_args="-F 0"' >> /etc/conf.d/chronyd
 printf '%s\n' '-SUBSYSTEM=net;.* root:root 600 @/opt/worker/device' '-ptp[0-9]+ root:root 600 @/opt/worker/device' | cat - /etc/mdev.conf > /etc/mdev.conf.new
 mv /etc/mdev.conf.new /etc/mdev.conf
 

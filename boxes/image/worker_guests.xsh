@@ -155,7 +155,7 @@ proc good(setting: Setting) {
 proc check_azure(remote: machines.Remote) {
   machines.check(remote, "the home directory is on Azure's local disk", "awk '$2 == \"/home/josh\" { print $1, $3 }' /proc/mounts | grep '^/dev/nvme.* xfs'")
   machines.check(remote, "a card that is passed through gets no address", "ls -d /sys/class/net/vf*; ! ip address show dev \"$(basename /sys/class/net/vf*)\" | grep 'inet '; ! ip address | grep 'inet 10.0.8.'")
-  machines.check(remote, "the time comes from the host's clock", "grep -x 'refclock PHC /dev/ptp[0-9]* poll 3 dpoll -2 offset 0 stratum 2' /run/chrony-host/clock.conf; for turn in 1 2 3 4 5 6; do ! chronyc -n sources | grep '^#[*] PHC0' || exit 0; sleep 10; done; exit 1", limit: 90s)
+  machines.check(remote, "the time comes from the host's clock", "grep -x 'refclock PHC /dev/ptp[0-9]* poll 3 dpoll -2 offset 0 stratum 2' /run/chrony-host/clock.conf; for turn in 1 2 3 4 5 6; do ! doas chronyc -n sources | grep '^#[*] PHC0' || exit 0; sleep 10; done; doas chronyc -n sources; exit 1", limit: 90s)
   machines.check(remote, "Alpine's kernel has the drivers for Azure, which QEMU cannot try", "/sbin/modinfo -F filename hv_netvsc mana mlx5_core hv_utils; for driver in hv_vmbus pci-hyperv hv_storvsc; do doas cat /boot/initramfs-stable | gzip -dc | cpio -t 2>/dev/null | grep \"/$driver.ko\"; done")
   machines.check(remote, "jobs reach nothing but names at Azure's address", "ip rule show | grep '^5000:.*168.63.129.16 lookup main'; curl -s -m 5 http://168.63.129.16/ || [ $? -eq 7 ]")
 }
