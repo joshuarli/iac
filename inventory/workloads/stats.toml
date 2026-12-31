@@ -127,7 +127,7 @@ kind = "native"
 root = "/opt/stats-agent"
 services = ["stats"]
 retain = 3
-artifact = { release = "be8185602f54", sha256 = "43b38016c29e23c4ebce4c3b10c028dfa98a4878a89f5ea8ea7e2c16584960b2", descriptor = "5ada5a1b2e5e9e30a53a91d5407e61eca7782ac513d7f486a5aa6fc2b890f6ee" }
+artifact = { release = "ce6255eb02c1", sha256 = "b1b426955d5284c665466b613ca8800deb59bea074f23763b9e7f01cdc462637", descriptor = "018b2ab1f18bd32b89990dc5afda81e1fe515579d5611bab11554914daab860b" }
 
 [[environments.config]]
 path = "/etc/init.d/stats"
