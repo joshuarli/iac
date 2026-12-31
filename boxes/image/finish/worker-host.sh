@@ -24,11 +24,11 @@ rc-update --quiet add dhcpcd default
 sed -i -e 's/^pool pool\.ntp\.org iburst$/server fd00:ec2::123 prefer iburst minpoll 4 maxpoll 4\nserver 169.254.169.123 iburst minpoll 4 maxpoll 4\nserver 169.254.169.254 iburst/' /etc/chrony/chrony.conf
 grep -q '^server fd00:ec2::123 ' /etc/chrony/chrony.conf || fail 'chrony.conf names no pool to replace'
 
-# /opt/worker/device writes there which clock Azure's host has. mdev reads the first rules first, and goes on after those with a dash.
+# `worker device` writes there which clock Azure's host has. mdev reads the first rules first, and goes on after those with a dash.
 printf 'confdir /run/chrony-host\n' >> /etc/chrony/chrony.conf
 # Alpine's chronyd filters its own system calls, and the filter kills it when it reads such a clock. Another machine keeps the filter.
 printf '%s\n' '[ ! -e /run/chrony-host/clock.conf ] || command_args="-F 0"' >> /etc/conf.d/chronyd
-printf '%s\n' '-SUBSYSTEM=net;.* root:root 600 @/opt/worker/device' '-ptp[0-9]+ root:root 600 @/opt/worker/device' | cat - /etc/mdev.conf > /etc/mdev.conf.new
+printf '%s\n' '-SUBSYSTEM=net;.* root:root 600 @/usr/local/bin/worker device' '-ptp[0-9]+ root:root 600 @/usr/local/bin/worker device' | cat - /etc/mdev.conf > /etc/mdev.conf.new
 mv /etc/mdev.conf.new /etc/mdev.conf
 
 # usr's settings turn GitHub's HTTPS addresses into SSH ones, and a worker holds no key. Git takes the first of two equal rules, and reads this one first.

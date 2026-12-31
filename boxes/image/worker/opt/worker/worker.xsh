@@ -3,7 +3,7 @@
 
 use worker_rules
 
-const USAGE = "usage: worker run | start | renew ENDS | idle"
+const USAGE = "usage: worker run | start | renew ENDS | idle | device"
 const KEPT = p"/var/lib/worker/lease.json"
 # Files that are gone after a restart. Only root can read them.
 const NOW = p"/run/worker"
@@ -34,6 +34,13 @@ const AZURE_EVENTS = "scheduledevents?api-version=2020-07-01"
 # Only a disk whose name begins like this is erased. A volume that keeps something is an "Amazon Elastic Block Store" or an "MSFT NVMe Accelerator":
 # https://learn.microsoft.com/en-us/azure/virtual-machines/enable-nvme-temp-faqs
 const LOCAL_DISK = rx"^(Amazon EC2 NVMe Instance Storage|Microsoft NVMe Direct Disk)"
+# The drivers of the card that Azure passes through beside its own:
+# https://learn.microsoft.com/en-us/azure/virtual-network/accelerated-networking-how-it-works
+const PASSED = rx"^(mana|mlx.*)$"
+# Azure has no time server but the clock of the host: https://learn.microsoft.com/en-us/azure/virtual-machines/linux/time-sync
+const HOST_CLOCK = "hyperv"
+# chronyd reads what is here.
+const CLOCKS = p"/run/chrony-host"
 const SECOND = 1000000000
 const LOOK = 5s
 # A machine that nobody can reach by then is of no use.
@@ -290,6 +297,27 @@ proc watch() {
   }
 }
 
+# --- Devices ---------------------------------------------------------------
+
+# mdev runs this for each network card and clock that appears.
+proc device() {
+  let name = env.get("MDEV")?
+  match env.get("SUBSYSTEM")? {
+    "net" => {
+      # The second card belongs to the first one and may not get an address of its own. dhcpcd looks only after eth*.
+      let driver = fp"/sys/class/net/{name}/device/driver"
+      return unless driver.exists()? and PASSED.matches(driver.readlink()?.name())
+      run ip link set $name name (f"vf{env.get("IFINDEX")?}") ?
+    }
+    "ptp" => {
+      return unless fp"/sys/class/ptp/{name}/clock_name".read_text()?.trim() == HOST_CLOCK
+      CLOCKS.mkdir()
+      (CLOCKS / "clock.conf").write(f"refclock PHC /dev/{name} poll 3 dpoll -2 offset 0 stratum 2\n")
+    }
+    else => ()
+  }
+}
+
 # --- Commands --------------------------------------------------------------
 
 proc renew(word: Str) {
@@ -316,6 +344,7 @@ proc main() {
     ["start"] => start()
     ["renew", ends] => renew(ends)
     ["idle"] => idle()
+    ["device"] => device()
     else => Err(failed(USAGE))
   }
 }
