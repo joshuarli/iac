@@ -7,6 +7,7 @@ host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/discover"
+artifact = { release = "5d39025e2d3b", sha256 = "61ad34a448378513e5a09b00f3b017c41fad2879e268f093da04af4a0bf3aad2", descriptor = "bee255d9b1fc0487f86fc4bcbf072cbd6b7a2a438869316d164a1ab36a9dc953" }
 services = ["discover", "discover-chores"]
 retain = 5
 
@@ -64,8 +65,9 @@ output_log="/var/log/discover/chores.log"
 error_log="/var/log/discover/chores.log"
 
 depend() {
-  need net discover
+  need net
   use dns
+  after discover
 }
 """
 
@@ -157,6 +159,7 @@ host = "threadripper"
 disposable = false
 kind = "native"
 root = "/opt/discover-wine"
+artifact = { release = "5d39025e2d3b", sha256 = "21b3a766fcaf730d1f569d949e2022ec3a6b4fbf06c3d6795ede10c451469570", descriptor = "2ebbc0a1077de4e7db33bda4f0fefbb83b1e24aa669e3542c4ade0ae4cd7b1f4" }
 services = ["discover-wine", "discover-wine-chores"]
 retain = 5
 
@@ -214,8 +217,9 @@ output_log="/var/log/discover-wine/chores.log"
 error_log="/var/log/discover-wine/chores.log"
 
 depend() {
-  need net discover-wine
+  need net
   use dns
+  after discover-wine
 }
 """
 
