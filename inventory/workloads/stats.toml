@@ -9,7 +9,7 @@ kind = "native"
 root = "/opt/stats-node"
 services = ["stats-node.main"]
 retain = 3
-artifact = { release = "ac472cc8d836", sha256 = "e6de222ac069a63541058dddb39fb0dd086332006e184473408baf5ad451495a", descriptor = "ed5b0c04a6d43dd1c62f9e69fd85de50a84e2235e41426f8e9b03f28c5d9fe4a" }
+artifact = { release = "87b4af7bf59f", sha256 = "820199a3a27dbcd203c1108e92cbcb0c096e04ed422b800bb5aa77dcc296b418", descriptor = "1015216cc79b1f585962e65ac6037f5f468ce92530e74abb67180619a29e5e71" }
 
 [[environments.config]]
 path = "/etc/init.d/stats-node.main"
@@ -423,7 +423,7 @@ kind = "native"
 root = "/opt/stats-observer"
 services = ["stats-observer"]
 retain = 3
-artifact = { release = "4ec18abadc83", sha256 = "c534d790fddf0c4e7f84c0415e6884f91a1707c52ef769a57c30a56b18d4495a", descriptor = "aedda94760eb216d962b1b45b0d17aa4526229dfdfba89658a2f92e951c789f8" }
+artifact = { release = "bb45f0484083", sha256 = "055383aed17964ee01a2ff8ddf68f1eaf1b45f936966adf02c2b15d231a3160b", descriptor = "1467b767f9c17b5215b211339dbe2743ecd7c0ee694a59a5aed24e1221093f07" }
 
 [[environments.secret]]
 path = "/etc/stats-observer/apps.json"
