@@ -18,7 +18,6 @@ content = """#!/sbin/openrc-run
 name="discover"
 description="Discover, the artists app"
 
-: "${DISCOVER_GATEWAY_SECRET:?must be set in /etc/discover/service.env}"
 export DISCOVER_GATEWAY_SECRET OPERATOR_BOOTSTRAP_SHA256
 
 command="/opt/discover/current/discover"
@@ -40,6 +39,7 @@ depend() {
 start_pre() {
   checkpath --directory --owner discover:discover --mode 0700 "/var/lib/discover"
   checkpath --directory --owner discover:discover --mode 0750 "/var/log/discover"
+  : "${DISCOVER_GATEWAY_SECRET:?must be set in /etc/discover/service.env}"
   test -f "/var/lib/discover/space.sqlite"
 }
 """
@@ -168,7 +168,6 @@ content = """#!/sbin/openrc-run
 name="discover-wine"
 description="Discover, the wine app"
 
-: "${DISCOVER_GATEWAY_SECRET:?must be set in /etc/discover-wine/service.env}"
 export DISCOVER_GATEWAY_SECRET OPERATOR_BOOTSTRAP_SHA256
 
 command="/opt/discover-wine/current/discover"
@@ -190,6 +189,7 @@ depend() {
 start_pre() {
   checkpath --directory --owner discover-wine:discover-wine --mode 0700 "/var/lib/discover-wine"
   checkpath --directory --owner discover-wine:discover-wine --mode 0750 "/var/log/discover-wine"
+  : "${DISCOVER_GATEWAY_SECRET:?must be set in /etc/discover-wine/service.env}"
   test -f "/var/lib/discover-wine/space.sqlite"
 }
 """
