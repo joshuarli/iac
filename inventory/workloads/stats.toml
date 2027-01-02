@@ -18,14 +18,15 @@ content = """#!/sbin/openrc-run
 # The script name stats-node.NAME selects the instance; /etc/conf.d/stats-node.NAME sets stats_data (an existing 0700 directory) and stats_listen (IPV4:PORT).
 # /opt/stats-node/current links to the active release; iac switches it.
 # /etc/stats-node/gateway-secret and /etc/stats-node/verifiers.env are root:stats-node 0640.
+# /usr/bin/xsh is the XSH runtime pinned by .github/xsh-runtime.lock in the Stats repository, installed in the guest outside the release.
 
 STATS_INSTANCE="${RC_SVCNAME#stats-node.}"
-description="Stats native Node server (${STATS_INSTANCE})"
+description="Stats receiver (${STATS_INSTANCE})"
 supervisor=supervise-daemon
-command="/usr/bin/node"
-command_args="/opt/stats-node/current/cloudflare/src/node/main.mjs"
+command="/usr/bin/xsh"
+command_args="/opt/stats-node/current/packages/xsh-server/server.xsh"
 command_user="stats-node:stats-node"
-directory="/opt/stats-node/current/cloudflare"
+directory="/opt/stats-node/current"
 output_log="/var/log/stats-node/${STATS_INSTANCE}.log"
 error_log="/var/log/stats-node/${STATS_INSTANCE}.log"
 respawn_delay=3
@@ -44,7 +45,8 @@ depend() {
 
 start_pre() {
 	[ "${STATS_INSTANCE}" != "${RC_SVCNAME}" ] || { eerror "use an instance: stats-node.NAME"; return 1; }
-	[ -f /opt/stats-node/current/cloudflare/src/node/main.mjs ] || { eerror "no current Stats release"; return 1; }
+	[ -x /usr/bin/xsh ] || { eerror "the XSH runtime is missing"; return 1; }
+	[ -f /opt/stats-node/current/packages/xsh-server/server.xsh ] || { eerror "no current Stats release"; return 1; }
 	[ -s /opt/stats-node/current/REVISION ] || { eerror "the current Stats release has no REVISION"; return 1; }
 	stats_release=$(basename "$(readlink /opt/stats-node/current)")
 	export APPLICATION_EVENTS_RELEASE="stats-node-${stats_release}"
