@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+- Owner direction, 2027-01-01: prove the [XVMM-backed Boxes VM lane](#xvmm-backed-vm-proof) for trusted single-operator workloads, dogfooding XSH. This is technology qualification, not a commercial service campaign. Resume the Boxes VM lane from its proof gates when working on Boxes; other campaigns retain their existing status and sequence.
+
 **resumed 2026-12-22 (owner: get the boxes VM into useful fleet service).** Campaign: [cloud engine](#campaign-cloud-engine), boxes first. The owner declared the Lisa evacuation complete on 2026-12-20.
 - Last accepted: `master` at `9802155`. `make xsh-check` passes (669) in a fresh clone on Threadripper. `make accept-close` left the per-change CI gate on 2026-12-21 (owner decision) and runs when a campaign closes; it still reports the stale review digest in docs/report.md, which the next close records.
 - Threadripper is boxes' only controller since 2026-12-21 (the state and its encrypted copies are there; the key stays with the owner). Its sign-in works: a read-only `plan` of the real state there shows nothing to change, though the service account is not looked at without a `cloud-platform` token.
@@ -130,7 +132,7 @@ The lanes run in parallel. Lanes B, C and D do not wait for the control host or 
 | A Infrastructure | The control host does real light work, through `boxes --host josh@boxes` | Light work on the host | BOX-10, once Secure Boot matters |
 | B Core product | Environments, jobs and copies work on a local machine, then over SSH | BOX-28 | |
 | C Fleet compliance | Fleet policy and CI check every change | BOX-11 | |
-| D Compute research | Evidence for choosing a VM backend. Storage is [measured](boxes/rfc/BOX-5-lifecycle.md#snapshots-and-forks) | Waits for the fleet's microVM comparison | VM backend |
+| D VM proof | Trusted local VM environments on [XVMM](https://github.com/laputa-systems/xvmm), dogfood XSH | [XVMM-backed VM proof](#xvmm-backed-vm-proof): pin and qualify the narrow consumer surface | Local lifecycle, then real workload and fork/restore measurements |
 
 | Open milestone | Done when |
 | --- | --- |
@@ -139,6 +141,25 @@ The lanes run in parallel. Lanes B, C and D do not wait for the control host or 
 | Agents | `usr` runs agents in environments, including a swarm over forks: [swarm](https://github.com/joshuarli/usr/blob/main/docs/swarm.md) ran on Threadripper with unmodified boxes and a real model on 2026-12-24 |
 | Workers | Heavy environments run on Threadripper or Niceforge |
 | Qualification | A month of daily use, plus recovery drills, within the [budgets](boxes/architecture.md#budgets) |
+
+### XVMM-backed VM proof
+
+**Owner decision, 2027-01-01.** The VMM for Boxes' experimental `Vm` isolation backend is [XVMM](https://github.com/laputa-systems/xvmm), the XSH-native monitor, rather than a separate Firecracker integration. Dogfood XSH as extensively as practical; use Firecracker as the parity/conformance/performance reference only. Keep the charter's single operator and existing CLI; the longer-term business context is in `joshuarli/inc`. Do not turn this lane into a product service.
+
+**Scope:** trusted founder-controlled guest images and workloads, initially on an authorized isolated x86 Linux KVM host. No tenant isolation framework, tenant identity or authorization, durable commercial usage/metering ledger, payment/billing implementation, customer-facing API/SDK, signup, public exposure, paid pilot, or commercial scheduler/control plane. These are outside the roadmap, not next milestones after proof. Only a separate explicit owner decision can open a commercialization phase. Preserve real guest/host VM boundaries, resource limits, fail-closed isolation semantics and upstream conformance. Never run untrusted guests.
+
+**Dependency and ownership.** Read [XVMM's roadmap](https://github.com/laputa-systems/xvmm/blob/main/docs/roadmap.md), architecture and parity contract first. Its README at `9716c518de546a99b2982dcc341a483a5d9d2873` describes Linux/Asterinas x86 boot and an in-progress qualification campaign; the monitor/isolation are not qualified for untrusted use. Check the exact approved XVMM consumer cases, XSH runtime, host capabilities and guest inputs at execution time; do not use an unreviewed scratch candidate or silently change the upstream score/gates. XVMM owns VMM/device/boot/memory/snapshot logic and XSH owns the existing native seams. Buildlib/fleet VM tooling owns shared supervision and pins. Boxes owns environment/job lifecycle and local state; reuse those contracts and avoid a duplicate VM engine. No changes to upstream/siblings, live personal infrastructure, provider accounts, or purchases are authorized by this roadmap edit.
+
+**Sequence, acceptance and resume point:**
+
+| Slice | Result | Accepted when |
+| --- | --- | --- |
+| D1 Consumer feasibility (next) | Identify the minimal reviewed XVMM/XSH consumer surface and reproducible pinned artifacts; inspect the shared Buildlib VM interface. Choose a disposable authorized KVM test host; the existing e2-micro cannot run nested virtualization. | Exact revisions, hashes, required operations, qualification status and host limits are recorded. Existing offline checks pass; unavailable/unsupported capabilities are explicit blockers, not fallback paths. |
+| D2 Local lifecycle | Add a narrow XSH backend for `Vm` in Boxes, using the appropriate reviewed XVMM consumer interface. Typed, pinned guest configuration; create, ready, exec/output/status, stop and destroy. | Trusted real guest executes a known workload on the authorized host; repeat/interrupt/recover tests pass; no orphan VMM, disk or network resources; fail closed if backend unavailable. No native/container or other VMM fallback. Preserve current native/container behavior. |
+| D3 Workload dogfood | Use own XSH and representative build/test/agent workloads through the existing Boxes interface; disk clone/fork and snapshot/restore only to the extent qualified. | Record actual versions, host, workload, repetitions, cold start p50/p95/p99, CPU/RAM/disk, fan-out throughput, failures, cleanup and costs. Prove recovery across relevant external side effects and bounded resource use. Do not claim a file copy is a live VM checkpoint. |
+| D4 Review | Consolidate evidence and remaining defects/unsupported functions; compare equivalent workload with references when available. | Existing Boxes checks plus actual trusted VM qualification documented. Report useful gains and limitations to owner; stop at technology proof. No automatic product or commercialization phase. |
+
+D1 is the current unstarted slice; no implementation or new qualification is implied by this document. Use `make -C boxes setup check` with pinned tools, obey host admission and use existing scratch conventions. Keep tests offline by default; real KVM qualification is separate and requires authorized host resources. Do not dispatch or interfere with the XVMM controller, claims, live grading or publication. The owner can separately approve upstream fixes where needed. No new BOX ticket numbers are assigned here.
 
 Later, or not at all:
 
