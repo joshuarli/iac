@@ -12,12 +12,6 @@ worktree = "iac-13-stuff"
 remote = "https://github.com/laputa-systems/stuff.git"
 revision = "73511f5d5e389fa59dbb9879b511e1309c39a2cf"
 
-[scopes.discover]
-repository = "discover"
-worktree = "iac-13-discover"
-remote = "https://github.com/joshuarli/discover.git"
-revision = "49e06adfb352d8f3303f8561e38cc40da750025e"
-
 [scopes.usr]
 repository = "usr"
 worktree = "iac-13-usr"

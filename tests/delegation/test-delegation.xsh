@@ -4,35 +4,33 @@
 #
 # IAC_SIBLINGS holds colon-separated roots (default: ~/repos) searched for REPOSITORY/.work/wt/WORKTREE, and
 # IAC_SIBLING_<SCOPE> names one checkout directly. IAC_REQUIRE_SIBLINGS=1 turns an absent checkout into a failure;
-# a checkout at another revision always fails. IAC_HOSTED_PUBLIC_ONLY=1 exempts the private discover checkout.
+# a checkout at another revision always fails.
 use inventory
 
 const SIBLINGS_ENV = "IAC_SIBLINGS"
 const REQUIRE_ENV = "IAC_REQUIRE_SIBLINGS"
-const PUBLIC_ONLY_ENV = "IAC_HOSTED_PUBLIC_ONLY"
 const OVERRIDE_PREFIX = "IAC_SIBLING_"
-const SIBLING_SCOPES = ["stats", "stuff", "discover", "usr"]
+const SIBLING_SCOPES = ["stats", "stuff", "usr"]
 const SYSTEM_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
 const REVISION = rx"^[0-9a-f]{40}$"
 const FIXTURES = "tests/fixtures/delegation"
 const ZEROS = "0000000000000000000000000000000000000000"
 
-# The four delegating applications, in the order the contract names their scopes.
-enum App { Stats, Stuff, Discover, Usr }
+# The three delegating applications, in the order the contract names their scopes.
+enum App { Stats, Stuff, Usr }
 
 enum Kind { Workload, Data, Make }
 
 type SiblingFile = {location: Str, kind: Kind}
 
 pure apps() -> List[App] {
-  [Stats, Stuff, Discover, Usr]
+  [Stats, Stuff, Usr]
 }
 
 pure scope_of(app: App) -> Str {
   match app {
     Stats => "stats"
     Stuff => "stuff"
-    Discover => "discover"
     Usr => "usr"
   }
 }
@@ -42,7 +40,6 @@ pure host_of(app: App) -> Str {
   match app {
     Stats => "threadripper"
     Stuff => ""
-    Discover => "threadripper"
     Usr => ""
   }
 }
@@ -57,10 +54,6 @@ pure files_of(app: App) -> List[SiblingFile] {
       SiblingFile(location: "deploy/hosts.json", kind: Data),
     ]
     Stuff => [SiblingFile(location: "Makefile", kind: Make)]
-    Discover => [
-      SiblingFile(location: "Makefile", kind: Make),
-      SiblingFile(location: "deploy/workerd/deploy.sh", kind: Workload),
-    ]
     Usr => [
       SiblingFile(location: "tailscale/Makefile", kind: Make),
     ]
@@ -479,7 +472,7 @@ test host_outside_scope_fails_closed { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let root = fp"{rig.root}/iac-root"
   let _ = shim(rig, root)?
-  for scope in ["stats", "stuff", "discover"] {
+  for scope in ["stats", "stuff", "usr"] {
     let result = run_contract(rig, scope, "m1-max", "/bin/sh", null, {IAC_ROOT: f"{root}"})?
     assert result.code == 1, scope
     assert "does not describe host m1-max" in result.stderr, scope
@@ -542,7 +535,7 @@ test makefile_recipe_delegates { |ctx|
   let rig = make_rig(repo_root(ctx.file)?, test.temp_dir(ctx)?)?
   let root = fp"{rig.root}/iac-root"
   let stub = shim(rig, root)?
-  let fixture = recipe_makefile(rig, "discover", "threadripper")?
+  let fixture = recipe_makefile(rig, "stats", "threadripper")?
   let result = execute(rig.root, pairs_of(rig_env(rig, null, {IAC_ROOT: f"{root}"})), ["make", "-f", f"{fixture}", "deploy"])?
   assert result.code == 0, result.stderr
   assert "deployed" in result.stdout
@@ -730,7 +723,7 @@ test override_must_exist { |ctx|
 
 # ---- The sibling checkouts ------------------------------------------------------------------------------------
 
-type Siblings = {roots: List[Path], require: Bool, public_only: Bool, contracts: Map[Contract]}
+type Siblings = {roots: List[Path], require: Bool, contracts: Map[Contract]}
 
 proc siblings(root: Path) [env, fs, error] -> Result[Siblings] {
   let home = env.get("HOME") ?? ""
@@ -747,13 +740,12 @@ proc siblings(root: Path) [env, fs, error] -> Result[Siblings] {
   Ok(Siblings(
     roots: [home_path(item) for item in configured.split(":") if item != ""],
     require: (env.get(REQUIRE_ENV) ?? "") == "1",
-    public_only: (env.get(PUBLIC_ONLY_ENV) ?? "") == "1",
     contracts: contracts,
   ))
 }
 
 pure requires_checkout(found: Siblings, app: App) -> Bool {
-  found.require and !(found.public_only and scope_of(app) == "discover")
+  found.require
 }
 
 pure checkout_hint(found: Siblings, app: App) -> Str {
@@ -816,11 +808,6 @@ type Wiring = {location: Str, target: Str}
 
 test workload_scripts_package_and_deploy_through_iac { |ctx|
   let found = siblings(repo_root(ctx.file)?)?
-  let files = sibling_files(found, Discover)?
-  let script = files.get("deploy/workerd/deploy.sh")?
-  assert "\"$iac\" package \"discover:$mode\"" in script
-  assert "\"$iac\" deploy \"discover:$mode\"" in script
-  assert "require-iac" not in files.get("Makefile")?
   let stats = sibling_files(found, Stats)?
   for item in [
     Wiring(location: "deploy/deploy-host.sh", target: "\"stats:agent-$name\""),
@@ -896,7 +883,6 @@ pure app_checks() -> List[AppCheck] {
   [
     AppCheck(app: Stats, commands: [["make", "-n", "agent-test", "agent-build"]]),
     AppCheck(app: Stuff, commands: [["make", "-n", "build", "test", "worker-bundle"]]),
-    AppCheck(app: Discover, commands: [["make", "-n", "check", "test", "cloud-build"]]),
     AppCheck(
       app: Usr,
       commands: [["make", "-C", "tailscale", "check"], ["make", "-C", "tailscale", "-n", "apply"]],

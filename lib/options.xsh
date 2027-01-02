@@ -149,7 +149,7 @@ export const HELP = [
   "  iac package tansu --tree .work/tansu/tree --out .work/tansu/artifact --revision 589dbf20d3cbdbf8e2c95e5c5f0f63e4c4d3fa21 --executable tansu",
   "  iac deploy tansu --yes",
   "  iac deploy tansu --artifact ../tansu/.work/release --yes",
-  "  iac deploy discover:iac-preview --artifact .work/artifact",
+  "  iac deploy discover:production --artifact .work/artifact",
   "  iac rollback tansu --yes",
   "  iac rollback tansu 589dbf20d3cb --yes",
   "  iac settle tansu --yes",

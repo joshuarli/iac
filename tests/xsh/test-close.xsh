@@ -11,7 +11,7 @@ const SECTIONS = [
 ]
 const RECORDED = "Reliability pass covered `dffa3a3` on 2026-11-30 and found no P1 or P2."
 const PENDING = "Reliability pass is pending against `dffa3a3` (2026-11-30); its P1/P2 result is not recorded."
-const SCOPES_FOUR = ["stats", "stuff", "discover", "usr"]
+const SCOPES_THREE = ["stats", "stuff", "usr"]
 
 pure make_host(name: Str) -> inventory.Host {
   inventory.Host(
@@ -142,10 +142,8 @@ const CUTOVER_ROWS = [
   "| stats | `make observer-deploy` | `iac package stats:observer`, `iac deploy stats:observer` | lifecycle | observer bundle |",
   "| stats | `make recovery-deploy` | `iac package stats:recovery`, `iac deploy stats:recovery` | lifecycle | watchdog script |",
   "| stuff | `make worker-deploy` (also `make deploy`) | scope `stuff` | scope presence | worker build and activation |",
-  "| discover | `make cloud-deploy`, `make cloud-preview` (also `make deploy`) | scope `discover`, host `lisa` | host and scope presence | workerd build and activation |",
   "| usr | `make -C tailscale apply` | scope `usr` | scope presence | policy bytes |",
   "| stats | `make stats-deploy` | `iac package stats`, `iac deploy stats` | lifecycle | receiver build |",
-  "| discover | `sh deploy/workerd/deploy.sh wine` | `iac package discover:wine`, `iac deploy discover:wine` | lifecycle | wine build |",
 ]
 
 pure cutover_text(drop = "", omit_limit = "") -> Str {
@@ -323,12 +321,12 @@ test cutover_complete_table { |ctx|
 }
 
 test cutover_missing_entry_point { |ctx|
-  let root = cutover_root(test.temp_dir(ctx)?, cutover_text(drop: "make cloud-preview"))?
+  let root = cutover_root(test.temp_dir(ctx)?, cutover_text(drop: "make worker-deploy"))?
   let findings = close.audit_cutover(root)
   assert findings.len() >= 1
   assert kinds(findings) == ["entry-point"]
-  assert "make cloud-preview" in subjects(findings)
-  assert "make cloud-deploy" in subjects(findings)
+  assert "make worker-deploy" in subjects(findings)
+  assert "make deploy" in subjects(findings)
 }
 
 test cutover_omitted_limit { |ctx|
@@ -353,13 +351,22 @@ test cutover_missing_table { |ctx|
 
 # Entry points
 
-const DEPLOYS = "\"$iac\" package \"discover:$mode\" --tree t\n\"$iac\" deploy \"discover:$mode\" --yes\n"
-const DISCOVER_MAKEFILE = "deploy:\n\t$(MAKE) cloud-deploy\n\ncloud-deploy:\n\tsh deploy/workerd/deploy.sh production\n\ncloud-preview: work-ready\n\tsh deploy/workerd/deploy.sh preview\n"
+const DEPLOYS = "\"$iac\" package \"stats:$mode\" --tree t\n\"$iac\" deploy \"stats:$mode\" --yes\n"
 
-proc discover(dir: Path, script: Str, makefile: Str) [fs, error] -> Result[Path] {
-  let tree = checkout(dir, "discover")?
-  write_text(fp"{tree}/deploy/workerd/deploy.sh", script)?
+proc stats_scripts(text: Str) -> Map[Str] {
+  var scripts: Map[Str] = {}
+  for name in STATS_SCRIPTS.keys() {
+    scripts[name] = text
+  }
+  scripts
+}
+
+proc stats_tree(dir: Path, scripts: Map[Str], makefile: Str = STATS_MAKEFILE) [fs, error] -> Result[Path] {
+  let tree = fp"{dir}/stats"
   write_text(fp"{tree}/Makefile", makefile)?
+  for {key: name, value: text} in scripts {
+    write_text(fp"{tree}/{name}", "#!/bin/sh\n" + text)?
+  }
   Ok(tree)
 }
 
@@ -424,28 +431,28 @@ test entry_points_make_target_must_reach_the_agent_script { |ctx|
 }
 
 test entry_points_workload_entry_points_deploy_through_iac { |ctx|
-  let tree = discover(test.temp_dir(ctx)?, DEPLOYS, DISCOVER_MAKEFILE)?
-  assert entry_findings("discover", tree).is_empty()
+  let tree = stats_tree(test.temp_dir(ctx)?, stats_scripts(DEPLOYS))?
+  assert entry_findings("stats", tree).is_empty()
 }
 
 test entry_points_workload_script_that_skips_iac_deploy_is_a_bypass { |ctx|
-  let tree = discover(test.temp_dir(ctx)?, "\"$iac\" package \"discover:$mode\"\nsh activate.sh\n", DISCOVER_MAKEFILE)?
-  let findings = entry_findings("discover", tree)
+  let tree = stats_tree(test.temp_dir(ctx)?, stats_scripts("\"$iac\" package \"stats:$mode\"\nsh activate.sh\n"))?
+  let findings = entry_findings("stats", tree)
   assert findings.len() == 4
   assert [item for item in findings if "bypasses iac" not in item.detail].is_empty()
 }
 
 test entry_points_workload_script_matches_only_live_commands_for_its_workload { |ctx|
   let scripts = [
-    "\"$iac\" package \"discover-other:$mode\"\n\"$iac\" deploy \"discover-other:$mode\"\n",
-    "# \"$iac\" package \"discover:$mode\"\n# \"$iac\" deploy \"discover:$mode\"\n",
+    "\"$iac\" package \"stats-other:$mode\"\n\"$iac\" deploy \"stats-other:$mode\"\n",
+    "# \"$iac\" package \"stats:$mode\"\n# \"$iac\" deploy \"stats:$mode\"\n",
   ]
   let dir = test.temp_dir(ctx)?
   var round = 0
   for script in scripts {
     round += 1
-    let tree = discover(fp"{dir}/{round}", script, DISCOVER_MAKEFILE)?
-    assert entry_findings("discover", tree).len() == 4, script
+    let tree = stats_tree(fp"{dir}/{round}", stats_scripts(script))?
+    assert entry_findings("stats", tree).len() == 4, script
   }
 }
 
@@ -460,16 +467,16 @@ test entry_points_stats_make_target_reaches_its_script_through_a_variable { |ctx
 }
 
 test entry_points_make_target_that_skips_the_workload_script_is_a_bypass { |ctx|
-  let makefile = DISCOVER_MAKEFILE.replace("sh deploy/workerd/deploy.sh preview", with: "sh deploy/direct.sh preview")
-  let tree = discover(test.temp_dir(ctx)?, DEPLOYS, makefile)?
-  let found = [item.subject for item in entry_findings("discover", tree)]
-  assert found == ["make cloud-preview"]
+  let makefile = STATS_MAKEFILE.replace("observer-deploy:\n\tdeploy/observer/deploy.sh", with: "observer-deploy:\n\tsh deploy/direct.sh")
+  let tree = stats_tree(test.temp_dir(ctx)?, STATS_SCRIPTS, makefile)?
+  let found = [item.subject for item in entry_findings("stats", tree)]
+  assert found == ["make observer-deploy"]
 }
 
 test entry_points_absent_worktree_fails_unless_skipped_explicitly { |ctx|
   let root = test.temp_dir(ctx)?
   let findings = close.audit_entry_points([root], no_overrides())
-  assert findings.len() == 4
+  assert findings.len() == 3
   assert [item for item in findings if "not audited" not in item.detail].is_empty()
   assert close.audit_entry_points([], no_overrides()).is_empty()
 }
@@ -675,7 +682,7 @@ pure state_of(items: List[close.Delegation], scope: Str) -> Str {
 
 test delegation_all_present { |ctx|
   let root = test.temp_dir(ctx)?
-  for name in SCOPES_FOUR {
+  for name in SCOPES_THREE {
     write_delegation(root, name, DELEGATION_LINE)?
   }
   let found = close.audit_delegations([root], no_overrides())
@@ -702,12 +709,12 @@ test delegation_absent_file_is_recorded_not_failed { |ctx|
 
 test delegation_stale_documentation_fails { |ctx|
   let root = test.temp_dir(ctx)?
-  for name in SCOPES_FOUR {
+  for name in SCOPES_THREE {
     write_delegation(root, name, "The old deploy command is current.\n")?
   }
   let found = close.audit_delegations([root], no_overrides())
-  assert found.findings.len() == 4
-  assert subjects(found.findings) == ["discover", "stats", "stuff", "usr"]
+  assert found.findings.len() == 3
+  assert subjects(found.findings) == ["stats", "stuff", "usr"]
   assert states(found.delegations) == ["stale"]
 }
 
@@ -751,7 +758,7 @@ test delegation_absent_override_is_a_finding { |ctx|
 }
 
 test delegation_environment_overrides_are_named_per_scope {
-  let overlay = {IAC_SIBLING_STATS: "/checkouts/stats", IAC_SIBLING_STUFF: "", IAC_SIBLING_DISCOVER: "", IAC_SIBLING_USR: "  "}
+  let overlay = {IAC_SIBLING_STATS: "/checkouts/stats", IAC_SIBLING_STUFF: "", IAC_SIBLING_USR: "  "}
   let found = env (overlay) { close.sibling_overrides() }?
   let wanted: Map[Str] = {stats: "/checkouts/stats"}
   assert found == wanted
@@ -817,7 +824,7 @@ test audit_overrides_reach_the_report { |ctx|
 test audit_every_failure_kind_is_aggregated { |ctx|
   let root = audit_root(test.temp_dir(ctx)?)?
   let stale = fp"{root}/stale"
-  for name in SCOPES_FOUR {
+  for name in SCOPES_THREE {
     write_delegation(stale, name, "current\n")?
   }
   write_text(fp"{root}/docs/report.md", report_text(RECORDED, drop: "Operator commands"))?

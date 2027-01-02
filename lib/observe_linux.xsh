@@ -37,7 +37,7 @@ classify() {
   esac
 }
 tab=$(printf '\t')
-paths=$(for root in /etc/init.d /etc/conf.d /etc/stuff-native /etc/stats /etc/stats-native /etc/stats-node-agent /etc/stats-observer /etc/discover-workerd /etc/tailscale /etc/unbound /etc/caddy /etc/cloudflare /etc/agentctl /etc/tansu /etc/nanoshop /etc/agent-mail-hub; do
+paths=$(for root in /etc/init.d /etc/conf.d /etc/stuff-native /etc/stats /etc/stats-native /etc/stats-node-agent /etc/stats-observer /etc/tailscale /etc/unbound /etc/caddy /etc/cloudflare /etc/agentctl /etc/tansu /etc/nanoshop /etc/agent-mail-hub; do
   [ -e "$root" ] || continue
   find "$root" -type f 2>/dev/null || true
 done | sort -u)

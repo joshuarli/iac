@@ -20,7 +20,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state; enriched by scope slices.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
 - `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
-- `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, plus the disposable operation record.
+- `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with evidence references, and recorded operations.
 - `trees/`: release payloads iac owns, one directory per `WORKLOAD/ENVIRONMENT`.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
@@ -31,7 +31,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `lib/host.xsh`: `bin/iac host`. `lib/tailnet.xsh` finds the node, `lib/hostfiles.xsh` edits the two files as text, and `lib/checkout.xsh` commits and pushes a checkout. A rerun works out what is left from the repositories, so there is no journal.
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
-- `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill on XSH, and `deploy-units.sh`.
+- `tools/`: the close audit, prerequisite check and hosted-gate preparation on XSH, and `deploy-units.sh`.
 - `lib/cloud.xsh`, `lib/cloud_upload.xsh`, `lib/cloud_google.xsh`, `lib/cloud_prices.xsh`, `lib/cloud_budget.xsh`, `lib/cloud_role.xsh`, `lib/google_login.xsh`, `tools/cloud*.xsh`: an [experiment](docs/cloud-engine.md) that compares Google Cloud resources with `inventory/cloud/` and changes disposable ones; nothing depends on it.
 - `lib/compute*.xsh`, `lib/tailnet_key.xsh`, `tools/compute.xsh`, `inventory/cloud/compute.toml`: [leases machines](docs/compute.md) from any provider, for the commands of `boxes`. They share the ledger in `lib/cloud_budget.xsh` with the engine.
 - `lib/cloud_types.xsh`, `lib/cloud_compute.json`, `tools/cloud_types.json`: made from Google's API description by `tools/cloud_schema.xsh`. Never edit them by hand.
@@ -53,15 +53,14 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `make models`: search every order of events for the cloud engine and leased machines. It takes minutes of CPU time and is not part of `make check`; run it after a change to `lib/cloud*.xsh`, `lib/compute*.xsh`, `lib/cloud_compute.json`, `tests/models/` or what these tests use from `tests/support/`. CI runs it on every pull request.
 - `make cloud-compare`: compare the cloud engine's plans with those of OpenTofu and Terraform against a pretended Google; downloads 145 MB the first time, and is not part of `make check`.
 - `make check-prereqs`: report the pinned XSH runtime and check for a supported `jaq` (3.0 or newer; pinned 3.2.0).
-- `make accept-delegation`: compare the four sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
+- `make accept-delegation`: compare the three sibling repositories at the revisions in `tests/fixtures/delegation/integration.toml`; requires a checkout per scope and fails when one is absent.
 - `make accept-observe`: snapshot the four managed hosts read-only into `.work/obs/` and validate.
 - `make accept-ledger`: observe, then check every live workload has one ledger entry.
 - `make accept-inventory`: check the inventory scope's records and removal fixtures.
 - `make accept-artifacts`: verify every selected artifact digest on its host.
 - `make accept-engine`: prove plan isolation, stale-plan rejection, scope locking and an empty no-op.
 - `make accept-life`: run the lifecycle engine against a disposable local Alpine/OpenRC container: atomic switch, rollback, cross-controller exclusion, crash settlement and markers.
-- `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes; discover acceptance is read-only.
-- `make discover-drill`: run the effectful Discover replacement drill on Lisa; creates and removes one container and directory.
+- `make accept-scope SCOPE=SCOPE`: render a scope and verify its live bytes.
 - `make deploy-units TARGET=WORKLOAD:ENV`: package the record's payload from `trees/WORKLOAD/ENV` (or a marker) at the committed revision and deploy it; for environments whose bytes iac itself owns.
 - `make accept-close`: static close audit of writers, managed paths, ownership records, deploy entry points, sibling docs and the report; never contacts a host. Run it when a campaign closes; it is not part of the per-change CI gate.
 - `bin/iac -h`: complete help and examples.
@@ -74,7 +73,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `bin/iac validate [--json]`: validate the inventory and artifacts.
 - `bin/iac observe [--host HOST] [--out DIR]`: write schema-checked host snapshots.
 - `bin/iac observe --check [--out DIR]`: validate existing snapshots without connecting.
-- `bin/iac status [--json]`: list the resource ledger, legacy writers, four ownership states per scope and the disposable operation.
+- `bin/iac status [--json]`: list the resource ledger, legacy writers, four ownership states per scope and recorded operations.
 - `bin/iac status --check [--obs DIR]`: compare the ledger with snapshots and report gaps.
 - `bin/iac project --scope usr [--json] [--out FILE]`: emit the versioned, deterministic usr projection with the host map, usr scope, rendered files and ownership state; other scopes are refused.
 - `bin/iac artifacts [--json]`: list selected artifacts and provenance.

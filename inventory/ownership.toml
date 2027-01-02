@@ -52,24 +52,6 @@ evidence = [
   "deployment:stuff/vm@20261213T051011025668Z-3110e20c",
 ]
 
-[scopes.discover]
-production = true
-inventoried = true
-parity_verified = true
-delegation_integrated = true
-operation_exercised = true
-evidence = [
-  "inventory:services/discover.toml",
-  "inventory:workloads/discover.toml",
-  "sibling:discover/docs/delegation.md",
-  "deployment:discover/preview@20261213T013531195274Z-7cf2e58b",
-  "deployment:discover/preview@20261213T013550353705Z-8803dcfb",
-  "recovery:discover/preview@20261213T013558121803Z-76471fb5",
-  "recovery:discover/preview@20261213T013607252221Z-eea21d3b",
-  "deployment:discover/wine@20261213T023200225838Z-f2deb729",
-  "deployment:discover/production@20261213T034507908720Z-907d3687",
-]
-
 [scopes.usr]
 production = false
 inventoried = true
@@ -92,13 +74,4 @@ evidence = [
   "inventory:services/inventory.toml",
 ]
 
-[operations.discover-iac-preview]
-scope = "discover"
-production = false
-exercised = true
-evidence = [
-  "deployment:discover/iac-preview@20261201T002352139219Z",
-  "deployment:discover/iac-preview@20261201T003959419386Z",
-  "recovery:discover/iac-preview@20261201T003951612914Z",
-  "docs:docs/ownership.md",
-]
+[operations]

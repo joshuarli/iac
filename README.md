@@ -17,11 +17,11 @@ diagnostic naming the missing or unsupported tool. `make check` and
 `make accept-delegation` depend on it, so an absent `jaq` is one message rather
 than a broken suite.
 
-`make accept-delegation` compares the four sibling repositories at the revisions
+`make accept-delegation` compares the three sibling repositories at the revisions
 pinned in `tests/fixtures/delegation/integration.toml`. It requires a checkout per
-scope: `IAC_SIBLING_STATS`, `IAC_SIBLING_STUFF`, `IAC_SIBLING_DISCOVER` and
-`IAC_SIBLING_USR` point at a checkout directly, and `IAC_SIBLINGS` (default
-`~/repos`) finds `<repository>/.work/wt/iac-13-<scope>`. `make accept-delegation`
+scope: `IAC_SIBLING_STATS`, `IAC_SIBLING_STUFF` and `IAC_SIBLING_USR` point at a
+checkout directly, and `IAC_SIBLINGS` (default `~/repos`) finds
+`<repository>/.work/wt/iac-13-<scope>`. `make accept-delegation`
 sets `IAC_REQUIRE_SIBLINGS=1`, so an absent checkout or a checkout at another
 revision fails. `make check` does not run the comparison.
 
@@ -32,14 +32,14 @@ revision fails. `make check` does not run the comparison.
 - `inventory/services/`: one ledger entry per live service or container, with its owner, writer and state.
 - `inventory/artifacts/`: selected artifact digests and source revisions.
 - `inventory/workloads/`: one record per workload: environments, host, kind, services, configuration, probe, selected artifact and Stats marker service.
-- `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with its evidence references, plus the disposable operation record.
+- `inventory/ownership.toml`: per-scope inventory, parity, delegation and exercised-operation state with its evidence references, and recorded operations.
 - `inventory/shared/`: shared identities and paths consumed by a scope adapter.
 - `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
 - `units/`, `render/`: committed units and rendered configuration by scope.
 - `bin/iac.xsh`, `lib/`: the XSH implementation: validator, observer, ledger, lifecycle engine and CLI.
 - `lib/adapters/`: per-scope renderers and live byte checks.
 - `bin/iac`: operator entry point; runs `bin/iac.xsh` on the pinned runtime.
-- `tools/`: the close audit, prerequisite check, hosted-gate preparation and Discover drill, and `deploy-units.sh`.
+- `tools/`: the close audit, prerequisite check and hosted-gate preparation on XSH, and `deploy-units.sh`.
 - `tests/`: XSH tests (`tests/xsh/`), the cloud engine's model searches (`tests/models/`), delegation tests, the life drill and fixtures.
 
 ## Boxes
@@ -88,7 +88,6 @@ make accept-inventory
 make accept-artifacts
 make accept-engine
 make accept-scope SCOPE=edge
-make discover-drill
 make accept-delegation
 make accept-close
 bin/iac -h
@@ -122,7 +121,7 @@ bin/iac package tansu --tree ../tansu/.work/tree --out ../tansu/.work/release \
   --revision "$(git -C ../tansu rev-parse HEAD)" --executable tansu
 bin/iac deploy tansu --yes
 bin/iac deploy tansu --artifact ../tansu/.work/release --yes
-bin/iac deploy discover:iac-preview --artifact .work/artifact
+bin/iac deploy discover:production --artifact .work/artifact
 bin/iac rollback tansu --yes
 bin/iac rollback tansu 0123456789ab --yes
 bin/iac backup tansu --yes
@@ -133,7 +132,7 @@ bin/iac restore tansu BACKUP_DIGEST --yes
 
 `.github/workflows/check.yml` runs `make check`, `make models`, `make accept-engine` and
 `make accept-delegation` on push and pull request with the pinned XSH runtime
-and `jaq`; it checks out the four sibling repositories at the revisions in
+and `jaq`; it checks out the three sibling repositories at the revisions in
 `tests/fixtures/delegation/integration.toml`.
 
 `make accept-observe` reads the four managed hosts without changing them and writes
@@ -151,8 +150,8 @@ with its class, owner and reason instead of failing.
 `bin/iac status` also prints the four ownership states per scope from
 `inventory/ownership.toml`: inventoried, parity, delegation and exercised. A
 no-change cutover receipt advances parity only; it never sets
-`operation_exercised`. The disposable Discover preview is the one exercised
-operation, and the four production scopes remain at delegation.
+`operation_exercised`. Stats, Stuff and edge are `exercised`, `usr` is
+`delegated`, and `inventory` is `inventoried`.
 
 `bin/iac project --scope usr` emits the versioned, deterministic usr projection:
 schema 1, the host map, the usr scope record, the rendered policy and setup file

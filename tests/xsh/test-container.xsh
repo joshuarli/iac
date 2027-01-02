@@ -17,13 +17,13 @@ type Case = {work: Work, found: fake_target.Fixture, plan: container.Plan}
 
 type Context = {core_dir: Path, file: Path, name: Str, temp_root: Path, xsh_bin: Path}
 
-proc fixture(work: Work, release: Str, entries: List[Map[Any]] = [fake_target.file_entry("activate.mjs")]) [env, fs, time, error] -> Result[fake_target.Fixture, Error] {
+proc fixture(work: Work, release: Str, entries: List[Map[Any]] = [fake_target.file_entry("activate_linux.sh")]) [env, fs, time, error] -> Result[fake_target.Fixture, Error] {
   fake_container.fixture(fp"{work.dir}/fixtures/{release}.{lifecycle.token(4)?}", release, entries)
 }
 
-proc begin(dir: Path, release: Str = RELEASE, environment: Str = "iac-preview") [env, fs, time, error] -> Result[Case, Error] {
+proc begin(dir: Path, release: Str = RELEASE, environment: Str = "production") [env, fs, time, error] -> Result[Case, Error] {
   let work = Work(dir:, state: fp"{dir}/state", fake: fp"{dir}/target.json")
-  let found = fake_container.fixture(fp"{dir}/fixtures/{release}.{lifecycle.token(4)?}", release, [fake_target.file_entry("activate.mjs")], environment:)?
+  let found = fake_container.fixture(fp"{dir}/fixtures/{release}.{lifecycle.token(4)?}", release, [fake_target.file_entry("activate_linux.sh")], environment:)?
   let plan = fake_container.make_plan(found.descriptor)?
   work.fake.write(json.encode(fake_container.blank(plan))?)?
   Ok(Case(work:, found:, plan:))
@@ -166,7 +166,7 @@ test redeploying_a_release_id_with_other_bytes_is_refused { |ctx|
   env ({IAC_FAKE_TARGET: case.work.fake.display()}) {
     let first = deploy(case.work, case.plan, case.found.bundle)?
     assert first.result == "deployed", first.errors.join("; ")
-    let other = fixture(case.work, RELEASE, [fake_target.file_entry("activate.mjs", digest: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")])?
+    let other = fixture(case.work, RELEASE, [fake_target.file_entry("activate_linux.sh", digest: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")])?
     let before = calls()?.len()
     let receipt = deploy(case.work, fake_container.make_plan(other.descriptor, "run-2")?, other.bundle)?
     assert receipt.result == "failed"
@@ -203,7 +203,7 @@ test identical_redeploy_keeps_the_retained_stage { |ctx|
     assert again.result == "no-op", again.errors.join("; ")
     let after = since(calls()?, before)
     assert !any_contains(after, "\nmv ")
-    assert "set -eu\nrm -rf /home/josh/.cache/discover-iac-preview/run-2/stage\n" in after
+    assert "set -eu\nrm -rf /home/josh/.cache/nanoshop-native/run-2/stage\n" in after
     assert retained()? == [RELEASE]
   }?
 }
@@ -214,7 +214,7 @@ test a_controller_with_a_stale_journal_does_not_revert_a_later_deploy { |ctx|
     let first = deploy(case.work, case.plan, case.found.bundle)?
     assert first.result == "deployed", first.errors.join("; ")
     let second = fixture(case.work, RELEASE2)?
-    crash(ctx, case.work, second, "run-2", "activate.mjs")?
+    crash(ctx, case.work, second, "run-2", "activate_linux.sh")?
     let other = fp"{case.work.dir}/other-controller"
     let newest = fixture(case.work, THIRD)?
     let later = fake_container.deploy(fake_container.make_plan(newest.descriptor, "run-3")?, newest.bundle, other, lifecycle.no_markers())?
@@ -338,7 +338,7 @@ test lock_contention_fails { |ctx|
 }
 
 test descriptor_environment_mismatch_fails_before_contact { |ctx|
-  let case = begin(test.temp_dir(ctx)?, RELEASE, "production")?
+  let case = begin(test.temp_dir(ctx)?, RELEASE, "other")?
   env ({IAC_FAKE_TARGET: case.work.fake.display()}) {
     let receipt = deploy(case.work, case.plan, case.found.bundle)?
     assert receipt.result == "failed", receipt.errors.join("; ")

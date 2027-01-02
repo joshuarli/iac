@@ -26,12 +26,6 @@ pure contract_message(result: Result[List[workflow.Contract], workflow.WorkflowE
   }
 }
 
-pure checkout_name(call: Str) -> Str {
-  let words = call.split(" ")
-  let parts = words[1].split("/")
-  parts[parts.len() - 1]
-}
-
 pure jaq_message(result: Result[workflow.JaqAsset, workflow.WorkflowError]) -> Str {
   match result {
     Ok(_) => ""
@@ -120,9 +114,9 @@ test error_texts_name_errno_and_command {
   assert workflow.tuple_repr(["jaq"]) == "('jaq',)"
 }
 
-test fixture_pins_four_scopes {
+test fixture_pins_three_scopes {
   let contracts = workflow.load_contract(fixture()?)?
-  assert [contract.scope for contract in contracts] == ["stats", "stuff", "discover", "usr"]
+  assert [contract.scope for contract in contracts] == ["stats", "stuff", "usr"]
   for contract in contracts {
     assert REVISION.matches(contract.revision), f"{contract.scope} revision"
     assert contract.remote.starts_with("https://github.com/"), f"{contract.scope} remote"
@@ -135,14 +129,14 @@ test fixture_refusals { |ctx|
   fp"{dir}/schema.toml".write("schema = 2\n")?
   assert contract_message(workflow.load_contract(f"{dir}/schema.toml")) == f"{dir}/schema.toml: schema is not 1"
   fp"{dir}/scopes.toml".write("schema = 1\n" + stats)?
-  assert contract_message(workflow.load_contract(f"{dir}/scopes.toml")) == f"{dir}/scopes.toml: scopes must name stats, stuff, discover, usr"
+  assert contract_message(workflow.load_contract(f"{dir}/scopes.toml")) == f"{dir}/scopes.toml: scopes must name stats, stuff, usr"
   let missing = f"{dir}/nope.toml"
   assert contract_message(workflow.load_contract(missing)) == f"[Errno 2] No such file or directory: '{missing}'"
 }
 
 test commands_fetch_the_pinned_revision {
   let contract = workflow.load_contract(fixture()?)?[2]
-  assert contract.scope == "discover"
+  assert contract.scope == "usr"
   let commands = workflow.sibling_commands("/tmp/checkout", contract.remote, contract.revision)
   assert commands[0] == ["init", "--quiet", "/tmp/checkout"]
   assert ["-C", "/tmp/checkout", "remote", "add", "origin", contract.remote] in commands
@@ -158,25 +152,25 @@ proc fake_git(dir: Path, scopes: List[workflow.Contract], zeros: Bool) [fs, erro
     fp"{heads}/{workflow.py_name(contract.repository)}".write(head + "\n")?
   }
   let script = fp"{dir}/git.sh"
-  script.write("dir=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$dir/calls\"\nif [ -f \"$dir/forbid\" ]; then\n  for word in \"$@\"; do\n    [ \"$(basename \"$word\")\" = \"$(cat \"$dir/forbid\")\" ] && exit 9\n  done\nfi\nif [ \"$3\" = rev-parse ]; then\n  cat \"$dir/heads/$(basename \"$2\")\"\nfi\n")?
+  script.write("dir=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$dir/calls\"\nif [ \"$3\" = rev-parse ]; then\n  cat \"$dir/heads/$(basename \"$2\")\"\nfi\n")?
   Ok(["sh", f"{script}"])
 }
 
 test checkout_exports_per_scope_paths { |ctx|
   let dir = test.temp_dir(ctx)?
   let git = fake_git(dir, workflow.load_contract(fixture()?)?, false)?
-  let exported = workflow.checkout_siblings(fixture()?, f"{dir}/out", git, false)?
-  assert names(exported) == ["IAC_SIBLING_STATS", "IAC_SIBLING_STUFF", "IAC_SIBLING_DISCOVER", "IAC_SIBLING_USR"]
+  let exported = workflow.checkout_siblings(fixture()?, f"{dir}/out", git)?
+  assert names(exported) == ["IAC_SIBLING_STATS", "IAC_SIBLING_STUFF", "IAC_SIBLING_USR"]
   assert exported[1].value.ends_with("laputa-systems/stuff")
   assert exported[1].value == f"{dir}/out/laputa-systems/stuff"
-  assert fp"{dir}/calls".read_lines()?.len() == 20
+  assert fp"{dir}/calls".read_lines()?.len() == 15
 }
 
 test wrong_revision_fails { |ctx|
   let dir = test.temp_dir(ctx)?
   let contracts = workflow.load_contract(fixture()?)?
   let git = fake_git(dir, contracts, true)?
-  let refused = sibling_message(workflow.checkout_siblings(fixture()?, f"{dir}/out", git, false))
+  let refused = sibling_message(workflow.checkout_siblings(fixture()?, f"{dir}/out", git))
   assert "expected" in refused
   assert refused == f"stats: {dir}/out/stats is at 0000000000000000000000000000000000000000, expected {contracts[0].revision}"
 }
@@ -184,19 +178,8 @@ test wrong_revision_fails { |ctx|
 test failing_git_names_the_command { |ctx|
   let dir = test.temp_dir(ctx)?
   let git = ["sh", "-c", "exit 3", "git"]
-  let refused = sibling_message(workflow.checkout_siblings(fixture()?, f"{dir}/out", git, false))
+  let refused = sibling_message(workflow.checkout_siblings(fixture()?, f"{dir}/out", git))
   assert refused == f"Command ('sh', '-c', 'exit 3', 'git', 'init', '--quiet', '{dir}/out/stats') returned non-zero exit status 3."
-}
-
-test public_only_checkout_still_verifies_every_public_revision { |ctx|
-  let dir = test.temp_dir(ctx)?
-  let git = fake_git(dir, workflow.load_contract(fixture()?)?, false)?
-  fp"{dir}/forbid".write("discover")?
-  let exported = workflow.checkout_siblings(fixture()?, f"{dir}/out", git, true)?
-  let calls = fp"{dir}/calls".read_lines()?
-  let checked = [checkout_name(call) for call in calls if call.ends_with(" rev-parse HEAD")]
-  assert names(exported) == ["IAC_SIBLING_STATS", "IAC_SIBLING_STUFF", "IAC_SIBLING_USR"]
-  assert checked == ["stats", "stuff", "usr"]
 }
 
 test append_env { |ctx|

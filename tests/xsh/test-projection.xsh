@@ -71,7 +71,7 @@ test projection_is_deterministic {
 test projection_refuses_other_scopes {
   let loaded = inventory.load(fs.cwd()?)?
   let owned = ownership.load(fs.cwd()?, loaded)?
-  for scope in ["edge", "discover"] {
+  for scope in ["edge", "stats"] {
     match projection.build(loaded, scope, owned) {
       Ok(_) => assert false, f"{scope} has a projection"
       Err(failure) => assert failure.message == "project supports only the usr scope", failure.message

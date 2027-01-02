@@ -95,7 +95,7 @@ test descriptor_refusals { |ctx|
   let scratch = test.temp_dir(ctx)?
   let empty: List[Any] = []
   let cases: List[List[Any]] = [
-    [native_document({schema: 1}), "schema: schema 1 is the legacy workerd contract"],
+    [native_document({schema: 1}), "schema: schema 1 is the legacy descriptor format"],
     [native_document({schema: 3}), "schema: unsupported schema 3"],
     [native_document({worker_prefix: "worker"}), "document.worker_prefix: unknown key"],
     [without(native_document({}), "release"), "document.release: missing required field"],
@@ -217,7 +217,7 @@ test ambiguous_workload {
 
 const NATIVE_HEAD = "schema = 2\nworkload = \"tansu\"\n\n[[environments]]\nname = \"disposable\"\nhost = \"threadripper\"\ndisposable = true\nkind = \"native\"\nroot = \"/opt/tansu\"\nservices = [\"tansu\"]\nretain = 2\n"
 const NATIVE_TAIL = "[[environments.config]]\npath = \"/etc/tansu.env\"\nmode = \"0644\"\ncontent = \"\"\"PORT=8080\n\"\"\"\n[environments.probe]\ncommand = \"probe-tansu\"\nexpect = \"ok\"\ntimeout = 5\n"
-const CONTAINER_RECORD = "schema = 2\nworkload = \"discover\"\n\n[[environments]]\nname = \"iac-preview\"\nhost = \"threadripper\"\ndisposable = true\nkind = \"container\"\nmode = \"iac-preview\"\ncontainer = \"discover-iac-preview-workerd\"\nport = 18466\nhealth_host = \"hq-iac-preview.17166969.xyz\"\ninstall_root = \"/home/josh/.work/discover-iac-preview\"\nstaging_root = \"/home/josh/.cache/discover-iac-preview\"\nactivator = [\"node\", \"{stage}/activate.mjs\", \"{mode}\", \"{release}\", \"{stage}\"]\nmounts = [\"/app\", \"/app/wrangler.json\", \"/state\", \"/etc/ssl/certs/ca-certificates.crt\"]\n[environments.probe]\ncommand = \"curl -fsS -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz\"\nexpect = '\"ok\":true'\ntimeout = 10\nrelease_field = \"release\"\n"
+const CONTAINER_RECORD = "schema = 2\nworkload = \"nanoshop\"\n\n[[environments]]\nname = \"dev\"\nhost = \"threadripper\"\ndisposable = true\nkind = \"container\"\nmode = \"dev\"\ncontainer = \"nanoshop-native\"\nport = 18464\nhealth_host = \"shop.17166969.xyz\"\ninstall_root = \"/var/lib/iac/nanoshop-native\"\nstaging_root = \"/home/josh/.cache/nanoshop-native\"\nactivator = [\"sh\", \"{stage}/activate_linux.sh\", \"{release}\", \"{stage}\", \"{image}\", \"{image_id}\"]\nmounts = [\"/opt/nanoshop/release\", \"/etc/nanoshop/config.json\", \"/state\", \"/tmp\"]\n[environments.probe]\ncommand = \"curl -fsS -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz\"\nexpect = '\"ok\":true'\ntimeout = 10\nrelease_field = \"release\"\n"
 
 # A native record: extra keys go before the sub-tables, tables after them.
 pure native_record(keys = "", tables = "") -> Str {
@@ -355,23 +355,23 @@ test preparation_refusals { |ctx|
 
 proc container(dir: Path, text: Str) [fs, error] -> Result[records.ContainerDesired] {
   let inv = inventory.load(fs.cwd()?)?
-  match records.load_workload(write_record(dir, "discover", text)?, "discover", "iac-preview", inv)? {
+  match records.load_workload(write_record(dir, "nanoshop", text)?, "nanoshop", "dev", inv)? {
     records.Container(desired) => Ok(desired)
     records.Native(_) => Err(error.failure("expected a container workload"))
   }
 }
 
 proc container_refusal(dir: Path, text: Str) [fs, error] -> Result[Str] {
-  workload_refusal(dir, "discover", "iac-preview", text)
+  workload_refusal(dir, "nanoshop", "dev", text)
 }
 
 test container_workload { |ctx|
   let scratch = test.temp_dir(ctx)?
   let desired = container(scratch, CONTAINER_RECORD)?
-  assert records.label(desired.target) == "discover:iac-preview@threadripper"
-  assert desired.mode == "iac-preview" and desired.container == "discover-iac-preview-workerd" and desired.port == 18466
-  assert desired.mounts[0] == "/app" and desired.probe.release_field == "release"
-  assert desired.probe.command == "curl -fsS -H 'Host: hq-iac-preview.17166969.xyz' http://127.0.0.1:18466/healthz"
+  assert records.label(desired.target) == "nanoshop:dev@threadripper"
+  assert desired.mode == "dev" and desired.container == "nanoshop-native" and desired.port == 18464
+  assert desired.mounts[0] == "/opt/nanoshop/release" and desired.probe.release_field == "release"
+  assert desired.probe.command == "curl -fsS -H 'Host: shop.17166969.xyz' http://127.0.0.1:18464/healthz"
   let backup = "[environments.backup]\npath = \"/state/backup.tar\"\nexport = \"make-backup\"\nrestore = \"load-backup\"\ntimeout = 60\n"
   let saved = container(scratch, CONTAINER_RECORD + backup)?
   assert saved.backup == records.Backup(path: "/state/backup.tar", export: "make-backup", restore: "load-backup", timeout: 60, settle: null, keep: null)
@@ -392,11 +392,11 @@ test container_refusals { |ctx|
   let backup = "[environments.backup]\npath = \"/state/backup.tar\"\nexport = \"make-backup\"\nrestore = \"load-backup\"\ntimeout = 60\n"
   let cases = [
     [CONTAINER_RECORD.replace(first, with: "root = \"/opt/tansu\"\n" + first), "environments.root: unknown key"],
-    [CONTAINER_RECORD.replace("activator = [\"node\", \"{stage}/activate.mjs\", \"{mode}\", \"{release}\", \"{stage}\"]\n", with: ""), "environments.activator: missing required field"],
-    [CONTAINER_RECORD.replace("{stage}/activate.mjs", with: "{stage}/activate-{nope}.mjs"), "environments.activator[1]: unknown placeholder {nope}"],
-    [CONTAINER_RECORD.replace("mounts = [\"/app\",", with: "mounts = [\"app\","), "environments.mounts[0]: expected an absolute path without empty components"],
-    [CONTAINER_RECORD.replace("\"/app/wrangler.json\"", with: "\"/app\""), "environments.mounts[1]: duplicate mount '/app'"],
-    [CONTAINER_RECORD.replace("port = 18466", with: "port = 70000"), "port: port must be a TCP port"],
+    [CONTAINER_RECORD.replace("activator = [\"sh\", \"{stage}/activate_linux.sh\", \"{release}\", \"{stage}\", \"{image}\", \"{image_id}\"]\n", with: ""), "environments.activator: missing required field"],
+    [CONTAINER_RECORD.replace("{stage}/activate_linux.sh", with: "{stage}/activate-{nope}.sh"), "environments.activator[1]: unknown placeholder {nope}"],
+    [CONTAINER_RECORD.replace("mounts = [\"/opt/nanoshop/release\",", with: "mounts = [\"opt/nanoshop/release\","), "environments.mounts[0]: expected an absolute path without empty components"],
+    [CONTAINER_RECORD.replace("\"/etc/nanoshop/config.json\"", with: "\"/opt/nanoshop/release\""), "environments.mounts[1]: duplicate mount '/opt/nanoshop/release'"],
+    [CONTAINER_RECORD.replace("port = 18464", with: "port = 70000"), "port: port must be a TCP port"],
     [CONTAINER_RECORD.replace("release_field = \"release\"", with: "release_field = \"not a key\""), "environments.probe.release_field: release field must be a JSON key"],
     [CONTAINER_RECORD.replace(first, with: "restart_on_release = false\n" + first), "environments.restart_on_release: unknown key"],
     [CONTAINER_RECORD + "[environments.restart]\ncommand = \"stuff-restart {service}\"\ntimeout = 900\n", "environments.restart: unknown key"],

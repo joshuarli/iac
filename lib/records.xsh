@@ -414,7 +414,7 @@ export proc load_descriptor(source: Path) [fs, time, error] -> Result[Descriptor
   check.known(document, DESCRIPTOR_KEYS, "document", file)?
   let schema = check.required(document, "schema", "document", file)?
   if schema == LEGACY_SCHEMA {
-    return Err(fail(file, "schema", "schema 1 is the legacy workerd contract; use the canonical schema 2 descriptor"))
+    return Err(fail(file, "schema", "schema 1 is the legacy descriptor format; use the canonical schema 2 descriptor"))
   }
   if schema != SCHEMA {
     return Err(fail(file, "schema", f"unsupported schema {check.repr(schema)}"))
