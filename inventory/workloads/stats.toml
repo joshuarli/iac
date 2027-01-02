@@ -444,12 +444,12 @@ mode = "0640"
 path = "/etc/init.d/stats-observer"
 mode = "0755"
 content = '''#!/sbin/openrc-run
-# /opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node is the observer's Node runtime, installed on the host outside the release.
+# The observer's XSH runtime is installed on the host outside the release, at the revision pinned by .github/xsh-runtime.lock in the stats repository.
 
 description="Stats independent observer"
 supervisor=supervise-daemon
-command="/opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node"
-command_args="/opt/stats-observer/current/observer.mjs --state-dir /var/lib/stats-observer --candidate-dir /var/lib/stats-recovery-vm --statsctl /opt/stats-observer/current/statsctl --hosts threadripper --health https://stats.17166969.xyz/health --interval-s 60 --http niceforge=https://niceforge.17166969.xyz/api/forge/v1/health --smolrunners http://127.0.0.1:8787/operationalz --runner-apps /etc/stats-observer/apps.json --runner-health-port 18788 --tcp niceforge-ssh=100.98.145.91:12222,smolrunners-worker=100.67.125.73:18789 --content-file /opt/stats-observer/current/stuff-content.json --content-interval-s 15 --incident-services stuff,stats"
+command="/opt/xsh/9dd90cb10f2a/xsh"
+command_args="/opt/stats-observer/current/observer.xsh --state-dir /var/lib/stats-observer --candidate-dir /var/lib/stats-recovery-vm --hosts threadripper --health https://stats.17166969.xyz/health --interval-s 60 --http niceforge=https://niceforge.17166969.xyz/api/forge/v1/health --smolrunners http://127.0.0.1:8787/operationalz --runner-apps /etc/stats-observer/apps.json --runner-health-port 18788 --tcp niceforge-ssh=100.98.145.91:12222,smolrunners-worker=100.67.125.73:18789 --content-file /opt/stats-observer/current/stuff-content.json --content-interval-s 15 --incident-services stuff,stats"
 command_user=stats-observer:stats-observer
 output_log=/var/log/stats-observer/observer.log
 error_log=/var/log/stats-observer/observer.log
@@ -461,8 +461,9 @@ depend() {
 }
 
 start_pre() {
-    test -x /opt/stats-observer/node-v26.13.1-linux-x64-musl/bin/node || { eerror "the observer Node runtime is missing"; return 1; }
-    test -r /opt/stats-observer/current/observer.mjs || { eerror "no current observer release"; return 1; }
+    test -x /opt/xsh/9dd90cb10f2a/xsh || { eerror "the observer XSH runtime is missing"; return 1; }
+    command -v openssl >/dev/null || { eerror "openssl is missing"; return 1; }
+    test -r /opt/stats-observer/current/observer.xsh || { eerror "no current observer release"; return 1; }
 }
 '''
 
@@ -477,7 +478,7 @@ export PATH
 last=
 seen=0
 while :; do
-  pid=$(pgrep -f '/opt/stats-observer/current/observer.mjs' | head -n 1)
+  pid=$(pgrep -u stats-observer -f '/opt/stats-observer/current/observer.xsh' | head -n 1)
   if [ -n "$pid" ] && [ "$pid" = "$last" ]; then
     seen=$((seen + 1))
     if [ "$seen" -ge 5 ]; then
