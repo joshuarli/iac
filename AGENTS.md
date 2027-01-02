@@ -26,7 +26,7 @@ This repository also holds [`boxes`](boxes/README.md), a separate command with i
 - `inventory/transient.toml`: classes of short-lived build and probe containers the ledger check excludes; a container that publishes a port never matches.
 - `units/`: committed service units grouped by scope.
 - `render/`: committed rendered configuration grouped by scope.
-- `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), and the campaign close report [docs/report.md](docs/report.md).
+- `docs/`: [cutover and delegation](docs/cutover.md), [deployment ownership](docs/ownership.md), [recovery and state](docs/recovery.md), [the plan for the Laputa registry on R2](docs/laputa-registry.md), and the campaign close report [docs/report.md](docs/report.md).
 - `bin/iac.xsh`, `lib/`: the XSH implementation: validator, observer, ledger, lifecycle engine and CLI.
 - `lib/host.xsh`: `bin/iac host`. `lib/tailnet.xsh` finds the node, `lib/hostfiles.xsh` edits the two files as text, and `lib/checkout.xsh` commits and pushes a checkout. A rerun works out what is left from the repositories, so there is no journal.
 - `lib/adapters/`: per-scope renderers and live byte checks.
