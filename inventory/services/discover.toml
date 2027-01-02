@@ -1,46 +1,46 @@
 schema = 1
-scope = "inventory"
+scope = "discover"
 
 [[resources]]
-id = "inventory/threadripper-discover"
+id = "discover/threadripper-discover"
 kind = "service"
 host = "threadripper"
 name = "discover"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = false
+apply = true
 evidence = "obs:threadripper:service:discover"
 
 [[resources]]
-id = "inventory/threadripper-discover-chores"
+id = "discover/threadripper-discover-chores"
 kind = "service"
 host = "threadripper"
 name = "discover-chores"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = false
+apply = true
 evidence = "obs:threadripper:service:discover-chores"
 
 [[resources]]
-id = "inventory/threadripper-discover-wine"
+id = "discover/threadripper-discover-wine"
 kind = "service"
 host = "threadripper"
 name = "discover-wine"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = false
+apply = true
 evidence = "obs:threadripper:service:discover-wine"
 
 [[resources]]
-id = "inventory/threadripper-discover-wine-chores"
+id = "discover/threadripper-discover-wine-chores"
 kind = "service"
 host = "threadripper"
 name = "discover-wine-chores"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = false
+apply = true
 evidence = "obs:threadripper:service:discover-wine-chores"
