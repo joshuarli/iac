@@ -1,13 +1,14 @@
-# Put the Laputa registry on R2
+# The Laputa registry on R2
 
-This is the plan for LAP-260. It serves `https://laputa.17166969.xyz` from
-an R2 bucket, without a tunnel, VM or server. **Nothing here is applied yet.**
+`https://laputa.17166969.xyz` serves the R2 bucket `laputa-mirror`, without a
+tunnel, VM or server (LAP-260). The owner approved these steps. All except step 5
+were applied on 2027-01-02, and the bucket is still empty.
 The design is [LAP-256](https://github.com/laputa-systems/laputa/blob/master/docs/rfc/LAP-256-distribution.md).
 
 iac only reads the Cloudflare zone (IAC-4). These steps are one-time commands
-that the owner approves. Every command passed `cf --dry-run` on 2027-01-02.
+that the owner approves. Don't run them again: steps 2 and 3 would add second rules.
 
-## State on 2027-01-02
+## State before the change
 
 | Item | State |
 | --- | --- |
@@ -18,7 +19,7 @@ that the owner approves. Every command passed `cf --dry-run` on 2027-01-02.
 | Custom firewall rules | One of five in use. |
 | Billing alert | Exists, at 1, 2, 5 and 10 dollars. |
 
-## Before you start
+## Before a change
 
 Run the commands from a shell where `cf auth whoami` names the account. Save
 the current rules, so that a rollback has them:
@@ -63,7 +64,7 @@ cf rulesets rules create 464fa7b9957a4d568d28301a4fcc0002 --zone 5b0f14ed108348c
 cf rulesets rules update 1fdedac375fa4f81bea0500143720749 --ruleset-id 4a8e4b35ede94307a02e775ef36e5bde --zone 5b0f14ed108348cf6a92151578431199 --body '{"action":"block","description":"Rate limit registry reads per source IP (LAP-260)","enabled":true,"expression":"starts_with(http.request.uri.path, \"/v3/\")","ratelimit":{"characteristics":["ip.src","cf.colo.id"],"period":10,"requests_per_period":300,"mitigation_timeout":10}}'
 ```
 
-5. **Create the publisher's credential** in the dashboard: an R2 API token with
+5. **Still open: create the publisher's credential** in the dashboard: an R2 API token with
    object read and write on `laputa-mirror` only. Keep it on the publishing
    host. CI never gets it.
 
@@ -81,12 +82,13 @@ cf r2 buckets domains custom create laputa-mirror --body '{"domain":"laputa.1716
 
 ## Check
 
-Upload one object under its SHA-256 name with the publisher's credential. Then:
+On 2027-01-02 a missing head and a missing object returned 404, and neither was
+cached. A query string, a `POST` and `/v3/other` returned 403.
+
+The rest waits for step 5. Upload one object under its SHA-256 name with the publisher's credential. Then:
 
 - `GET /v3/objects/<sha256>` returns 200, and its second response has `cf-cache-status: HIT`.
-- The same address with `?x` returns 403. So do a `POST` and `/v3/other`.
 - A second upload to the same name fails because of the lock.
-- `GET /v3/heads/none` returns 404 and is not cached.
 
 Heads, signing and the second copy on GitHub belong to the publisher
 (LAP-261). The outside watch in Stuff starts after the first signed head.
@@ -99,7 +101,7 @@ Remove the domain from the bucket, which also removes its record:
 cf r2 buckets domains custom delete laputa.17166969.xyz --bucket-name laputa-mirror
 ```
 
-Put the saved rules back with `cf rulesets entrypoint replace`. The old tunnel
+Then delete the three rules marked LAP-260 with `cf rulesets rules delete`. The old tunnel
 record served nothing, so don't restore it.
 
 ## Cost
