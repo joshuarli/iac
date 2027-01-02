@@ -64,8 +64,9 @@ output_log="/var/log/discover/chores.log"
 error_log="/var/log/discover/chores.log"
 
 depend() {
-  need net discover
+  need net
   use dns
+  after discover
 }
 """
 
@@ -214,8 +215,9 @@ output_log="/var/log/discover-wine/chores.log"
 error_log="/var/log/discover-wine/chores.log"
 
 depend() {
-  need net discover-wine
+  need net
   use dns
+  after discover-wine
 }
 """
 
