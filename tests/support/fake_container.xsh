@@ -17,28 +17,28 @@ export const IMAGE_ID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export const USER = "65532:65532"
 
 ## The container the fixtures deploy.
-export const CONTAINER = "discover-iac-preview-workerd"
+export const CONTAINER = "nanoshop-native"
 
 ## The loopback port the container publishes.
-export const PORT = 18466
+export const PORT = 18464
 
 ## The directories the fixtures' containers mount.
-export const MOUNTS = ["/app", "/app/wrangler.json", "/state", "/etc/ssl/certs/ca-certificates.crt"]
+export const MOUNTS = ["/opt/nanoshop/release", "/etc/nanoshop/config.json", "/state"]
 
 ## The activator the fixtures run: the target's fake runs it as the application's activator.
-export const ACTIVATOR = ["node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
+export const ACTIVATOR = ["sh", "{stage}/activate_linux.sh", "{release}", "{stage}", "{image}", "{image_id}"]
 
 ## The probe the fixtures use; it reads the running release from its JSON answer.
-export const PROBE = records.Probe(command: "curl -fsS -H 'Host: hq-iac-preview.17166969.xyz' http://127.0.0.1:18466/healthz", expect: "\"ok\":true", timeout: 10, release_field: "release")
+export const PROBE = records.Probe(command: "curl -fsS --max-time 10 -H 'Host: shop.17166969.xyz' http://127.0.0.1:18464/healthz", expect: "\"ok\":true", timeout: 120, release_field: "release")
 
 ## The backup the fixtures declare.
 export const BACKUP = records.Backup(path: "/state/app.db", export: "export-state", restore: "import-state", timeout: 5, settle: null, keep: null)
 
 ## The install root of the fixtures' target.
-export const INSTALL_ROOT = "/home/josh/.work/discover-iac-preview"
+export const INSTALL_ROOT = "/var/lib/iac/nanoshop-native"
 
 ## The staging root of the fixtures' target.
-export const STAGING_ROOT = "/home/josh/.cache/discover-iac-preview"
+export const STAGING_ROOT = "/home/josh/.cache/nanoshop-native"
 
 ## A fresh target state for the container a plan deploys: the image is present, the probe answers and no container runs.
 export pure blank(plan: container.Plan) -> Map[Any] {
@@ -314,7 +314,7 @@ pure handle(state: Map[Any], script: Str) -> Handled {
   }
   if "while read -r kind a b c" in script {
     if lifecycle.truthy(lifecycle.field(target, "corrupt_tree")) {
-      return failure(target, "command exited 4: digest activate.mjs")
+      return failure(target, "command exited 4: digest activate_linux.sh")
     }
     return answer(target, "verified\n")
   }
@@ -338,11 +338,11 @@ pure handle(state: Map[Any], script: Str) -> Handled {
     }
     return answer(target, f"{fake_target.decoded(blob).len()}\n")
   }
-  if "activate.mjs" in script {
+  if "activate_linux.sh" in script {
     let count = lifecycle.int_of(lifecycle.field(target, "activations")) + 1
     target["activations"] = count
     let words = script.words()
-    let release = if words.len() > 3 { words[3] } else { "" }
+    let release = if words.len() > 2 { words[2] } else { "" }
     if release in fake_target.names(target, "fail_activation_for") {
       return failure(target, "command exited 1: activator refused")
     }
@@ -500,22 +500,22 @@ export pure link() -> lifecycle.Link {
 
 ## The marker sink of the fixtures' Stats service; the state's emit_mode makes it deliver, reject or stay pending.
 export pure markers() -> lifecycle.Markers {
-  lifecycle.Markers(service: "discover", origin: "http://stats.invalid", emit: fake_target.emit)
+  lifecycle.Markers(service: "nanoshop", origin: "http://stats.invalid", emit: fake_target.emit)
 }
 
 ## A container deploy plan of the fixtures' target for one descriptor.
 export proc make_plan(descriptor: records.Descriptor, run_id = "run-1", activator: List[Str] = ACTIVATOR) [fs, error] -> Result[container.Plan, Error] {
   let inv = inventory.load(fs.cwd()?)?
-  let target = records.resolve_target("discover", "iac-preview", "threadripper", true, inv)?
+  let target = records.resolve_target("nanoshop", "production", "threadripper", false, inv)?
   Ok(container.Plan(
     target:,
     descriptor:,
     run: run_id,
     observed: container.Observed(id: null, started_at: null, image_id: null),
-    mode: "iac-preview",
+    mode: "production",
     container: CONTAINER,
     port: PORT,
-    health_host: "hq-iac-preview.17166969.xyz",
+    health_host: "shop.17166969.xyz",
     install_root: INSTALL_ROOT,
     staging_root: STAGING_ROOT,
     activator:,
@@ -565,7 +565,7 @@ export proc deploy(plan: container.Plan, bundle: Path, state_dir: Path, markers:
 }
 
 ## The fixture of a container release: a descriptor and archive under directory; the archive bytes name the release and its entries.
-export proc fixture(directory: Path, release: Str, entries: List[Map[Any]], environment = "iac-preview") [fs, time, error] -> Result[fake_target.Fixture, Error] {
+export proc fixture(directory: Path, release: Str, entries: List[Map[Any]], environment = "production") [fs, time, error] -> Result[fake_target.Fixture, Error] {
   directory.mkdir(parents: true)?
   let bundle = fp"{directory}/release.tar.gz"
   let data = bytes.from_text(f"archive {release} {json.encode(entries)?}")
@@ -575,7 +575,7 @@ export proc fixture(directory: Path, release: Str, entries: List[Map[Any]], envi
   let values: Map[Any] = {vars: {}, secrets: []}
   let document: Map[Any] = {
     schema: 2,
-    workload: "discover",
+    workload: "nanoshop",
     environment: environment,
     kind: "container",
     source_revision: release + "aaaaaaaaaaaaaaaaaaaaaaaaaaaa",

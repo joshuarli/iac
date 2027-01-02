@@ -2,7 +2,7 @@
 
 use lib.workflow
 
-const SETTINGS = ["RUNNER_TEMP", "GITHUB_PATH", "GITHUB_ENV", "JAQ_VERSION", "JAQ_RELEASE", "JAQ_SHA256_X86_64", "JAQ_SHA256_AARCH64", "IAC_HOSTED_PUBLIC_ONLY"]
+const SETTINGS = ["RUNNER_TEMP", "GITHUB_PATH", "GITHUB_ENV", "JAQ_VERSION", "JAQ_RELEASE", "JAQ_SHA256_X86_64", "JAQ_SHA256_AARCH64"]
 const FIXTURE = "tests/fixtures/delegation/integration.toml"
 
 proc snapshot() [env] -> Map[Str] {
@@ -36,11 +36,7 @@ proc install(environment: Map[Str]) [fs, process, time, error] -> Result[Unit, w
 
 proc siblings(environment: Map[Str]) [fs, process, error] -> Result[Unit, workflow.WorkflowError] {
   let runner_temp = workflow.py_path(workflow.setting(environment, "RUNNER_TEMP")?)
-  let public_only = (environment.get("IAC_HOSTED_PUBLIC_ONLY") ?? "") == "1"
-  let exported = workflow.checkout_siblings(FIXTURE, workflow.py_join(runner_temp, "siblings"), ["git"], public_only)?
-  if public_only {
-    print "::notice::Private Discover checkout not available to the hosted gate"
-  }
+  let exported = workflow.checkout_siblings(FIXTURE, workflow.py_join(runner_temp, "siblings"), ["git"])?
   workflow.append_env(workflow.py_path(workflow.setting(environment, "GITHUB_ENV")?), exported)?
   for entry in exported {
     print f"{entry.name}: {entry.value}"

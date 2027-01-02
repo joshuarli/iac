@@ -141,12 +141,12 @@ test several_environments_need_a_name {
   let inv = inventory.load(root)?
   if let Err(operate.OperateError.Refused {usage, message}) = operate.resolve(root, inv, "discover") {
     assert usage
-    assert "discover:preview" in message, message
+    assert "discover:production" in message, message
   } else {
     test.fail("a workload with several environments resolved without a name")?
   }
-  let preview = operate.resolve(root, inv, "discover:preview")?
-  assert records.workload_target(preview).environment == "preview"
+  let production = operate.resolve(root, inv, "discover:production")?
+  assert records.workload_target(production).environment == "production"
 }
 
 test malformed_target_is_usage {
@@ -458,7 +458,7 @@ proc emitted(sink: lifecycle.Markers) [env, fs, net, process, time, error] -> Re
 test no_marker_service_means_no_emitter {
   let root = fs.cwd()?
   let inv = inventory.load(root)?
-  let workload = operate.resolve(root, inv, "discover:iac-preview")?
+  let workload = operate.resolve(root, inv, "agent-mail-hub")?
   assert operate.markers(root, workload, operate.post_marker)?.service == null
   let production = operate.resolve(root, inv, "tansu")?
   assert operate.markers(root, production, operate.post_marker)?.service == "tansu"

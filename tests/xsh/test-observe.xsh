@@ -9,7 +9,7 @@ const VALID = "tests/fixtures/obs/valid.json"
 const DIGEST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const IMAGE = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const OBSERVED_AT = "2026-11-30T00:00:00Z"
-const SCRIPT_SHA256 = "2349ad20ffd34b168cba8324abb4e17e6fa9cf197a2beea758e2e84c52586002"
+const SCRIPT_SHA256 = "8339244855ddeda76c831c9573e3ee29d6f5754abbe39f1dcef18fdd5ba4088a"
 
 pure records() -> Str {
   [

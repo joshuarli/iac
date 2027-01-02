@@ -18,12 +18,6 @@ description = "Stuff store, replica, readers, publisher and tunnels"
 hosts = ["threadripper", "stuff-primary"]
 production_apply = true
 
-[scopes.discover]
-kind = "deployment"
-description = "Discover workerd production, preview, wine and disposable IaC preview"
-hosts = ["threadripper"]
-production_apply = true
-
 [scopes.usr]
 kind = "control"
 description = "Tailnet policy and the host registry usr reads"

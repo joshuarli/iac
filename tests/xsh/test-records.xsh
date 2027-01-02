@@ -57,11 +57,11 @@ pure ownership_text(changes: Map[Str]) -> Str {
 test committed_artifacts {
   let root = fs.cwd()?
   let found = artifacts.load(root, inventory.load(root)?.hosts)?
-  assert found.len() == 4
+  assert found.len() == 1
   let native = [item for item in found if item.id == "stuff/native-release"]
   assert native.len() == 1 and native[0].state == "active"
   assert [item for item in found if item.id.starts_with("stats/")].is_empty()
-  assert [item for item in found if item.id == "discover/wine" and item.kind == "tree"].len() == 1
+  assert [item for item in found if item.id.starts_with("discover/")].is_empty()
 }
 
 test artifact_fixture {
@@ -104,13 +104,21 @@ test committed_ownership {
   var states: Map[Str] = {}
   for scope in owned.scopes {
     states[scope.id] = ownership.scope_state(scope)
-    let expected = scope.id in ["stats", "discover", "stuff", "edge"]
+    let expected = scope.id in ["stats", "stuff", "edge"]
     assert scope.operation_exercised == expected
   }
-  let wanted: Map[Str] = {discover: "exercised", edge: "exercised", inventory: "inventoried", stats: "exercised", stuff: "exercised", usr: "delegated"}
+  let wanted: Map[Str] = {edge: "exercised", inventory: "inventoried", stats: "exercised", stuff: "exercised", usr: "delegated"}
   assert states == wanted
-  let preview = [item for item in owned.operations if item.id == "discover-iac-preview"]
-  assert preview.len() == 1 and preview[0].scope == "discover" and !preview[0].production and preview[0].exercised
+  assert owned.operations.is_empty()
+}
+
+test ownership_operations { |ctx|
+  let root = fixture(test.temp_dir(ctx)?)?
+  let operation = "[operations.sample-preview]\nscope = \"core\"\nproduction = false\nexercised = true\nevidence = [\n  \"deployment:core/preview@20261201T002352139219Z\",\n  \"recovery:core/preview@20261201T003951612914Z\",\n]\n"
+  fp"{root}/inventory/ownership.toml".write(ownership_text({}).replace("\n\n[operations]\n", with: "\n\n" + operation))?
+  let owned = ownership.load(root, inventory.load(root)?)?
+  let preview = [item for item in owned.operations if item.id == "sample-preview"]
+  assert preview.len() == 1 and preview[0].scope == "core" and !preview[0].production and preview[0].exercised
 }
 
 test ownership_rules { |ctx|

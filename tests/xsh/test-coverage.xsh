@@ -6,6 +6,10 @@ const VALID = "tests/fixtures/obs/valid.json"
 const EXPECTED = [
   "inventory/threadripper-agent-mail-hub",
   "inventory/threadripper-boss",
+  "inventory/threadripper-discover",
+  "inventory/threadripper-discover-chores",
+  "inventory/threadripper-discover-wine",
+  "inventory/threadripper-discover-wine-chores",
   "inventory/threadripper-nanoshop-native",
   "inventory/threadripper-openorange-rollout-watchdog",
   "inventory/threadripper-smolrunners",

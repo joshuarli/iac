@@ -165,13 +165,13 @@ test workload_containers_count_as_recorded { |ctx|
   let root = fs.cwd()?
   let loaded = inventory.load(root)?
   let directory = test.temp_dir(ctx)?
-  let preview = with_ports(container("discover-iac-preview-workerd"), ["127.0.0.1:18466->8080/tcp"])
-  let _ = observe.write(root, fp"{root}/.work/tmp/status-workload", {...snapshot("threadripper", ["sshd"], [preview, container("other")])?, host: "threadripper"})?
-  let id = "discover/threadripper-discover-iac-preview-workerd"
+  let native = with_ports(container("nanoshop-native"), ["127.0.0.1:18464->8080/tcp"])
+  let _ = observe.write(root, fp"{root}/.work/tmp/status-workload", {...snapshot("threadripper", ["sshd"], [native, container("other")])?, host: "threadripper"})?
+  let id = "inventory/threadripper-nanoshop-native"
   var resources = loaded.resources
   resources[id] = {...resources.get(id)?, name: "other", evidence: "obs:threadripper:container:other"}
   let report = status.inspect({...loaded, resources: resources}, fp"{root}/.work/tmp/status-workload", null)?
-  assert "discover-iac-preview-workerd" not in joined(report)
+  assert "nanoshop-native" not in joined(report)
   assert report.exclusions.is_empty()
 }
 
@@ -215,8 +215,17 @@ test status_command { |ctx|
   let scope_states = [item.state for item in data.ownership.scopes if item.id == "usr"]
   assert scope_states == ["delegated"]
   assert [item.state for item in data.ownership.scopes if item.id == "inventory"] == ["inventoried"]
-  assert [item.exercised for item in data.ownership.operations if item.id == "discover-iac-preview"] == [true]
-  let text = status.command(loaded, root, args_of(["status"]), owned)
+  let sample = ownership.Ownership(
+    scopes: owned.scopes,
+    operations: [ownership.Operation(
+      id: "sample-preview", scope: "stats", production: false, exercised: true,
+      evidence: ["deployment:stats/preview@20261201T002352139219Z", "recovery:stats/preview@20261201T003951612914Z"],
+    )],
+  )
+  let operated = status.command(loaded, root, args_of(["status", "--json"]), sample)
+  let recorded = json.decode(operated.out[0])?.require(Listing)?
+  assert [item.exercised for item in recorded.ownership.operations if item.id == "sample-preview"] == [true]
+  let text = status.command(loaded, root, args_of(["status"]), sample)
   assert text.code == 0
   assert "ownership:" in text.out[0] and "state=delegated" in text.out[0] and "operations:" in text.out[0] and "exercised=yes" in text.out[0]
 }

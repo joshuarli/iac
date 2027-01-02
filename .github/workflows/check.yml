@@ -43,8 +43,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    env:
-      IAC_HOSTED_PUBLIC_ONLY: "1"
     steps:
       - name: Check out iac
         uses: actions/checkout@v7.0.1

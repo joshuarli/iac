@@ -3,7 +3,7 @@ XSHT := sh bootstrap/pinned xsht
 IAC_SIBLINGS ?= $(HOME)/repos
 export TMPDIR
 
-.PHONY: deploy-units check-prereqs check xsh-check models test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope discover-drill accept-life coverage accept-inventory delegation accept-delegation close accept-close cloud-compare
+.PHONY: deploy-units check-prereqs check xsh-check models test inventory observe accept-observe status accept-ledger artifacts accept-artifacts engine accept-engine render accept-scope accept-life coverage accept-inventory delegation accept-delegation close accept-close cloud-compare
 
 check-prereqs:
 	@sh bootstrap/pinned xsh tools/prereqs.xsh --
@@ -60,9 +60,6 @@ accept-scope:
 accept-life:
 	mkdir -p "$(CURDIR)/.work"
 	sh bootstrap/pinned xsh tests/drills/life_native.xsh
-
-discover-drill:
-	sh bootstrap/pinned xsh tools/discover.xsh -- --drill
 
 accept-ledger:
 	mkdir -p "$(CURDIR)/.work/obs"

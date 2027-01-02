@@ -2,175 +2,305 @@ schema = 2
 workload = "discover"
 
 [[environments]]
-name = "iac-preview"
-host = "threadripper"
-disposable = true
-kind = "container"
-mode = "iac-preview"
-container = "discover-iac-preview-workerd"
-port = 18466
-health_host = "hq-iac-preview.17166969.xyz"
-install_root = "/home/josh/.work/discover-iac-preview"
-staging_root = "/home/josh/.cache/discover-iac-preview"
-activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
-mounts = [
-  "/app",
-  "/app/wrangler.json",
-  "/state",
-  "/etc/ssl/certs/ca-certificates.crt",
-]
-
-[environments.probe]
-release_field = "release"
-command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
-expect = '"ok":true'
-timeout = 120
-
-[[environments]]
-name = "preview"
-host = "threadripper"
-disposable = false
-artifact = { release = "49e06adfb352", sha256 = "71b8151fbf6d528d8331d750ccde2b8bbf7117a4ddcc4b479956a54d2b239718", descriptor = "431977d511bee7eed09c88f68e124376c942ef5d64536a70c76d856c725a4c27" }
-kind = "container"
-mode = "preview"
-container = "discover-preview-workerd"
-port = 18461
-health_host = "hq-preview.17166969.xyz"
-install_root = "/opt/discover-workerd"
-staging_root = "/home/josh/.cache/discover-preview"
-activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
-mounts = [
-  "/app",
-  "/app/wrangler.json",
-  "/app/serve.capnp",
-  "/state",
-  "/etc/ssl/certs/ca-certificates.crt",
-]
-
-[environments.marker]
-service = "discover-preview"
-
-[environments.probe]
-release_field = "release"
-command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
-expect = '"ok":true'
-timeout = 120
-
-[environments.backup]
-path = "/var/lib/discover-workerd/preview-backup.tar"
-export = """set -eu
-docker stop --time 15 discover-preview-workerd >/dev/null
-trap 'docker start discover-preview-workerd >/dev/null' EXIT
-tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/preview-backup.tar preview"""
-restore = """set -eu
-if [ -e /var/lib/discover-workerd/preview.iac-previous ]; then echo "/var/lib/discover-workerd/preview.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
-docker stop --time 15 discover-preview-workerd >/dev/null
-trap 'docker start discover-preview-workerd >/dev/null' EXIT
-rm -rf /var/lib/discover-workerd/preview.iac-restore
-mkdir -m 0700 /var/lib/discover-workerd/preview.iac-restore
-tar -C /var/lib/discover-workerd/preview.iac-restore -xpf /var/lib/discover-workerd/preview-backup.tar
-test -d /var/lib/discover-workerd/preview.iac-restore/preview
-mv /var/lib/discover-workerd/preview /var/lib/discover-workerd/preview.iac-previous
-mv /var/lib/discover-workerd/preview.iac-restore/preview /var/lib/discover-workerd/preview
-rm -rf /var/lib/discover-workerd/preview.iac-restore"""
-settle = "rm -rf /var/lib/discover-workerd/preview.iac-previous"
-timeout = 300
-
-[[environments]]
 name = "production"
 host = "threadripper"
 disposable = false
-kind = "container"
-mode = "production"
-artifact = { release = "474aa21f680b", sha256 = "a7696d38ceb6b9ccd85a6b9d31a322a1a9708f079f9229ce43100116419f208c", descriptor = "8a5b08fdd26948ee8b938087ddbb48a4f024a5f10985204a475017999947f5c9" }
-container = "discover-production-workerd"
-port = 18462
-health_host = "hq.17166969.xyz"
-install_root = "/opt/discover-workerd"
-staging_root = "/home/josh/.cache/discover-production"
-activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
-mounts = [
-  "/app",
-  "/app/wrangler.json",
-  "/app/serve.capnp",
-  "/state",
-  "/etc/ssl/certs/ca-certificates.crt",
-]
+kind = "native"
+root = "/opt/discover"
+artifact = { release = "5d39025e2d3b", sha256 = "61ad34a448378513e5a09b00f3b017c41fad2879e268f093da04af4a0bf3aad2", descriptor = "bee255d9b1fc0487f86fc4bcbf072cbd6b7a2a438869316d164a1ab36a9dc953" }
+services = ["discover", "discover-chores"]
+retain = 5
+
+[[environments.config]]
+path = "/etc/init.d/discover"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="discover"
+description="Discover, the artists app"
+
+export DISCOVER_GATEWAY_SECRET OPERATOR_BOOTSTRAP_SHA256
+
+command="/opt/discover/current/discover"
+command_args="serve 18462"
+command_user="discover:discover"
+directory="/var/lib/discover"
+umask=077
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/discover/serve.log"
+error_log="/var/log/discover/serve.log"
+
+depend() {
+  need net
+  use dns
+}
+
+start_pre() {
+  checkpath --directory --owner discover:discover --mode 0700 "/var/lib/discover"
+  checkpath --directory --owner discover:discover --mode 0750 "/var/log/discover"
+  : "${DISCOVER_GATEWAY_SECRET:?must be set in /etc/discover/service.env}"
+  test -f "/var/lib/discover/space.sqlite"
+}
+"""
+
+[[environments.config]]
+path = "/etc/init.d/discover-chores"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="discover-chores"
+description="Discover, the artists app: daily copies and scheduled work"
+
+command="/opt/discover/current/discover"
+command_args="chores"
+command_user="discover:discover"
+directory="/var/lib/discover"
+umask=077
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/discover/chores.log"
+error_log="/var/log/discover/chores.log"
+
+depend() {
+  need net
+  use dns
+  after discover
+}
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/discover"
+mode = "0644"
+content = """if [ -r /etc/discover/service.env ]; then
+  . /etc/discover/service.env
+fi
+export HOME=/var/lib/discover
+export XSH_PREPARED_CACHE=off
+export DISCOVER_DATA=/var/lib/discover
+export DISCOVER_NAME=discover
+export DISCOVER_RESEARCH_HOST=research.17166969.xyz
+export DISCOVER_HQ_HOST=hq.17166969.xyz
+export DISCOVER_ADMIN_HOST=hq-admin.17166969.xyz
+export DISCOVER_OWNER=owner
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/discover-chores"
+mode = "0644"
+content = """export HOME=/var/lib/discover
+export XSH_PREPARED_CACHE=off
+export DISCOVER_DATA=/var/lib/discover
+"""
+
+[environments.account]
+name = "discover"
+home = "/var/lib/discover"
+
+[[environments.secret]]
+path = "/etc/discover/service.env"
+owner = "root:discover"
+mode = "0640"
 
 [environments.marker]
 service = "discover"
 
 [environments.probe]
-release_field = "release"
-command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+command = '''deadline=$(( $(date +%s) + 60 ))
+while :; do
+  if /sbin/rc-service discover status >/dev/null 2>&1 && /sbin/rc-service discover-chores status >/dev/null 2>&1; then
+    body=$(curl -fsS --max-time 5 -H 'Host: hq.17166969.xyz' http://127.0.0.1:18462/healthz 2>/dev/null || true)
+    case "$body" in
+      *'"release":"{release}"'*) printf '%s\n' "$body"; exit 0 ;;
+    esac
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'discover release {release} did not become healthy\n'
+    exit 1
+  fi
+  sleep 1
+done'''
 expect = '"ok":true'
-timeout = 120
+release_field = "release"
+timeout = 90
 
 [environments.backup]
-path = "/var/lib/discover-workerd/production-backup.tar"
+path = "/var/lib/discover-backup.tar"
+keep = 14
 export = """set -eu
-docker stop --time 15 discover-production-workerd >/dev/null
-trap 'docker start discover-production-workerd >/dev/null' EXIT
-tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/production-backup.tar production"""
+work=/var/lib/discover.iac-export
+rm -rf "$work"
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+mkdir "$work" "$work/discover"
+sqlite3 /var/lib/discover/space.sqlite ".timeout 30000" ".backup $work/discover/space.sqlite"
+test "$(sqlite3 "$work/discover/space.sqlite" 'PRAGMA integrity_check')" = ok
+cp -a /var/lib/discover/objects "$work/discover/objects"
+chown -R discover:discover "$work/discover"
+tar -C "$work" -cf /var/lib/discover-backup.tar discover"""
 restore = """set -eu
-if [ -e /var/lib/discover-workerd/production.iac-previous ]; then echo "/var/lib/discover-workerd/production.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
-docker stop --time 15 discover-production-workerd >/dev/null
-trap 'docker start discover-production-workerd >/dev/null' EXIT
-rm -rf /var/lib/discover-workerd/production.iac-restore
-mkdir -m 0700 /var/lib/discover-workerd/production.iac-restore
-tar -C /var/lib/discover-workerd/production.iac-restore -xpf /var/lib/discover-workerd/production-backup.tar
-test -d /var/lib/discover-workerd/production.iac-restore/production
-mv /var/lib/discover-workerd/production /var/lib/discover-workerd/production.iac-previous
-mv /var/lib/discover-workerd/production.iac-restore/production /var/lib/discover-workerd/production
-rm -rf /var/lib/discover-workerd/production.iac-restore"""
-settle = "rm -rf /var/lib/discover-workerd/production.iac-previous"
+if [ -e /var/lib/discover.iac-previous ]; then echo "/var/lib/discover.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
+rm -rf /var/lib/discover.iac-restore
+mkdir -m 0700 /var/lib/discover.iac-restore
+tar -C /var/lib/discover.iac-restore -xpf /var/lib/discover-backup.tar
+test "$(sqlite3 /var/lib/discover.iac-restore/discover/space.sqlite 'PRAGMA integrity_check')" = ok
+mv /var/lib/discover /var/lib/discover.iac-previous
+mv /var/lib/discover.iac-restore/discover /var/lib/discover
+rm -rf /var/lib/discover.iac-restore"""
+settle = "rm -rf /var/lib/discover.iac-previous"
 timeout = 300
 
 [[environments]]
 name = "wine"
 host = "threadripper"
 disposable = false
-artifact = { release = "49e06adfb352", sha256 = "282110cfaf4576cced96ca4d1b48ccdede4e05effd7c3619bfa25760a50ff5d8", descriptor = "adb6f141bbf48ee069b84b36d0279c39e9672adca65c6dc5205df2e3cf340015" }
-kind = "container"
-mode = "wine"
-container = "discover-wine-workerd"
-port = 18463
-health_host = "wine.17166969.xyz"
-install_root = "/opt/discover-workerd"
-staging_root = "/home/josh/.cache/discover-wine"
-activator = ["/opt/discover-workerd/node-v26.14.0-linux-x64-musl/bin/node", "{stage}/activate.mjs", "{mode}", "{release}", "{stage}"]
-mounts = [
-  "/app",
-  "/app/wrangler.json",
-  "/state",
-  "/etc/ssl/certs/ca-certificates.crt",
-]
+kind = "native"
+root = "/opt/discover-wine"
+artifact = { release = "5d39025e2d3b", sha256 = "21b3a766fcaf730d1f569d949e2022ec3a6b4fbf06c3d6795ede10c451469570", descriptor = "2ebbc0a1077de4e7db33bda4f0fefbb83b1e24aa669e3542c4ade0ae4cd7b1f4" }
+services = ["discover-wine", "discover-wine-chores"]
+retain = 5
+
+[[environments.config]]
+path = "/etc/init.d/discover-wine"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="discover-wine"
+description="Discover, the wine app"
+
+export DISCOVER_GATEWAY_SECRET OPERATOR_BOOTSTRAP_SHA256
+
+command="/opt/discover-wine/current/discover"
+command_args="serve 18463"
+command_user="discover-wine:discover-wine"
+directory="/var/lib/discover-wine"
+umask=077
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/discover-wine/serve.log"
+error_log="/var/log/discover-wine/serve.log"
+
+depend() {
+  need net
+  use dns
+}
+
+start_pre() {
+  checkpath --directory --owner discover-wine:discover-wine --mode 0700 "/var/lib/discover-wine"
+  checkpath --directory --owner discover-wine:discover-wine --mode 0750 "/var/log/discover-wine"
+  : "${DISCOVER_GATEWAY_SECRET:?must be set in /etc/discover-wine/service.env}"
+  test -f "/var/lib/discover-wine/space.sqlite"
+}
+"""
+
+[[environments.config]]
+path = "/etc/init.d/discover-wine-chores"
+mode = "0755"
+content = """#!/sbin/openrc-run
+
+name="discover-wine-chores"
+description="Discover, the wine app: daily copies and scheduled work"
+
+command="/opt/discover-wine/current/discover"
+command_args="chores"
+command_user="discover-wine:discover-wine"
+directory="/var/lib/discover-wine"
+umask=077
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/discover-wine/chores.log"
+error_log="/var/log/discover-wine/chores.log"
+
+depend() {
+  need net
+  use dns
+  after discover-wine
+}
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/discover-wine"
+mode = "0644"
+content = """if [ -r /etc/discover-wine/service.env ]; then
+  . /etc/discover-wine/service.env
+fi
+export HOME=/var/lib/discover-wine
+export XSH_PREPARED_CACHE=off
+export DISCOVER_DATA=/var/lib/discover-wine
+export DISCOVER_NAME=discover-wine
+export DISCOVER_RESEARCH_HOST=wine-research.17166969.xyz
+export DISCOVER_HQ_HOST=wine.17166969.xyz
+export DISCOVER_ADMIN_HOST=wine-admin.17166969.xyz
+export DISCOVER_OWNER=owner
+"""
+
+[[environments.config]]
+path = "/etc/conf.d/discover-wine-chores"
+mode = "0644"
+content = """export HOME=/var/lib/discover-wine
+export XSH_PREPARED_CACHE=off
+export DISCOVER_DATA=/var/lib/discover-wine
+"""
+
+[environments.account]
+name = "discover-wine"
+home = "/var/lib/discover-wine"
+
+[[environments.secret]]
+path = "/etc/discover-wine/service.env"
+owner = "root:discover-wine"
+mode = "0640"
 
 [environments.marker]
 service = "discover-wine"
 
 [environments.probe]
-release_field = "release"
-command = "curl -fsS --max-time 10 -H 'Host: {health_host}' http://127.0.0.1:{port}/healthz"
+command = '''deadline=$(( $(date +%s) + 60 ))
+while :; do
+  if /sbin/rc-service discover-wine status >/dev/null 2>&1 && /sbin/rc-service discover-wine-chores status >/dev/null 2>&1; then
+    body=$(curl -fsS --max-time 5 -H 'Host: wine.17166969.xyz' http://127.0.0.1:18463/healthz 2>/dev/null || true)
+    case "$body" in
+      *'"release":"{release}"'*) printf '%s\n' "$body"; exit 0 ;;
+    esac
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    printf 'discover-wine release {release} did not become healthy\n'
+    exit 1
+  fi
+  sleep 1
+done'''
 expect = '"ok":true'
-timeout = 120
+release_field = "release"
+timeout = 90
 
 [environments.backup]
-path = "/var/lib/discover-workerd/wine-backup.tar"
+path = "/var/lib/discover-wine-backup.tar"
+keep = 14
 export = """set -eu
-docker stop --time 15 discover-wine-workerd >/dev/null
-trap 'docker start discover-wine-workerd >/dev/null' EXIT
-tar -C /var/lib/discover-workerd -cf /var/lib/discover-workerd/wine-backup.tar wine"""
+work=/var/lib/discover-wine.iac-export
+rm -rf "$work"
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+mkdir "$work" "$work/discover-wine"
+sqlite3 /var/lib/discover-wine/space.sqlite ".timeout 30000" ".backup $work/discover-wine/space.sqlite"
+test "$(sqlite3 "$work/discover-wine/space.sqlite" 'PRAGMA integrity_check')" = ok
+cp -a /var/lib/discover-wine/objects "$work/discover-wine/objects"
+chown -R discover-wine:discover-wine "$work/discover-wine"
+tar -C "$work" -cf /var/lib/discover-wine-backup.tar discover-wine"""
 restore = """set -eu
-if [ -e /var/lib/discover-workerd/wine.iac-previous ]; then echo "/var/lib/discover-workerd/wine.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
-docker stop --time 15 discover-wine-workerd >/dev/null
-trap 'docker start discover-wine-workerd >/dev/null' EXIT
-rm -rf /var/lib/discover-workerd/wine.iac-restore
-mkdir -m 0700 /var/lib/discover-workerd/wine.iac-restore
-tar -C /var/lib/discover-workerd/wine.iac-restore -xpf /var/lib/discover-workerd/wine-backup.tar
-test -d /var/lib/discover-workerd/wine.iac-restore/wine
-mv /var/lib/discover-workerd/wine /var/lib/discover-workerd/wine.iac-previous
-mv /var/lib/discover-workerd/wine.iac-restore/wine /var/lib/discover-workerd/wine
-rm -rf /var/lib/discover-workerd/wine.iac-restore"""
-settle = "rm -rf /var/lib/discover-workerd/wine.iac-previous"
+if [ -e /var/lib/discover-wine.iac-previous ]; then echo "/var/lib/discover-wine.iac-previous holds the state an unsettled restore replaced; check the live directory, then move this back or remove it" >&2; exit 1; fi
+rm -rf /var/lib/discover-wine.iac-restore
+mkdir -m 0700 /var/lib/discover-wine.iac-restore
+tar -C /var/lib/discover-wine.iac-restore -xpf /var/lib/discover-wine-backup.tar
+test "$(sqlite3 /var/lib/discover-wine.iac-restore/discover-wine/space.sqlite 'PRAGMA integrity_check')" = ok
+mv /var/lib/discover-wine /var/lib/discover-wine.iac-previous
+mv /var/lib/discover-wine.iac-restore/discover-wine /var/lib/discover-wine
+rm -rf /var/lib/discover-wine.iac-restore"""
+settle = "rm -rf /var/lib/discover-wine.iac-previous"
 timeout = 300

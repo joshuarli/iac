@@ -11,7 +11,7 @@ export const REPORT = "docs/report.md"
 const DELEGATION_FILE = "docs/delegation.md"
 const DELEGATION_LINE = "Historical: host selection now delegates to iac; the application keeps build, activation and rollback."
 ## The scopes whose sibling repositories carry a delegation document.
-export const DELEGATION_SCOPES = ["stats", "stuff", "discover", "usr"]
+export const DELEGATION_SCOPES = ["stats", "stuff", "usr"]
 const REQUIRED_SECTIONS = [
   "ownership boundary", "repositories and resources migrated", "operator commands", "verification evidence",
   "recovery evidence", "remaining blockers", "changed procedures", "review",
@@ -73,12 +73,8 @@ export const ENTRY_POINTS = [
   EntryPoint(scope: "stats", command: "make recovery-deploy", kind: Workload, path: "deploy/native/recovery-deploy.sh", target: "stats", via: "recovery-deploy"),
   EntryPoint(scope: "stuff", command: "make worker-deploy", kind: Make, path: "Makefile", target: "worker-deploy", via: ""),
   EntryPoint(scope: "stuff", command: "make deploy", kind: Make, path: "Makefile", target: "deploy", via: ""),
-  EntryPoint(scope: "discover", command: "make cloud-deploy", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-deploy"),
-  EntryPoint(scope: "discover", command: "make cloud-preview", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "cloud-preview"),
-  EntryPoint(scope: "discover", command: "make deploy", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: "deploy"),
   EntryPoint(scope: "usr", command: "make -C tailscale apply", kind: Make, path: "tailscale/Makefile", target: "apply", via: ""),
   EntryPoint(scope: "stats", command: "make stats-deploy", kind: Workload, path: "deploy/native/deploy.sh", target: "stats", via: "stats-deploy"),
-  EntryPoint(scope: "discover", command: "sh deploy/workerd/deploy.sh wine", kind: Workload, path: "deploy/workerd/deploy.sh", target: "discover", via: ""),
 ]
 
 ## The sibling repository of each delegating scope.

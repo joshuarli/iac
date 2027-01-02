@@ -19,10 +19,10 @@ pure native() -> records.Workload {
 
 pure container() -> records.Workload {
   records.Container(records.ContainerDesired(
-    target: records.Target(workload: "discover", environment: "preview", host: "lisa", disposable: false),
-    mode: "preview", container: "discover-preview-workerd", port: 18461, health_host: "hq-preview.example",
-    install_root: "/opt/discover-workerd", staging_root: "/home/josh/.cache/discover-preview",
-    activator: ["node", "{stage}/activate.mjs"], mounts: ["/app"], probe: probe(), selected: null, marker_service: null, backup: null,
+    target: records.Target(workload: "nanoshop", environment: "production", host: "lisa", disposable: false),
+    mode: "production", container: "nanoshop-native", port: 18464, health_host: "shop.17166969.xyz",
+    install_root: "/var/lib/iac/nanoshop-native", staging_root: "/home/josh/.cache/nanoshop-native",
+    activator: ["sh", "{stage}/activate_linux.sh"], mounts: ["/state"], probe: probe(), selected: null, marker_service: null, backup: null,
   ))
 }
 
@@ -109,8 +109,8 @@ test refusals { |ctx|
   let boxed = request(container(), source, out)
   assert refusal(package.package({...base, executable: null, image: IMAGE, user: "0:0"})) == "tansu:production@lisa is native: pass --executable and no --image or --user"
   assert refusal(package.package({...base, executable: null})) == "tansu:production@lisa is native: pass --executable and no --image or --user"
-  assert refusal(package.package(boxed)) == "discover:preview@lisa is a container: pass --image and --user and no --executable"
-  assert refusal(package.package({...boxed, executable: null, image: IMAGE})) == "discover:preview@lisa is a container: pass --image and --user and no --executable"
+  assert refusal(package.package(boxed)) == "nanoshop:production@lisa is a container: pass --image and --user and no --executable"
+  assert refusal(package.package({...boxed, executable: null, image: IMAGE})) == "nanoshop:production@lisa is a container: pass --image and --user and no --executable"
   assert refusal(package.package({...base, revision: "abc"})) == "--revision must be the full 40-hex source revision"
   assert refusal(package.package({...base, variables: ["PORT"]})) == "--var 'PORT': expected NAME=VALUE"
   assert refusal(package.package({...base, variables: ["PORT=1", "PORT=2"]})) == "--var PORT: given twice"

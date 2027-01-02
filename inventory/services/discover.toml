@@ -1,46 +1,46 @@
 schema = 1
-scope = "discover"
+scope = "inventory"
 
 [[resources]]
-id = "discover/threadripper-discover-iac-preview-workerd"
-kind = "container"
+id = "inventory/threadripper-discover"
+kind = "service"
 host = "threadripper"
-name = "discover-iac-preview-workerd"
+name = "discover"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = true
-evidence = "obs:threadripper:container:discover-iac-preview-workerd"
+apply = false
+evidence = "obs:threadripper:service:discover"
 
 [[resources]]
-id = "discover/threadripper-discover-preview-workerd"
-kind = "container"
+id = "inventory/threadripper-discover-chores"
+kind = "service"
 host = "threadripper"
-name = "discover-preview-workerd"
+name = "discover-chores"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = true
-evidence = "obs:threadripper:container:discover-preview-workerd"
+apply = false
+evidence = "obs:threadripper:service:discover-chores"
 
 [[resources]]
-id = "discover/threadripper-discover-production-workerd"
-kind = "container"
+id = "inventory/threadripper-discover-wine"
+kind = "service"
 host = "threadripper"
-name = "discover-production-workerd"
+name = "discover-wine"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = true
-evidence = "obs:threadripper:container:discover-production-workerd"
+apply = false
+evidence = "obs:threadripper:service:discover-wine"
 
 [[resources]]
-id = "discover/threadripper-discover-wine-workerd"
-kind = "container"
+id = "inventory/threadripper-discover-wine-chores"
+kind = "service"
 host = "threadripper"
-name = "discover-wine-workerd"
+name = "discover-wine-chores"
 owner = "discover"
 writer = "iac"
 state = "active"
-apply = true
-evidence = "obs:threadripper:container:discover-wine-workerd"
+apply = false
+evidence = "obs:threadripper:service:discover-wine-chores"

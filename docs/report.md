@@ -20,12 +20,12 @@ call `iac package` to turn a built tree into an artifact.
 ## Repositories and resources migrated
 
 The inventory holds
-7 hosts, 6 scopes, 37 resources and 9 workloads with 22 environments:
+7 hosts, 5 scopes, 39 resources and 10 workloads with 22 environments:
 
 | Workload | Environments | Kind | Deployed by |
 | --- | --- | --- | --- |
 | stats | production (guest receiver), agent-lisa, agent-threadripper, agent-stuff-primary, agent-stats-recovery-vm, observer, recovery | native | Stats `make stats-deploy`, `make deploy-hosts`, `make observer-deploy`, `make recovery-deploy` |
-| discover | production, preview, wine, iac-preview (disposable) | container | Discover `make cloud-deploy`, `make cloud-preview`, `deploy/workerd/deploy.sh wine` |
+| discover | production, wine | native | `iac package` and `iac deploy` |
 | nanoshop | production | container | Nanoshop `deploy/native/deploy.sh` |
 | agentctl | workerd (hub), production (Threadripper node) | container, native | `iac package` and `iac deploy` |
 | tansu | production | native | Tansu `make release`, then `iac deploy` |
@@ -34,7 +34,7 @@ The inventory holds
 | edge | dns, tunnel | native, config only | `make deploy-units` |
 | smolrunners | pilot | native | `iac deploy`, once the owner provisions the GitHub App |
 
-Four production scopes (stats, discover, stuff, edge) are `exercised`: each
+Three production scopes (stats, stuff, edge) are `exercised`: each
 has engine deployments recorded as `deployment:` evidence in
 `inventory/ownership.toml`. `usr` is `delegated` (byte-verified rendered
 files, no production apply), and `inventory` is `inventoried`.
@@ -103,7 +103,7 @@ Also outside the engine:
 
 ## Changed procedures
 
-- Stats, Discover and Nanoshop keep their make targets and scripts. Each one now
+- Stats and Nanoshop keep their make target and scripts. Each one now
   builds a tree and runs `iac package` then `iac deploy`, and rolls back with
   `iac rollback`. `docs/cutover.md` lists every entry point, and the close
   audit checks each one.
@@ -138,8 +138,7 @@ before its first LIFE change to its default branch today:
 Across the fleet, deployment code shrank by about 6,850 lines: 5,366 in
 `iac` and 1,492 net in the siblings. The siblings no longer install, switch or
 roll back releases. Each one builds a tree and calls `iac package` and
-`iac deploy`; Discover, Nanoshop and the agentctl hub keep a container
-activator.
+`iac deploy`; Nanoshop and the agentctl hub keep a container activator.
 
 ## Reliability follow-up
 

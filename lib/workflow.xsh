@@ -3,7 +3,7 @@
 use check
 
 ## The scopes whose sibling checkouts the delegation tests need, in the order they are exported.
-export const SCOPES = ["stats", "stuff", "discover", "usr"]
+export const SCOPES = ["stats", "stuff", "usr"]
 ## Where the pinned jaq releases are published.
 export const JAQ_RELEASES = "https://github.com/laputa-systems/jaq/releases/download"
 ## The usage line of tools/workflow.xsh.
@@ -394,13 +394,10 @@ proc git_output(git: List[Str], words: List[Str]) [process, error] -> Result[Str
 }
 
 ## Fetch each pinned sibling into DESTINATION and return the variables that name the checkouts.
-export proc checkout_siblings(fixture: Str, destination: Str, git: List[Str], public_only: Bool) [fs, process, error] -> Result[List[Exported], WorkflowError] {
+export proc checkout_siblings(fixture: Str, destination: Str, git: List[Str]) [fs, process, error] -> Result[List[Exported], WorkflowError] {
   let contracts = load_contract(fixture)?
   var exported: List[Exported] = []
   for contract in contracts {
-    if public_only and contract.scope == "discover" {
-      continue
-    }
     let checkout = py_join(destination, contract.repository)
     let parent = py_parent(checkout)
     guard let _ = fp"{parent}".mkdir(parents: true) else { |problem|

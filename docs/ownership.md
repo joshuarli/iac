@@ -18,19 +18,16 @@ evidence, never a secret value.
 
 | Scope | Inventoried | Parity | Delegation | Exercised | Highest |
 | --- | --- | --- | --- | --- | --- |
-| edge | yes | yes, no-change cutover receipt | yes | no | delegated |
+| edge | yes | yes, no-change cutover receipt | yes | yes | exercised |
 | stats | yes | yes | yes | yes | exercised |
-| stuff | yes | yes, no-change cutover receipt | yes | no | delegated |
-| discover | yes | yes, no-change cutover receipt | yes | no | delegated |
+| stuff | yes | yes, no-change cutover receipt | yes | yes | exercised |
 | usr | yes | yes, rendered bytes | yes | no | delegated |
 | inventory | yes | no | no | no | inventoried |
 
-Parity for edge, stats, stuff and discover is the no-change cutover receipt at
+Parity for edge, stats and stuff is the no-change cutover receipt at
 `20261201T000000...`. It proves continuity, not deployment ownership. usr
 parity is `render:usr`, the committed policy bytes.
-The `operations.discover-iac-preview` record is a historical exercised
-operation of the removed schema-1 path; its receipts stay in
-`~/.local/state/iac/`. A no-change receipt never sets `operation_exercised`.
+A no-change receipt never sets `operation_exercised`.
 
 The service ledger (`inventory/services/`) names one writer per live unit or
 container. Every workload in `inventory/workloads/` has `iac` as its writer:
@@ -41,21 +38,14 @@ container. Every workload in `inventory/workloads/` has `iac` as its writer:
 | tansu-dev | dev (disposable) | native | threadripper | `00a1b8dc3ff2` |
 | agent-mail-hub | production | native | threadripper | `685f50f5177e` |
 | boss | production | native | threadripper | `68268575d157` |
-| discover | production, preview, wine | container | threadripper | per mode |
-| discover | iac-preview (disposable) | container | threadripper | `3b90d9219924` |
+| discover | production, wine | native | threadripper | `5d39025e2d3b` |
 | nanoshop | production | container | threadripper | `59e87fb2b4e3` |
 | stats | production | native | stats-recovery-vm (guest) | `3121f2890777` |
 | stats | observer | native | threadripper | `3852cf2418bf` |
 
-For all Discover modes, root runs the activator using the fleet Node
-pin outside the user-managed PATH. Install `bin/node` and `LICENSE` under
-`/opt/discover-workerd/node-v26.14.0-linux-x64-musl` from the mirror's
-`current/node-v26.14.0-linux-x64-musl.tar.xz` after verifying SHA-256
-`ef5f1552b595f6d76856934f92512460cfdd62035384e4677c79f7689ae3c141`.
-The production Discover activator accepts only production, preview and wine.
-Keep the disposable activator paired with its serve-config module in the
-private recovery archive. Confirm the activator hash against the original
-deployment receipt before using it.
+Discover runs as two native OpenRC environments, `/opt/discover` (production)
+and `/opt/discover-wine` (wine), whose services and configuration are rendered
+from `inventory/workloads/discover.toml`.
 
 Each transfer started with an exact no-op deploy of the live release, with
 the process or container identity unchanged; the Stats receiver moved onto
@@ -163,7 +153,7 @@ a note to commit the selection.
 bin/iac status tansu
 bin/iac deploy tansu --yes
 bin/iac deploy tansu --artifact ../tansu/.work/release --yes
-bin/iac deploy discover:iac-preview --artifact .work/artifact
+bin/iac deploy discover:production --artifact .work/artifact
 bin/iac rollback tansu --yes
 bin/iac rollback tansu 589dbf20d3cb --yes
 bin/iac settle tansu --yes
